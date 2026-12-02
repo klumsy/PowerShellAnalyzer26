@@ -35,7 +35,8 @@ public partial class DocumentEditorView
         Path.IsPathFullyQualified(owner.WorkspaceFolderPath) && document.SourcePath is { } sourcePath &&
         Path.IsPathFullyQualified(sourcePath) &&
         (sourcePath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || sourcePath.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase)) &&
-        PowerShellScriptParseService.MightImportWorkspaceModule(document.Text);
+        (PowerShellScriptParseService.MightImportWorkspaceModule(document.Text) ||
+            PowerShellScriptParseService.MightInvokeWorkspaceScript(document.Text));
 
     private async Task GoToDefinitionAsync(int offset)
     {
@@ -86,6 +87,23 @@ public partial class DocumentEditorView
 
         try
         {
+            if (workspaceRequest is not null && PowerShellScriptParseService.MightNavigateToWorkspaceScript(text, offset))
+            {
+                var script = await runspace.Session.GetWorkspaceScriptDefinitionAsync(
+                    new(workspaceRequest.WorkspaceRoot, workspaceRequest.Caller, offset, workspaceRequest.OpenScripts), request.Token);
+                if (!CanApplyReply()) return;
+                if (script is not null)
+                {
+                    if (!await VerifySourcesAsync(script.DiskWitness)) return;
+                    var targetScript = script.FromOpenDraft
+                        ? Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, script.Target)).Document
+                        : owner.OpenVerifiedWorkspaceScript(script);
+                    if (targetScript is not null && (!script.FromOpenDraft || owner.Documents.Contains(targetScript) && Matches(targetScript, script.Target)))
+                        ApplyDefinition(targetScript, targetScript.Title, script.Offset);
+                    return;
+                }
+            }
+
             var local = await runspace.Session.GetBufferDefinitionAsync(text, offset, workspaceRequest, request.Token);
             if (!CanApplyReply())
             {

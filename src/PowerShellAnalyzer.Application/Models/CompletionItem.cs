@@ -33,6 +33,7 @@ public sealed record CompletionItem(
     public bool JoinsExistingArrayValue { get; init; }
     public bool SeparateFollowingArgument { get; init; }
     public bool BlocksNamedArgumentInsertion { get; init; }
+    public IDefinitionDiskWitness? SourceDiskWitness { get; init; }
 
     public bool IsBlockedAtCaret(int caret) => ReplacementIndex > caret || JoinsExistingArrayValue || BlocksNamedArgumentInsertion;
 }

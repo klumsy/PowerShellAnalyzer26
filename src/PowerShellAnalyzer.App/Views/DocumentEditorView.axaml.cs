@@ -861,6 +861,8 @@ public partial class DocumentEditorView : UserControl
         }
     }
 
+    private long _completionValidationRevision;
+
     private void ShowCompletionWindow(IReadOnlyList<CompletionItem> completions, int start, int length, Func<bool> canInsert,
         bool exactCandidateRange)
     {
@@ -910,9 +912,17 @@ public partial class DocumentEditorView : UserControl
         var retired = false;
         void RetireInsertion() => retired = true;
         Func<bool> canAccept = () => !retired && canInsert();
+        Func<bool> CaptureVerifiedInsertionContext()
+        {
+            // The toolkit closes the popup before accepting a row. Later dismissals or a new request retire the disk check.
+            var revision = _completionValidationRevision;
+            return () => _completionValidationRevision == revision && _completionWindow is null && _completionRefresh is null &&
+                Editor.TextArea.IsFocused && Editor.TextArea.Selection.IsEmpty && canInsert();
+        }
         foreach (var completion in completions)
         {
-            list.CompletionData.Add(new EditorCompletionData(completion, canAccept, exactCandidateRange, OnMethodCompletionInserted));
+            list.CompletionData.Add(new EditorCompletionData(completion, canAccept, exactCandidateRange, OnMethodCompletionInserted,
+                CaptureVerifiedInsertionContext));
         }
 
         var details = new CompletionCandidateDetails();
@@ -961,6 +971,7 @@ public partial class DocumentEditorView : UserControl
 
     private void DismissCompletion(bool deferHide)
     {
+        _completionValidationRevision++;
         _retireCompletionInsertion?.Invoke();
         _retireCompletionInsertion = null;
         _completionIsExplicit = false;

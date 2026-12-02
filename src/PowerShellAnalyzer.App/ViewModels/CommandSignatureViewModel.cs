@@ -62,9 +62,16 @@ public sealed class CommandSignatureViewModel : ViewModelBase
             {
                 return "Editor draft";
             }
-            if (_help.Source is CommandSignatureSource.DotSourcedDraft or CommandSignatureSource.DotSourcedDisk)
+            if (_help.Source is CommandSignatureSource.DotSourcedDraft or CommandSignatureSource.DotSourcedDisk or
+                CommandSignatureSource.LocalScriptDraft or CommandSignatureSource.LocalScriptDisk)
             {
-                var badge = _help.Source == CommandSignatureSource.DotSourcedDisk ? "Dot-sourced file" : "Dot-sourced draft";
+                var badge = _help.Source switch
+                {
+                    CommandSignatureSource.DotSourcedDisk => "Dot-sourced file",
+                    CommandSignatureSource.LocalScriptDraft => "Script draft",
+                    CommandSignatureSource.LocalScriptDisk => "Script file",
+                    _ => "Dot-sourced draft"
+                };
                 return _help.SourceFileName is { Length: > 0 } file ? $"{badge} | {file}" : badge;
             }
             if (_help.Source is CommandSignatureSource.LocalModuleDraft or CommandSignatureSource.LocalModuleDisk)

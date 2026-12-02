@@ -169,11 +169,12 @@ internal static class EditorDraftCompletion
     internal static IEnumerable<string> MatchDeclaredParameters(FunctionDefinitionAst definition, CompletionSlot slot,
         CancellationToken cancellationToken, bool allowLiteralValidateSet = false)
     {
-        if (DraftFunctionSignature.Read(definition, cancellationToken, allowLiteralValidateSet: allowLiteralValidateSet) is not { } declaration)
-        {
-            yield break;
-        }
+        return DraftFunctionSignature.Read(definition, cancellationToken, allowLiteralValidateSet: allowLiteralValidateSet) is { } declaration
+            ? MatchDeclaredParameters(declaration, slot) : [];
+    }
 
+    internal static IEnumerable<string> MatchDeclaredParameters(DraftFunctionSignature declaration, CompletionSlot slot)
+    {
         var used = BoundParameters(slot.Command, slot.Extent, declaration);
         foreach (var parameter in declaration.Aliases.Keys)
         {

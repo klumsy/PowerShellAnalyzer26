@@ -16,6 +16,16 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 
     public static bool MightImportWorkspaceModule(string source) => WorkspaceModuleCompletion.MightImportWorkspaceModule(source);
 
+    public static bool MightInvokeWorkspaceScript(string source) => WorkspaceScriptInvocation.MightCallScript(source);
+
+    public static bool MightNavigateToWorkspaceScript(string source, int offset)
+    {
+        if ((uint)offset > (uint)source.Length) return false;
+        var start = source.AsSpan(0, offset).LastIndexOfAny('\r', '\n') + 1;
+        var lineEnd = source.AsSpan(offset).IndexOfAny('\r', '\n');
+        return WorkspaceScriptInvocation.MightCallScript(source.AsSpan(start, (lineEnd < 0 ? source.Length : offset + lineEnd) - start));
+    }
+
     public static string MaskWorkspaceModulePreamble(string source) =>
         WorkspaceModuleCompletion.MaskLocalUsingPreamble(source)?.Text ?? source;
 

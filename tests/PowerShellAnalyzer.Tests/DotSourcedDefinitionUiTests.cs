@@ -441,6 +441,7 @@ public sealed class DotSourcedDefinitionUiTests
             nameof(IPowerShellSession.DisposeAsync) => ValueTask.CompletedTask,
             nameof(IPowerShellSession.GetBufferDefinitionAsync) => QueueBuffer(arguments!),
             nameof(IPowerShellSession.GetDotSourcedDefinitionAsync) => Queue(arguments!),
+            nameof(IPowerShellSession.GetWorkspaceScriptDefinitionAsync) => Task.FromResult<WorkspaceScriptDefinitionLocation?>(null),
             _ => throw new NotSupportedException(method?.Name)
         };
 

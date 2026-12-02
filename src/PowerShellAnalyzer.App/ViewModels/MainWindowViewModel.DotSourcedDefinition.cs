@@ -21,6 +21,9 @@ public sealed partial class MainWindowViewModel
     internal DocumentTabViewModel? OpenVerifiedModuleDefinition(WorkspaceModuleDefinitionLocation definition) =>
         OpenVerifiedDefinition(definition.Target, definition.NameOffset, reuseExactOpenDocument: definition.IsLoaded);
 
+    internal DocumentTabViewModel? OpenVerifiedWorkspaceScript(WorkspaceScriptDefinitionLocation definition) =>
+        OpenVerifiedDefinition(definition.Target, definition.Offset, reuseExactOpenDocument: false);
+
     private DocumentTabViewModel? OpenVerifiedDefinition(WorkspaceScriptSnapshot snapshot, int nameOffset, bool reuseExactOpenDocument)
     {
         if (_isDisposing || !Path.IsPathFullyQualified(snapshot.SourcePath))

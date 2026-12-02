@@ -186,7 +186,9 @@ public sealed partial class PowerShellSession
         var (method, context) = CommandSignatureContext.FindSignature(source, cursorIndex, includeDraft,
             allowLegacyCommandFallback: true, openingOnly: openingOnly);
         cancellationToken.ThrowIfCancellationRequested();
-        if (method is null && context is null)
+        var localScript = method is null && includeDraft && !openingOnly && workspace is not null
+            ? WorkspaceScriptInvocation.Signature(workspace, cancellationToken) : null;
+        if (method is null && context is null && localScript is null)
         {
             return null;
         }
@@ -242,23 +244,22 @@ public sealed partial class PowerShellSession
                 }
             }
 
-            if (context is null)
+            var help = localScript is not null && !HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, localScript.InvocationPath)
+                ? localScript.Help : null;
+            if (help is null && context is not null)
             {
-                return null;
+                // Nested, sibling, and module draft help follow editor completion's live precedence.
+                var commands = _runspace.SessionStateProxy.InvokeCommand;
+                var command = ResolveLoadedCommand(commands, context.InvocationName, cancellationToken, out var blocksDraft,
+                    preferLive: context.PrefersLiveCommand || sibling is not null || module is not null);
+                help = !blocksDraft && context.DraftFunction is { } draft &&
+                    DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
+                    ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
+                    : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
+                    : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken) ??
+                        (module is not null && ConfirmNativeWorkspaceModuleCommands(commands, module.NativeBindings, cancellationToken)
+                            ? module.Help : null);
             }
-
-            // Nested, sibling, and module draft help follow editor completion's live precedence.
-            // Top-level help still describes a fresh edit of a loaded function.
-            var commands = _runspace.SessionStateProxy.InvokeCommand;
-            var command = ResolveLoadedCommand(commands, context.InvocationName, cancellationToken, out var blocksDraft,
-                preferLive: context.PrefersLiveCommand || sibling is not null || module is not null);
-            var help = !blocksDraft && context.DraftFunction is { } draft &&
-                DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
-                ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
-                : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
-                : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken) ??
-                    (module is not null && ConfirmNativeWorkspaceModuleCommands(commands, module.NativeBindings, cancellationToken)
-                        ? module.Help : null);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)
             {

@@ -31,7 +31,9 @@ public enum CommandSignatureSource
     DotSourcedDisk,
     DebuggerCaller,
     LocalModuleDraft,
-    LocalModuleDisk
+    LocalModuleDisk,
+    LocalScriptDraft,
+    LocalScriptDisk
 }
 
 public sealed record WorkspaceSignatureHelpRequest(

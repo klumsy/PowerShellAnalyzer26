@@ -25,6 +25,16 @@ public sealed partial class PowerShellSession
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindDotSourcedDefinition(request, cancellationToken), cancellationToken);
 
+    public Task<WorkspaceScriptDefinitionLocation?> GetWorkspaceScriptDefinitionAsync(
+        WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
+        Task.Run(async () => WorkspaceScriptInvocation.Definition(request, cancellationToken) is { } projection
+            ? await ConfirmDefinitionAsync(commands => HasWorkspaceScriptOverride(commands, projection.InvocationPath)
+                ? null : projection.Location, cancellationToken).ConfigureAwait(false) : null, cancellationToken);
+
+    private static bool HasWorkspaceScriptOverride(CommandInvocationIntrinsics commands, string path) =>
+        commands.GetCommands(path, CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter, nameIsPattern: false)
+            .Any(IsPublicCommand);
+
     public Task<LoadedDefinitionLocation?> GetLoadedDefinitionAsync(
         string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.Run(async () =>

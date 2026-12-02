@@ -236,7 +236,8 @@ public partial class DocumentEditorView
             }
 
             if (help.Source is not (CommandSignatureSource.DotSourcedDraft or CommandSignatureSource.DotSourcedDisk or
-                CommandSignatureSource.LocalModuleDraft or CommandSignatureSource.LocalModuleDisk))
+                CommandSignatureSource.LocalModuleDraft or CommandSignatureSource.LocalModuleDisk or
+                CommandSignatureSource.LocalScriptDraft or CommandSignatureSource.LocalScriptDisk))
             {
                 ReleaseSignatureWorkspace();
             }

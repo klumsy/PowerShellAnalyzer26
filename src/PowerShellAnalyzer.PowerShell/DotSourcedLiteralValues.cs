@@ -26,12 +26,16 @@ internal static class DotSourcedLiteralValues
     }
 
     internal static CompletionItem[] ProjectValues(CommandAst command, ValueSite target, FunctionDefinitionAst declaration,
-        string path, CompletionItem[] baseline, CancellationToken cancellationToken)
+        string path, CompletionItem[] baseline, CancellationToken cancellationToken) =>
+        DraftFunctionSignature.Read(declaration, cancellationToken, allowLiteralValidateSet: true) is { } signature
+            ? ProjectValues(command, target, signature, declaration.Parameters ?? declaration.Body.ParamBlock?.Parameters, path, baseline) : [];
+
+    internal static CompletionItem[] ProjectValues(CommandAst command, ValueSite target, DraftFunctionSignature signature,
+        IEnumerable<ParameterAst>? parameters, string path, CompletionItem[] baseline)
     {
-        if (DraftFunctionSignature.Read(declaration, cancellationToken, allowLiteralValidateSet: true) is not { } signature ||
-            DraftArgumentBinding.FindBoundParameter(command, target.Argument, target.EmptyParameter, signature) is not { } parameter ||
+        if (DraftArgumentBinding.FindBoundParameter(command, target.Argument, target.EmptyParameter, signature) is not { } parameter ||
             !signature.LiteralChoices.TryGetValue(parameter, out var choices) ||
-            !IsSupportedArray(target, declaration, parameter, choices))
+            !IsSupportedArray(target, parameters, parameter, choices))
         {
             return [];
         }
@@ -45,13 +49,13 @@ internal static class DotSourcedLiteralValues
     }
 
     internal static ValueSite? FindValueSite(string text, int caret, ScriptBlockAst script, Token[] tokens, CommandAst command,
-        StringConstantExpressionAst name, CompletionItem[] baseline) =>
+        CommandElementAst name, CompletionItem[] baseline) =>
         ReadValueSite(text, caret, script, tokens, command, name) is { } target &&
             baseline.All(row => row.ReplacementIndex == target.Start && row.ReplacementLength == target.Length &&
             row.Kind is CompletionKind.ProviderItem or CompletionKind.ProviderContainer) ? target : null;
 
     private static ValueSite? ReadValueSite(string text, int caret, ScriptBlockAst script, Token[] tokens, CommandAst command,
-        StringConstantExpressionAst name)
+        CommandElementAst name)
     {
         if (caret == 0)
         {
@@ -88,14 +92,13 @@ internal static class DotSourcedLiteralValues
         return new(start, end - start, text[(start + quoteWidth)..Math.Min(caret, end - quoteWidth)], quote, value, argument, null);
     }
 
-    private static bool IsSupportedArray(ValueSite target, FunctionDefinitionAst definition, string parameter, string[] choices)
+    private static bool IsSupportedArray(ValueSite target, IEnumerable<ParameterAst>? parameters, string parameter, string[] choices)
     {
         if (target.Argument is not ArrayLiteralAst array)
         {
             return true;
         }
 
-        var parameters = definition.Parameters ?? definition.Body.ParamBlock?.Parameters;
         return parameters?.Single(item => Names.Equals(item.Name.VariablePath.UserPath, parameter))
                 .Attributes.OfType<TypeConstraintAst>().SingleOrDefault()?.TypeName is ArrayTypeName { Rank: 1 } &&
             array.Elements.All(item => ReferenceEquals(item, target.Value) ||

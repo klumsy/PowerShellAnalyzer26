@@ -1690,6 +1690,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
             var items = RunWithoutBreakpoints(() =>
             {
+                if (editor && workspace is not null && WorkspaceScriptInvocation.Complete(workspace,
+                        path => HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, path), cancellationToken) is { } localScript)
+                {
+                    return localScript;
+                }
                 if (RequiresDirectiveCompletion.Complete(scriptText, cursorIndex, Complete) is { } requires)
                 {
                     return requires;

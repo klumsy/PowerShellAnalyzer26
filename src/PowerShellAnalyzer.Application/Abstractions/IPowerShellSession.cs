@@ -62,6 +62,10 @@ public interface IPowerShellSession : IAsyncDisposable
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult<WorkspaceModuleDefinitionLocation?>(null);
 
+    Task<WorkspaceScriptDefinitionLocation?> GetWorkspaceScriptDefinitionAsync(
+        WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WorkspaceScriptDefinitionLocation?>(null);
+
     Task<WorkspaceReferences?> FindWorkspaceReferencesAsync(WorkspaceReferenceRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceReferences?>(null);
 

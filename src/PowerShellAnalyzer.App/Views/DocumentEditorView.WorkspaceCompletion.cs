@@ -16,7 +16,8 @@ public partial class DocumentEditorView
     {
         // No parser or filesystem work on the UI thread. The runtime resolver
         // proves the import and selects just its exact helper or module snapshot.
-        if (!PowerShellScriptParseService.MightImportWorkspaceModule(text) ||
+        var mightCallScript = PowerShellScriptParseService.MightInvokeWorkspaceScript(text);
+        if (!(mightCallScript || PowerShellScriptParseService.MightImportWorkspaceModule(text)) ||
             !Path.IsPathFullyQualified(owner.WorkspaceFolderPath) ||
             caller.SourcePath is not { } callerPath || !Path.IsPathFullyQualified(callerPath) ||
             !IsScript(callerPath) ||
@@ -30,7 +31,8 @@ public partial class DocumentEditorView
         var workspacePrefix = Path.EndsInDirectorySeparator(owner.WorkspaceFolderPath)
             ? owner.WorkspaceFolderPath : owner.WorkspaceFolderPath + Path.DirectorySeparatorChar;
         var siblings = owner.Documents.Where(document => !ReferenceEquals(document, caller) &&
-                document.SourcePath is { } path && (path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) && path.StartsWith(prefix, comparison) ||
+                document.SourcePath is { } path && (path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
+                    (path.StartsWith(prefix, comparison) || mightCallScript && path.StartsWith(workspacePrefix, comparison)) ||
                     (path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase)) &&
                     path.StartsWith(workspacePrefix, comparison)))
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))

@@ -13,14 +13,16 @@ internal sealed class EditorCompletionData : ICompletionData
     private readonly Func<bool>? _canInsert;
     private readonly bool _exactCandidateRange;
     private readonly Action? _onMethodInserted;
+    private readonly Func<Func<bool>>? _captureVerifiedInsertionContext;
 
     public EditorCompletionData(CompletionItem item, Func<bool>? canInsert = null, bool exactCandidateRange = false,
-        Action? onMethodInserted = null)
+        Action? onMethodInserted = null, Func<Func<bool>>? captureVerifiedInsertionContext = null)
     {
         Candidate = new CompletionSuggestionViewModel(item);
         _canInsert = canInsert;
         _exactCandidateRange = exactCandidateRange;
         _onMethodInserted = onMethodInserted;
+        _captureVerifiedInsertionContext = captureVerifiedInsertionContext;
     }
 
     public CompletionSuggestionViewModel Candidate { get; }
@@ -36,7 +38,7 @@ internal sealed class EditorCompletionData : ICompletionData
 
     public double Priority => 0;
 
-    public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
+    public async void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
     {
         if (_canInsert?.Invoke() == false)
         {
@@ -46,11 +48,22 @@ internal sealed class EditorCompletionData : ICompletionData
         var offset = completionSegment.Offset;
         var length = completionSegment.Length;
         var document = textArea.Document;
-        if (_exactCandidateRange && (offset != Candidate.Item.ReplacementIndex || length != Candidate.Item.ReplacementLength))
+        var witness = Candidate.Item.SourceDiskWitness;
+        var exactRange = _exactCandidateRange || witness is not null;
+        if (exactRange && (offset != Candidate.Item.ReplacementIndex || length != Candidate.Item.ReplacementLength))
         {
             return;
         }
-        var insertion = _exactCandidateRange
+        if (witness is not null)
+        {
+            var canApply = _captureVerifiedInsertionContext?.Invoke();
+            var version = document.Version;
+            if (canApply is null || !await witness.IsCurrentAsync(CancellationToken.None) || !canApply() ||
+                !ReferenceEquals(textArea.Document, document) || !ReferenceEquals(document.Version, version))
+                return;
+        }
+
+        var insertion = exactRange
             ? CompletionInsertion.Plan(Candidate.Item, offset, length,
                 offset + length < document.TextLength ? document.GetCharAt(offset + length) : null)
             : CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
