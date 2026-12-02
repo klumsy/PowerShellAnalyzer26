@@ -663,6 +663,14 @@ public partial class DocumentEditorView : UserControl
 
     private async void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
+            this.FindAncestorOfType<MainWindow>()?.DataContext is MainWindowViewModel owner)
+        {
+            e.Handled = true;
+            await RunSelectionAsync(owner);
+            return;
+        }
+
         if ((e.Key == Key.F || e.PhysicalKey == PhysicalKey.F) && e.KeyModifiers == (KeyModifiers.Alt | KeyModifiers.Shift))
         {
             e.Handled = true;

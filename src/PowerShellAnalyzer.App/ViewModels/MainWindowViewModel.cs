@@ -113,8 +113,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunCommandCommand = new AsyncRelayCommand(RunCommandAsync, () => SelectedRunspace is { IsPausedWatchActive: false } tab &&
             (!tab.IsStartingProfile || tab.IsDebuggerStopped));
         RunDocumentCommand = new AsyncRelayCommand(RunDocumentAsync, CanRunAgainstDocument);
-        RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanRunAgainstDocument);
-        RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanRunAgainstDocument);
+        RunParagraphCommand = new AsyncRelayCommand(RunParagraphAsync, CanRunCurrentInlineSource);
+        RunSingleLineCommand = new AsyncRelayCommand(RunSingleLineAsync, CanRunCurrentInlineSource);
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
         NavigateSourceBackCommand = new RelayCommand(() => NavigateSourceHistory(forward: false), () => _canNavigateSourceBack);
         NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
@@ -1001,32 +1001,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 AddToHistory: true)).ConfigureAwait(false);
     }
 
-    private async Task RunSingleLineAsync()
-    {
-        var runspace = SelectedRunspace;
-        var document = SelectedDocument;
-        if (runspace is null || document is null)
-        {
-            return;
-        }
-
-        var line = GetCurrentLine(document);
-        if (string.IsNullOrWhiteSpace(line))
-        {
-            return;
-        }
-
-        document.KeepOpen();
-        await RunAgainstRunspaceAsync(
-            runspace,
-            new ExecutionRequest(
-                line,
-                ExecutionKind.SingleLine,
-                $"Line {document.CaretLine}",
-                document.SourcePath,
-                AddToHistory: true)).ConfigureAwait(false);
-    }
-
     private Task DebugDocumentAsync() => LaunchDebugDocumentAsync(stepAtEntry: false);
 
     private async Task LaunchDebugDocumentAsync(bool stepAtEntry, RunToCursorPosition? cursor = null,
@@ -1345,7 +1319,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private AsyncRelayCommand CreateRegionCommand(int hotkeyNumber) =>
-        new(() => RunRegionAsync(hotkeyNumber), CanRunAgainstDocument);
+        new(() => RunRegionAsync(hotkeyNumber), CanRunCurrentInlineSource);
 
     private Task ResumeDebuggerAsync(DebugResumeActionKind action)
     {
@@ -3166,18 +3140,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     internal Task<FunctionHelpScaffold?> CreateFunctionHelpScaffoldAsync(string text, int caret, CancellationToken cancellationToken) =>
         _functionHelpScaffoldService.CreateAsync(text, caret, cancellationToken);
-
-    private static string GetCurrentLine(DocumentTabViewModel document)
-    {
-        var lines = NormalizeLines(document.Text);
-        if (lines.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var lineIndex = Math.Clamp(document.CaretLine - 1, 0, lines.Count - 1);
-        return lines[lineIndex];
-    }
 
     private static IReadOnlyList<string> NormalizeLines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal)

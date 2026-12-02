@@ -216,7 +216,14 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
         var isParagraph = request.Kind == ExecutionKind.Paragraph;
-        var wrapper = pickerAttach is not null ? null : isParagraph ?
+        // Interactive input must see the original runspace status and parse as its own script,
+        // not after a generated assignment inside a dot-sourced block.
+        var directSource = isParagraph || request is
+        {
+            Kind: ExecutionKind.SingleLine or ExecutionKind.Selection or ExecutionKind.Region,
+            FileTextOverride: null, ExpectedSavedFileText: null, StartInDebugger: false, StepAtEntry: false
+        };
+        var wrapper = pickerAttach is not null ? null : directSource ?
             new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) : BuildExecutionScript(request);
         if (!isParagraph && wrapper is not null)
         {

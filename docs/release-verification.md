@@ -4,7 +4,7 @@ The [Windows release check](../.github/workflows/windows-release-check.yml) has 
 
 - Run the workbench integration and Avalonia Headless tests on Windows. These cover the embedded PowerShell runtime, IntelliSense, debugger, results, and workspace workflows.
 - Launch the self-contained `win-x64` executable on the Windows desktop. The smoke test uses Windows UI Automation to set the command box, invoke Run, read the evaluated result from the live transcript, and close the app normally.
-- Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, debugger steps, pinned Watch refresh, typed output in the grid, and native WebView updates and per-runspace isolation.
+- Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, running an exact editor selection, debugger steps, pinned Watch refresh, typed output in the grid, and native WebView updates and per-runspace isolation.
 
 The workflow runs on pull requests and pushes to `main` or a `codex/v*` release branch.
 

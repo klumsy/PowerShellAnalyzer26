@@ -8,6 +8,45 @@ public sealed partial class MainWindowViewModel
     private readonly IParagraphExecutionService _paragraphExecutionService;
     private long _sourceRunIntent;
 
+    internal bool CanRunInlineSource(DocumentTabViewModel document) => !_isDisposing && ReferenceEquals(SelectedDocument, document) &&
+        SelectedRunspace is { IsRetired: false, IsBusy: false, IsDebuggerStopped: false, IsStartingProfile: false };
+
+    private bool CanRunCurrentInlineSource() => SelectedDocument is { } document && CanRunInlineSource(document);
+
+    internal Task RunSelectedTextAsync(DocumentTabViewModel document, string sourceText, int start, int length, int firstLine, int lastLine)
+    {
+        if (!CanRunInlineSource(document) || !string.Equals(sourceText, document.Text, StringComparison.Ordinal) ||
+            start < 0 || length <= 0 || start > sourceText.Length - length || SelectedRunspace is not { } runspace)
+            return Task.CompletedTask;
+
+        var text = sourceText.AsSpan(start, length);
+        if (text.IsWhiteSpace()) return Task.CompletedTask;
+        document.KeepOpen();
+        var label = firstLine == lastLine ? $"Selection (line {firstLine})" : $"Selection (lines {firstLine}-{lastLine})";
+        return RunAgainstRunspaceAsync(runspace, new ExecutionRequest(text.ToString(), ExecutionKind.Selection, label, document.SourcePath));
+    }
+
+    private Task RunSingleLineAsync()
+    {
+        if (CaptureSourceRun() is not { } source || ReadPhysicalLine(source.Text, source.CaretLine) is not { } text ||
+            string.IsNullOrWhiteSpace(text)) return Task.CompletedTask;
+        return PublishSourceRunAsync(source, text, ExecutionKind.SingleLine, $"Line {source.CaretLine}", string.Empty);
+    }
+
+    private static string? ReadPhysicalLine(string text, int line)
+    {
+        if (line < 1) return null;
+        var remaining = text.AsSpan();
+        for (var current = 1; ; current++)
+        {
+            var delimiter = remaining.IndexOfAny('\r', '\n');
+            if (current == line) return (delimiter < 0 ? remaining : remaining[..delimiter]).ToString();
+            if (delimiter < 0) return null;
+            var width = remaining[delimiter] == '\r' && delimiter + 1 < remaining.Length && remaining[delimiter + 1] == '\n' ? 2 : 1;
+            remaining = remaining[(delimiter + width)..];
+        }
+    }
+
     private async Task RunParagraphAsync()
     {
         if (CaptureSourceRun() is not { } source) return;
@@ -28,15 +67,14 @@ public sealed partial class MainWindowViewModel
         if (CaptureSourceRun() is not { } source) return;
 
         var result = await _regionExecutionService.ResolveAsync(source.Text, hotkeyNumber, source.Outline?.Folds).ConfigureAwait(false);
-        await PublishSourceRunAsync(source, result.Match?.ScriptText, ExecutionKind.Selection, $"Region @{hotkeyNumber}",
+        await PublishSourceRunAsync(source, result.Match?.ScriptText, ExecutionKind.Region, $"Region @{hotkeyNumber}",
             result.NeedsParse ? $"Parse {source.DisplayTitle} with F8 before running #region @{hotkeyNumber}." :
                 $"No complete #region @{hotkeyNumber} found in {source.DisplayTitle}.").ConfigureAwait(false);
     }
 
     private PendingSourceRun? CaptureSourceRun()
     {
-        if (_isDisposing || SelectedRunspace is not { IsBusy: false, IsDebuggerStopped: false } runspace ||
-            SelectedDocument is not { } document) return null;
+        if (SelectedDocument is not { } document || !CanRunInlineSource(document) || SelectedRunspace is not { } runspace) return null;
 
         var revision = document.TextRevision;
         return new(Interlocked.Increment(ref _sourceRunIntent), runspace, document, revision,

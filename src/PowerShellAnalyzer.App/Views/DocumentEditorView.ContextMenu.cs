@@ -175,6 +175,17 @@ public partial class DocumentEditorView
             }
             if (selection is not null)
             {
+                if (CanRunSelection(owner))
+                {
+                    var run = new MenuItem { Header = "Run Selection", InputGesture = MainWindow.RunSelectionGesture };
+                    run.Click += async (_, _) =>
+                    {
+                        if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) &&
+                            Editor.SelectionStart == selectionStart && Editor.SelectionLength == selectionLength)
+                            await RunSelectionAsync(owner);
+                    };
+                    menu.Items.Add(run);
+                }
                 var format = new MenuItem { Header = "Format Selection" };
                 format.Click += async (_, _) =>
                 {

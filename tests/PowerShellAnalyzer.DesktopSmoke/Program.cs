@@ -141,6 +141,17 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             var editor = window.GetVisualDescendants().OfType<TextEditor>().Single(control => control.Name == "Editor" && control.IsEffectivelyVisible);
             editor.TextArea.Focus();
 
+            Stage("Run only the selected editor expression");
+            editor.Select(source.IndexOf("40", StringComparison.Ordinal), 2);
+            Press(editor.TextArea, Key.Enter, PhysicalKey.Enter,
+                OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+            await WaitUntilAsync(() => !runspace.IsBusy && runspace.TranscriptBlocks.Any(block => block.CommandText == "40") &&
+                VisibleOutput(window, "40"));
+            if (editor.SelectedText != "40" || editor.Text != source)
+                throw new InvalidOperationException("Selection execution changed the source or selection");
+            _report["SelectedEditorOutput"] = "40";
+            editor.Select(0, 0);
+
             Stage("Step into saved source");
             InvokeKeyBinding(window, Key.F11, PhysicalKey.F11);
             await WaitUntilAsync(() => IsStoppedAt(1));

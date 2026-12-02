@@ -193,6 +193,11 @@ public partial class DocumentAreaView : UserControl
     internal Task DebugActiveSelectionAsync(MainWindowViewModel owner) =>
         GetActiveEditorView()?.DebugSelectionAsync(owner) ?? Task.CompletedTask;
 
+    internal bool CanRunActiveSelection(MainWindowViewModel owner) => GetActiveEditorView()?.CanRunSelection(owner) == true;
+
+    internal Task RunActiveSelectionAsync(MainWindowViewModel owner) =>
+        GetActiveEditorView()?.RunSelectionAsync(owner) ?? Task.CompletedTask;
+
     internal bool RevealProblem(WorkspaceProblemsViewModel.ProblemNavigation problem) =>
         GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, problem.Document) &&
         editor.NavigateToParseIssue(problem.Issue, focusEditor: true);
