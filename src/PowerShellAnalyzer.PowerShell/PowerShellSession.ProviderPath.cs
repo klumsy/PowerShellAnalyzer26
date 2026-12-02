@@ -27,26 +27,59 @@ public sealed partial class PowerShellSession
         if (path.IndexOf("::", StringComparison.Ordinal) is not (>= 1 and var separator))
             return new(null, "The provider did not return an exact path.");
         var drive = ReadNote(item, "PSDrive") as PSDriveInfo;
+        var qualifier = path[..(separator + 2)];
         var nativePath = path[(separator + 2)..];
         var file = provider.ImplementingType == typeof(FileSystemProvider) && item.BaseObject is FileInfo or DirectoryInfo
             ? (FileSystemInfo)item.BaseObject : null;
-        var location = QualifyDrive(drive, file?.FullName ?? nativePath, file is not null) ?? path;
+        var filePath = file is null ? null : Path.TrimEndingDirectorySeparator(file.FullName);
+        var literal = filePath is null ? path : qualifier + filePath;
+        var location = QualifyDrive(drive, filePath ?? nativePath, filePath is not null) ?? literal;
+        var parent = ResolveProviderParent(drive, provider, qualifier, nativePath, location, filePath);
         var name = file?.Name ?? ReadNote(item, "PSChildName") as string;
         name = string.IsNullOrEmpty(name) ? nativePath.Length == 0 ? drive?.Name ?? provider.Name : nativePath : name;
         long? size = file is FileInfo info ? info.Length : null;
         var modified = file?.LastWriteTimeUtc;
         // Capture metadata only. A variable, environment item or function may contain sensitive values or executable text.
         var metadata = new PSObject();
-        metadata.Properties.Add(new PSNoteProperty("PSPath", path));
+        metadata.Properties.Add(new PSNoteProperty("PSPath", literal));
         if (size is not null) metadata.Properties.Add(new PSNoteProperty("SizeBytes", size));
         if (modified is not null) metadata.Properties.Add(new PSNoteProperty("LastModifiedUtc", modified));
-        return new(new(name, file?.FullName ?? location, container, provider.Name, drive?.Root, null, metadata)
+        return new(new(name, filePath ?? location, container, provider.Name, drive?.Root, null, metadata)
         {
-            LiteralProviderPath = path,
+            LiteralProviderPath = literal,
             LocationPath = location,
+            ParentLocationPath = parent,
             SizeBytes = size,
             LastModifiedUtc = modified
         }, null);
+    }
+
+    private string? ResolveProviderParent(PSDriveInfo? drive, ProviderInfo provider, string qualifier, string nativePath,
+        string location, string? filePath)
+    {
+        if (filePath is not null)
+        {
+            if (Path.GetDirectoryName(filePath) is not { } parent) return null;
+            // A mounted drive's root is the end of this route, even if it has a physical parent.
+            return drive is { Name: not "/" } && location.StartsWith(drive.Name + ":", StringComparison.OrdinalIgnoreCase)
+                ? QualifyDrive(drive, parent, fileSystem: true) : qualifier + parent;
+        }
+
+        if (nativePath.Length == 0 || drive is { Root.Length: > 0 } &&
+            string.Equals(drive.Root.TrimEnd('/', '\\'), nativePath.TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase)) return null;
+        if (provider.ImplementingType.Assembly == typeof(FileSystemProvider).Assembly &&
+            provider.Name is "Environment" or "Alias" or "Variable" or "Function")
+            return drive is null ? qualifier : drive.Name + ":";
+
+        try
+        {
+            var parent = _runspace.SessionStateProxy.Path.ParseParent(location, string.Empty);
+            return string.IsNullOrWhiteSpace(parent) || parent == location ? null : parent;
+        }
+        catch (Exception error) when (error is RuntimeException or NotSupportedException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static object? ReadNote(PSObject item, string property) => item.Properties[property] is PSNoteProperty note

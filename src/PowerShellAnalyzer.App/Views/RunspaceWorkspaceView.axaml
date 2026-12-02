@@ -1104,7 +1104,7 @@
             <Border x:Name="ProviderAddressHost" Grid.ColumnSpan="3" VerticalAlignment="Top" ZIndex="4"
                     Background="#111720" Padding="2,0,2,4">
               <StackPanel Spacing="2">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="4">
+              <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="4">
                 <Button x:Name="ProviderAddressBack" Classes="workbench compact" Width="24" Padding="4"
                         AutomationProperties.Name="Back in provider history" ToolTip.Tip="Back in provider history"
                         IsEnabled="{Binding SelectedRunspace.CanGoBackProviderAddress}" Click="OnProviderBackClick">
@@ -1115,14 +1115,19 @@
                         IsEnabled="{Binding SelectedRunspace.CanGoForwardProviderAddress}" Click="OnProviderForwardClick">
                   <PathIcon Width="11" Height="11" Data="M3,1 L8,6 3,11 2,10 6,6 2,2 Z"/>
                 </Button>
-                <TextBox Grid.Column="2" x:Name="ProviderAddressBox" Classes="workbench-input" Height="24" MinHeight="0" MinWidth="0" Padding="6,2"
+                <Button Grid.Column="2" x:Name="ProviderAddressUp" Classes="workbench compact" Width="24" Padding="4"
+                        AutomationProperties.Name="Browse parent container" ToolTip.Tip="Browse parent container (Alt+Up)"
+                        IsEnabled="{Binding SelectedRunspace.CanGoUpProviderAddress}" Click="OnProviderUpClick">
+                  <PathIcon Width="11" Height="11" Data="M1,6 L6,1 11,6 10,7 7,4 7,11 5,11 5,4 2,7 Z"/>
+                </Button>
+                <TextBox Grid.Column="3" x:Name="ProviderAddressBox" Classes="workbench-input" Height="24" MinHeight="0" MinWidth="0" Padding="6,2"
                          Text="{Binding SelectedRunspace.ProviderAddress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          PlaceholderText="Provider path (e.g. Env:)" ToolTip.Tip="Enter a literal provider path. Ctrl/Cmd+L focuses the address."
                          AutomationProperties.Name="Provider address" VerticalContentAlignment="Center"/>
-                <Button Grid.Column="3" x:Name="ProviderAddressGo" Classes="workbench compact" Content="Go" Padding="6,2"
+                <Button Grid.Column="4" x:Name="ProviderAddressGo" Classes="workbench compact" Content="Go" Padding="6,2"
                         AutomationProperties.Name="Browse provider address" ToolTip.Tip="Browse the literal path (Enter)"
                         IsEnabled="{Binding SelectedRunspace.CanGoToProviderAddress}" Click="OnProviderGoClick"/>
-                <Button Grid.Column="4" x:Name="ProviderBrowseCurrentLocation" Classes="workbench compact" Width="24" Padding="4"
+                <Button Grid.Column="5" x:Name="ProviderBrowseCurrentLocation" Classes="workbench compact" Width="24" Padding="4"
                         AutomationProperties.Name="Browse current runspace location" ToolTip.Tip="Browse the current runspace location without changing it"
                         IsEnabled="{Binding SelectedRunspace.CanBrowseProviderAddress}" Click="OnBrowseProviderCurrentLocationClick">
                   <PathIcon Width="13" Height="13" Data="{StaticResource ProviderLocationGlyph}"/>

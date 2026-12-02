@@ -31,10 +31,8 @@ public sealed class ProviderAddressUiTests
             window.Height = 760;
             var runspace = Assert.Single(owner.Runspaces);
             runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
-            var original = runspace.CurrentLocationPath;
             var draft = "'pending REPL input'";
             runspace.CommandText = draft;
-            var transcript = runspace.ConsoleTranscript;
             var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
             var address = workspace.FindControl<TextBox>("ProviderAddressBox")!;
             var tabs = workspace.FindControl<TabControl>("ProviderDetailsTabs")!;
@@ -43,7 +41,10 @@ public sealed class ProviderAddressUiTests
             var forward = workspace.FindControl<Button>("ProviderAddressForward")!;
             var current = workspace.FindControl<Button>("ProviderBrowseCurrentLocation")!;
 
-            await UiTestHost.WaitForAsync(() => current.IsEffectivelyVisible && current.IsEffectivelyEnabled && address.Bounds.Width > 100);
+            await UiTestHost.WaitForAsync(() => current.IsEffectivelyVisible && current.IsEffectivelyEnabled && address.Bounds.Width > 100 &&
+                !string.IsNullOrEmpty(runspace.CurrentLocationPath) && !string.IsNullOrEmpty(runspace.ConsoleTranscript));
+            var original = runspace.CurrentLocationPath;
+            var transcript = runspace.ConsoleTranscript;
             var source = runspace.ProviderTreeSource!;
             Assert.True(current.Focus());
             Press(Key.L, PhysicalKey.L, RawInputModifiers.Control);
@@ -79,7 +80,16 @@ public sealed class ProviderAddressUiTests
             Assert.Equal("Environment", runspace.SelectedProvider?.ProviderName);
             Assert.Equal("Env:", address.Text);
             Click(current);
-            await UiTestHost.WaitForAsync(() => runspace.SelectedProvider?.DisplayPath == original);
+            try
+            {
+                await UiTestHost.WaitForAsync(() => runspace.SelectedProvider?.DisplayPath == original);
+            }
+            catch (TimeoutException error)
+            {
+                throw new InvalidOperationException($"Initial location '{original}', reported location '{runspace.CurrentLocationPath}', " +
+                    $"selected path '{runspace.SelectedProvider?.DisplayPath}', address '{runspace.ProviderAddress}', " +
+                    $"lookup error '{runspace.ProviderAddressError}', current action enabled {current.IsEffectivelyEnabled}.", error);
+            }
             Assert.Equal(original, runspace.CurrentLocationPath);
             Assert.Equal(draft, runspace.CommandText);
             Assert.Equal(transcript, runspace.ConsoleTranscript);
@@ -129,6 +139,95 @@ public sealed class ProviderAddressUiTests
                 window.MouseUp(point, MouseButton.Left);
             }
 
+            void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+            {
+                window.KeyPress(key, modifiers, physical, null);
+                window.KeyRelease(key, modifiers, physical, null);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task NamedDriveRootStaysFixedAndUpReusesTheExistingTreeAndHistory()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-provider-up-");
+        try
+        {
+            var container = folder.CreateSubdirectory("Relay [stage]'");
+            var file = Path.Combine(container.FullName, "service [1].ps1");
+            await File.WriteAllTextAsync(file, "# provider address", TestContext.Current.CancellationToken);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var (owner, window) = (shell.ViewModel, shell.Window);
+            window.Width = 1060;
+            window.Height = 790;
+            var runspace = owner.SelectedRunspace!;
+            await UiTestHost.WaitForAsync(() => !string.IsNullOrEmpty(runspace.CurrentLocationPath));
+            var path = folder.FullName.Replace("'", "''", StringComparison.Ordinal);
+            runspace.CommandText = $"New-PSDrive -Name PsaRelay -PSProvider FileSystem -Root '{path}' -Scope Global | Out-Null; " +
+                "Set-Location -LiteralPath 'PsaRelay:/Relay [stage]'''";
+            await owner.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentLocationPath?.StartsWith("PsaRelay:", StringComparison.Ordinal) == true);
+            var original = runspace.CurrentLocationPath;
+            var transcript = runspace.ConsoleTranscript;
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            await owner.RefreshProvidersCommand.ExecuteAsync(null);
+            var source = runspace.ProviderTreeSource!;
+            var root = Assert.Single(source.Items, item => item.Name == "PsaRelay");
+            var existingEnv = Assert.Single(source.Items, item => item.Name == "Env");
+            var totalRoots = source.Items.Count();
+            Assert.Equal(folder.FullName, root.DisplayPath);
+            var rootIndex = new IndexPath(source.Items.ToList().IndexOf(root));
+            source.RowSelection!.SelectedIndex = rootIndex;
+            await UiTestHost.WaitForAsync(() => root.HasLoadedChildren);
+            var child = Assert.Single(root.Children);
+            Assert.Equal(container.Name, child.Name);
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var input = workspace.FindControl<TextBox>("ProviderAddressBox")!;
+            var up = workspace.FindControl<Button>("ProviderAddressUp")!;
+            var back = workspace.FindControl<Button>("ProviderAddressBack")!;
+            var forward = workspace.FindControl<Button>("ProviderAddressForward")!;
+            var current = workspace.FindControl<Button>("ProviderBrowseCurrentLocation")!;
+            Assert.False(up.IsEnabled);
+
+            await VisitAsync("PsaRelay:/" + container.Name + "/", child);
+            Assert.True(source.RowSelection.SelectedIndex.Count > 1);
+            Assert.Equal(totalRoots, source.Items.Count());
+            await UiTestHost.WaitForAsync(() => child.HasLoadedChildren && up.IsEnabled);
+            var leaf = Assert.Single(child.Children);
+            await VisitAsync("PsaRelay:/" + container.Name + "/" + Path.GetFileName(file), leaf);
+            Assert.Equal(file, leaf.DisplayPath);
+            input.Focus();
+            Press(Key.Up, PhysicalKey.ArrowUp, RawInputModifiers.Alt);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, child) && child.HasLoadedChildren);
+            Click(up);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, root) && back.IsEnabled && !up.IsEnabled);
+            Click(back);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, child) && forward.IsEnabled);
+            await VisitAsync("Env:", existingEnv);
+            Assert.False(up.IsEnabled);
+            Assert.False(forward.IsEnabled);
+            Click(current);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProvider, child) && child.HasLoadedChildren);
+            Assert.Equal(original, runspace.CurrentLocationPath);
+            Assert.Equal(transcript, runspace.ConsoleTranscript);
+            Assert.Equal(totalRoots, source.Items.Count());
+            Assert.Null(runspace.ProviderAddressRoot);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-named-drive-navigation.png", shell.ContentRoot)));
+
+            async Task VisitAsync(string address, ProviderItemViewModel item)
+            {
+                Assert.True(input.Focus());
+                input.Text = address;
+                Press(Key.Enter, PhysicalKey.Enter);
+                await UiTestHost.WaitForAsync(() => runspace.CanBrowseProviderAddress && ReferenceEquals(runspace.SelectedProvider, item));
+            }
+            void Click(Control control)
+            {
+                var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+            }
             void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
             {
                 window.KeyPress(key, modifiers, physical, null);

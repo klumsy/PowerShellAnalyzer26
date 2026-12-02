@@ -3069,7 +3069,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         document.CaretOffset = Math.Min(offset + document.CaretColumn - 1, document.Text.Length);
     }
 
-    private ProviderItemViewModel CreateProviderItemViewModel(RunspaceTabViewModel owningRunspace, ProviderEntry entry)
+    private ProviderItemViewModel CreateProviderItemViewModel(RunspaceTabViewModel owningRunspace, ProviderEntry entry,
+        ProviderItemViewModel? parent = null)
     {
         var item = new ProviderItemViewModel(
             entry.Name,
@@ -3082,6 +3083,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             LiteralProviderPath = entry.LiteralProviderPath,
             LocationPath = entry.LocationPath,
+            ParentLocationPath = RunspaceTabViewModel.AddressOf(parent) ?? entry.ParentLocationPath,
             SizeBytes = entry.SizeBytes,
             LastModifiedUtc = entry.LastModifiedUtc
         };
@@ -3663,7 +3665,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 foreach (var child in children)
                 {
-                    var childViewModel = CreateProviderItemViewModel(runspace, child);
+                    var childViewModel = CreateProviderItemViewModel(runspace, child, provider);
                     provider.Children.Add(childViewModel);
                 }
 

@@ -30,17 +30,21 @@ public sealed class ProviderLocationIntegrationTests
             Assert.True(resolved.IsContainer);
             Assert.Equal(target, resolved.DisplayPath);
             Assert.StartsWith("Survey:", resolved.LocationPath!, StringComparison.Ordinal);
+            Assert.Equal("Survey:" + Path.DirectorySeparatorChar, resolved.ParentLocationPath);
             Assert.Contains("FileSystem::", resolved.LiteralProviderPath!, StringComparison.Ordinal);
             var leaf = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, file, Token)).Entry);
             Assert.False(leaf.IsContainer);
             Assert.Equal(4L, leaf.SizeBytes);
             Assert.Equal(file, leaf.DisplayPath);
+            Assert.EndsWith(folder, leaf.ParentLocationPath, StringComparison.Ordinal);
 
             var env = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, "Env:", Token)).Entry);
             Assert.Equal("Env", env.Name);
             Assert.True(env.IsContainer);
+            Assert.Null(env.ParentLocationPath);
             var item = Assert.IsType<ProviderEntry>((await owner.TryResolveProviderPathAsync(context, "Env:PATH", Token)).Entry);
             Assert.False(item.IsContainer);
+            Assert.Equal("Env:", item.ParentLocationPath);
             Assert.Equal(new[] { "PSPath" }, Assert.IsType<PSObject>(item.RawValue).Properties.Select(property => property.Name));
 
             Assert.Null((await owner.TryResolveProviderPathAsync(context, "Survey:/*", Token)).Entry);
@@ -85,6 +89,12 @@ public sealed class ProviderLocationIntegrationTests
             var current = owner.NativeRunspace.SessionStateProxy.Path.CurrentLocation;
             Assert.Equal("Survey", current.Drive.Name);
             Assert.Equal(target, current.ProviderPath);
+            var retainedRoot = Assert.Single(await owner.GetDrivesAsync(Token), entry => entry.Name == "Survey");
+            Assert.Equal(workspace.FullName, retainedRoot.DisplayPath);
+            Assert.Equal("Survey:" + Path.DirectorySeparatorChar, retainedRoot.LocationPath);
+            var actualRoot = (await owner.TryResolveProviderPathAsync(context, retainedRoot.LocationPath!, Token)).Entry;
+            Assert.NotNull(actualRoot);
+            Assert.Null(actualRoot.ParentLocationPath);
             Assert.Equal(result.Path, (await owner.GetPromptInfoAsync(Token)).Location);
             Assert.Equal(peerLocation, (await peer.GetPromptInfoAsync(Token)).Location);
             Assert.Equal(originalProcessDirectory, Directory.GetCurrentDirectory());

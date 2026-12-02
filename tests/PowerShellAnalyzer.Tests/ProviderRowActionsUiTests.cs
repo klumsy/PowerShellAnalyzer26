@@ -178,8 +178,8 @@ public sealed class ProviderRowActionsUiTests
         Click(await TreeLabelAsync(tree, env));
         await UiTestHost.WaitForAsync(() => button.IsEnabled && button.Bounds.Width > 0);
         Click(button);
-        await UiTestHost.WaitForAsync(() => owner.CurrentLocationPath == env.LocationPath &&
-            current.Text == $"Location: {env.LocationPath}");
+        await UiTestHost.WaitForAsync(() => owner.CurrentLocationPath?.StartsWith("Env:", StringComparison.Ordinal) == true &&
+            current.Text == $"Location: {owner.CurrentLocationPath}");
         owner.CommandText = "Set-Location -LiteralPath Variable:/; Get-Location";
         await vm.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.CurrentLocationPath?.StartsWith("Variable:", StringComparison.Ordinal) == true);

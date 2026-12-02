@@ -1214,7 +1214,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ProviderItemViewModel? SelectedProvider
     {
         get => _selectedProvider;
-        set => SetProperty(ref _selectedProvider, value);
+        set
+        {
+            if (SetProperty(ref _selectedProvider, value)) OnPropertyChanged(nameof(CanGoUpProviderAddress));
+        }
     }
 
     private ProviderItemViewModel? _selectedProviderChild;

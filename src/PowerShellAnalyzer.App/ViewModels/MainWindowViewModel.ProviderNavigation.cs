@@ -43,21 +43,60 @@ public sealed partial class MainWindowViewModel
                 return null;
             }
 
-            var target = CreateProviderItemViewModel(runspace, entry);
             runspace.IsApplyingProviderVisit = true;
             try
             {
-                // A direct address can lie outside every loaded branch. One transient root
-                // keeps the rest of the runspace's tree, including its expansion, intact.
-                if (runspace.ProviderAddressRoot is { } previous) runspace.ProviderItems.Remove(previous);
-                runspace.ProviderAddressRoot = target;
-                runspace.ProviderItems.Insert(0, target);
-                selection.SelectedIndex = new IndexPath(0);
+                ProviderItemViewModel target;
+                if (FindLoadedProviderAddress(runspace, entry) is { } known)
+                {
+                    target = known.Item;
+                    if (known.Path.Count > 1) source.Expand(known.Path.Slice(0, known.Path.Count - 1));
+                    selection.SelectedIndex = known.Path;
+                }
+                else
+                {
+                    // Only an address outside the loaded tree needs a transient root.
+                    target = CreateProviderItemViewModel(runspace, entry);
+                    if (runspace.ProviderAddressRoot is { } previous) runspace.ProviderItems.Remove(previous);
+                    runspace.ProviderAddressRoot = target;
+                    runspace.ProviderItems.Insert(0, target);
+                    selection.SelectedIndex = new IndexPath(0);
+                }
                 runspace.SelectedProvider = target;
                 runspace.RecordProviderVisit(target, historyIndex);
                 return target;
             }
             finally { runspace.IsApplyingProviderVisit = false; }
         });
+    }
+
+    private static (ProviderItemViewModel Item, IndexPath Path)? FindLoadedProviderAddress(RunspaceTabViewModel runspace, ProviderEntry entry)
+    {
+        if (entry.LiteralProviderPath is not { Length: > 0 } literal || entry.LocationPath is not { Length: > 0 } location) return null;
+        var comparison = OperatingSystem.IsWindows() && entry.ProviderName == "FileSystem"
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var remaining = 4096;
+        return Find(runspace.ProviderItems, default);
+
+        (ProviderItemViewModel Item, IndexPath Path)? Find(IReadOnlyList<ProviderItemViewModel> items, IndexPath parent)
+        {
+            for (var i = 0; i < items.Count && remaining > 0; i++)
+            {
+                remaining--;
+                var item = items[i];
+                if (item.IsPlaceholder) continue;
+                if (item.IsContainer == entry.IsContainer && item.ProviderName == entry.ProviderName &&
+                    string.Equals(item.LiteralProviderPath, literal, comparison) && string.Equals(item.LocationPath, location, comparison))
+                    return (item, parent.Append(i));
+            }
+            if (parent.Count < 31)
+            {
+                for (var i = 0; i < items.Count && remaining > 0; i++)
+                    if (items[i] is { HasLoadedChildren: true, Children.Count: > 0 } item &&
+                        Find(item.Children, parent.Append(i)) is { } found) return found;
+            }
+
+            return null;
+        }
     }
 }

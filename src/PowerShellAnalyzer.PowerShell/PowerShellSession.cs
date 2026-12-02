@@ -1120,40 +1120,41 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         var records = await InvokeObjectsAsync(
             """
             Microsoft.PowerShell.Management\Get-PSDrive |
-                Microsoft.PowerShell.Utility\Select-Object Name, Root, Description, CurrentLocation,
-                    @{Name='ProviderName';Expression={$_.Provider.Name}},
-                    @{Name='LocationPath';Expression={
-                        if ($_.Name -ne '/') {
-                            try {
-                                $location = Microsoft.PowerShell.Management\Get-Location -PSDrive $_.Name -ErrorAction Stop
-                                if ($location.Drive.Name -eq $_.Name) { $location.Path }
-                            } catch { $null }
+                Microsoft.PowerShell.Core\ForEach-Object {
+                    $rootAddress = if ($_.Name -eq '/' -and $_.Provider.Name -eq 'FileSystem') {
+                        $_.Root
+                    } elseif ($_.Root.Length -eq 0) {
+                        $_.Name + ':'
+                    } elseif ($_.Provider.Name -eq 'FileSystem') {
+                        $_.Name + ':' + [IO.Path]::DirectorySeparatorChar
+                    } else {
+                        $_.Name + ':\'
+                    }
+                    $provider = $null
+                    $drive = $null
+                    $literal = $null
+                    try {
+                        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($rootAddress, [ref]$provider, [ref]$drive)
+                        if ($null -ne $provider -and $null -ne $path) {
+                            if ($provider.Name -eq 'FileSystem') { $path = [IO.Path]::TrimEndingDirectorySeparator($path) }
+                            $literal = $provider.ToString() + '::' + $path
                         }
-                    }},
-                    @{Name='PSPath';Expression={
-                        $provider = $null
-                        $drive = $null
-                        try {
-                            # The Unix slash drive has no usable drive-qualified spelling.
-                            $location = if ($_.Name -eq '/' -and $_.Provider.Name -eq 'FileSystem') {
-                                [IO.Path]::Combine($_.Root, $_.CurrentLocation)
-                            } else {
-                                $_.Name + ':'
-                            }
-                            $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($location, [ref]$provider, [ref]$drive)
-                            if ($null -ne $provider -and $null -ne $path) { $provider.ToString() + '::' + $path }
-                        } catch { $null }
-                    }}
+                    } catch { }
+                    [pscustomobject]@{
+                        Name = $_.Name; Root = $_.Root; Description = $_.Description; ProviderName = $_.Provider.Name
+                        CurrentLocation = $_.CurrentLocation
+                        LocationPath = if ($_.Name -ne '/') { $rootAddress }
+                        DisplayPath = if ($_.Provider.Name -eq 'FileSystem') { $_.Root } else { $rootAddress }
+                        PSPath = $literal
+                    }
+                }
             """,
             cancellationToken).ConfigureAwait(false);
 
         return records
             .Select(record => new ProviderEntry(
                 GetStringProperty(record, "Name"),
-                NormalizeProviderDisplayPath(
-                    GetStringProperty(record, "ProviderName"),
-                    GetStringProperty(record, "Root"),
-                    GetStringProperty(record, "CurrentLocation")),
+                GetStringProperty(record, "DisplayPath"),
                 true,
                 GetStringProperty(record, "ProviderName"),
                 GetStringProperty(record, "Root"),
@@ -1171,13 +1172,14 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         var records = await InvokeObjectsAsync(
             """
             param($containerPath)
-            $driveQualified = $containerPath -match '^[^:/\\]+:[/\\]'
+            $driveQualified = $containerPath -match '^[^:/\\]+:([/\\]|$)'
             Microsoft.PowerShell.Management\Get-ChildItem -Force -ErrorAction Stop -LiteralPath $containerPath |
                 Microsoft.PowerShell.Utility\Select-Object Name, FullName, PSPath, PSIsContainer,
                     @{Name='ProviderName';Expression={$_.PSProvider.Name}},
                     @{Name='LocationPath';Expression={
-                        if ($driveQualified -and $_.PSIsContainer -and $_.PSChildName) {
-                            try { $ExecutionContext.SessionState.Path.Combine($containerPath, $_.PSChildName) } catch { $null }
+                        if ($driveQualified -and $_.PSChildName) {
+                            if ($containerPath.EndsWith(':')) { $containerPath + $_.PSChildName }
+                            else { try { $ExecutionContext.SessionState.Path.Combine($containerPath, $_.PSChildName) } catch { $null } }
                         }
                     }},
                     @{Name='SizeBytes';Expression={if ($_ -is [System.IO.FileInfo]) { $_.Length } else { $null }}},
@@ -1214,51 +1216,6 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         var value = record.Properties[name]?.Value;
         // File timestamps can carry ETS formatting metadata; use the native value for sorting.
         return (value is PSObject wrapper ? wrapper.BaseObject : value) is T typed ? typed : null;
-    }
-
-    private static string NormalizeProviderDisplayPath(string providerName, string root, string currentLocation)
-    {
-        if (!string.Equals(providerName, "FileSystem", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!string.IsNullOrWhiteSpace(currentLocation))
-            {
-                return currentLocation;
-            }
-
-            if (!string.IsNullOrWhiteSpace(root))
-            {
-                return root;
-            }
-
-            return string.IsNullOrWhiteSpace(providerName)
-                ? string.Empty
-                : providerName + ":";
-        }
-
-        if (string.IsNullOrWhiteSpace(currentLocation))
-        {
-            return root;
-        }
-
-        if (Path.IsPathRooted(currentLocation))
-        {
-            return currentLocation;
-        }
-
-        if (string.IsNullOrWhiteSpace(root))
-        {
-            return currentLocation;
-        }
-
-        var normalizedRoot = root.Replace('\\', Path.DirectorySeparatorChar).TrimEnd(Path.DirectorySeparatorChar);
-        var normalizedCurrent = currentLocation.Replace('\\', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-
-        if (string.IsNullOrEmpty(normalizedRoot))
-        {
-            return Path.DirectorySeparatorChar + normalizedCurrent;
-        }
-
-        return normalizedRoot + Path.DirectorySeparatorChar + normalizedCurrent;
     }
 
     public async Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default) =>

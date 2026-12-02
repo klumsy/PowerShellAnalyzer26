@@ -152,15 +152,21 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             go.Invoke();
             await WaitUntilAsync(() => runspace.SelectedProvider?.DisplayPath == scratch &&
                 runspace.ProviderChildren.Any(entry => entry.DisplayPath == path));
+            var parent = runspace.SelectedProvider;
             addressValue.SetValue(path);
             go.Invoke();
             await WaitUntilAsync(() => runspace.SelectedProvider is { CanOpenInEditor: true } entry && entry.DisplayPath == path);
-            Peer<IInvokeProvider>(FindByName<Button>(window, "ProviderAddressBack")).Invoke();
-            await WaitUntilAsync(() => runspace.SelectedProvider?.DisplayPath == scratch && runspace.ProviderChildren.Any(entry => entry.DisplayPath == path));
+            Peer<IInvokeProvider>(FindByName<Button>(window, "ProviderAddressUp")).Invoke();
+            await WaitUntilAsync(() => ReferenceEquals(runspace.SelectedProvider, parent) && runspace.ProviderChildren.Any(entry => entry.DisplayPath == path));
+            var providerBack = Peer<IInvokeProvider>(FindByName<Button>(window, "ProviderAddressBack"));
+            providerBack.Invoke();
+            await WaitUntilAsync(() => runspace.SelectedProvider?.DisplayPath == path);
+            providerBack.Invoke();
+            await WaitUntilAsync(() => ReferenceEquals(runspace.SelectedProvider, parent) && runspace.ProviderChildren.Any(entry => entry.DisplayPath == path));
             if (runspace.CurrentLocationPath != initialLocation || !ReferenceEquals(document, vm.SelectedDocument))
                 throw new InvalidOperationException("A provider address changed the REPL location or selected source document.");
             await CaptureAsync(window, "native-provider-address.png");
-            _report["ProviderAddress"] = new { Leaf = Path.GetFileName(path), BackRestoresChildren = true, LocationUnchanged = true };
+            _report["ProviderAddress"] = new { Leaf = Path.GetFileName(path), UpReusesParent = true, BackRestoresChildren = true, LocationUnchanged = true };
             runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Console;
 
             var editor = window.GetVisualDescendants().OfType<TextEditor>().Single(control => control.Name == "Editor" && control.IsEffectivelyVisible);

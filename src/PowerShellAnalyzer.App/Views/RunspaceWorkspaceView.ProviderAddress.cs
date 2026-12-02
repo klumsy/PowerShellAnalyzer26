@@ -59,6 +59,11 @@ public partial class RunspaceWorkspaceView
             e.Handled = true;
             FocusProviderAddress();
         }
+        else if (e.Key == Key.Up && e.KeyModifiers == KeyModifiers.Alt && _trackedRunspace?.CanGoUpProviderAddress == true)
+        {
+            e.Handled = true;
+            await BrowseParentAddressAsync();
+        }
         else if (ProviderAddressBox.IsKeyboardFocusWithin && e.KeyModifiers == KeyModifiers.None && _trackedRunspace is { } runspace)
         {
             if (e.Key == Key.Enter)
@@ -81,11 +86,15 @@ public partial class RunspaceWorkspaceView
     }
 
     private async void OnBrowseProviderCurrentLocationClick(object? sender, RoutedEventArgs e) => await BrowseAddressAsync(".");
+    private async void OnProviderUpClick(object? sender, RoutedEventArgs e) => await BrowseParentAddressAsync();
     private async void OnProviderBackClick(object? sender, RoutedEventArgs e) => await BrowseProviderHistoryAsync(-1);
     private async void OnProviderForwardClick(object? sender, RoutedEventArgs e) => await BrowseProviderHistoryAsync(1);
 
     private Task BrowseProviderHistoryAsync(int offset) => _trackedRunspace?.GetProviderVisit(offset) is { } visit
         ? BrowseAddressAsync(visit.Path, visit.Index) : Task.CompletedTask;
+
+    private Task BrowseParentAddressAsync() => _trackedRunspace is { CanGoUpProviderAddress: true,
+        SelectedProvider.ParentLocationPath: { } parent } ? BrowseAddressAsync(parent) : Task.CompletedTask;
 
     private async Task BrowseAddressAsync(string path, int? visit = null)
     {

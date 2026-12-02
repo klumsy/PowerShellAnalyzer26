@@ -241,7 +241,7 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
-    public async Task ResolvesTheMountedDriveLocationAsALiteralProviderPath()
+    public async Task ResolvesTheMountedDriveRootSeparatelyFromItsLiteralWorkingLocation()
     {
         var root = Directory.CreateTempSubdirectory("psa-provider-literal-[root]'-");
         try
@@ -260,10 +260,14 @@ public sealed class PowerShellSessionIntegrationTests
 
             const string prefix = @"Microsoft.PowerShell.Core\FileSystem::";
             var drive = Assert.Single(await session.GetDrivesAsync(token), item => item.Name == "LiteralCopy");
-            var location = Assert.IsType<string>(drive.LiteralProviderPath);
-            Assert.StartsWith(prefix, location, StringComparison.Ordinal);
-            Assert.Equal(exact.FullName, Path.TrimEndingDirectorySeparator(location[prefix.Length..]));
-            var child = Assert.Single(await session.GetChildrenAsync(location, token));
+            Assert.Equal(prefix + root.FullName, drive.LiteralProviderPath);
+            Assert.Equal(new[] { "scope1", "scope[1]" },
+                (await session.GetChildrenAsync(drive.LocationPath!, token)).Select(item => item.Name).Order(StringComparer.Ordinal));
+            var admission = Assert.IsAssignableFrom<ProviderLocationContext>(session.CaptureProviderLocationContext());
+            var location = Assert.IsType<ProviderEntry>((await session.TryResolveProviderPathAsync(admission, ".", token)).Entry);
+            Assert.Equal(prefix + exact.FullName, location.LiteralProviderPath);
+            Assert.StartsWith("LiteralCopy:", location.LocationPath, StringComparison.Ordinal);
+            var child = Assert.Single(await session.GetChildrenAsync(location.LocationPath!, token));
             Assert.Equal(prefix + Path.Combine(exact.FullName, "leaf[1]'.ps1"), child.LiteralProviderPath);
         }
         finally

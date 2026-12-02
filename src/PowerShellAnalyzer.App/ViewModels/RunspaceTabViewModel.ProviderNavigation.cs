@@ -59,6 +59,7 @@ public sealed partial class RunspaceTabViewModel
     public bool CanGoToProviderAddress => CanBrowseProviderAddress && !string.IsNullOrWhiteSpace(ProviderAddress);
     public bool CanGoBackProviderAddress => CanBrowseProviderAddress && _providerVisit > 0;
     public bool CanGoForwardProviderAddress => CanBrowseProviderAddress && _providerVisit + 1 < _providerVisits.Count;
+    public bool CanGoUpProviderAddress => CanBrowseProviderAddress && SelectedProvider?.ParentLocationPath is { Length: > 0 };
 
     internal (int Index, string Path)? GetProviderVisit(int offset)
     {
@@ -106,6 +107,7 @@ public sealed partial class RunspaceTabViewModel
         OnPropertyChanged(nameof(CanGoToProviderAddress));
         OnPropertyChanged(nameof(CanGoBackProviderAddress));
         OnPropertyChanged(nameof(CanGoForwardProviderAddress));
+        OnPropertyChanged(nameof(CanGoUpProviderAddress));
     }
 
     internal static string? AddressOf(ProviderItemViewModel? item) => item?.LocationPath ?? item?.LiteralProviderPath;
