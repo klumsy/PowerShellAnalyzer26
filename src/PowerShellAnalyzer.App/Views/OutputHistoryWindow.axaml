@@ -1,0 +1,115 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.OutputHistoryWindow"
+        x:DataType="vm:OutputHistoryViewModel"
+        Title="Output History" Width="880" Height="530" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Output history">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="Border.archive-panel">
+      <Setter Property="Background" Value="#141D28"/>
+      <Setter Property="BorderBrush" Value="#304255"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TextBlock.archive-note">
+      <Setter Property="Foreground" Value="#A5B7D1"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="ListBox#RecordedRunList ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="8,5"/>
+    </Style>
+    <Style Selector="TreeView#RecordedMembers TreeViewItem">
+      <Setter Property="Padding" Value="4,2"/>
+      <Setter Property="MinHeight" Value="23"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="1">
+        <TextBlock Text="Output History" FontSize="19" FontWeight="SemiBold"/>
+        <TextBlock Text="Browse prior pipeline objects without running the command again." Classes="archive-note"/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#1C3041" CornerRadius="4" Padding="8,4" VerticalAlignment="Center" MaxWidth="170">
+        <TextBlock Text="{Binding Runspace}" Foreground="#8BDCD4" Classes="archive-note" ToolTip.Tip="{Binding Runspace}"/>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="1*,2.6*" ColumnSpacing="8">
+      <Border Classes="archive-panel">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="Recorded runs" Margin="8,6" FontWeight="SemiBold"/>
+          <ListBox Grid.Row="1" x:Name="RecordedRunList" ItemsSource="{Binding Runs}"
+                   SelectedItem="{Binding SelectedRun, Mode=TwoWay}" AutoScrollToSelectedItem="True"
+                   Background="#0E1722" Padding="2" AutomationProperties.Name="Recorded runs">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RecordedPipelineOutput">
+                <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="2">
+                  <TextBlock Text="{Binding Number, StringFormat='Run #{0}'}" FontWeight="SemiBold" FontSize="12"/>
+                  <TextBlock Grid.Column="1" Text="{Binding TimeLabel}" Classes="archive-note"/>
+                  <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Caption}" FontSize="11"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Caption}"/>
+                  <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding CountLabel}" Classes="archive-note"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+      <Grid Grid.Column="1" RowDefinitions="Auto,1*,5,1.15*,Auto" RowSpacing="5">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="2,1">
+          <TextBlock Text="{Binding SelectedRun.CaptureLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Grid.Column="1" Classes="archive-note" Text="{Binding SelectedRun.StatusLabel}" VerticalAlignment="Center"/>
+        </Grid>
+        <Border Grid.Row="1" Classes="archive-panel">
+          <DataGrid x:Name="RecordedObjects" ItemsSource="{Binding SelectedRun.Capture.Objects}"
+                    SelectedItem="{Binding SelectedObject, Mode=TwoWay}" AutomationProperties.Name="Captured objects"
+                    IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
+                    ColumnHeaderHeight="24" RowHeight="25" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                    ClipboardCopyMode="IncludeHeader">
+            <DataGrid.Columns>
+              <DataGridTextColumn x:DataType="models:CapturedPipelineObject" Header="Row" Binding="{Binding Number}" Width="61"/>
+              <DataGridTextColumn x:DataType="models:CapturedPipelineObject" Header="Type" Binding="{Binding TypeLabel}" Width="1.1*"/>
+              <DataGridTextColumn x:DataType="models:CapturedPipelineObject" Header="Captured value" Binding="{Binding Preview}" Width="1.65*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </Border>
+        <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="#304255"
+                      ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Resize captured members"/>
+        <Border Grid.Row="3" Classes="archive-panel">
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Text="Stored members" FontWeight="SemiBold" Margin="8,5"/>
+            <TreeView Grid.Row="1" x:Name="RecordedMembers" ItemsSource="{Binding SelectedObject.Members}"
+                      SelectedItem="{Binding SelectedMember, Mode=TwoWay}" Background="#0E1722"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Stored members">
+              <TreeView.ItemTemplate>
+                <TreeDataTemplate x:DataType="models:DebugCapturedLocalMember" ItemsSource="{Binding Children}">
+                  <Grid ColumnDefinitions="1*,1.9*" ColumnSpacing="8">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Value}" Classes="archive-note" ToolTip.Tip="{Binding ValueDetails}"/>
+                  </Grid>
+                </TreeDataTemplate>
+              </TreeView.ItemTemplate>
+            </TreeView>
+            <TextBlock Grid.Row="1" Text="No stored members in this preview." Classes="archive-note" Margin="8,3"
+                       IsHitTestVisible="False" IsVisible="{Binding HasNoMembers}"/>
+          </Grid>
+        </Border>
+        <TextBox Grid.Row="4" x:Name="RecordedValue" Text="{Binding ValueText, Mode=OneWay}" IsReadOnly="True"
+                 AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="72" MinHeight="46" Padding="6,3"
+                 AutomationProperties.Name="Selected recorded value" FontSize="11"
+                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"/>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Text="Read-only previews for this session. Live and deferred values are not reopened."
+                 Classes="archive-note" VerticalAlignment="Center"/>
+      <Button Grid.Column="1" x:Name="OutputHistoryClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

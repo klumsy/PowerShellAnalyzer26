@@ -265,6 +265,23 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             Peer<IInvokeProvider>(FindByName<Button>(summary, "SummaryClose")).Invoke();
             await WaitUntilAsync(() => !summary.IsVisible);
 
+            Stage("Browse recorded output without replacing the live results");
+            var liveResults = runspace.GroupedResultsTreeSource;
+            window.FindControl<MenuItem>("OutputHistoryMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var outputHistory = window.OwnedWindows.OfType<OutputHistoryWindow>().Single();
+            var historyModel = (OutputHistoryViewModel)outputHistory.DataContext!;
+            var recordedRuns = FindByName<ListBox>(outputHistory, "RecordedRunList");
+            await WaitUntilAsync(() => outputHistory.TryGetPlatformHandle() is { Handle: var outputHandle } && outputHandle != IntPtr.Zero &&
+                historyModel.SelectedObject?.Members.Any(member => member is { Name: "Reading", Value: "42" }) == true &&
+                recordedRuns.ContainerFromItem(historyModel.Runs[^1]) is not null);
+            Peer<ISelectionItemProvider>(recordedRuns.ContainerFromItem(historyModel.Runs[^1])!).Select();
+            await WaitUntilAsync(() => historyModel.SelectedObject?.Preview == InitialOutput);
+            if (!ReferenceEquals(liveResults, runspace.GroupedResultsTreeSource))
+                throw new InvalidOperationException("Recorded output replaced the live results grid.");
+            _report["OutputHistory"] = new { ArchivedOutput = InitialOutput, LiveResultsUnchanged = true };
+            Peer<IInvokeProvider>(FindByName<Button>(outputHistory, "OutputHistoryClose")).Invoke();
+            await WaitUntilAsync(() => !outputHistory.IsVisible);
+
             Stage("Author a stop and tracepoint from the native editor gutter");
             editor.CaretOffset = editor.Document.GetLineByNumber(3).Offset;
             var sourceGutter = editor.TextArea.LeftMargins.OfType<Control>().Single(margin => margin.Name == "EditorMarkerGutter");

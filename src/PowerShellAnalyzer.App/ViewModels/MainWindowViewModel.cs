@@ -1631,7 +1631,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         var restartableDelivery = debugEntry is null ? null : new RestartableDebugDelivery(debugEntry, deliveryId);
         var reader = await runspace.Session.ExecuteAsync(
-            request with { AllowHostInteraction = true, DebugLaunchId = restartableDelivery?.LaunchId },
+            request with
+            {
+                AllowHostInteraction = true, DebugLaunchId = restartableDelivery?.LaunchId,
+                CaptureOutputHistory = !startupProfile
+            },
             restarting?.Cancellation.Token ?? default)
             .ConfigureAwait(false);
 
@@ -1997,6 +2001,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                runspace.RecordOutputHistory(completed);
                 FinishDocumentPreviewStream(runspace);
                 runspace.PendingHostPrompt = null;
                 runspace.FinishPendingDebuggerCommand();
@@ -2079,6 +2084,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void ClearConsoleSurface(RunspaceTabViewModel runspace)
     {
+        runspace.ClearOutputHistory();
         runspace.ConsoleEntries.Clear();
         runspace.ConsoleTranscript = string.Empty;
         runspace.TranscriptBlocks.Clear();

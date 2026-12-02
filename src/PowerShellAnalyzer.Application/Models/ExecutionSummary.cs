@@ -9,4 +9,5 @@ public sealed record ExecutionSummary(
 {
     public DebugResumeActionKind? DebuggerResumeAction { get; init; }
     public string? DebugSourceError { get; init; }
+    public PipelineOutputCapture? CapturedOutput { get; init; }
 }

@@ -15,6 +15,7 @@ public sealed record ExecutionRequest(
     IParagraphInvocationPlan? ParagraphInvocationPlan = null)
 {
     public bool AllowHostInteraction { get; init; }
+    public bool CaptureOutputHistory { get; init; }
     public Guid? DebugLaunchId { get; init; }
     public LocalRunspaceAttachTarget? LocalRunspaceAttach { get; init; }
     public ScriptLaunchOptions? ScriptLaunch { get; init; }

@@ -9,7 +9,7 @@ using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true)
+internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true, bool includeTypeMetadata = true)
 {
     internal const int MaxMembersPerBranch = 12;
     internal const int MaxDepth = 4;
@@ -129,13 +129,14 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
         return new(name, SingleLine(display ?? "<type only>", TextLimit), SingleLine(type, TextLimit), []) { WatchSuffix = suffix };
     }
 
-    private static IEnumerable<Slot> StoredMembers(IEnumerable<PSMemberInfo> members)
+    private IEnumerable<Slot> StoredMembers(IEnumerable<PSMemberInfo> members)
     {
         foreach (var member in members.Take(MaxMembersPerBranch + 1))
         {
+            if (!includeTypeMetadata && member.Name.Equals("PSTypeNames", StringComparison.OrdinalIgnoreCase)) continue;
             if (member is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty))
             {
-                yield return new(note.Name, note.Value, WatchSegment: FormatWatchSegment(note.Name, isKey: false));
+                yield return new(note.Name, note.Value, WatchSegment: allowMemberWatch ? FormatWatchSegment(note.Name, isKey: false) : null);
             }
             else if (member is PSPropertyInfo)
             {

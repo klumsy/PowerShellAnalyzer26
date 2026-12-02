@@ -317,7 +317,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
 
         // Keep preview generation out of the runspace's execution context (ETS can invoke script code).
-        _ = Task.Run(() => ProjectExecutionEventsAsync(events));
+        _ = Task.Run(() => ProjectExecutionEventsAsync(events, request.CaptureOutputHistory && pickerAttach is null && !processAttach));
         _ = Task.Run(() =>
         {
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
@@ -2695,9 +2695,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         DateTimeOffset Timestamp, string? DebugSourceError)
         : SessionEvent(Timestamp);
 
-    private static Task ProjectExecutionEventsAsync(ExecutionEventStream events)
+    private static Task ProjectExecutionEventsAsync(ExecutionEventStream events, bool recordOutput)
     {
         var outputObjects = new List<object?>();
+        var archive = recordOutput ? new PipelineOutputRecorder() : null;
         return events.ProjectAsync(Project);
 
         SessionEvent Project(SessionEvent sessionEvent)
@@ -2717,13 +2718,19 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
 
                 outputObjects.Add(value);
+                archive?.Add(value, text);
                 return new OutputReceivedEvent(text, value, captured.Timestamp);
+            }
+            if (sessionEvent is ConsoleClearedEvent)
+            {
+                archive?.Clear();
             }
             if (sessionEvent is PipelineFinishedEvent finished)
             {
                 var summary = new ExecutionSummary(finished.ScriptText, finished.WasStopped, outputObjects.AsReadOnly(), finished.Errors)
                 {
-                    DebugSourceError = finished.DebugSourceError
+                    DebugSourceError = finished.DebugSourceError,
+                    CapturedOutput = archive?.Finish()
                 };
                 return new ExecutionCompletedEvent(summary, finished.Timestamp);
             }
