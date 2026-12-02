@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $(uname -s) != Linux || $# != 2 ]]; then
+    printf 'Usage on Linux: bash %s <app executable or DLL> <new report directory>\n' "$0" >&2
+    exit 2
+fi
+
+app_path=$(realpath "$1")
+test -f "$app_path"
+mkdir -m 700 -- "$2"
+report=$(realpath "$2")
+for tool in Xvfb openbox wmctrl xdotool xclip scrot timeout; do command -v "$tool" >/dev/null; done
+if [[ $app_path == *.dll ]]; then
+    app=("$(command -v dotnet)" "$app_path")
+else
+    app=("$app_path")
+fi
+
+export HOME="$report/home" XDG_RUNTIME_DIR="$report/runtime" XDG_DATA_HOME="$report/data"
+export XDG_CONFIG_HOME="$report/config" XDG_CACHE_HOME="$report/cache" PSA_PROFILE_ROOT="$report/profile"
+export AVALONIA_TELEMETRY_OPTOUT=1
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+mkdir -m 700 -- "$HOME" "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+
+xvfb_pid= wm_pid= app_pid=
+cleanup() {
+    local status=$?
+    if (( status != 0 )) && [[ -n ${DISPLAY:-} ]]; then
+        timeout 3 scrot -z "$report/failure.png" || true
+    fi
+    for pid in "$app_pid" "$wm_pid" "$xvfb_pid"; do
+        if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; fi
+    done
+}
+trap cleanup EXIT
+
+wait_for() {
+    local label=$1
+    shift
+    for ((attempt=0; attempt<100; attempt++)); do
+        if "$@"; then return; fi
+        sleep .10
+    done
+    printf 'Timed out: %s\n' "$label" >&2
+    return 1
+}
+
+Xvfb -displayfd 3 -screen 0 1440x960x24 -nolisten tcp > "$report/xvfb.log" 2>&1 3> "$report/display" &
+xvfb_pid=$!
+wait_for 'Xvfb allocated a private display' test -s "$report/display"
+export DISPLAY=":$(<"$report/display")"
+openbox > "$report/openbox.log" 2>&1 &
+wm_pid=$!
+window_manager_ready() { wmctrl -m >/dev/null 2>&1; }
+wait_for 'Openbox acquired the display' window_manager_ready
+"${app[@]}" > "$report/app.log" 2>&1 &
+app_pid=$!
+window=$(timeout 18 xdotool search --sync --onlyvisible --limit 1 --name '^PowerShell Analyzer 2026$')
+wmctrl -i -r "$window" -e 10,26,42,1110,770
+timeout 5 xdotool windowactivate --sync "$window"
+
+key() { xdotool key --clearmodifiers --delay 50 "$@"; }
+shot() { timeout 5 scrot -z "$report/$1.png"; }
+paste() { printf '%s' "$1" | xclip -selection clipboard -in; key ctrl+v; }
+copy() { timeout 3 xclip -selection clipboard -out -target UTF8_STRING; }
+ps_path() { printf "'%s'" "${1//\'/\'\'}"; }
+is_text() { [[ -f $1 && $(<"$1") == "$2" ]]; }
+is_absent() { [[ ! -e $1 ]]; }
+assert_editor() {
+    local expected=$1
+    key ctrl+a ctrl+c
+    local actual
+    actual=$(copy)
+    if [[ $actual != "$expected" ]]; then
+        printf 'Editor text did not match. Expected <%s>; got <%s>.\n' "$expected" "$actual" >&2
+        return 1
+    fi
+}
+
+printf 'Native IntelliSense and document focus\n'
+key ctrl+n ctrl+e
+completion_suffix=' (1) | Out-String # preserve this suffix'
+paste "('abc').Su$completion_suffix"
+sleep .4
+key End
+xdotool key --clearmodifiers --repeat "${#completion_suffix}" Left
+key ctrl+space
+sleep .8
+shot native-completion
+key Tab
+sleep .4
+assert_editor "('abc').Substring(1) | Out-String # preserve this suffix"
+printf 'PASS Ctrl+Space and Tab replaced only the completion token.\n'
+
+printf 'Native paragraph, line, and region shortcuts\n'
+proof=$(ps_path "$report/execute-proof.txt")
+source=$(printf '%s\n' "[IO.File]::AppendAllText($proof, 'P')" "[IO.File]::AppendAllText($proof, 'Q')" '' \
+    "[IO.File]::AppendAllText($proof, 'L')" '')
+for number in {1..9}; do
+    source+=$'\n'$(printf '#region @%s Test %s\n[IO.File]::AppendAllText(%s, '\''%s'\'')\n#endregion\n' \
+        "$number" "$number" "$proof" "$number")
+done
+key ctrl+a
+paste "$source"
+sleep .35
+key ctrl+Home F6
+wait_for 'F6 ran only the first paragraph' is_text "$report/execute-proof.txt" PQ
+key ctrl+Home Down Down Down F7
+wait_for 'F7 ran only the fourth line' is_text "$report/execute-proof.txt" PQL
+expected=PQL
+for number in {1..9}; do
+    key "ctrl+$number"
+    expected+=$number
+    wait_for "Ctrl+$number ran its own region" is_text "$report/execute-proof.txt" "$expected"
+done
+printf 'PASS F6, F7 and all nine region keys executed the expected source.\n'
+
+printf 'Native command bar focus and return to source\n'
+key ctrl+p
+key ctrl+BackSpace
+sleep .2
+is_text "$report/execute-proof.txt" "$expected"
+command="[IO.File]::WriteAllText($(ps_path "$report/repl-proof.txt"), 'command bar')"
+xdotool type --clearmodifiers --delay 2 "$command"
+key Return
+wait_for 'Ctrl+P moved focus to the command bar' is_text "$report/repl-proof.txt" 'command bar'
+key ctrl+e
+assert_editor "$source"
+printf 'PASS Ctrl+P, Enter and Ctrl+E transferred focus without modifying the source.\n'
+
+printf 'Native exact selection\n'
+selection="[IO.File]::AppendAllText($proof, 'S')"
+key ctrl+a
+paste "$selection; [IO.File]::AppendAllText($proof, 'X')"
+key ctrl+Home
+xdotool key --clearmodifiers --repeat "${#selection}" shift+Right
+key ctrl+Return
+wait_for 'Ctrl+Enter executed only the selection' is_text "$report/execute-proof.txt" "${expected}S"
+printf 'PASS Ctrl+Enter executed the selected expression, not its neighbor.\n'
+
+printf 'Native breakpoint and stepping\n'
+debug=$(ps_path "$report/debug-proof.txt")
+entered=$(ps_path "$report/debug-entered.txt")
+stepped=$(ps_path "$report/debug-stepped.txt")
+source=$(printf '%s\n' "[IO.File]::WriteAllText($entered, 'entered')" "[IO.File]::WriteAllText($stepped, 'stepped')" \
+    "[IO.File]::WriteAllText($debug, 'finished')")
+key ctrl+a
+paste "$source"
+sleep .35
+key ctrl+Home Down F9
+key F5
+wait_for 'F5 began the debug launch' is_text "$report/debug-entered.txt" entered
+is_absent "$report/debug-stepped.txt"
+is_absent "$report/debug-proof.txt"
+shot native-breakpoint
+key F10
+wait_for 'F10 executed the stopped line' is_text "$report/debug-stepped.txt" stepped
+is_absent "$report/debug-proof.txt"
+shot native-step-over
+key F5
+wait_for 'F5 continued after stepping' is_text "$report/debug-proof.txt" finished
+kill -0 "$app_pid"
+printf 'PASS F9, F5, F10 and F5 hit the breakpoint, stepped and resumed.\n'
+printf 'PASS native Linux workbench keyboard replay.\n'

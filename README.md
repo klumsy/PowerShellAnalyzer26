@@ -135,7 +135,7 @@ The starter snippets and test fixtures are included in the clone. The app writes
 
 To reproduce the binary ZIPs on macOS, install [`jq`](https://jqlang.org/download/), make sure the pinned .NET SDK is on `PATH`, and run `bash eng/package-release.sh`. It cross-publishes the three self-contained builds and writes the archives and SHA-256 checksums under `artifacts/releases/<version>/`. The macOS bundle is ad-hoc signed, not notarized.
 
-See [Windows release verification](docs/release-verification.md) for the CI checks and the native smoke test you can run against an extracted ZIP or a local publish.
+See [desktop release verification](docs/release-verification.md) for the Windows checks, the native workbench smoke, and the isolated Linux keyboard replay.
 
 ### Avalonia and optional Developer Tools
 

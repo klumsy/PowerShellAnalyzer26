@@ -36,3 +36,15 @@ dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestRes
 ```
 
 The runner opens a test window, uses a temporary workbench profile, and closes the window at completion. It does not inject system keystrokes or use the clipboard. It uses Avalonia automation peers, routed keys for completion, and the workbench's debugger keybindings. Check the process exit code and `desktop-smoke.json` together. The PNGs capture the workbench's Avalonia surfaces; the HTML assertions read the native WebView DOM directly.
+
+## Run The Linux Keyboard Replay
+
+On Linux, install the application's desktop runtime dependencies and the `xvfb`, `openbox`, `xdotool`, `wmctrl`, `xclip`, and `scrot` tools from your distribution. Point the replay at the executable from a local publish or an extracted, trusted release ZIP. The example is for x64; use `linux-arm64` for an ARM64 host.
+
+```sh
+dotnet publish src/PowerShellAnalyzer.App -c Release -r linux-x64 --self-contained true -o artifacts/linux-x64
+mkdir -p TestResults
+bash eng/linux/test-native-keyboard.sh artifacts/linux-x64/PowerShellAnalyzer.App TestResults/linux-keyboard
+```
+
+The report directory must be new. The replay starts its own X11 display and window manager, with a disposable app profile and clipboard. It sends OS-level input through X11 and checks which text IntelliSense actually inserted, which code ran for F6/F7, Ctrl+1 through Ctrl+9, and Ctrl+Enter, whether Ctrl+P and Ctrl+E sent input to the intended controls, and which statements ran after F9/F5/F10/Continue. Logs, proof files, and screenshots stay under the report directory. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
