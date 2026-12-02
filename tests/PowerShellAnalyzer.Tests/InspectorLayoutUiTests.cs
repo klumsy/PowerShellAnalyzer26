@@ -16,6 +16,37 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class InspectorLayoutUiTests
 {
     [AvaloniaFact]
+    public async Task IdleFilterFillsTheObjectPickersWidthAndRealignsWhenCleared()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        shell.Window.Width = 840;
+        shell.Window.SetInspectorPaneWidth(220);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(shell.Window);
+        var picker = inspector.FindControl<ComboBox>("InspectorTargetPicker")!;
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var clear = inspector.FindControl<Button>("InspectorClearPropertyFilter")!;
+        await UiTestHost.WaitForAsync(() => picker.Bounds.Width > 0 && filter.Bounds.Width > 0);
+        AssertAligned();
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "inspector-filter-aligned-220.png", shell.ContentRoot)));
+        Assert.True(filter.Focus());
+        shell.Window.KeyTextInput("Voltage");
+        await UiTestHost.WaitForAsync(() => clear.IsEffectivelyVisible && BoundsIn(clear, inspector).Right <= inspector.Bounds.Width &&
+            BoundsIn(filter, inspector).Right < BoundsIn(clear, inspector).Left);
+        shell.Window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        shell.Window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !clear.IsEffectivelyVisible && Math.Abs(filter.Bounds.Width - picker.Bounds.Width) <= 0.5);
+        AssertAligned();
+
+        void AssertAligned()
+        {
+            var first = BoundsIn(picker, inspector);
+            var second = BoundsIn(filter, inspector);
+            Assert.InRange(Math.Abs(first.Left - second.Left), 0, 0.5);
+            Assert.InRange(Math.Abs(first.Right - second.Right), 0, 0.5);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task LongInspectorLabelsFitWhenThePaneResizesAndDetailsReclaimSpace()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -148,6 +179,8 @@ public sealed class InspectorLayoutUiTests
             Assert.True(BoundsIn(source, inspector).Right <= BoundsIn(type, inspector).Left);
             Assert.True(BoundsIn(picker, inspector).Bottom <= BoundsIn(source, inspector).Top);
             Assert.True(BoundsIn(type, inspector).Bottom <= BoundsIn(filter, inspector).Top);
+            Assert.InRange(Math.Abs(BoundsIn(filter, inspector).Left - BoundsIn(picker, inspector).Left), 0, 0.5);
+            Assert.InRange(Math.Abs(BoundsIn(filter, inspector).Right - BoundsIn(picker, inspector).Right), 0, 0.5);
             Assert.True(BoundsIn(filter, inspector).Bottom <= BoundsIn(sheet, inspector).Top);
             Assert.True(BoundsIn(propertyName, sheet).Right <= BoundsIn(propertyValue, sheet).Left);
             Assert.InRange(Math.Abs(BoundsIn(valueHeading, sheet).Left - BoundsIn(propertyValue, sheet).Left), 0, 1);
