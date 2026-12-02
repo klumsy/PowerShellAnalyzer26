@@ -7,6 +7,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     private readonly IUserSnippetStore _userSnippetStore;
+    private readonly ISnippetExchange _snippetExchange;
     private IReadOnlyList<SnippetDefinition> _builtInSnippets = [];
     private IReadOnlyList<SnippetDefinition> _snippets = [];
 
@@ -29,7 +30,7 @@ public sealed partial class MainWindowViewModel
     }
 
     internal SnippetLibraryViewModel CreateSnippetLibrary(string? selection) => new(_builtInSnippets, selection,
-        ReloadUserSnippetsAsync, SaveUserSnippetsAsync);
+        ReloadUserSnippetsAsync, SaveUserSnippetsAsync, _snippetExchange);
 
     private async Task<UserSnippetSnapshot> ReloadUserSnippetsAsync(CancellationToken token)
     {

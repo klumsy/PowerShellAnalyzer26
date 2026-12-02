@@ -21,7 +21,11 @@ public partial class MainWindow
             return;
         }
 
-        var dialog = new SnippetLibraryWindow { DataContext = model.CreateSnippetLibrary(fromSelection ? target?.Selection : null) };
+        var dialog = new SnippetLibraryWindow
+        {
+            DataContext = model.CreateSnippetLibrary(fromSelection ? target?.Selection : null),
+            ChoosePath = (owner, export) => _workspacePicker.PickSnippetExchangePathAsync(owner, export)
+        };
         _snippetLibraryWindow = dialog;
         try
         {

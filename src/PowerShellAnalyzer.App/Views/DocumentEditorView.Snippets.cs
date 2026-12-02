@@ -12,6 +12,7 @@ public partial class DocumentEditorView
 {
     private InsertionContext? _activeSnippet;
     private TextAnchor? _snippetEnd;
+    private IReadOnlyList<IActiveElement>? _orderedSnippetFields;
 
     internal SnippetEditorTarget? GetSnippetEditorTarget() => DataContext is DocumentTabViewModel document
         ? new(document, document.TextRevision, Editor.SelectionStart, Editor.SelectedText) : null;
@@ -27,6 +28,12 @@ public partial class DocumentEditorView
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
+        if (definition.UsesTabStops)
+        {
+            if (NumberedSnippetTemplate.TryParse(definition.ScriptText, out var layout, out _) && layout is not null)
+                InsertNumberedSnippet(layout);
+            return;
+        }
         var occurrences = SnippetFieldLayout.Resolve(definition);
         if (occurrences.Count == 0)
         {
@@ -54,20 +61,7 @@ public partial class DocumentEditorView
             offset = occurrence.Offset + occurrence.Value.Length;
         }
         AppendText(definition.ScriptText.Length);
-        using (Editor.Document.RunUpdate())
-        {
-            // Replace the exact editor selection before native insertion measures indentation.
-            var start = Editor.SelectionStart;
-            Editor.SelectedText = string.Empty;
-            Editor.CaretOffset = start;
-            _activeSnippet = snippet.Insert(Editor.TextArea);
-            _snippetEnd = Editor.Document.CreateAnchor(_activeSnippet.InsertionPosition);
-            _snippetEnd.MovementType = AnchorMovementType.AfterInsertion;
-            _snippetEnd.SurviveDeletion = true;
-            _activeSnippet.Deactivated += OnSnippetDeactivated;
-            SnippetModeStatus.IsVisible = true;
-        }
-        FocusEditor();
+        ActivateSnippet(snippet);
 
         void AppendText(int end)
         {
@@ -78,6 +72,99 @@ public partial class DocumentEditorView
         }
     }
 
+    private void InsertNumberedSnippet(NumberedSnippetLayout layout)
+    {
+        var snippet = new Snippet();
+        var fields = new SortedDictionary<int, SnippetReplaceableTextElement>();
+        var offset = 0;
+        for (var i = 0; i < layout.Fields.Count; i++)
+        {
+            var occurrence = layout.Fields[i];
+            if (i == layout.FieldsBeforeFinal) AddFinal(i);
+            AddLiteral(occurrence.Offset);
+            if (fields.TryGetValue(occurrence.Number, out var field))
+                snippet.Elements.Add(new SnippetBoundElement { TargetElement = field });
+            else
+            {
+                field = new SnippetReplaceableTextElement { Text = occurrence.Text };
+                fields.Add(occurrence.Number, field);
+                snippet.Elements.Add(field);
+            }
+            offset = occurrence.Offset + occurrence.Text.Length;
+        }
+        if (layout.FieldsBeforeFinal == layout.Fields.Count) AddFinal(layout.Fields.Count);
+        AddLiteral(layout.Text.Length);
+        ActivateSnippet(snippet, fields.Values.ToArray());
+
+        void AddFinal(int index)
+        {
+            AddLiteral(layout.FinalOffset);
+            var previous = index > 0 ? layout.Fields[index - 1] : (NumberedSnippetField?)null;
+            var afterField = previous is { } field && field.Offset + field.Text.Length == layout.FinalOffset;
+            snippet.Elements.Add(new FinalSnippetCaret(afterField));
+        }
+
+        void AddLiteral(int end)
+        {
+            if (end > offset) snippet.Elements.Add(new SnippetTextElement { Text = layout.Text[offset..end] });
+            offset = end;
+        }
+    }
+
+    private sealed class FinalSnippetCaret(bool afterField) : SnippetElement
+    {
+        public override void Insert(InsertionContext context)
+        {
+            var position = context.InsertionPosition;
+            TextAnchor? final = null;
+            context.InsertionCompleted += (_, _) =>
+            {
+                final = context.Document.CreateAnchor(position);
+                final.MovementType = afterField ? AnchorMovementType.AfterInsertion : AnchorMovementType.BeforeInsertion;
+                final.SurviveDeletion = true;
+            };
+            context.Deactivated += (_, e) =>
+            {
+                if (final is not null && e.Reason is DeactivateReason.ReturnPressed or DeactivateReason.NoActiveElements)
+                    context.TextArea.Caret.Offset = final.Offset;
+            };
+        }
+    }
+
+    private void ActivateSnippet(Snippet snippet, IReadOnlyList<SnippetReplaceableTextElement>? numbered = null)
+    {
+        using (Editor.Document.RunUpdate())
+        {
+            // Replace the exact selection before native insertion measures indentation.
+            var start = Editor.SelectionStart;
+            Editor.SelectedText = string.Empty;
+            Editor.CaretOffset = start;
+            var active = snippet.Insert(Editor.TextArea);
+            if (numbered is not { Count: 0 })
+            {
+                _activeSnippet = active;
+                if (numbered is null)
+                {
+                    _snippetEnd = Editor.Document.CreateAnchor(active.InsertionPosition);
+                    _snippetEnd.MovementType = AnchorMovementType.AfterInsertion;
+                    _snippetEnd.SurviveDeletion = true;
+                }
+                else
+                {
+                    _orderedSnippetFields = numbered.Select(active.GetActiveElement).ToArray();
+                    if (_orderedSnippetFields[0].Segment is { } first)
+                    {
+                        Editor.Select(first.Offset, first.Length);
+                        Editor.CaretOffset = first.EndOffset;
+                    }
+                }
+                active.Deactivated += OnSnippetDeactivated;
+                SnippetModeStatus.IsVisible = true;
+            }
+        }
+        FocusEditor();
+    }
+
     private bool TryHandleSnippetKey(KeyEventArgs e)
     {
         if (_activeSnippet is not { } snippet)
@@ -85,7 +172,7 @@ public partial class DocumentEditorView
             return false;
         }
 
-        var fields = snippet.ActiveElements.Where(element => element.IsEditable)
+        var fields = (_orderedSnippetFields ?? snippet.ActiveElements.Where(element => element.IsEditable))
             .Select(element => element.Segment).Where(segment => segment is not null).ToArray();
         var caret = Editor.CaretOffset;
         var active = Array.FindIndex(fields, field => caret >= field.Offset && caret <= field.EndOffset);
@@ -140,6 +227,7 @@ public partial class DocumentEditorView
         {
             _activeSnippet = null;
             _snippetEnd = null;
+            _orderedSnippetFields = null;
             SnippetModeStatus.IsVisible = false;
         }
     }

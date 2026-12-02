@@ -1,3 +1,4 @@
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -5,7 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed record SnippetLibraryRow(SnippetDefinition Definition, Guid? PersonalId = null)
 {
     public string Name => Definition.Name;
-    public string Kind => PersonalId.HasValue ? "Personal" : "Built-in";
+    public string Kind => PersonalId.HasValue ? (Definition.UsesTabStops ? "Personal | Numbered" : "Personal") : "Built-in";
 }
 
 public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
@@ -14,6 +15,7 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
     private readonly string? _seed;
     private readonly Func<CancellationToken, Task<UserSnippetSnapshot>> _load;
     private readonly Func<Guid, IReadOnlyList<UserSnippet>, CancellationToken, Task<UserSnippetSnapshot>> _save;
+    private readonly ISnippetExchange _exchange;
     private readonly CancellationTokenSource _lifetime = new();
     private UserSnippetSnapshot? _snapshot;
     private IReadOnlyList<SnippetLibraryRow> _rows = [];
@@ -21,15 +23,18 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
     private string _query = "", _name = "", _description = "", _body = "", _fields = "", _status = "";
     private Guid? _editedId, _removeId;
     private bool _editing, _busy, _closed, _seedApplied;
+    private bool _usesTabStops;
+    private IReadOnlyList<string>? _prefixes;
 
     internal SnippetLibraryViewModel(IReadOnlyList<SnippetDefinition> builtIns, string? seed,
         Func<CancellationToken, Task<UserSnippetSnapshot>> load,
-        Func<Guid, IReadOnlyList<UserSnippet>, CancellationToken, Task<UserSnippetSnapshot>> save)
+        Func<Guid, IReadOnlyList<UserSnippet>, CancellationToken, Task<UserSnippetSnapshot>> save, ISnippetExchange exchange)
     {
         _builtIns = builtIns.Select(item => new SnippetLibraryRow(item)).ToArray();
         _seed = seed;
         _load = load;
         _save = save;
+        _exchange = exchange;
         RebuildRows();
     }
 
@@ -57,6 +62,15 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
     public string Description { get => _description; set => SetDraft(ref _description, value, nameof(Description)); }
     public string Body { get => _body; set => SetDraft(ref _body, value, nameof(Body)); }
     public string Fields { get => _fields; set => SetDraft(ref _fields, value, nameof(Fields)); }
+    public bool UsesTabStops
+    {
+        get => _usesTabStops;
+        set
+        {
+            if (!CanType || !SetProperty(ref _usesTabStops, value)) return;
+            RefreshActions();
+        }
+    }
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
     public string ValidationText => _editing ? DraftError() ?? "Ready to save." : "";
     public string DetailsHeading => _editing ? (_editedId.HasValue ? "Edit personal snippet" : "New personal snippet") :
@@ -67,6 +81,8 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
     public bool CanNew => CanBrowse && _snapshot is not null;
     public bool CanEdit => CanNew && Selected?.PersonalId is not null;
     public bool CanCopy => CanNew && Selected is not null;
+    public bool CanImport => CanNew && !_removeId.HasValue;
+    public bool CanExport => CanImport && _snapshot?.Entries.Count > 0;
     public bool CanInsert => CanBrowse && Selected is not null && !_removeId.HasValue;
     public bool IsConfirmingDelete => _removeId.HasValue;
     public bool CanSave => _editing && !_busy && !_closed && DraftError() is null;
@@ -158,6 +174,42 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
         });
     }
 
+    internal async Task ImportAsync(string path, Func<SnippetImportReview, Task<IReadOnlyList<SnippetImportRow>?>> reviewAsync)
+    {
+        if (!CanImport || _snapshot is not { } snapshot) return;
+        await ProcessAsync(async token =>
+        {
+            var parsed = await _exchange.ReadAsync(path, token);
+            if (_closed) return;
+            var existing = _builtIns.Select(row => row.Name).Concat(snapshot.Entries.Select(row => row.Definition.Name))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var review = new SnippetImportReview(parsed, existing, UserSnippetSnapshot.MaximumEntries - snapshot.Entries.Count);
+            var selected = await reviewAsync(review);
+            if (_closed || selected is not { Count: > 0 } || selected.Count > review.Capacity ||
+                selected.Distinct().Count() != selected.Count ||
+                selected.Any(row => !review.Rows.Contains(row) || !row.CanImport || !row.IsIncluded))
+                return;
+            var additions = selected.Select(row => new UserSnippet(Guid.NewGuid(), row.Definition!)).ToArray();
+            _snapshot = await _save(snapshot.Revision, snapshot.Entries.Concat(additions).ToArray(), token);
+            if (_closed) return;
+            SetProperty(ref _query, "", nameof(Query));
+            RebuildRows(new(additions[0].Definition, additions[0].Id));
+            Status = $"Imported {additions.Length} personal snippet(s). Existing snippets were not replaced.";
+        });
+    }
+
+    internal async Task ExportAsync(string path)
+    {
+        if (!CanExport || _snapshot is not { } snapshot) return;
+        await ProcessAsync(async token =>
+        {
+            await _exchange.WriteNewAsync(path, snapshot.Entries.Select(row => row.Definition).ToArray(), token);
+            if (!_closed) Status = $"Exported {snapshot.Entries.Count} personal snippet(s).";
+        });
+    }
+
+    internal void ShowTransferError(string message) => Status = message;
+
     private async Task ProcessAsync(Func<CancellationToken, Task> operation)
     {
         _busy = true;
@@ -192,6 +244,8 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
         SetProperty(ref _description, definition?.Description ?? "", nameof(Description));
         SetProperty(ref _body, definition?.ScriptText ?? "", nameof(Body));
         SetProperty(ref _fields, string.Join("\n", definition?.EditableFields ?? []), nameof(Fields));
+        SetProperty(ref _usesTabStops, definition?.UsesTabStops == true, nameof(UsesTabStops));
+        _prefixes = definition?.Prefixes;
     }
 
     private void SetDraft(ref string field, string? value, string property)
@@ -200,7 +254,8 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
     }
 
     private SnippetDefinition Draft() => new(Name.Trim(), Description.Trim(), Body,
-        Fields.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        UsesTabStops ? null : Fields.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries),
+        UsesTabStops, _prefixes);
 
     private string? DraftError()
     {
@@ -220,7 +275,8 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
         var query = Query.Trim();
         var rows = (_snapshot?.Entries.Select(item => new SnippetLibraryRow(item.Definition, item.Id)) ?? [])
             .Concat(_builtIns).Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                row.Definition.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
+                row.Definition.Description.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                row.Definition.Prefixes?.Any(prefix => prefix.Contains(query, StringComparison.OrdinalIgnoreCase)) == true)
             .OrderBy(row => row.PersonalId is null).ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         SetProperty(ref _rows, rows, nameof(Rows));
         Selected = rows.FirstOrDefault(row => restore is not null && (restore.PersonalId is { } id
@@ -230,7 +286,8 @@ public sealed class SnippetLibraryViewModel : ViewModelBase, IDisposable
     private void RefreshActions()
     {
         foreach (var property in new[] { nameof(IsEditing), nameof(CanBrowse), nameof(CanNew), nameof(CanEdit), nameof(CanCopy), nameof(CanInsert),
-            nameof(IsConfirmingDelete), nameof(CanSave), nameof(CanDiscard), nameof(CanType), nameof(DetailsHeading), nameof(ValidationText), nameof(RemovePrompt) })
+            nameof(CanImport), nameof(CanExport), nameof(IsConfirmingDelete), nameof(CanSave), nameof(CanDiscard), nameof(CanType),
+            nameof(DetailsHeading), nameof(ValidationText), nameof(RemovePrompt) })
             OnPropertyChanged(property);
     }
 

@@ -7,9 +7,13 @@
     <Grid Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <StackPanel Spacing="3">
         <TextBlock Text="Snippet Library" FontSize="17" FontWeight="SemiBold"/>
-        <TextBlock Text="Keep reusable PowerShell templates. Inserting a snippet never runs it." FontSize="11" Foreground="#AEBBCD"/>
+        <TextBlock Text="Keep reusable PowerShell templates. Inserting never runs them." FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"/>
       </StackPanel>
-      <Button Grid.Column="1" Classes="workbench toolbar" Content="Refresh" IsEnabled="{Binding CanBrowse}" Click="OnRefresh"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+        <Button x:Name="ImportSnippetsButton" Classes="workbench toolbar" Content="Import..." IsEnabled="{Binding CanImport}" Click="OnImport"/>
+        <Button x:Name="ExportSnippetsButton" Classes="workbench toolbar" Content="Export Personal..." IsEnabled="{Binding CanExport}" Click="OnExport"/>
+        <Button Classes="workbench toolbar" Content="Refresh" IsEnabled="{Binding CanBrowse}" Click="OnRefresh"/>
+      </StackPanel>
     </Grid>
     <Grid Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="6" IsEnabled="{Binding CanBrowse}">
       <TextBox x:Name="SnippetQuery" Classes="workbench-input" PlaceholderText="Find a snippet" Text="{Binding Query, Mode=TwoWay}"
@@ -48,11 +52,17 @@
                          FontFamily="Cascadia Code, Menlo, Consolas, monospace" FontSize="13" Background="#0D1321" Foreground="#E1E9F5"
                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="PowerShell snippet body"/>
       </Border>
-      <Grid Grid.Row="3" ColumnDefinitions="154,*" ColumnSpacing="6">
-        <TextBlock Text="Linked fields (optional)&#10;Exact text, one per line" FontSize="11" Foreground="#AEBBCD" VerticalAlignment="Center"/>
-        <TextBox Grid.Column="1" x:Name="SnippetFields" Classes="workbench-input" AcceptsReturn="True" Height="59"
-                 Text="{Binding Fields, Mode=TwoWay}" IsReadOnly="{Binding !CanType}" AutomationProperties.Name="Linked fields"/>
-      </Grid>
+      <StackPanel Grid.Row="3" Spacing="4">
+        <CheckBox x:Name="NumberedSnippetMode" Content="Use numbered tab stops" IsChecked="{Binding UsesTabStops, Mode=TwoWay}"
+                  IsEnabled="{Binding CanType}" IsVisible="{Binding IsEditing}" FontSize="11"/>
+        <TextBlock IsVisible="{Binding UsesTabStops}" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"
+                   Text="Use $1 and &#36;{2:default} for linked fields, $0 to place the final caret. Escape literal dollar signs with a backslash."/>
+        <Grid IsVisible="{Binding !UsesTabStops}" ColumnDefinitions="154,*" ColumnSpacing="6">
+          <TextBlock Text="Linked fields (optional)&#10;Exact text, one per line" FontSize="11" Foreground="#AEBBCD" VerticalAlignment="Center"/>
+          <TextBox Grid.Column="1" x:Name="SnippetFields" Classes="workbench-input" AcceptsReturn="True" Height="59"
+                   Text="{Binding Fields, Mode=TwoWay}" IsReadOnly="{Binding !CanType}" AutomationProperties.Name="Linked fields"/>
+        </Grid>
+      </StackPanel>
       <TextBlock Grid.Row="4" Text="{Binding ValidationText}" IsVisible="{Binding IsEditing}" TextWrapping="Wrap" Foreground="#E9BC8D" FontSize="11"
                  AutomationProperties.LiveSetting="Polite" MinHeight="25"/>
     </Grid>

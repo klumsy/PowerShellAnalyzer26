@@ -16,10 +16,32 @@ public interface IWorkspacePathPicker
     Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf) => Task.FromResult<string?>(null);
     Task<string?> PickChartImageSavePathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickConsoleTranscriptPathAsync(Window owner) => Task.FromResult<string?>(null);
+    Task<string?> PickSnippetExchangePathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickSnippetExchangePathAsync(Window owner, bool export)
+    {
+        var portable = new FilePickerFileType("VS Code snippets") { Patterns = ["*.code-snippets"] };
+        if (export)
+        {
+            using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export Personal PowerShell Snippets", SuggestedFileName = "powershell.code-snippets",
+                DefaultExtension = "code-snippets", FileTypeChoices = [portable], ShowOverwritePrompt = false
+            });
+            return GetLocalPath(item);
+        }
+        var items = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import PowerShell Snippets", AllowMultiple = false,
+            FileTypeFilter = [portable, new("Snippet JSON or JSONC") { Patterns = ["*.json", "*.jsonc"] }]
+        });
+        using var selected = items.FirstOrDefault();
+        return GetLocalPath(selected);
+    }
+
     public async Task<string?> PickConsoleTranscriptPathAsync(Window owner)
     {
         using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions

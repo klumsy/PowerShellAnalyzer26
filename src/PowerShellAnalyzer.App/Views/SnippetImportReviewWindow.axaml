@@ -1,0 +1,48 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels" xmlns:edit="using:AvaloniaEdit"
+        x:Class="PowerShellAnalyzer.App.Views.SnippetImportReviewWindow" x:DataType="vm:SnippetImportReview"
+        Title="Review Snippet Import" Width="720" Height="425" MinWidth="520" MinHeight="300"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#0D1117">
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <StackPanel Spacing="3">
+      <TextBlock Text="Review PowerShell snippets" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock Text="Choose which templates to add. Existing snippets stay unchanged. Nothing runs."
+                 Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="1*,1.3*" ColumnSpacing="8">
+      <ListBox x:Name="SnippetImportRows" ItemsSource="{Binding Rows}" SelectedIndex="0"
+               Background="#10161E" BorderBrush="#2A3446" BorderThickness="1" AutomationProperties.Name="Templates and import status"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="OnSelectionChanged">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SnippetImportRow">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+              <CheckBox IsEnabled="{Binding CanImport}" IsChecked="{Binding IsIncluded, Mode=TwoWay}"
+                        AutomationProperties.Name="{Binding Name}" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" Spacing="2">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
+                <TextBlock Text="{Binding Status}" Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="5">
+        <TextBlock Text="Expanded PowerShell preview" Foreground="#B9CDE4" FontWeight="SemiBold"/>
+        <Border Grid.Row="1" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+          <edit:TextEditor x:Name="SnippetImportPreview" IsReadOnly="True" ShowLineNumbers="True" FontSize="13"
+                           FontFamily="Cascadia Code, Menlo, Consolas, monospace" Background="#0D1321" Foreground="#E1E9F5"
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                           AutomationProperties.Name="Expanded PowerShell preview"/>
+        </Border>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock Text="{Binding Summary}" Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="ConfirmSnippetImport" Classes="workbench toolbar" Content="Import Selected"
+              IsEnabled="{Binding CanConfirm}" Click="OnConfirm"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancel"/>
+    </Grid>
+  </Grid>
+</Window>

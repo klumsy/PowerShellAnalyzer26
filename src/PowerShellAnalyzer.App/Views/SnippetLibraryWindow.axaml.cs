@@ -12,6 +12,8 @@ public partial class SnippetLibraryWindow : Window
 {
     private SnippetLibraryViewModel? _observedModel;
     private bool _syncingBody;
+    private bool _choosingTransfer;
+    internal Func<Window, bool, Task<string?>>? ChoosePath { get; init; }
 
     public SnippetLibraryWindow()
     {
@@ -64,6 +66,27 @@ public partial class SnippetLibraryWindow : Window
         finally { _syncingBody = false; }
     }
     private async void OnRefresh(object? sender, RoutedEventArgs e) { if (Model is { } model) await model.LoadAsync(); }
+    private async void OnImport(object? sender, RoutedEventArgs e) => await TransferAsync(export: false);
+    private async void OnExport(object? sender, RoutedEventArgs e) => await TransferAsync(export: true);
+    private async Task TransferAsync(bool export)
+    {
+        if (_choosingTransfer || Model is not { } model || ChoosePath is not { } choose ||
+            !(export ? model.CanExport : model.CanImport)) return;
+        _choosingTransfer = true;
+        try
+        {
+            if (await choose(this, export) is not { } path || !IsVisible || !ReferenceEquals(Model, model)) return;
+            if (export) await model.ExportAsync(path);
+            else await model.ImportAsync(path, review => new SnippetImportReviewWindow { DataContext = review }
+                .ShowDialog<IReadOnlyList<SnippetImportRow>?>(this));
+            if (IsVisible) SnippetList.Focus();
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
+        {
+            if (IsVisible) model.ShowTransferError(error.Message);
+        }
+        finally { _choosingTransfer = false; }
+    }
     private void OnNew(object? sender, RoutedEventArgs e) { Model?.StartNew(); SnippetName.Focus(); }
     private void OnEdit(object? sender, RoutedEventArgs e) { Model?.StartEditing(copy: false); SnippetName.Focus(); }
     private void OnCopy(object? sender, RoutedEventArgs e) { Model?.StartEditing(copy: true); SnippetName.Focus(); }
