@@ -15,4 +15,9 @@ public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int 
 }
 
 public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceReference> Entries,
-    int SkippedSources, bool LimitReached, IDefinitionDiskWitness? AnchorWitness);
+    int SkippedSources, bool LimitReached, IDefinitionDiskWitness? AnchorWitness)
+{
+    public int UnresolvedCalls { get; init; }
+}
+
+public sealed record WorkspaceRenameAnalysis(WorkspaceReferences? References, string Message);

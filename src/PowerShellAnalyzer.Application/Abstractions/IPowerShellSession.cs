@@ -65,6 +65,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<WorkspaceReferences?> FindWorkspaceReferencesAsync(WorkspaceReferenceRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceReferences?>(null);
 
+    Task<WorkspaceRenameAnalysis> AnalyzeWorkspaceRenameAsync(WorkspaceReferenceRequest request, string newName,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new WorkspaceRenameAnalysis(null, "This runspace does not support verified symbol rename."));
+
     Task<CommandSignatureHelp?> GetCommandSignatureHelpAsync(
         string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);
@@ -118,9 +122,6 @@ public interface IPowerShellSession : IAsyncDisposable
         CancellationToken cancellationToken = default) => Task.FromResult(ProviderLocationChange.Unavailable);
 
     Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default);
-
-    async Task<RunspacePromptInfo> GetPromptInfoAsync(CancellationToken cancellationToken = default) =>
-        new(await GetPromptTextAsync(cancellationToken).ConfigureAwait(false));
 
     Task<BreakpointInfo?> ToggleLineBreakpointAsync(
         string sourcePath,

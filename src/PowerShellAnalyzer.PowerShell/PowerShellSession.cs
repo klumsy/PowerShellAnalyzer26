@@ -16,7 +16,7 @@ using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-public sealed partial class PowerShellSession : IPowerShellSession
+public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePromptInfoSource
 {
     private const string UnverifiedCallerScope = "PowerShell could not verify the selected caller's scope. Select the stopped frame to evaluate code.";
 

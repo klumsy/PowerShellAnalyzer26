@@ -8,6 +8,7 @@ public sealed partial class MainWindowViewModel
 {
     private WorkspaceReplacementUndo? _lastWorkspaceReplacement;
     public bool HasWorkspaceReplacementUndo => _lastWorkspaceReplacement is not null;
+    public string UndoWorkspaceEditLabel => $"Undo {_lastWorkspaceReplacement?.Operation ?? "Replace in Files"}";
 
     internal WorkspaceReplaceViewModel? CreateWorkspaceReplacement(Func<bool> isOriginCurrent)
     {
@@ -73,31 +74,39 @@ public sealed partial class MainWindowViewModel
                         return Changed(file.RelativePath).Message;
                 }
 
-                var undo = new List<WorkspaceReplacementUndoItem>();
-                foreach (var file in selected)
-                {
-                    var tab = file.Buffer?.Document;
-                    if (tab is null)
-                    {
-                        tab = CreateDocumentTab(Path.GetFileName(file.FullPath), file.Change.Original, file.FullPath);
-                        Documents.Add(tab);
-                    }
-                    var dirtyBefore = tab.IsDirty;
-                    var saved = tab.LastSavedText;
-                    var caret = tab.CaretOffset;
-                    tab.SetEditorText(file.Change.Updated, file.Change.Edits.Reverse()
-                        .Select(edit => new SourceTextEdit(edit.Offset, edit.Before, edit.After)).ToArray());
-                    tab.CaretOffset = TranslateCaret(caret, file.Change.Edits);
-                    undo.Add(new(tab, tab.TextRevision, tab.SourcePathRevision, saved, dirtyBefore, file.Change));
-                }
-
-                if (undo.All(item => !ReferenceEquals(item.Document, SelectedDocument))) SelectedDocument = undo[0].Document;
-                _lastWorkspaceReplacement = new(root, workspaceRequest, undo);
-                OnPropertyChanged(nameof(HasWorkspaceReplacementUndo));
-                StatusText = $"Replaced {selected.Sum(file => file.Count)} match(es) in {undo.Count} draft(s). Nothing was saved to disk.";
+                ApplyWorkspaceDraftEdits(root, workspaceRequest, "Replace in Files", selected,
+                    $"Replaced {selected.Sum(file => file.Count)} match(es)");
                 return null;
             });
         }
+    }
+
+    private void ApplyWorkspaceDraftEdits(string root, long workspaceRequest, string operation,
+        IReadOnlyList<WorkspaceReplacementFile> files, string summary)
+    {
+        var undo = new List<WorkspaceReplacementUndoItem>(files.Count);
+        foreach (var file in files)
+        {
+            var tab = file.Buffer?.Document;
+            if (tab is null)
+            {
+                tab = CreateDocumentTab(Path.GetFileName(file.FullPath), file.Change.Original, file.FullPath);
+                Documents.Add(tab);
+            }
+            var dirtyBefore = tab.IsDirty;
+            var saved = tab.LastSavedText;
+            var caret = tab.CaretOffset;
+            tab.SetEditorText(file.Change.Updated, file.Change.Edits.Reverse()
+                .Select(edit => new SourceTextEdit(edit.Offset, edit.Before, edit.After)).ToArray());
+            tab.CaretOffset = TranslateCaret(caret, file.Change.Edits);
+            undo.Add(new(tab, tab.TextRevision, tab.SourcePathRevision, saved, dirtyBefore, file.Change));
+        }
+
+        if (undo.All(item => !ReferenceEquals(item.Document, SelectedDocument))) SelectedDocument = undo[0].Document;
+        _lastWorkspaceReplacement = new(root, workspaceRequest, operation, undo);
+        OnPropertyChanged(nameof(HasWorkspaceReplacementUndo));
+        OnPropertyChanged(nameof(UndoWorkspaceEditLabel));
+        StatusText = $"{summary} in {undo.Count} draft(s). Nothing was saved to disk.";
     }
 
     internal void UndoWorkspaceReplacement()
@@ -131,7 +140,7 @@ public sealed partial class MainWindowViewModel
             item.Document.CaretOffset = TranslateCaret(caret, reverse);
             item.Document.IsDirty = item.DirtyBefore;
         }
-        StatusText = $"Undid Replace in Files in {undo.Items.Count} draft(s).";
+        StatusText = $"Undid {undo.Operation} in {undo.Items.Count} draft(s).";
     }
 
     private void ClearWorkspaceReplacementUndo()
@@ -139,6 +148,7 @@ public sealed partial class MainWindowViewModel
         if (_lastWorkspaceReplacement is null) return;
         _lastWorkspaceReplacement = null;
         OnPropertyChanged(nameof(HasWorkspaceReplacementUndo));
+        OnPropertyChanged(nameof(UndoWorkspaceEditLabel));
     }
 
     private static WorkspaceReplacementReview Changed(string file) => new([], $"{file} changed or is unavailable. Review again; nothing was edited.");
@@ -155,7 +165,8 @@ public sealed partial class MainWindowViewModel
         return caret + delta;
     }
 
-    private sealed record WorkspaceReplacementUndo(string Root, long WorkspaceRequest, IReadOnlyList<WorkspaceReplacementUndoItem> Items);
+    private sealed record WorkspaceReplacementUndo(string Root, long WorkspaceRequest, string Operation,
+        IReadOnlyList<WorkspaceReplacementUndoItem> Items);
     private sealed record WorkspaceReplacementUndoItem(DocumentTabViewModel Document, long TextRevision, long PathRevision, string Saved,
         bool DirtyBefore, WorkspaceReplacement.Change Change);
 }

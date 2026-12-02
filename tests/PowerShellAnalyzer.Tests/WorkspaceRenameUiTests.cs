@@ -1,0 +1,111 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class WorkspaceRenameUiTests
+{
+    private const string Old = "Get-PsaRelayStatus";
+    private const string New = "Read-PsaRelayStatus";
+    private const string Helper = "function Get-PsaRelayStatus { 'ready' }";
+    private const string Caller = ". \"$PSScriptRoot/Relay.ps1\"\r\nGet-PsaRelayStatus # Get-PsaRelayStatus\r\n";
+
+    [AvaloniaFact]
+    public async Task PreviewsAndUndoesARequiredCrossFileBatchWithoutSavingOrExecuting()
+    {
+        var root = WorkspaceReferenceTests.CreateWorkspace();
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var helper = Path.Combine(root.FullName, "Relay.ps1");
+            var caller = Path.Combine(root.FullName, "Report.ps1");
+            await File.WriteAllTextAsync(helper, Helper, token);
+            await File.WriteAllTextAsync(caller, Caller, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var owner = shell.Window;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(helper, token);
+            var original = vm.SelectedDocument!;
+            var draft = Helper + "\n# keep this local edit";
+            original.Text = draft;
+            var dialog = await ReviewAsync(owner);
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(dialog.DataContext);
+            await UiTestHost.WaitForAsync(() => model.CanApply);
+            Assert.Equal("Rename Symbol", dialog.Title);
+            Assert.All(model.Files, file => Assert.False(file.CanExclude));
+            Assert.Equal(2, model.Files.Count);
+            Assert.Contains(model.Files, file => file.RelativePath == "Report.ps1" &&
+                file.Lines.Any(line => line.After == New + " # " + Old));
+            Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == caller);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "workspace-rename-symbol.png", shell.ContentRoot)));
+            Click(dialog, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.HasWorkspaceReplacementUndo);
+            Assert.Equal(draft.Replace(Old, New, StringComparison.Ordinal), original.Text);
+            var report = Assert.Single(vm.Documents, doc => doc.SourcePath == caller);
+            Assert.Equal(Caller.Replace("\r\n" + Old, "\r\n" + New, StringComparison.Ordinal), report.Text);
+            Assert.True(report.IsDirty && original.IsDirty);
+            Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+            Assert.Equal(Caller, await File.ReadAllTextAsync(caller, token));
+            Assert.Equal(Helper, await File.ReadAllTextAsync(helper, token));
+
+            var undo = owner.FindControl<MenuItem>("UndoWorkspaceReplaceMenuItem")!;
+            Assert.Equal("Undo Rename Symbol", undo.Header);
+            undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(draft, original.Text);
+            Assert.True(original.IsDirty);
+            Assert.Equal(Caller, report.Text);
+            Assert.False(report.IsDirty);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ANewWorkspaceFileAfterReviewVetoesTheEntireRename()
+    {
+        var root = WorkspaceReferenceTests.CreateWorkspace();
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var helper = Path.Combine(root.FullName, "Relay.ps1");
+            var caller = Path.Combine(root.FullName, "Report.ps1");
+            await File.WriteAllTextAsync(helper, Helper, token);
+            await File.WriteAllTextAsync(caller, Caller, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(helper, token);
+            var dialog = await ReviewAsync(shell.Window);
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(dialog.DataContext);
+            await UiTestHost.WaitForAsync(() => model.CanApply);
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "Added.ps1"), $"function {New} {{}}", token);
+            Click(dialog, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => model.Status.Contains("sources changed", StringComparison.Ordinal));
+            Assert.True(dialog.IsVisible);
+            Assert.Equal(Helper, vm.SelectedDocument?.Text);
+            Assert.DoesNotContain(vm.Documents, doc => doc.SourcePath == caller);
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+            dialog.Close();
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task<WorkspaceReplaceWindow> ReviewAsync(Window owner)
+    {
+        Assert.True(owner.FindControl<DocumentAreaView>("DocumentArea")!.FocusActiveEditor());
+        UiTestHost.FindRequiredDescendant<TextEditor>(owner, "Editor").CaretOffset = "function ".Length;
+        owner.FindControl<MenuItem>("RenameWorkspaceSymbolMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<WorkspaceReplaceWindow>().Any());
+        var dialog = Assert.Single(owner.OwnedWindows.OfType<WorkspaceReplaceWindow>());
+        dialog.FindControl<TextBox>("RenameSymbolInput")!.Text = New;
+        Click(dialog, "ReviewWorkspaceRenameButton");
+        return dialog;
+    }
+
+    private static void Click(Window window, string name) =>
+        window.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+}

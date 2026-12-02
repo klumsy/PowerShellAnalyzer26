@@ -31,6 +31,7 @@ public sealed partial class PowerShellSession
         var skipped = request.Sources.SkippedSources;
         var limited = request.Sources.LimitReached;
         var candidates = 0;
+        var unresolvedCalls = 0;
         foreach (var source in request.Sources.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -57,13 +58,15 @@ public sealed partial class PowerShellSession
                 var binding = await ResolveReferenceCallAsync(source, word, request, cancellationToken).ConfigureAwait(false);
                 if (binding is not null && ReferenceEquals(binding.Source, anchor.Source) && binding.Offset == anchor.Offset)
                     entries.Add(ReferenceRow(source, word.Extent, false, binding.Witness));
+                else if (binding is null)
+                    unresolvedCalls++;
             }
             if (candidates > MaxReferenceCandidates)
                 break;
         }
         if (anchor.Witness is { } witness && !await witness.IsCurrentAsync(cancellationToken).ConfigureAwait(false))
             return null;
-        return new WorkspaceReferences(name.Text, entries, skipped, limited, anchor.Witness);
+        return new WorkspaceReferences(name.Text, entries, skipped, limited, anchor.Witness) { UnresolvedCalls = unresolvedCalls };
     }, cancellationToken);
 
     private async Task<ReferenceTarget?> ResolveReferenceCallAsync(WorkspaceSource source, StringConstantExpressionAst? word,

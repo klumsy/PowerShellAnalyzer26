@@ -209,7 +209,7 @@
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
                 <MenuItem x:Name="ReplaceInFilesMenuItem" Header="Replace in Files..." Click="OnReplaceInFilesClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+H"/>
-                <MenuItem x:Name="UndoWorkspaceReplaceMenuItem" Header="Undo Replace in Files" Click="OnUndoWorkspaceReplaceClick"
+                <MenuItem x:Name="UndoWorkspaceReplaceMenuItem" Header="{Binding UndoWorkspaceEditLabel}" Click="OnUndoWorkspaceReplaceClick"
                           IsEnabled="{Binding HasWorkspaceReplacementUndo}"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
                 <MenuItem x:Name="WorkspaceSymbolsMenuItem" Header="Go to Symbol..." Click="OnWorkspaceSymbolsClick"
@@ -218,6 +218,8 @@
                           InputGesture="Ctrl+Shift+M"/>
                 <MenuItem Header="Go to Definition" Click="OnGoToDefinitionMenuItemClick" InputGesture="Alt+F12"/>
                 <MenuItem x:Name="FindReferencesMenuItem" Header="Find References..." Click="OnFindReferencesClick" InputGesture="Shift+F12"/>
+                <MenuItem x:Name="RenameWorkspaceSymbolMenuItem" Header="Rename Symbol..." Click="OnRenameWorkspaceSymbolClick"
+                          IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"/>
                 <MenuItem Header="Go to Matching Delimiter" Click="OnGoToMatchingDelimiterMenuItemClick" InputGesture="Ctrl+Oem5"/>
                 <MenuItem Header="Select Matching Delimiters" Click="OnSelectMatchingDelimitersMenuItemClick"/>
                 <Separator/>

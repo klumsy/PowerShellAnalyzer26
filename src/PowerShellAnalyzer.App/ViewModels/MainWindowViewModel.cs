@@ -2169,7 +2169,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             var request = runspace.LatestExecutionRequestId;
-            var prompt = await runspace.Session.GetPromptInfoAsync().ConfigureAwait(false);
+            var prompt = runspace.Session is IRunspacePromptInfoSource source
+                ? await source.GetPromptInfoAsync().ConfigureAwait(false)
+                : new RunspacePromptInfo(await runspace.Session.GetPromptTextAsync().ConfigureAwait(false));
             if (_isDisposing || runspace.IsRetired || string.IsNullOrWhiteSpace(prompt.Text))
             {
                 return;

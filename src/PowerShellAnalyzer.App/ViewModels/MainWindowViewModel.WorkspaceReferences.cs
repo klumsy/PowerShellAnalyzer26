@@ -1,4 +1,5 @@
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -13,6 +14,7 @@ public sealed partial class MainWindowViewModel
         var revision = DefinitionWorkspaceRevision;
         var runspaceId = runspace.Session.ActiveLocalRunspaceId;
         var executionRevision = runspace.ExecutionRevision;
+        var renameSourceIntent = Interlocked.Read(ref _sourceRunIntent);
         var drafts = new Dictionary<WorkspaceSymbolBuffer, (DocumentTabViewModel Document, long Text, long Path)>(
             ReferenceEqualityComparer.Instance);
         foreach (var document in Documents)
@@ -21,7 +23,8 @@ public sealed partial class MainWindowViewModel
         var openScripts = drafts.Where(entry => entry.Key.Path is not null)
             .Select(entry => new WorkspaceScriptSnapshot(entry.Key.Path!, entry.Key.Text, entry.Value.Text)).ToArray();
 
-        return new(BuildAsync, OpenAsync);
+        (WorkspaceSources Sources, WorkspaceReferences References, string NewName, WorkspaceReplacementFile[] Files)? renamePreview = null;
+        return new(BuildAsync, OpenAsync, root is null ? null : CreateRename);
 
         bool IsCurrent() => !_isDisposing && revision == DefinitionWorkspaceRevision &&
             ReferenceEquals(SelectedDocument, origin) && ReferenceEquals(SelectedRunspace, runspace) &&
@@ -32,14 +35,79 @@ public sealed partial class MainWindowViewModel
                 entry.Value.Document.SourcePathRevision == entry.Value.Path &&
                 (entry.Key.Path is not { } path || _activeExplorerRelocation?.Contains(path) != true));
 
-        async Task<WorkspaceReferences?> BuildAsync(CancellationToken token)
+        async Task<WorkspaceReferenceRequest?> CaptureRequestAsync(CancellationToken token)
         {
             var catalog = await _workspaceSymbolIndex.ReadSourcesAsync(root, drafts.Keys.ToArray(), token);
             if (!IsCurrent() || catalog.Entries.FirstOrDefault(entry => entry.Buffer?.IsCurrent == true) is not { } source)
                 return null;
-            var result = await runspace.Session.FindWorkspaceReferencesAsync(new(root, source, caret, catalog, openScripts), token);
+            return new(root, source, caret, catalog, openScripts);
+        }
+
+        async Task<WorkspaceReferences?> BuildAsync(CancellationToken token)
+        {
+            if (await CaptureRequestAsync(token) is not { } request) return null;
+            var result = await runspace.Session.FindWorkspaceReferencesAsync(request, token);
             return IsCurrent() ? result : null;
         }
+
+        WorkspaceReplaceViewModel CreateRename(Func<bool> isDialogCurrent) =>
+            new(root!, ReviewRenameAsync, ApplyRenameAsync, isDialogCurrent, isRename: true);
+
+        async Task<WorkspaceReplacementReview> ReviewRenameAsync(string _, string newName, bool __, CancellationToken token)
+        {
+            renamePreview = null;
+            if (!CanApplyRename() || await CaptureRequestAsync(token) is not { } request || !CanApplyRename())
+                return StaleRename();
+            var analysis = await runspace.Session.AnalyzeWorkspaceRenameAsync(request, newName, token);
+            if (!CanApplyRename()) return StaleRename();
+            if (analysis.References is not { } matches) return new([], analysis.Message);
+
+            var files = new List<WorkspaceReplacementFile>();
+            foreach (var group in matches.Entries.GroupBy(entry => entry.Source))
+            {
+                var source = group.Key;
+                if (source.Path is not { } filePath) return StaleRename();
+                var change = await Task.Run(() => WorkspaceReplacement.ComposeRename(source, group.ToArray(),
+                    matches.Name, newName, token), token);
+                if (!CanApplyRename() || change is not { Edits.Count: > 0 }) return StaleRename();
+                WorkspaceReplacementBuffer? buffer = source.Buffer is { } open && drafts.TryGetValue(open, out var draft)
+                    ? new(new(filePath, source.Text, draft.Document.IsDirty, draft.Document.LastSavedText), draft.Document, draft.Text, draft.Path)
+                    : null;
+                files.Add(new(filePath, source.DisplayPath, buffer, change, canExclude: false));
+            }
+
+            var reviewed = files.ToArray();
+            renamePreview = (request.Sources, matches, newName, reviewed);
+            return new(reviewed, analysis.Message + " Aliases and dynamically computed names are not rewritten.");
+        }
+
+        async Task<string?> ApplyRenameAsync(IReadOnlyList<WorkspaceReplacementFile> selected, CancellationToken token)
+        {
+            if (root is null || renamePreview is not { } review || !review.Files.SequenceEqual(selected) ||
+                !CanApplyRename() || await CaptureRequestAsync(token) is not { } current ||
+                current.Sources.LimitReached || current.Sources.SkippedSources != 0 ||
+                !current.Sources.Entries.SequenceEqual(review.Sources.Entries))
+                return StaleRename().Message;
+
+            foreach (var witness in review.References.Entries.Select(entry => entry.Witness).Prepend(review.References.AnchorWitness)
+                .OfType<IDefinitionDiskWitness>().Distinct<IDefinitionDiskWitness>(ReferenceEqualityComparer.Instance))
+            {
+                if (!await witness.IsCurrentAsync(token)) return StaleRename().Message;
+            }
+
+            if (token.IsCancellationRequested || !CanApplyRename() || selected.Any(file =>
+                file.Buffer is { } open && !open.IsCurrent(Documents.FirstOrDefault(tab => PathsEqual(tab.SourcePath, file.FullPath)))))
+                return StaleRename().Message;
+
+            ApplyWorkspaceDraftEdits(root, revision, "Rename Symbol", selected,
+                $"Renamed {review.References.Name} to {review.NewName}");
+            return null;
+        }
+
+        bool CanApplyRename() => IsCurrent() && renameSourceIntent == Interlocked.Read(ref _sourceRunIntent) &&
+            !_documentFileOperationInProgress && _activeExplorerRelocation is null;
+
+        static WorkspaceReplacementReview StaleRename() => new([], "Workspace sources changed. Nothing was renamed.");
 
         async Task<WorkspaceSymbolNavigation?> OpenAsync(WorkspaceReferences result, WorkspaceReference entry, CancellationToken token)
         {
@@ -82,5 +150,6 @@ public sealed partial class MainWindowViewModel
     }
 
     internal sealed record ReferenceSearch(Func<CancellationToken, Task<WorkspaceReferences?>> Build,
-        Func<WorkspaceReferences, WorkspaceReference, CancellationToken, Task<WorkspaceSymbolNavigation?>> Open);
+        Func<WorkspaceReferences, WorkspaceReference, CancellationToken, Task<WorkspaceSymbolNavigation?>> Open,
+        Func<Func<bool>, WorkspaceReplaceViewModel>? CreateRename);
 }

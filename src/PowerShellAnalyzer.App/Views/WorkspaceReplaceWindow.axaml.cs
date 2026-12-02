@@ -9,7 +9,7 @@ public partial class WorkspaceReplaceWindow : Window
     public WorkspaceReplaceWindow()
     {
         InitializeComponent();
-        Opened += (_, _) => ReplaceSearchInput.Focus();
+        Opened += (_, _) => (Model?.IsRename == true ? RenameSymbolInput : ReplaceSearchInput).Focus();
         Closed += (_, _) => Model?.Dispose();
     }
 

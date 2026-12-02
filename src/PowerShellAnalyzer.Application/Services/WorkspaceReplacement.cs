@@ -14,6 +14,32 @@ public static class WorkspaceReplacement
     public static bool IsValidReplacement(string replacement) => replacement.Length <= MaximumReplacementLength &&
         replacement.AsSpan().IndexOfAny('\r', '\n', '\0') < 0;
 
+    public static Change? ComposeRename(WorkspaceSource source, IReadOnlyList<WorkspaceReference> occurrences,
+        string oldName, string newName, CancellationToken token = default)
+    {
+        if (source.Path is not { } path || source.Text.Length > WorkspaceTextMatch.MaxSourceCharacters) return null;
+        var fingerprint = WorkspaceTextMatch.Fingerprint(source.Text);
+        var matches = new List<WorkspaceTextMatch>();
+        foreach (var occurrence in occurrences)
+        {
+            token.ThrowIfCancellationRequested();
+            var start = occurrence.Offset - occurrence.Column + 1;
+            if (!ReferenceEquals(occurrence.Source, source) || start < 0 || occurrence.Offset < start ||
+                occurrence.Length != oldName.Length || occurrence.Offset > source.Text.Length - occurrence.Length ||
+                !source.Text.AsSpan(occurrence.Offset, occurrence.Length).Equals(oldName, StringComparison.OrdinalIgnoreCase))
+                return null;
+            var tail = source.Text.AsSpan(start);
+            var newline = tail.IndexOfAny('\r', '\n');
+            var line = (newline >= 0 ? tail[..newline] : tail).ToString();
+            var spelling = source.Text.Substring(occurrence.Offset, occurrence.Length);
+            var match = new WorkspaceTextMatch(path, source.DisplayPath, occurrence.Line, occurrence.Column, line,
+                "", spelling, "", source.Buffer is not null) { SourceFingerprint = fingerprint };
+            if (match.LocateIn(source.Text) != occurrence.Offset) return null;
+            matches.Add(match);
+        }
+        return Compose(source.Text, matches, newName, token);
+    }
+
     public static Change? Compose(string source, IReadOnlyList<WorkspaceTextMatch> matches, string replacement, CancellationToken token = default)
     {
         if (source.Length > WorkspaceTextMatch.MaxSourceCharacters || !IsValidReplacement(replacement)) return null;

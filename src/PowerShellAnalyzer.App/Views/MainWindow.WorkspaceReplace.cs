@@ -9,8 +9,9 @@ public partial class MainWindow
     private WorkspaceReplaceWindow? _workspaceReplacement;
 
     private async void OnReplaceInFilesClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceReplacementAsync();
+    private async void OnRenameWorkspaceSymbolClick(object? sender, RoutedEventArgs e) => await ShowWorkspaceReplacementAsync(rename: true);
 
-    private async Task ShowWorkspaceReplacementAsync()
+    private async Task ShowWorkspaceReplacementAsync(bool rename = false)
     {
         if (_workspaceReplacement is { } existing)
         {
@@ -20,8 +21,17 @@ public partial class MainWindow
         if (!IsVisible || DataContext is not MainWindowViewModel workspace) return;
 
         WorkspaceReplaceWindow? dialog = null;
-        if (workspace.CreateWorkspaceReplacement(() => dialog is not null && ReferenceEquals(_workspaceReplacement, dialog) &&
-            IsVisible && ReferenceEquals(DataContext, workspace)) is not { } model) return;
+        bool IsDialogCurrent() => dialog is not null && ReferenceEquals(_workspaceReplacement, dialog) &&
+            IsVisible && ReferenceEquals(DataContext, workspace);
+        var model = rename
+            ? DocumentArea.GetActiveEditorHelpSource() is { } editor
+                ? workspace.CreateWorkspaceReferenceSearch(editor.CaretOffset)?.CreateRename?.Invoke(IsDialogCurrent) : null
+            : workspace.CreateWorkspaceReplacement(IsDialogCurrent);
+        if (model is null)
+        {
+            if (rename) workspace.StatusText = "Rename Symbol needs an open workspace and an idle runspace.";
+            return;
+        }
         dialog = new WorkspaceReplaceWindow { DataContext = model };
         _workspaceReplacement = dialog;
         try
