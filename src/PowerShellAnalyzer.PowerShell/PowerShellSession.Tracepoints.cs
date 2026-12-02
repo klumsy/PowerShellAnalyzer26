@@ -1,7 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Runtime.CompilerServices;
-using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -155,18 +154,18 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private bool CanCaptureOwnedTracepoint(OwnedScriptBreakpointBinding binding, ChannelWriter<SessionEvent> writer) =>
+    private bool CanCaptureOwnedTracepoint(OwnedScriptBreakpointBinding binding, ExecutionEventStream writer) =>
         CanCaptureOwnedTracepoint(binding.Invocation, writer) && binding.Invocation.EntryPublished;
 
     // Caller holds _debugSync. Before entry is published the native stop must establish
     // its own exact frame; subsequent snapshots also require the established owner thread.
-    private bool CanCaptureOwnedTracepoint(OwnedDebugInvocation invocation, ChannelWriter<SessionEvent> writer) =>
+    private bool CanCaptureOwnedTracepoint(OwnedDebugInvocation invocation, ExecutionEventStream writer) =>
         ReferenceEquals(_activeEventWriter, writer) &&
         (!invocation.EntryPublished || ReferenceEquals(invocation.EntryExecutionThread, Thread.CurrentThread)) &&
         invocation.Lease is { } lease && OwnsRunningInvocation(lease);
 
     private PendingSteppedTrace? SnapshotSteppedTrace(OwnedDebugInvocation invocation, DebuggerStopEventArgs stop,
-        ChannelWriter<SessionEvent> writer)
+        ExecutionEventStream writer)
     {
         if (stop.Breakpoints.Count != 0 || _tracepointHits > TracepointHitLimit ||
             invocation.Request.SourcePath is not { } expectedPath || !SameBreakpointPath(stop.InvocationInfo.ScriptName, expectedPath) ||
@@ -251,7 +250,7 @@ public sealed partial class PowerShellSession
         return values;
     }
 
-    private void PublishTracepoint(ChannelWriter<SessionEvent> writer, LineBreakpoint breakpoint,
+    private void PublishTracepoint(ExecutionEventStream writer, LineBreakpoint breakpoint,
         TracepointRegistration registration, TracepointValue[] values)
     {
         if (_tracepointHits > TracepointHitLimit) return;

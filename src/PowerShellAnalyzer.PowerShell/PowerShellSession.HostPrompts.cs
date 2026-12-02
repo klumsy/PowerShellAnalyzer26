@@ -1,7 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Host;
 using System.Security;
-using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -10,9 +9,9 @@ public sealed partial class PowerShellSession
 {
     private HostInteraction? _hostInteraction;
 
-    private sealed class HostInteraction(ChannelWriter<SessionEvent> writer, CancellationToken cancellation, OwnedDebugLease? lease)
+    private sealed class HostInteraction(ExecutionEventStream writer, CancellationToken cancellation, OwnedDebugLease? lease)
     {
-        public ChannelWriter<SessionEvent> Writer { get; } = writer;
+        public ExecutionEventStream Writer { get; } = writer;
         public CancellationToken Cancellation { get; } = cancellation;
         public OwnedDebugLease? Lease { get; } = lease;
         public bool Retired { get; private set; }

@@ -170,6 +170,61 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
         grid.GetVisualDescendants().OfType<TreeDataGridRow>()
             .FirstOrDefault(row => row.IsEffectivelyVisible && row.Model is ResultTreeNodeViewModel { Row.OutputIndex: 0 });
 
+    [AvaloniaFact]
+    public async Task StopDuringSustainedOutputKeepsCapturedRowsAndRunsTheNextCommand()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var window = shell.Window;
+        var workspace = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(window);
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var stop = workspace.FindControl<Button>("CommandStopButton")!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        runspace.CommandText = """
+            for ($i = 0; $i -lt 1000000; $i++) {
+                if ($i % 128 -eq 0) {
+                    Write-Progress -Activity 'Reading sensor data' -Status "Captured $i samples"
+                }
+                [pscustomobject]@{
+                    Sequence = $i
+                    Sensor = 'Relay {0:D2}' -f ($i % 8)
+                    Temperature = 18 + ($i % 93) / 10.0
+                    State = if ($i % 11 -eq 0) { 'Monitor' } else { 'Nominal' }
+                }
+            }
+            """;
+
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsBusy && runspace.ResultRows.Count >= 256 &&
+            runspace.ProgressText.Contains("Reading sensor data", StringComparison.Ordinal) &&
+            FindFirstRow(grid) is not null);
+        var observed = runspace.ResultRows.Count;
+        Assert.True(stop.Focus());
+        window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy &&
+            runspace.VisibleResultRows.Count == runspace.ResultRows.Count);
+        Assert.False(runspace.HasProgress);
+        Assert.InRange(runspace.ResultRows.Count, observed, 999_999);
+        Assert.Equal(Enumerable.Range(0, runspace.ResultRows.Count), runspace.VisibleResultRows.Select(row => row.OutputIndex).Order());
+
+        var first = FindFirstRow(grid)!;
+        var target = first.TranslatePoint(new Point(72, first.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(target, MouseButton.Left);
+        window.MouseUp(target, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedResultRow?.OutputIndex == 0);
+        var snapshot = await UiTestHost.CaptureAsync(window, "sustained-pipeline-partial-results.png", shell.ContentRoot);
+        Assert.True(new FileInfo(snapshot).Length > 0);
+        output.WriteLine($"Headless screenshot: {snapshot}");
+
+        runspace.CommandText = "'Ready for the next command'";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 1);
+        Assert.Equal("Ready for the next command", Assert.Single(runspace.ResultRows));
+    }
+
     private sealed class CountingProjection : IResultTableProjectionService
     {
         private readonly ResultTableProjectionService _inner = new();

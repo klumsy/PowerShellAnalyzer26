@@ -207,6 +207,8 @@ public sealed partial class PowerShellSession
                 return false;
             }
             lease.Invocation.StopChosen = action == DebugResumeActionKind.Stop;
+            if (lease.Invocation.StopChosen)
+                _activeEventWriter?.StopDataAdmission();
             lease.Invocation.HasResumed |= action != DebugResumeActionKind.Stop;
             return true;
         }
@@ -228,6 +230,7 @@ public sealed partial class PowerShellSession
 
                 // A breakpoint on this same invocation may publish while the UI still says Running.
                 pipeline = _pipelineStopRequested = active;
+                _activeEventWriter?.StopDataAdmission();
                 stoppedAtBreakpoint = _debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true;
             }
 

@@ -34,6 +34,7 @@ public sealed partial class PowerShellSession
 
                 // Also covers a breakpoint still being published: its callback observes this request.
                 _pipelineStopRequested = pipeline;
+                _activeEventWriter?.StopDataAdmission();
                 stoppedAtBreakpoint = _debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true;
             }
 

@@ -54,7 +54,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private int _executionRequests;
     private long _executionRequestVersion;
     private System.Management.Automation.PowerShell? _pipelineStopRequested;
-    private ChannelWriter<SessionEvent>? _activeEventWriter;
+    private volatile ExecutionEventStream? _activeEventWriter;
     private readonly DebuggerLocalChangeTracker _debuggerLocalChanges = new();
     private volatile DebuggerEntry? _debuggerEntry;
     private volatile bool _wasStoppedInDebugger;
@@ -196,17 +196,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
         }
 
-        var channel = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions
-        {
-            SingleReader = true,
-            SingleWriter = false
-        });
-        var projected = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions { SingleWriter = true });
+        var events = new ExecutionEventStream();
 
         var errors = new List<string>();
         var powerShell = System.Management.Automation.PowerShell.Create();
         _tracepointHits = 0;
-        _activeEventWriter = channel.Writer;
         powerShell.Runspace = _runspace;
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
@@ -220,7 +214,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
 
         void CaptureOutput(PSObject? item) =>
-            WriteEvent(channel.Writer, new CapturedOutputEvent(item, DateTimeOffset.UtcNow));
+            events.PublishData(new CapturedOutputEvent(item, DateTimeOffset.UtcNow));
 
         var stopped = false;
         ResetPendingConsoleBuffer();
@@ -232,39 +226,39 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 (record.Exception is PipelineStoppedException || record.CategoryInfo.Reason == nameof(PipelineStoppedException)))
                 return;
             var text = record.ToString();
-            errors.Add(text);
-            WriteEvent(channel.Writer, new ErrorReceivedEvent(text, DateTimeOffset.UtcNow));
+            if (events.PublishData(new ErrorReceivedEvent(text, DateTimeOffset.UtcNow)))
+                errors.Add(text);
         };
 
         powerShell.Streams.Warning.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Warning[eventArgs.Index];
-            WriteEvent(channel.Writer, new WarningReceivedEvent(record.Message, DateTimeOffset.UtcNow));
+            events.PublishData(new WarningReceivedEvent(record.Message, DateTimeOffset.UtcNow));
         };
 
         powerShell.Streams.Verbose.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Verbose[eventArgs.Index];
-            WriteEvent(channel.Writer, new VerboseReceivedEvent(record.Message, DateTimeOffset.UtcNow));
+            events.PublishData(new VerboseReceivedEvent(record.Message, DateTimeOffset.UtcNow));
         };
 
         powerShell.Streams.Debug.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Debug[eventArgs.Index];
-            WriteEvent(channel.Writer, new DebugReceivedEvent(record.Message, DateTimeOffset.UtcNow));
+            events.PublishData(new DebugReceivedEvent(record.Message, DateTimeOffset.UtcNow));
         };
 
         powerShell.Streams.Information.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Information[eventArgs.Index];
             var text = SensitiveOutputDisplay.GetMarker(record.MessageData) ?? record.MessageData?.ToString() ?? string.Empty;
-            WriteEvent(channel.Writer, new InformationReceivedEvent(text, DateTimeOffset.UtcNow));
+            events.PublishData(new InformationReceivedEvent(text, DateTimeOffset.UtcNow));
         };
 
         powerShell.Streams.Progress.DataAdded += (_, eventArgs) =>
         {
             var record = powerShell.Streams.Progress[eventArgs.Index];
-            WriteEvent(channel.Writer, new ProgressUpdatedEvent(
+            events.PublishData(new ProgressUpdatedEvent(
                 new ProgressUpdate(
                     record.ActivityId,
                     record.Activity,
@@ -275,7 +269,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 DateTimeOffset.UtcNow));
         };
 
-        WriteEvent(channel.Writer, new ExecutionStartedEvent(request.DisplayName ?? request.Kind.ToString(), DateTimeOffset.UtcNow));
+        WriteEvent(events, new ExecutionStartedEvent(request.DisplayName ?? request.Kind.ToString(), DateTimeOffset.UtcNow));
 
         var lockDuringAuthorization = OperatingSystem.IsWindows() && expectedDebugPath is not null;
         var debuggerEntry = request.StepAtEntry || lockDuringAuthorization
@@ -283,7 +277,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 request.StepAtEntry, lockDuringAuthorization ? expectedDebugPath : null)
             : null;
         var hostInteraction = request.AllowHostInteraction && !processAttach
-            ? new HostInteraction(channel.Writer, cancellationToken, ownedInvocation?.Lease) : null;
+            ? new HostInteraction(events, cancellationToken, ownedInvocation?.Lease) : null;
         lock (_pipelineSync)
         {
             if (ownedInvocation is not null)
@@ -295,6 +289,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     _activeOwnedDebugInvocation = ownedInvocation;
                 }
             }
+            _activeEventWriter = events;
             _activePowerShell = powerShell;
             _activeDebugLaunchId = request.DebugLaunchId;
             _hostInteraction = hostInteraction;
@@ -304,7 +299,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
 
         // Keep preview generation out of the runspace's execution context (ETS can invoke script code).
-        _ = Task.Run(() => ProjectExecutionEventsAsync(channel.Reader, projected.Writer));
+        _ = Task.Run(() => ProjectExecutionEventsAsync(events));
         _ = Task.Run(() =>
         {
             IReadOnlyList<BreakpointInfo>? previousBindings = null;
@@ -475,16 +470,16 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
 
                 if (processBridge is not null)
-                    WriteEvent(channel.Writer, new InformationReceivedEvent(
+                    WriteEvent(events, new InformationReceivedEvent(
                         $"Attaching to PowerShell process {pickerAttach!.HostProcess!.ProcessId}. Waiting for a PowerShell statement.", DateTimeOffset.UtcNow));
                 using var processCancellation = processBridge is null ? default : cancellationToken.Register(
                     () => _ = StopAsync());
                 if (_activePickerAttachTarget is { } attachTarget)
                 {
-                    ArmPickerBreakWhenAttached(powerShell, asyncResult, attachTarget, entry => WriteEvent(channel.Writer, entry));
+                    ArmPickerBreakWhenAttached(powerShell, asyncResult, attachTarget, entry => WriteEvent(events, entry));
                 }
                 powerShell.EndInvoke(asyncResult);
-                stopped = processAttach && ReferenceEquals(_pipelineStopRequested, powerShell);
+                stopped = events.DataAdmissionStopped || processAttach && ReferenceEquals(_pipelineStopRequested, powerShell);
             }
             catch (PipelineStoppedException)
             {
@@ -498,7 +493,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             {
                 debugSourceError = error.Message;
                 errors.Add(error.Message);
-                WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                WriteEvent(events, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
             }
             catch (RuntimeException runtimeException)
             {
@@ -509,13 +504,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 else
                 {
                     errors.Add(runtimeException.Message);
-                    WriteEvent(channel.Writer, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
+                    WriteEvent(events, new ErrorReceivedEvent(runtimeException.Message, DateTimeOffset.UtcNow));
                 }
             }
             catch (Exception exception)
             {
                 errors.Add(exception.Message);
-                WriteEvent(channel.Writer, new ErrorReceivedEvent(exception.Message, DateTimeOffset.UtcNow));
+                WriteEvent(events, new ErrorReceivedEvent(exception.Message, DateTimeOffset.UtcNow));
             }
             finally
             {
@@ -548,7 +543,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     catch (Exception error)
                     {
                         errors.Add(error.Message);
-                        WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                        WriteEvent(events, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
                     }
                 }
                 var resetError = ownedInvocation?.UsedLocalPause == true
@@ -557,7 +552,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     var message = $"Could not reset debugger stepping: {resetError}";
                     errors.Add(message);
-                    WriteEvent(channel.Writer, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
+                    WriteEvent(events, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
                 }
 
                 if (previousBindings is not null)
@@ -569,7 +564,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     catch (Exception error)
                     {
                         errors.Add(error.Message);
-                        WriteEvent(channel.Writer, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
+                        WriteEvent(events, new ErrorReceivedEvent(error.Message, DateTimeOffset.UtcNow));
                     }
                 }
 
@@ -585,7 +580,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     {
                         var message = $"Could not restore the PowerShell working location: {error.Message}";
                         errors.Add(message);
-                        WriteEvent(channel.Writer, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
+                        WriteEvent(events, new ErrorReceivedEvent(message, DateTimeOffset.UtcNow));
                     }
                 }
 
@@ -596,9 +591,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     debugSourceError = sourceError;
                     errors.Add(sourceError);
                 }
-                WriteEvent(channel.Writer, new PipelineFinishedEvent(request.ScriptText,
+                WriteEvent(events, new PipelineFinishedEvent(request.ScriptText,
                     stopped || _wasStoppedInDebugger, errors.AsReadOnly(), DateTimeOffset.UtcNow, debugSourceError));
-                channel.Writer.TryComplete();
+                events.Complete();
                 lock (_pipelineSync)
                 {
                     lock (_debugSync)
@@ -625,14 +620,14 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 finally
                 {
                     _debuggerLocalChanges.Reset();
-                    if (ReferenceEquals(_activeEventWriter, channel.Writer))
+                    if (ReferenceEquals(_activeEventWriter, events))
                         _activeEventWriter = null;
                     _executionGate.Release();
                 }
             }
         });
 
-        return projected.Reader;
+        return events.Reader;
     }
 
     public Task StopAsync(CancellationToken cancellationToken = default)
@@ -656,6 +651,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         lock (_pipelineSync)
         {
             _hostInteraction?.Retire();
+            _activeEventWriter?.StopDataAdmission();
             if (_debuggerEntry is { } entry)
             {
                 entry.StopRequested = true;
@@ -687,6 +683,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         {
             if (ReferenceEquals(_activePowerShell, activePipeline))
             {
+                _activeEventWriter?.StopDataAdmission();
                 DisarmPendingPauseBeforeStop();
                 stop = activePipeline.BeginStop(null, null);
             }
@@ -709,6 +706,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
 
             entry.StopRequested = true;
+            _activeEventWriter?.StopDataAdmission();
             lock (_debugSync)
             {
                 _pipelineStopRequested = pipeline;
@@ -1581,6 +1579,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
 
             _disposed = true;
+            _activeEventWriter?.StopDataAdmission();
             RetirePreparedOwnedDebugInvocation();
         }
 
@@ -2485,7 +2484,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 return false;
             }
 
-            return _debugResumeSource?.TrySetResult(action) == true;
+            if (_debugResumeSource?.TrySetResult(action) != true)
+                return false;
+
+            if (action == DebugResumeActionKind.Stop)
+                _activeEventWriter?.StopDataAdmission();
+
+            return true;
         }
     }
 
@@ -2500,6 +2505,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
     internal void WriteHostText(string text, bool appendNewLine)
     {
+        var writer = _activeEventWriter;
+        var canWait = CanWaitForHostOutput();
+        string normalized;
+        string prefix;
+        int lastNewline;
         lock (_consoleSync)
         {
             if (_suppressWatchHostOutput)
@@ -2507,25 +2517,71 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 return;
             }
 
-            var normalized = StripAnsiSequences(text).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            normalized = StripAnsiSequences(text).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
             if (_ownedImmediateOutput is { } immediate)
             {
                 immediate.Write(normalized, appendNewLine);
                 return;
             }
-            _pendingConsoleLine.Append(normalized);
-
             if (appendNewLine)
+                normalized += "\n";
+
+            lastNewline = normalized.LastIndexOf('\n');
+            if (lastNewline < 0)
             {
-                _pendingConsoleLine.Append('\n');
+                _pendingConsoleLine.Append(normalized);
+                return;
             }
 
-            EmitPendingConsoleLinesLocked();
+            prefix = _pendingConsoleLine.ToString();
+            _pendingConsoleLine.Clear();
+            _pendingConsoleLine.Append(normalized.AsSpan(lastNewline + 1));
+            if (!canWait || _capturedConsoleLines is not null)
+            {
+                PublishLines(waitForReader: false);
+                return;
+            }
+        }
+
+        // A single host write can contain many lines. Don't stage it as a list of events
+        // before admission, and never wait for the reader under _consoleSync.
+        PublishLines(waitForReader: true);
+
+        void PublishLines(bool waitForReader)
+        {
+            for (var start = 0; start <= lastNewline;)
+            {
+                var end = normalized.IndexOf('\n', start);
+                var line = start == 0 && prefix.Length != 0
+                    ? string.Concat(prefix, normalized.AsSpan(0, end))
+                    : normalized[start..end];
+                var update = new ConsoleTextReceivedEvent(line, DateTimeOffset.UtcNow);
+                if (waitForReader)
+                {
+                    if (writer?.PublishData(update) != true)
+                    {
+                        lock (_consoleSync)
+                        {
+                            if (ReferenceEquals(writer, _activeEventWriter) && writer?.DataAdmissionStopped == true)
+                                _pendingConsoleLine.Clear();
+                        }
+                        return;
+                    }
+                }
+                else
+                {
+                    CaptureConsoleLineLocked(line);
+                    WriteEvent(writer, update);
+                }
+                start = end + 1;
+            }
         }
     }
 
     internal void ClearHostText()
     {
+        var writer = _activeEventWriter;
+        var canWait = CanWaitForHostOutput();
         lock (_consoleSync)
         {
             if (_suppressWatchHostOutput)
@@ -2539,10 +2595,23 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
 
             _pendingConsoleLine.Clear();
+            canWait &= _capturedConsoleLines is null;
             _capturedConsoleLines?.Clear();
         }
 
-        WriteEvent(_activeEventWriter, new ConsoleClearedEvent(DateTimeOffset.UtcNow));
+        PublishHostOutput(writer, new ConsoleClearedEvent(DateTimeOffset.UtcNow), canWait);
+    }
+
+    // Debugger evaluations can be canceled without stopping their parked pipeline.
+    private bool CanWaitForHostOutput() =>
+        !_isDebuggerStopped && !Monitor.IsEntered(_pipelineSync) && !Monitor.IsEntered(_debugSync);
+
+    private static void PublishHostOutput(ExecutionEventStream? owner, SessionEvent output, bool canWait)
+    {
+        if (canWait)
+            owner?.PublishData(output);
+        else
+            owner?.PublishControl(output);
     }
 
     private static ExecutionWrapper BuildExecutionScript(ExecutionRequest request)
@@ -2566,10 +2635,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         DateTimeOffset Timestamp, string? DebugSourceError)
         : SessionEvent(Timestamp);
 
-    private static async Task ProjectExecutionEventsAsync(ChannelReader<SessionEvent> source, ChannelWriter<SessionEvent> destination)
+    private static Task ProjectExecutionEventsAsync(ExecutionEventStream events)
     {
         var outputObjects = new List<object?>();
-        await foreach (var sessionEvent in source.ReadAllAsync().ConfigureAwait(false))
+        return events.ProjectAsync(Project);
+
+        SessionEvent Project(SessionEvent sessionEvent)
         {
             if (sessionEvent is CapturedOutputEvent captured)
             {
@@ -2586,23 +2657,18 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
 
                 outputObjects.Add(value);
-                WriteEvent(destination, new OutputReceivedEvent(text, value, captured.Timestamp));
+                return new OutputReceivedEvent(text, value, captured.Timestamp);
             }
-            else if (sessionEvent is PipelineFinishedEvent finished)
+            if (sessionEvent is PipelineFinishedEvent finished)
             {
                 var summary = new ExecutionSummary(finished.ScriptText, finished.WasStopped, outputObjects.AsReadOnly(), finished.Errors)
                 {
                     DebugSourceError = finished.DebugSourceError
                 };
-                WriteEvent(destination, new ExecutionCompletedEvent(summary, finished.Timestamp));
+                return new ExecutionCompletedEvent(summary, finished.Timestamp);
             }
-            else
-            {
-                WriteEvent(destination, sessionEvent);
-            }
+            return sessionEvent;
         }
-
-        destination.TryComplete();
     }
 
     private static object? UnwrapPsObject(object? value)
@@ -2667,23 +2733,6 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
     }
 
-    private void EmitPendingConsoleLinesLocked()
-    {
-        while (true)
-        {
-            var newlineIndex = FindNewLineIndex(_pendingConsoleLine);
-            if (newlineIndex < 0)
-            {
-                return;
-            }
-
-            var line = _pendingConsoleLine.ToString(0, newlineIndex);
-            _pendingConsoleLine.Remove(0, newlineIndex + 1);
-            CaptureConsoleLineLocked(line);
-            WriteEvent(_activeEventWriter, new ConsoleTextReceivedEvent(line, DateTimeOffset.UtcNow));
-        }
-    }
-
     private void BeginConsoleCapture()
     {
         lock (_consoleSync)
@@ -2705,19 +2754,6 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private void CaptureConsoleLineLocked(string line)
     {
         _capturedConsoleLines?.Add(line);
-    }
-
-    private static int FindNewLineIndex(StringBuilder builder)
-    {
-        for (var index = 0; index < builder.Length; index++)
-        {
-            if (builder[index] == '\n')
-            {
-                return index;
-            }
-        }
-
-        return -1;
     }
 
     private static string StripAnsiSequences(string text) => AnsiSequenceRegex.Replace(text, string.Empty);
@@ -3316,9 +3352,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         return false;
     }
 
-    private static void WriteEvent(ChannelWriter<SessionEvent>? writer, SessionEvent sessionEvent)
+    private static void WriteEvent(ExecutionEventStream? writer, SessionEvent sessionEvent)
     {
-        writer?.TryWrite(sessionEvent);
+        writer?.PublishControl(sessionEvent);
     }
 
     private static HelpContent NormalizeHelpContent(HelpContent help, string query)
