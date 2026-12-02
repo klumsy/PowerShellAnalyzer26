@@ -20,7 +20,8 @@ public sealed class PowerShellSessionManager(IObjectInspectionService objectInsp
         cancellationToken.ThrowIfCancellationRequested();
         lock (_lifetimeSync)
             ObjectDisposedException.ThrowIf(_disposed, this);
-        var session = new PowerShellSession(name, objectInspection);
+        // Workbench provider browsing and source-only loader proofs share the stock Management cmdlets.
+        var session = new PowerShellSession(name, objectInspection, preloadBundledManagement: true);
         lock (_lifetimeSync)
         {
             if (!_disposed && !cancellationToken.IsCancellationRequested)

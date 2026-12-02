@@ -257,7 +257,7 @@ public sealed partial class PowerShellSession
                 ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
                 : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
                 : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken) ??
-                    (module is not null && module.Importers.All(importer => IsNativeModuleImporter(commands, importer, cancellationToken))
+                    (module is not null && ConfirmNativeWorkspaceModuleCommands(commands, module.NativeBindings, cancellationToken)
                         ? module.Help : null);
             cancellationToken.ThrowIfCancellationRequested();
             lock (_pipelineSync)

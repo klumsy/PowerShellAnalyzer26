@@ -1,4 +1,6 @@
-. "$PSScriptRoot/Public/Get-PSASignalReading.ps1"
+foreach ($commandFile in Get-ChildItem -LiteralPath "$PSScriptRoot/Public" -File -Filter '*.ps1') {
+    . $commandFile.FullName
+}
 
 Set-Alias Get-PSASignal Get-PSASignalReading
 Export-ModuleMember -Function Get-PSASignalReading -Alias Get-PSASignal

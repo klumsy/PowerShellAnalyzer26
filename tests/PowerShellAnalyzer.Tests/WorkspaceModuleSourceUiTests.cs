@@ -72,18 +72,24 @@ public sealed class WorkspaceModuleSourceUiTests
     }
 
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(bool splitSource)
+    [InlineData("nested")]
+    [InlineData("split")]
+    [InlineData("folder")]
+    public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
-        var child = splitSource ? await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token) :
-            await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token);
+        var splitSource = layout != "nested";
+        var child = layout switch
+        {
+            "folder" => await WorkspaceModuleFolderLoadTests.WriteFixtureAsync(files, WorkspaceModuleFolderLoadTests.Loop, token),
+            "split" => await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token),
+            _ => await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token)
+        };
         var command = splitSource ? WorkspaceModuleHelpersTests.Command : WorkspaceModuleNestedTests.NestedFunction;
         var relative = splitSource ? WorkspaceModuleHelpersTests.RelativeLeaf : WorkspaceModuleNestedTests.NestedFile;
         var source = splitSource ? WorkspaceModuleHelpersTests.Leaf : WorkspaceModuleNestedTests.NestedSource;
-        var screenshotName = splitSource ? "workspace-split-module" : "workspace-nested-module";
+        var screenshotName = $"workspace-{layout}-module";
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         var window = shell.Window;

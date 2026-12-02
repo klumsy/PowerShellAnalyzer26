@@ -17,6 +17,8 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         @"\A(?:[A-Za-z0-9_][A-Za-z0-9_. -]*[/\\])*[A-Za-z0-9_][A-Za-z0-9_. -]*\.ps(?:m|d)1\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly List<(string Path, DiskSiblingSource.Stamp? Stamp)> _reads = [];
+    private readonly List<WorkspaceModuleFolderLoad.Snapshot> _folderReads = [];
+    internal HashSet<string> LoaderCommands { get; } = new(Names);
     private int _readCharacters;
 
     internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues,
@@ -26,19 +28,21 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         bool FromDraft, bool LiteralValues);
     private sealed record Manifest(string? Root, string[] Nested, string[]? Functions, string[]? Aliases);
 
-    public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, token);
+    public bool IsCurrent() => CheckSources(request.Caller.SourcePath, _reads, _folderReads, token);
 
-    internal IDefinitionDiskWitness CreateWitness() => new Witness(request.Caller.SourcePath, _reads.ToArray());
+    internal IDefinitionDiskWitness CreateWitness() => new Witness(request.Caller.SourcePath, _reads.ToArray(), _folderReads.ToArray());
 
     private static bool CheckSources(string caller, IReadOnlyList<(string Path, DiskSiblingSource.Stamp? Stamp)> reads,
-        CancellationToken cancellationToken) => DiskSiblingSource.IsOrdinaryFile(caller, cancellationToken) &&
+        IReadOnlyList<WorkspaceModuleFolderLoad.Snapshot> folders, CancellationToken cancellationToken) =>
+        DiskSiblingSource.IsOrdinaryFile(caller, cancellationToken) && folders.All(folder => folder.IsCurrent(cancellationToken)) &&
         reads.All(read => read.Stamp is { } stamp ? DiskSiblingSource.IsCurrent(read.Path, stamp, cancellationToken) :
             DiskSiblingSource.IsOrdinaryFile(read.Path, cancellationToken));
 
-    private sealed record Witness(string Caller, (string Path, DiskSiblingSource.Stamp? Stamp)[] Reads) : IDefinitionDiskWitness
+    private sealed record Witness(string Caller, (string Path, DiskSiblingSource.Stamp? Stamp)[] Reads,
+        WorkspaceModuleFolderLoad.Snapshot[] Folders) : IDefinitionDiskWitness
     {
         public Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
-            Task.Run(() => CheckSources(Caller, Reads, cancellationToken), cancellationToken);
+            Task.Run(() => CheckSources(Caller, Reads, Folders, cancellationToken), cancellationToken);
     }
 
     internal static string? ResolvePath(string workspace, string directory, string relative, bool scriptModuleOnly = false)
@@ -154,7 +158,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         }
         return true;
 
-        bool ReadScope(string file, int depth)
+        bool ReadScope(string file, int depth, bool fromFolder = false)
         {
             token.ThrowIfCancellationRequested();
             if (depth > MaximumScriptDepth || !sources.Add(file) || ReadSource(file) is not { } source ||
@@ -171,12 +175,27 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                     CommandSignatureContext.IsDeclarationIn(script.EndBlock, definition, nameToken, tokens, errors,
                         script.Extent.EndOffset, allowFilter: true))
                 {
-                    if (explicitExports || !localFunctions.Add(definition.Name)) return false;
+                    if (explicitExports || fromFolder && IsLoaderBinding(definition.Name) || !localFunctions.Add(definition.Name)) return false;
                     definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, true);
                     continue;
                 }
                 if (depth == 0 && statement is TypeDefinitionAst || IsLiteralInitializer(statement))
                     continue;
+                if (WorkspaceModuleFolderLoad.Parse(statement) is { } load)
+                {
+                    if (explicitExports || _folderReads.Count >= MaximumNestedModules || load.Commands.Any(IsShadowed) ||
+                        DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
+                            load.FolderSuffix.Replace('/', Path.DirectorySeparatorChar))) is not { } folder ||
+                        folder.IndexOfAny(['[', ']', '*', '?']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
+                        WorkspaceModuleFolderLoad.Read(folder, token) is not { } snapshot)
+                        return false;
+
+                    _folderReads.Add(snapshot);
+                    LoaderCommands.UnionWith(load.Commands);
+                    // Unique names and stable loader bindings make the projection independent of provider order.
+                    if (snapshot.Files.Any(child => !ReadScope(child, depth + 1, fromFolder: true))) return false;
+                    continue;
+                }
                 if (GetDirectCommand(statement) is not { } command) return false;
                 if (command.InvocationOperator == TokenKind.Dot)
                 {
@@ -185,7 +204,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                         DotSourcedDefinitionResolver.GetHelperRelativePath(helper) is not { } relative ||
                         DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
                             relative.Replace('/', Path.DirectorySeparatorChar))) is not { } child ||
-                        !IsInside(workspace, child) || !ReadScope(child, depth + 1))
+                        !IsInside(workspace, child) || !ReadScope(child, depth + 1, fromFolder))
                         return false;
                     continue;
                 }
@@ -201,7 +220,8 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                 }
                 else if ((IsCommand(command, "Set-Alias") || IsCommand(command, "New-Alias")) &&
                     command.CommandElements is [_, StringConstantExpressionAst name, StringConstantExpressionAst target] &&
-                    !explicitExports && IsBare(name.Value) && IsBare(target.Value) && localAliases.Add(name.Value))
+                    !explicitExports && IsBare(name.Value) && IsBare(target.Value) &&
+                    !(fromFolder && IsLoaderBinding(name.Value)) && localAliases.Add(name.Value))
                 {
                     aliases[name.Value] = target.Value;
                 }
@@ -209,6 +229,8 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
             }
             return true;
         }
+
+        bool IsShadowed(string name) => definitions.ContainsKey(name) || aliases.ContainsKey(name);
     }
 
     private static void KeepMatching<T>(Dictionary<string, T> binding, IReadOnlyList<string> patterns)
@@ -352,8 +374,13 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
         Left: VariableExpressionAst variable,
         Right: CommandExpressionAst { Redirections.Count: 0 } expression
     } && (variable.VariablePath.IsUnqualified || variable.VariablePath.IsScript) &&
-        !variable.VariablePath.UserPath.Split(':')[^1].Equals("PSScriptRoot", StringComparison.OrdinalIgnoreCase) &&
+        variable.VariablePath.UserPath.Split(':')[^1] is { } name &&
+        !Names.Equals(name, "PSScriptRoot") && !Names.Equals(name, "PSDefaultParameterValues") &&
         IsLiteralData(expression.Expression);
+
+    private static bool IsLoaderBinding(string name) => Names.Equals(name, WorkspaceModuleFolderLoad.Enumerate) ||
+        Names.Equals(name, WorkspaceModuleFolderLoad.ForEachItem) || Names.Equals(name, "Export-ModuleMember") ||
+        Names.Equals(name, "Set-Alias") || Names.Equals(name, "New-Alias");
 
     private static bool IsCommand(CommandAst command, string name) =>
         command.CommandElements[0] is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } literal &&

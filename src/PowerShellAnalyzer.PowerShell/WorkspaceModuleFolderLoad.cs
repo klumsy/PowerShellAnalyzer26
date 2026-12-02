@@ -1,0 +1,153 @@
+using System.Management.Automation.Language;
+using System.Text.RegularExpressions;
+
+namespace PowerShellAnalyzer.PowerShell;
+
+internal static class WorkspaceModuleFolderLoad
+{
+    internal const string Enumerate = "Get-ChildItem";
+    internal const string ForEachItem = "ForEach-Object";
+    private const int MaxEntries = 512;
+    private const int MaxFiles = 48;
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    private static readonly Regex Folder = new(@"\A(?:/[A-Za-z0-9_](?:[A-Za-z0-9_. -]*[A-Za-z0-9_-])?)*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal sealed record Load(string FolderSuffix, string[] Commands);
+    internal sealed record Snapshot(string Path, DiskSiblingSource.Stamp DirectoryVersion, string[] Files)
+    {
+        public bool IsCurrent(CancellationToken token) => Read(Path, token) is { } current &&
+            current.DirectoryVersion == DirectoryVersion && current.Files.SequenceEqual(Files, StringComparer.Ordinal);
+    }
+
+    internal static Load? Parse(StatementAst statement)
+    {
+        if (statement is ForEachStatementAst
+            {
+                Label: null, Flags: ForEachFlags.None, ThrottleLimit: null,
+                Variable: { VariablePath.IsUnqualified: true } variable,
+                Condition: PipelineAst condition,
+                Body: { Traps: null or { Count: 0 }, Statements: [var body] }
+            } && IsOrdinaryLoopVariable(variable.VariablePath.UserPath) &&
+            DotsFullName(body, name => Names.Equals(name, variable.VariablePath.UserPath)) && ReadEnumerationCommand(condition) is { } enumerate)
+        {
+            return ReadEnumeration(enumerate) is { } suffix ? new(suffix, [enumerate.GetCommandName()!]) : null;
+        }
+        if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } &&
+            IsCommand(each, ForEachItem, "Microsoft.PowerShell.Core") &&
+            ReadProcessBody(each) is { EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var action] },
+                ParamBlock: null, BeginBlock: null, ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
+                UsingStatements.Count: 0, Attributes.Count: 0 } &&
+            DotsFullName(action, name => Names.Equals(name, "_") || Names.Equals(name, "PSItem")) &&
+            ReadEnumeration(list) is { } relative)
+            return new(relative, [list.GetCommandName()!, each.GetCommandName()!]);
+        return null;
+    }
+
+    private static CommandAst? ReadEnumerationCommand(PipelineAst condition) => condition.PipelineElements switch
+    {
+        [CommandAst command] => command,
+        [CommandExpressionAst { Redirections.Count: 0, Expression: ParenExpressionAst { Pipeline: PipelineAst inner } }] =>
+            WorkspaceModuleExports.GetDirectCommand(inner),
+        [CommandExpressionAst { Redirections.Count: 0, Expression: ArrayExpressionAst {
+            SubExpression: { Traps: null or { Count: 0 }, Statements: [var inner] } } }] =>
+            WorkspaceModuleExports.GetDirectCommand(inner),
+        _ => null
+    };
+
+    internal static Snapshot? Read(string path, CancellationToken token)
+    {
+        if (DiskSiblingSource.ReadDirectoryStamp(path, token) is not { } before) return null;
+        try
+        {
+            var files = new List<string>();
+            var scanned = 0;
+            foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
+            {
+                token.ThrowIfCancellationRequested();
+                if (++scanned > MaxEntries) return null;
+                if (!entry.Name.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)) continue;
+                // Case variants and provider-specific exclusions are not safe to approximate.
+                if (files.Count == MaxFiles || !entry.Name.EndsWith(".ps1", StringComparison.Ordinal) || entry.Name.StartsWith('.') ||
+                    (entry.Attributes & (FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.System |
+                        FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                    return null;
+                files.Add(entry.FullName);
+            }
+            if (DiskSiblingSource.ReadDirectoryStamp(path, token) != before) return null;
+            files.Sort(StringComparer.Ordinal);
+            return new(path, before, files.ToArray());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadEnumeration(CommandAst command)
+    {
+        if (!IsCommand(command, Enumerate, "Microsoft.PowerShell.Management")) return null;
+        ExpandableStringExpressionAst? path = null;
+        var file = false;
+        var filter = false;
+        var literal = false;
+        for (var index = 1; index < command.CommandElements.Count; index++)
+        {
+            if (command.CommandElements[index] is CommandParameterAst { Argument: null } parameter)
+            {
+                var name = parameter.ParameterName;
+                if (Names.Equals(name, "File") && !file) file = true;
+                else if ((Names.Equals(name, "Path") || Names.Equals(name, "LiteralPath")) && path is null &&
+                    ++index < command.CommandElements.Count && command.CommandElements[index] is ExpandableStringExpressionAst namedPath)
+                {
+                    path = namedPath;
+                    literal = Names.Equals(name, "LiteralPath");
+                }
+                else if (Names.Equals(name, "Filter") && !filter && ++index < command.CommandElements.Count &&
+                    command.CommandElements[index] is StringConstantExpressionAst { Value: "*.ps1" }) filter = true;
+                else return null;
+            }
+            else if (path is null && command.CommandElements[index] is ExpandableStringExpressionAst positional)
+                path = positional;
+            else return null;
+        }
+        if (path is not { StringConstantType: StringConstantType.DoubleQuoted or StringConstantType.BareWord,
+                NestedExpressions: [VariableExpressionAst { VariablePath.IsUnqualified: true } root] } ||
+            !Names.Equals(root.VariablePath.UserPath, "PSScriptRoot") ||
+            !(Names.Equals(root.Extent.Text, "$PSScriptRoot") || Names.Equals(root.Extent.Text, "${PSScriptRoot}"))) return null;
+
+        var quote = path.StringConstantType == StringConstantType.DoubleQuoted ? 1 : 0;
+        var raw = path.Extent.Text;
+        if (raw.Length > 4096 || root.Extent.StartOffset != path.Extent.StartOffset + quote ||
+            quote == 1 && (raw[0] != '"' || raw[^1] != '"')) return null;
+        var relative = raw[(quote + root.Extent.Text.Length)..(raw.Length - quote)].Replace('\\', '/');
+        var glob = relative.EndsWith("/*.ps1", StringComparison.Ordinal);
+        if (glob == filter || glob && literal) return null;
+        var folder = glob ? relative[..^6] : relative;
+        return Folder.IsMatch(folder) ? folder.TrimStart('/') : null;
+    }
+
+    private static ScriptBlockAst? ReadProcessBody(CommandAst command) => command.CommandElements switch
+    {
+        [_, ScriptBlockExpressionAst script] => script.ScriptBlock,
+        [_, CommandParameterAst { Argument: null } flag, ScriptBlockExpressionAst script] when Names.Equals(flag.ParameterName, "Process") => script.ScriptBlock,
+        _ => null
+    };
+
+    private static bool DotsFullName(StatementAst statement, Func<string, bool> matches) =>
+        WorkspaceModuleExports.GetDirectCommand(statement) is { InvocationOperator: TokenKind.Dot, CommandElements:
+            [MemberExpressionAst { Static: false, NullConditional: false,
+                Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } item,
+                Member: StringConstantExpressionAst member }] } && matches(item.VariablePath.UserPath) && Names.Equals(member.Value, "FullName");
+
+    private static bool IsCommand(CommandAst command, string name, string module) =>
+        command is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0, CommandElements:
+            [StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } word, ..] } &&
+        word.Value == word.Extent.Text && (Names.Equals(word.Value, name) || Names.Equals(word.Value, $"{module}\\{name}"));
+
+    private static bool IsOrdinaryLoopVariable(string name) => CommandSignatureContext.IsBareName(name) &&
+        !name.StartsWith("PS", StringComparison.OrdinalIgnoreCase) && !name.EndsWith("Preference", StringComparison.OrdinalIgnoreCase) &&
+        !new[] { "_", "true", "false", "null", "foreach", "switch", "input", "ExecutionContext", "env", "Host", "HOME", "PID", "Error",
+            "Args", "Matches", "MyInvocation", "PWD", "PROFILE", "ShellId", "StackTrace", "IsLinux", "IsMacOS", "IsWindows", "IsCoreCLR" }
+            .Contains(name, Names);
+}

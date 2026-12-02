@@ -66,7 +66,7 @@ internal static class WorkspaceModuleCompletion
     }
 
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, string source, Preamble? preamble,
-        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<string, bool> isNativeImporter, CancellationToken token)
+        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, Func<IReadOnlyList<string>, bool> confirmBindings, CancellationToken token)
     {
         var caret = request.CaretOffset;
         if (ParseCaller(request, source, preamble, token) is not { } caller)
@@ -81,7 +81,7 @@ internal static class WorkspaceModuleCompletion
         var value = slot is null ? DotSourcedLiteralValues.FindValueSite(source, caret, caller.Script, caller.Tokens, invocation, name, baseline) : null;
         if (slot is null && value is null ||
             slot?.Kind != EditorDraftCompletion.SlotKind.CommandName && EditorDraftScope.HasUncertainParameters(invocation) ||
-            ReadImports(request, caller, invocation, preamble, token) is not { } imports || !imports.Importers.All(isNativeImporter))
+            ReadImports(request, caller, invocation, preamble, token) is not { } imports || !confirmBindings(imports.NativeBindings))
             return baseline;
 
         var commandSlot = slot?.Kind == EditorDraftCompletion.SlotKind.CommandName;
@@ -135,15 +135,15 @@ internal static class WorkspaceModuleCompletion
         var qualified = name.Value.Contains('\\');
         return scope.Exports.Where(export => Names.Equals(name.Value, qualified ? $"{export.Module}\\{export.Name}" : export.Name))
             .Take(2).ToArray() is [var match] && scope.Reader.IsCurrent()
-            ? new(name.Value, match, scope.Importers, scope.Reader.CreateWitness()) : null;
+            ? new(name.Value, match, scope.NativeBindings, scope.Reader.CreateWitness()) : null;
     }
 
     internal sealed record BoundExport(string InvocationName, WorkspaceModuleExports.Export Export,
-        IReadOnlyList<string> Importers, IDefinitionDiskWitness Witness);
+        IReadOnlyList<string> NativeBindings, IDefinitionDiskWitness Witness);
 
     private sealed record Caller(string Workspace, string Path, ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
     private sealed record ImportScope(WorkspaceModuleExports Reader, IReadOnlyList<WorkspaceModuleExports.Export> Exports,
-        IReadOnlySet<string> LocalNames, IReadOnlyList<string> Importers);
+        IReadOnlySet<string> LocalNames, IReadOnlyList<string> NativeBindings);
 
     private static Caller? ParseCaller(WorkspaceCompletionRequest request, string source, Preamble? preamble, CancellationToken token)
     {
@@ -214,6 +214,8 @@ internal static class WorkspaceModuleCompletion
             if (reader.Read(workspace, path) is not { } members) return null;
             exports.AddRange(members);
         }
+        if (reader.LoaderCommands.Any(localNames.Contains)) return null;
+        importers.UnionWith(reader.LoaderCommands);
         return new(reader, exports, localNames, importers.ToArray());
 
         bool ScanBlock(NamedBlockAst? block, PipelineAst? call, bool allowImport, bool repeat = false)

@@ -63,6 +63,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private volatile bool _disposed;
 
     public PowerShellSession(string name, IObjectInspectionService? objectInspection = null)
+        : this(name, objectInspection, preloadBundledManagement: false)
+    {
+    }
+
+    internal PowerShellSession(string name, IObjectInspectionService? objectInspection, bool preloadBundledManagement)
     {
         Name = name;
         _objectInspection = objectInspection ?? new ObjectInspectionService();
@@ -70,7 +75,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         _runspace = RunspaceFactory.CreateRunspace(_host, InitialSessionState.CreateDefault2());
         AnalyzerRunspaces.Add(_runspace, this);
         _runspace.Open();
-        _watchSessionState = InitializeInternalCommands();
+        _watchSessionState = InitializeInternalCommands(preloadBundledManagement);
         _runspace.Debugger.SetDebugMode(DebugModes.LocalScript);
         _runspace.Debugger.DebuggerStop += HandleDebuggerStop;
         _runspace.Debugger.BreakpointUpdated += HandleBreakpointUpdated;
@@ -914,15 +919,35 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         return NormalizeHelpContent(help, commandName);
     }
 
-    private SessionState InitializeInternalCommands()
+    private SessionState InitializeInternalCommands(bool preloadBundledManagement)
     {
         using var powerShell = System.Management.Automation.PowerShell.Create();
         powerShell.Runspace = _runspace;
+        if (preloadBundledManagement) LoadBundledManagementModule(powerShell);
         powerShell.AddScript(BuildInternalCommandBootstrap(), useLocalScope: false);
         powerShell.Invoke();
         powerShell.Commands.Clear();
         powerShell.AddScript("$ExecutionContext.SessionState", useLocalScope: false);
         return (SessionState)powerShell.Invoke().Single().BaseObject;
+    }
+
+    private static void LoadBundledManagementModule(System.Management.Automation.PowerShell powerShell)
+    {
+        const string module = "Microsoft.PowerShell.Management";
+        if (Path.GetDirectoryName(typeof(PSObject).Assembly.Location) is not { Length: > 0 } sdkDirectory) return;
+        var manifest = Path.Combine(sdkDirectory, "Modules", module, module + ".psd1");
+        if (!File.Exists(manifest)) return;
+
+        // Use the host's SDK bundle, not a similarly named module on PSModulePath.
+        powerShell.AddCommand("Microsoft.PowerShell.Core\\Import-Module").AddParameter("Name", manifest)
+            .AddParameter("ErrorAction", ActionPreference.SilentlyContinue);
+        try { powerShell.Invoke(); }
+        catch (RuntimeException) { /* The host can still run without an available loader binding. */ }
+        finally
+        {
+            powerShell.Commands.Clear();
+            powerShell.Streams.Error.Clear();
+        }
     }
 
     private static string BuildInternalCommandBootstrap()
@@ -1694,7 +1719,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
                     baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
-                        HasLiveCommand, name => IsNativeModuleImporter(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken),
+                        HasLiveCommand, names => ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, names, cancellationToken),
                         cancellationToken);
                 }
 

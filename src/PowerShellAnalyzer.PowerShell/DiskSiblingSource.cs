@@ -107,10 +107,24 @@ internal static class DiskSiblingSource
         }
     }
 
+    internal static Stamp? ReadDirectoryStamp(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var handle = OpenWithoutFollowingLinks(path, cancellationToken, directory: true);
+            return handle is null ? null : GetStamp(handle, directory: true);
+        }
+        catch (Exception error) when (IsUnavailable(error))
+        {
+            return null;
+        }
+    }
+
     private static bool IsUnavailable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or
         NotSupportedException or DllNotFoundException or EntryPointNotFoundException;
 
-    private static SafeFileHandle? OpenWithoutFollowingLinks(string path, CancellationToken cancellationToken)
+    private static SafeFileHandle? OpenWithoutFollowingLinks(string path, CancellationToken cancellationToken, bool directory = false)
     {
         if (OperatingSystem.IsMacOS())
         {
@@ -122,7 +136,7 @@ internal static class DiskSiblingSource
         {
             return OpenLinux(path, cancellationToken);
         }
-        return OperatingSystem.IsWindows() ? OpenWindows(path) : null;
+        return OperatingSystem.IsWindows() ? OpenWindows(path, directory) : null;
     }
 
     private static SafeFileHandle? OpenLinux(string path, CancellationToken cancellationToken)
@@ -160,7 +174,7 @@ internal static class DiskSiblingSource
         }
     }
 
-    private static SafeFileHandle? OpenWindows(string path)
+    private static SafeFileHandle? OpenWindows(string path, bool directory)
     {
         var root = Path.GetPathRoot(path);
         if (root is not { Length: 3 } || root[1] != ':')
@@ -172,7 +186,7 @@ internal static class DiskSiblingSource
         // just the final entry as FILE_OPEN_REPARSE_POINT would.
         const uint caseInsensitive = 0x40, dontReparse = 0x1000;
         const uint readData = 1, readAttributes = 0x80, synchronize = 0x100000, shareRead = 1;
-        const uint synchronous = 0x20, nonDirectory = 0x40;
+        const uint synchronous = 0x20, nonDirectory = 0x40, directoryFile = 0x1;
         var nativePath = @"\??\" + path;
         if (nativePath.Length >= ushort.MaxValue / 2)
         {
@@ -198,7 +212,7 @@ internal static class DiskSiblingSource
                     Attributes = caseInsensitive | dontReparse
                 };
                 return WindowsOpen(out var handle, readData | readAttributes | synchronize, ref attributes,
-                    out _, shareRead, synchronous | nonDirectory) >= 0
+                    out _, shareRead, synchronous | (directory ? directoryFile : nonDirectory)) >= 0
                     ? new SafeFileHandle(handle, ownsHandle: true) : null;
             }
             finally
@@ -214,22 +228,22 @@ internal static class DiskSiblingSource
 
     private static SafeFileHandle? Own(int fd) => fd < 0 ? null : new(new IntPtr(fd), ownsHandle: true);
 
-    private static Stamp? GetStamp(SafeFileHandle handle)
+    private static Stamp? GetStamp(SafeFileHandle handle, bool directory = false)
     {
         if (OperatingSystem.IsMacOS())
         {
-            const int typeMask = 0xf000, regular = 0x8000;
+            const int typeMask = 0xf000, regular = 0x8000, directoryMode = 0x4000;
             var result = RuntimeInformation.ProcessArchitecture == Architecture.X64
                 ? MacStatInode64(handle, out var info) : MacStat(handle, out info);
-            return result == 0 && (info.Mode & typeMask) == regular
+            return result == 0 && (info.Mode & typeMask) == (directory ? directoryMode : regular)
                 ? new(info.Device, info.Inode, info.Length, info.Modified, info.ModifiedNanos, info.Changed, info.ChangedNanos)
                 : null;
         }
         if (OperatingSystem.IsLinux())
         {
-            const int emptyPath = 0x1000, requested = 0x3c1, typeMask = 0xf000, regular = 0x8000;
+            const int emptyPath = 0x1000, requested = 0x3c1, typeMask = 0xf000, regular = 0x8000, directoryMode = 0x4000;
             if (LinuxStat(handle, "", emptyPath, requested, out var info) != 0 || (info.Mask & requested) != requested ||
-                (info.Mode & typeMask) != regular)
+                (info.Mode & typeMask) != (directory ? directoryMode : regular))
             {
                 return null;
             }
@@ -240,7 +254,8 @@ internal static class DiskSiblingSource
         const int fileBasicInfo = 0;
         const uint disk = 1;
         return WindowsFileType(handle) == disk && WindowsFileInfo(handle, out var file) &&
-            (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) == 0 &&
+            (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) ==
+                (directory ? FileAttributes.Directory : 0) &&
             WindowsBasicInfo(handle, fileBasicInfo, out var basic, 40)
             ? new(file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow,
                 ((ulong)file.SizeHigh << 32) | file.SizeLow, basic.Modified, 0, basic.Changed, 0)
