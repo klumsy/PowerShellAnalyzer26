@@ -45,6 +45,46 @@ public sealed partial class PowerShellSession
         ? TryEditBreakpointAsync<IReadOnlyList<BreakpointInfo>?>(GetBreakpointSnapshot, context, cancellationToken)
         : Task.FromResult<IReadOnlyList<BreakpointInfo>?>(null);
 
+    public Task<BreakpointBatchResult?> TryChangeBreakpointsAsync(IReadOnlyList<BreakpointInfo> expected,
+        BreakpointBatchChange change, BreakpointEditContext context, CancellationToken cancellationToken = default)
+    {
+        var selection = expected.ToArray();
+        return TryEditBreakpointAsync<BreakpointBatchResult?>(() =>
+        {
+            if (selection.Length == 0 || !Enum.IsDefined(change))
+            {
+                return null;
+            }
+
+            // Validate every reviewed definition before editing any of them under this admission.
+            var ids = new HashSet<int>();
+            foreach (var point in selection)
+            {
+                if (!ids.Add(point.Id) || _runspace.Debugger.GetBreakpoint(point.Id) is not { } native ||
+                    ToBreakpointInfo(native) != (point with { HitCount = native.HitCount }))
+                {
+                    return null;
+                }
+            }
+
+            var changed = 0;
+            var unchanged = 0;
+            var enabled = change == BreakpointBatchChange.Enable;
+            foreach (var point in selection)
+            {
+                if (change != BreakpointBatchChange.Remove && point.Enabled == enabled)
+                {
+                    unchanged++;
+                }
+                else if (change == BreakpointBatchChange.Remove ? RemoveBreakpoint(point.Id) : SetBreakpointEnabled(point.Id, enabled))
+                {
+                    changed++;
+                }
+            }
+            return new(changed, unchanged, selection.Length - changed - unchanged);
+        }, context, cancellationToken);
+    }
+
     private Task<T> TryEditBreakpointAsync<T>(Func<T> edit, BreakpointEditContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

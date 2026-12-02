@@ -274,6 +274,41 @@ public sealed partial class MainWindowViewModel
             breakpoint.Path == path && breakpoint.Line == line && breakpoint.Column == column && isStillSelected?.Invoke() != false;
     }
 
+    internal async Task ChangeSelectedBreakpointsAsync(RunspaceTabViewModel runspace, BreakpointInfo[] expected,
+        BreakpointBatchChange change, BreakpointEditContext context)
+    {
+        const string contextChanged = "The selected breakpoints or debugger context changed. No breakpoints were edited.";
+        if (!ReferenceEquals(SelectedRunspace, runspace))
+        {
+            return;
+        }
+        if (CaptureBreakpointEditContext(runspace) is null)
+        {
+            runspace.StatusText = contextChanged;
+            return;
+        }
+
+        try
+        {
+            var result = await runspace.Session.TryChangeBreakpointsAsync(expected, change, context).ConfigureAwait(false);
+            var action = change switch
+            {
+                BreakpointBatchChange.Enable => "Enabled",
+                BreakpointBatchChange.Disable => "Disabled",
+                _ => "Removed"
+            };
+            var message = result is null ? contextChanged
+                : $"{action} {result.Changed} of {expected.Length} selected breakpoints." +
+                  (result.Unchanged > 0 ? $" {result.Unchanged} already in that state." : "") +
+                  (result.Failed > 0 ? $" PowerShell did not change {result.Failed}." : "");
+            await PublishBreakpointChangeAsync(runspace, message).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception)
+        {
+            await PublishBreakpointChangeAsync(runspace, exception.Message).ConfigureAwait(false);
+        }
+    }
+
     private async Task ChangeBreakpointAsync(BreakpointViewModel? breakpoint, bool remove)
     {
         if (breakpoint is null || SelectedRunspace is not { } runspace || !CanChangeBreakpoint(breakpoint))

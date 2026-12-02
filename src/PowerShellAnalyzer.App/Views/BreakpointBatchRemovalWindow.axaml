@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.BreakpointBatchRemovalWindow"
+        Title="Remove Breakpoints" Width="440" Height="280" MinWidth="320" MinHeight="200"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#0D1117">
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <TextBlock x:Name="RemovalPrompt" TextWrapping="Wrap"/>
+    <ListBox Grid.Row="1" x:Name="ReviewedBreakpoints" AutomationProperties.Name="Breakpoints to remove">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="x:String">
+          <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+      <Button x:Name="CancelBatchRemovalButton" Classes="workbench" Content="Cancel" IsDefault="True"
+              IsCancel="True" Click="OnCancelClick"/>
+      <Button x:Name="ConfirmBatchRemovalButton" Classes="workbench" Content="Remove Selected" Click="OnConfirmClick"/>
+    </StackPanel>
+  </Grid>
+</Window>

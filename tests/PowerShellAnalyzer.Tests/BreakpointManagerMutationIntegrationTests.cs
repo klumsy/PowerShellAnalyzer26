@@ -44,16 +44,19 @@ public sealed class BreakpointManagerMutationIntegrationTests
             await consoleGate.Entered.WaitAsync(token);
             var disable = owner.TrySetBreakpointEnabledAsync(future.Id, false, firstContext, token);
             var remove = owner.TryRemoveBreakpointAsync(external.Id, firstContext, token);
+            var batch = owner.TryChangeBreakpointsAsync([external, future], BreakpointBatchChange.Remove, firstContext, token);
             var add = owner.TryAddNamedBreakpointAsync(BreakpointKind.Variable, "$other",
                 VariableBreakpointAccess.Read, path, firstContext, token);
             Assert.False(disable.IsCompleted);
             Assert.False(remove.IsCompleted);
+            Assert.False(batch.IsCompleted);
             Assert.False(add.IsCompleted);
             Assert.True(await owner.TryResumeDebuggerAsync(DebugResumeActionKind.StepOver, first.StopId, token));
             consoleGate.Release();
             await console;
             Assert.False(await disable);
             Assert.False(await remove);
+            Assert.Null(await batch);
             Assert.Null(await add);
 
             var second = (await ReadUntilAsync<DebuggerStoppedEvent>(events, token)).StopInfo;
@@ -66,7 +69,8 @@ public sealed class BreakpointManagerMutationIntegrationTests
             Assert.Same(original, session.NativeRunspace.Debugger.GetBreakpoint(external.Id));
 
             var current = Assert.IsAssignableFrom<BreakpointEditContext>(owner.CaptureBreakpointEditContext(second.StopId));
-            Assert.True(await owner.TrySetBreakpointEnabledAsync(external.Id, false, current, token));
+            var batchSelection = owner.GetBreakpointSnapshot().Where(point => point.Id == external.Id || point.Id == future.Id).ToArray();
+            Assert.Equal(new(2, 0, 0), await owner.TryChangeBreakpointsAsync(batchSelection, BreakpointBatchChange.Disable, current, token));
             Assert.Same(original, session.NativeRunspace.Debugger.GetBreakpoint(external.Id));
             var disabled = Assert.Single(owner.GetBreakpointSnapshot(), item => item.Id == external.Id);
             Assert.False(disabled.Enabled);
@@ -98,6 +102,37 @@ public sealed class BreakpointManagerMutationIntegrationTests
             await owner.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
             directory.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task BatchPreflightsEveryDefinitionAndLimitsChangesToTheExactSelection()
+    {
+        using var deadline = CreateDeadline();
+        var token = deadline.Token;
+        await using var session = new PowerShellSession("manager-batch-owner");
+        await using var peer = new PowerShellSession("manager-batch-peer");
+        var context = Assert.IsAssignableFrom<BreakpointEditContext>(session.CaptureBreakpointEditContext(null));
+        var path = Path.Combine(Path.GetTempPath(), "manager-batch.ps1");
+        var line = await session.AddLineBreakpointAsync(path, 1, token, deferBinding: true);
+        var command = Assert.IsType<BreakpointInfo>(await session.TryAddNamedBreakpointAsync(BreakpointKind.Command,
+            "Get-PsaBatch", VariableBreakpointAccess.Write, null, context, token));
+        var variable = Assert.IsType<BreakpointInfo>(await session.TryAddNamedBreakpointAsync(BreakpointKind.Variable,
+            "psaBatch", VariableBreakpointAccess.Write, null, context, token));
+        var originalCommand = session.NativeRunspace.Debugger.GetBreakpoint(command.Id);
+
+        Assert.True(await session.TrySetBreakpointEnabledAsync(command.Id, false, context, token));
+        Assert.Null(await session.TryChangeBreakpointsAsync([line, command], BreakpointBatchChange.Remove, context, token));
+        Assert.Null(await session.TryChangeBreakpointsAsync([line, line], BreakpointBatchChange.Remove, context, token));
+        Assert.Null(await peer.TryChangeBreakpointsAsync([line], BreakpointBatchChange.Remove, context, token));
+        Assert.Equal(3, session.GetBreakpointSnapshot().Count);
+
+        var selected = session.GetBreakpointSnapshot().Where(point => point.Id != variable.Id).ToArray();
+        Assert.Equal(new(1, 1, 0), await session.TryChangeBreakpointsAsync(selected, BreakpointBatchChange.Disable, context, token));
+        Assert.Same(originalCommand, session.NativeRunspace.Debugger.GetBreakpoint(command.Id));
+        Assert.True(session.NativeRunspace.Debugger.GetBreakpoint(variable.Id).Enabled);
+        selected = session.GetBreakpointSnapshot().Where(point => point.Id != variable.Id).ToArray();
+        Assert.Equal(new(2, 0, 0), await session.TryChangeBreakpointsAsync(selected, BreakpointBatchChange.Remove, context, token));
+        Assert.Equal(variable, Assert.Single(session.GetBreakpointSnapshot()));
     }
 
     [Fact]

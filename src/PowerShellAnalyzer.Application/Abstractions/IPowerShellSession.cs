@@ -192,6 +192,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<bool> TryRemoveBreakpointAsync(int breakpointId, BreakpointEditContext context,
         CancellationToken cancellationToken = default) => Task.FromResult(false);
 
+    Task<BreakpointBatchResult?> TryChangeBreakpointsAsync(IReadOnlyList<BreakpointInfo> expected,
+        BreakpointBatchChange change, BreakpointEditContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult<BreakpointBatchResult?>(null);
+
     Task<BreakpointInfo?> TryAddNamedBreakpointAsync(BreakpointKind kind, string target, VariableBreakpointAccess access,
         string? sourcePath, BreakpointEditContext context, CancellationToken cancellationToken = default) =>
         Task.FromResult<BreakpointInfo?>(null);

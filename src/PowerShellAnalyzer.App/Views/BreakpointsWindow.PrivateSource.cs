@@ -25,7 +25,7 @@ public partial class BreakpointsWindow
 
     private void OnPrivateSourceMenuKeyDown(object? sender, KeyEventArgs e)
     {
-        if (BreakpointMoreActions.IsEnabled && BreakpointGrid.IsKeyboardFocusWithin &&
+        if (BreakpointGrid.SelectedItems.Count == 1 && BreakpointMoreActions.IsEnabled && BreakpointGrid.IsKeyboardFocusWithin &&
             (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift ||
              e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None))
         {
@@ -37,6 +37,7 @@ public partial class BreakpointsWindow
     private void OnBreakpointActionsOpening(object? sender, EventArgs e)
     {
         _privateSourceTarget = DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } viewModel &&
+            BreakpointGrid.SelectedItems.Count == 1 &&
             BreakpointGrid.SelectedItem is BreakpointViewModel { CanVerifyPrivateSource: true } row &&
             runspace.Breakpoints.Contains(row) && IsVisibleBreakpoint(row)
             ? new(viewModel, runspace, row, _breakpointSelectionRevision) : null;

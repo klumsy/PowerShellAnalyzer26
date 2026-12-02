@@ -15,6 +15,7 @@ public partial class BreakpointsWindow : Window
         InitializeComponent();
         ConfigureBreakpointFilter();
         ConfigurePrivateSourceVerification();
+        BreakpointGrid.SelectionChanged += (_, _) => RefreshBatchActions();
     }
 
     private void OnBreakpointKindChanged(object? sender, SelectionChangedEventArgs e)
@@ -117,6 +118,7 @@ public partial class BreakpointsWindow : Window
     private async void OnEditConditionClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel { SelectedRunspace: { CanEditBreakpointActions: true } runspace } viewModel &&
+            BreakpointGrid.SelectedItems.Count == 1 &&
             BreakpointGrid.SelectedItem is BreakpointViewModel { CanEditCondition: true } breakpoint &&
             runspace.Breakpoints.Contains(breakpoint))
         {
@@ -138,6 +140,7 @@ public partial class BreakpointsWindow : Window
     private async void OnEditTracepointClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel { SelectedRunspace: { CanEditBreakpointActions: true } runspace } viewModel &&
+            BreakpointGrid.SelectedItems.Count == 1 &&
             BreakpointGrid.SelectedItem is BreakpointViewModel { CanEditTracepoint: true } breakpoint &&
             runspace.Breakpoints.Contains(breakpoint))
         {
@@ -171,6 +174,7 @@ public partial class BreakpointsWindow : Window
     private async void OnGoToSourceClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel &&
+            BreakpointGrid.SelectedItems.Count == 1 &&
             BreakpointGrid.SelectedItem is BreakpointViewModel breakpoint)
         {
             if (await viewModel.GoToBreakpointAsync(breakpoint, IsStillSelected) && IsStillSelected())
@@ -179,13 +183,14 @@ public partial class BreakpointsWindow : Window
             }
 
             bool IsStillSelected() => IsVisible && ReferenceEquals(DataContext, viewModel) &&
-                ReferenceEquals(BreakpointGrid.SelectedItem, breakpoint);
+                BreakpointGrid.SelectedItems.Count == 1 && ReferenceEquals(BreakpointGrid.SelectedItem, breakpoint);
         }
     }
 
     private async void OnRebindToCaretClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel { SelectedRunspace: { } runspace } viewModel &&
+            BreakpointGrid.SelectedItems.Count == 1 &&
             BreakpointGrid.SelectedItem is BreakpointViewModel { CanRebindSource: true } breakpoint)
         {
             RebindSourceBreakpointButton.IsEnabled = false;

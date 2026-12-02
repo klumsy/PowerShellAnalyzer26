@@ -90,7 +90,7 @@
                    AutomationProperties.LiveSetting="Polite" IsVisible="False"/>
       </StackPanel>
     </Border>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
       <TextBox x:Name="BreakpointFilterInput" Classes="workbench-input"
                AutomationProperties.Name="Filter breakpoints"
                PlaceholderText="Filter by trigger, state, file, or rule"
@@ -98,14 +98,17 @@
       <Button Grid.Column="1" x:Name="ClearBreakpointFilterButton" Classes="workbench toolbar"
               Content="Clear" IsEnabled="False" VerticalAlignment="Center"
               AutomationProperties.Name="Clear breakpoint filter" Click="OnClearBreakpointFilterClick"/>
-      <TextBlock Grid.Column="2" x:Name="BreakpointFilterCount" Classes="breakpoint-secondary"
+      <Button Grid.Column="2" x:Name="SelectShownBreakpointsButton" Classes="workbench toolbar"
+              Content="Select Shown" IsEnabled="False" VerticalAlignment="Center" Click="OnSelectShownClick"
+              ToolTip.Tip="Select only the displayed breakpoints (Cmd/Ctrl+A in the grid)."/>
+      <TextBlock Grid.Column="3" x:Name="BreakpointFilterCount" Classes="breakpoint-secondary"
                  AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"/>
     </Grid>
     <DataGrid Grid.Row="3" x:Name="BreakpointGrid"
               Classes="compact-grid"
               AutomationProperties.Name="Runspace breakpoints"
-              AutomationProperties.HelpText="Press Shift+F10 on a bound workspace line to open breakpoint actions."
-              AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
+              AutomationProperties.HelpText="Use Shift to extend selection or Cmd/Ctrl+A to select shown rows. Shift+F10 opens actions for one bound workspace line."
+              AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended" HeadersVisibility="Column"
               CanUserSortColumns="True" Sorting="OnBreakpointSorting" RowHeight="36">
       <DataGrid.Columns>
         <DataGridTemplateColumn Header="Trigger" SortMemberPath="Trigger" Width="1.30*" MinWidth="126">
@@ -151,7 +154,7 @@
     </DataGrid>
     <TextBlock Grid.Row="3" x:Name="BreakpointFilterEmptyState" Classes="breakpoint-secondary" IsVisible="False"
                Margin="8,22,8,0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
-    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6">
+    <StackPanel Grid.Row="4" x:Name="SingleBreakpointActions" Orientation="Horizontal" Spacing="6">
         <Button x:Name="GoToBreakpointButton" Classes="workbench" Content="Go to Source" Click="OnGoToSourceClick"
                 IsVisible="{Binding !#BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanRebindSource, FallbackValue=True}"
                 IsEnabled="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).CanNavigate, FallbackValue=False}"/>
@@ -197,11 +200,20 @@
           </Button.Flyout>
         </Button>
     </StackPanel>
+    <Grid Grid.Row="4" x:Name="BatchBreakpointActions" ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="6"
+          IsVisible="False" IsEnabled="{Binding SelectedRunspace.CanEditBreakpointActions}">
+      <Button x:Name="EnableSelectedBreakpointsButton" Classes="workbench" Content="Enable Selected" Click="OnEnableSelectedClick"/>
+      <Button Grid.Column="1" x:Name="DisableSelectedBreakpointsButton" Classes="workbench" Content="Disable Selected" Click="OnDisableSelectedClick"/>
+      <Button Grid.Column="2" x:Name="RemoveSelectedBreakpointsButton" Classes="workbench" Content="Remove Selected..." Click="OnRemoveSelectedClick"/>
+      <TextBlock Grid.Column="3" x:Name="BreakpointSelectionCount" Classes="breakpoint-secondary"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+    </Grid>
     <StackPanel Grid.Row="5" Spacing="4">
       <TextBlock x:Name="BreakpointOperationStatus" FontSize="11" Foreground="#B8CDE1" TextWrapping="Wrap"
                  AutomationProperties.LiveSetting="Polite" Text="{Binding SelectedRunspace.StatusText}"
                  IsVisible="{Binding SelectedRunspace.StatusText, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
       <TextBlock x:Name="TracepointActionHelp" FontSize="11" Foreground="#A5B4C9" TextWrapping="Wrap"
+                 IsVisible="{Binding #SingleBreakpointActions.IsVisible}"
                  AutomationProperties.LiveSetting="Polite"
                  Text="{Binding #BreakpointGrid.((vm:BreakpointViewModel)SelectedItem).TracepointActionHelp, FallbackValue='Select a line breakpoint to add or edit a tracepoint.'}"/>
       <TextBlock x:Name="BreakpointWorkspaceStatus" FontSize="11" Foreground="#B8CDE1" TextWrapping="Wrap"

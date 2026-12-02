@@ -12,6 +12,8 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     public int Id { get; }
 
+    internal BreakpointInfo NativeDefinition { get; private set; } = null!;
+
     private BreakpointKind _kind;
     public BreakpointKind Kind => _kind;
 
@@ -113,6 +115,7 @@ public sealed class BreakpointViewModel : ViewModelBase
 
     internal void Update(BreakpointInfo breakpoint, TrackedSourceBreakpoint? tracked = null, bool pending = false)
     {
+        NativeDefinition = breakpoint;
         var couldVerifyPrivateSource = CanVerifyPrivateSource;
         var displayPath = tracked?.TargetPath ?? breakpoint.Path;
         var displayLine = tracked is null ? breakpoint.Line : tracked.Anchor.Line ?? 0;

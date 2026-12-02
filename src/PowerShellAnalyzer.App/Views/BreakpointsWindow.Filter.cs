@@ -73,7 +73,7 @@ public partial class BreakpointsWindow
                 runspace.Breakpoints.CollectionChanged += OnFilterBreakpointsChanged;
             }
             SyncObservedBreakpoints();
-            BreakpointGrid.SelectedItem = null;
+            BreakpointGrid.SelectedItems.Clear();
         }
 
         RefreshBreakpointFilter();
@@ -106,7 +106,7 @@ public partial class BreakpointsWindow
         var changedFilterKey = _filterTerms.Length != 0 && args.PropertyName is nameof(BreakpointViewModel.Trigger) or
             nameof(BreakpointViewModel.KindLabel) or nameof(BreakpointViewModel.State) or
             nameof(BreakpointViewModel.ScopeLabel) or nameof(BreakpointViewModel.Path) or nameof(BreakpointViewModel.ActionLabel);
-        if (changedSortKey || changedFilterKey)
+        if (changedSortKey || changedFilterKey || args.PropertyName == nameof(BreakpointViewModel.Enabled))
         {
             _sortRefreshQueued |= changedSortKey;
             QueueBreakpointFilterRefresh();
@@ -160,6 +160,8 @@ public partial class BreakpointsWindow
             : total == 1 ? "1 breakpoint" : $"{total} breakpoints";
         BreakpointFilterEmptyState.Text = total == 0 ? "No breakpoints in this runspace." : "No breakpoints match this filter.";
         BreakpointFilterEmptyState.IsVisible = shown == 0;
+        SelectShownBreakpointsButton.IsEnabled = shown > 1;
+        RefreshBatchActions();
     }
 
     private void OnBreakpointSorting(object? sender, DataGridColumnEventArgs args)
@@ -178,7 +180,9 @@ public partial class BreakpointsWindow
 
     private void BindBreakpointRows(IEnumerable<BreakpointViewModel>? visible, DataGridSortDescription[] sorts)
     {
-        var selected = BreakpointGrid.SelectedItem as BreakpointViewModel;
+        var keep = visible?.ToHashSet();
+        var selected = BreakpointGrid.SelectedItems.OfType<BreakpointViewModel>()
+            .Where(row => keep?.Contains(row) == true).ToArray();
         _visibleBreakpoints = visible;
         if (sorts.Length > 0 && visible is not null)
         {
@@ -198,7 +202,7 @@ public partial class BreakpointsWindow
         {
             BreakpointGrid.ItemsSource = visible;
         }
-        BreakpointGrid.SelectedItem = selected is not null && visible?.Contains(selected) == true ? selected : null;
+        ReplaceBreakpointSelection(selected);
     }
 
     private bool MatchesBreakpoint(BreakpointViewModel row) => _filterTerms.All(term =>
@@ -221,6 +225,12 @@ public partial class BreakpointsWindow
         {
             args.Handled = BreakpointFilterInput.Focus(NavigationMethod.Tab);
             BreakpointFilterInput.SelectAll();
+        }
+        else if (BreakpointGrid.IsKeyboardFocusWithin && args.Key == Key.A &&
+            args.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        {
+            args.Handled = true;
+            SelectShownBreakpoints();
         }
         else if (BreakpointFilterInput.IsFocused && args.KeyModifiers == KeyModifiers.None)
         {

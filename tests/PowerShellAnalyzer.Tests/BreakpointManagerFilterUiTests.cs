@@ -255,6 +255,75 @@ public sealed class BreakpointManagerFilterUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task BatchKeyboardAndReviewOperateOnlyOnVisibleSelectedRows()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var a = await AddNamedAsync(vm, runspace, BreakpointKind.Command, "Get-PsaBatchAlpha");
+        var b = await AddNamedAsync(vm, runspace, BreakpointKind.Command, "Get-PsaBatchBeta");
+        var other = await AddNamedAsync(vm, runspace, BreakpointKind.Command, "Get-PsaOther");
+        var manager = OpenManager(shell);
+        manager.Width = manager.MinWidth;
+        manager.Height = manager.MinHeight;
+        var grid = manager.FindControl<DataGrid>("BreakpointGrid")!;
+        var filter = manager.FindControl<TextBox>("BreakpointFilterInput")!;
+        var selection = manager.FindControl<TextBlock>("BreakpointSelectionCount")!;
+        var enable = manager.FindControl<Button>("EnableSelectedBreakpointsButton")!;
+        var disable = manager.FindControl<Button>("DisableSelectedBreakpointsButton")!;
+        var remove = manager.FindControl<Button>("RemoveSelectedBreakpointsButton")!;
+        await UiTestHost.WaitForAsync(() => manager.ClientSize == new Size(560, 300) && VisibleRows(grid).Count() == 3);
+
+        Assert.True(grid.Focus());
+        Press(manager, Key.A, PhysicalKey.A, RawInputModifiers.Meta);
+        await UiTestHost.WaitForAsync(() => selection.Text == "3 selected" && grid.SelectedItems.Count == 3);
+        TypeFilter(manager, filter, "Get-PsaBatch");
+        await UiTestHost.WaitForAsync(() => selection.Text == "2 selected" && disable.IsEffectivelyEnabled);
+        Assert.Equal(new[] { a, b }, grid.SelectedItems.Cast<BreakpointViewModel>());
+        Assert.False(enable.IsEffectivelyEnabled);
+        Assert.False(manager.FindControl<Button>("RemoveBreakpointButton")!.IsEffectivelyVisible);
+        Assert.All(new Control[] { enable, disable, remove, selection },
+            control => Assert.True(new Rect(manager.ClientSize).Contains(Bounds(manager, control))));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(manager, "breakpoint-manager-batch-560.png", shell.ContentRoot)));
+        Click(manager, disable);
+        await UiTestHost.WaitForAsync(() => !a.Enabled && !b.Enabled && enable.IsEffectivelyEnabled);
+        Assert.True(other.Enabled);
+        Assert.Equal("Disabled 2 of 2 selected breakpoints.", runspace.StatusText);
+        Click(manager, enable);
+        await UiTestHost.WaitForAsync(() => a.Enabled && b.Enabled && disable.IsEffectivelyEnabled);
+
+        var review = await OpenReviewAsync();
+        Assert.True(review.FindControl<Button>("CancelBatchRemovalButton")!.IsFocused);
+        Assert.Equal(new[] { $"Get-PsaBatchAlpha (Runspace-wide, #{a.Id})", $"Get-PsaBatchBeta (Runspace-wide, #{b.Id})" },
+            review.FindControl<ListBox>("ReviewedBreakpoints")!.ItemsSource!.Cast<string>());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "breakpoint-batch-removal-review.png", shell.ContentRoot)));
+        review.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !review.IsVisible && remove.IsEffectivelyEnabled);
+        Assert.Equal(3, runspace.Session.GetBreakpointSnapshot().Count);
+
+        review = await OpenReviewAsync();
+        var context = Assert.IsAssignableFrom<BreakpointEditContext>(vm.CaptureBreakpointEditContext(runspace));
+        Assert.True(await runspace.Session.TrySetBreakpointEnabledAsync(a.Id, false, context, TestContext.Current.CancellationToken));
+        Click(review, review.FindControl<Button>("ConfirmBatchRemovalButton")!);
+        await UiTestHost.WaitForAsync(() => !review.IsVisible && !a.Enabled && runspace.StatusText.Contains("No breakpoints were edited."));
+        Assert.Equal(3, runspace.Session.GetBreakpointSnapshot().Count);
+
+        review = await OpenReviewAsync();
+        Click(review, review.FindControl<Button>("ConfirmBatchRemovalButton")!);
+        await UiTestHost.WaitForAsync(() => runspace.Breakpoints.Count == 1 && grid.SelectedItems.Count == 0);
+        Assert.Equal(other.Id, Assert.Single(runspace.Session.GetBreakpointSnapshot()).Id);
+        Assert.Equal("Removed 2 of 2 selected breakpoints.", runspace.StatusText);
+
+        async Task<BreakpointBatchRemovalWindow> OpenReviewAsync()
+        {
+            await UiTestHost.WaitForAsync(() => remove.IsEffectivelyEnabled && remove.IsEffectivelyVisible);
+            Click(manager, remove);
+            await UiTestHost.WaitForAsync(() => manager.OwnedWindows.OfType<BreakpointBatchRemovalWindow>().Any(window => window.IsVisible));
+            return Assert.Single(manager.OwnedWindows.OfType<BreakpointBatchRemovalWindow>());
+        }
+    }
+
     private static async Task<BreakpointViewModel> AddNamedAsync(MainWindowViewModel vm, RunspaceTabViewModel runspace,
         BreakpointKind kind, string target)
     {
