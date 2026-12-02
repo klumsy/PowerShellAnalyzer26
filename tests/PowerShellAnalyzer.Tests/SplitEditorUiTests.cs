@@ -126,9 +126,16 @@ public sealed class SplitEditorUiTests
         Assert.True(grip.Focus());
         Press(window, Key.Right, PhysicalKey.ArrowRight);
         await UiTestHost.WaitForAsync(() => first.Bounds.Width > previousWidth);
+        Assert.True(second.TextArea.Focus());
         window.Width = window.MinWidth;
-        await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - window.MinWidth) <= 1);
-        Assert.All(Editors(window), editor => Assert.True(editor.Bounds.Width >= 72));
+        await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - window.MinWidth) <= 1 && Editors(window) is { Length: 1 });
+        Assert.Same(first, Assert.Single(Editors(window)));
+        Assert.True(first.TextArea.IsFocused);
+        Assert.Equal(rightLine, second.TextArea.Caret.Line);
+        window.Width = 1440;
+        await UiTestHost.WaitForAsync(() => Editors(window) is { Length: 2 });
+        Assert.True(first.TextArea.IsFocused);
+        Assert.Equal(rightLine, second.TextArea.Caret.Line);
 
         vm.NewDocumentCommand.Execute(null);
         var other = vm.SelectedDocument!;

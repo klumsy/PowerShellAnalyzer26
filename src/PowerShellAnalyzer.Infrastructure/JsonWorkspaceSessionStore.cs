@@ -17,7 +17,8 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
-        MaxDepth = 8
+        MaxDepth = 8,
+        Converters = { new WorkbenchLayoutConverter() }
     };
 
     public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
@@ -167,6 +168,34 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
     private sealed record Envelope(int Version, WorkspaceSession Session);
+
+    private sealed class WorkbenchLayoutConverter : JsonConverter<WorkbenchLayout>
+    {
+        private static readonly JsonSerializerOptions LayoutOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+
+        public override WorkbenchLayout? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            // A profile can still recover its source if optional geometry is unreadable.
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<WorkbenchLayout>(LayoutOptions) is { } layout && layout.IsUsable()
+                    ? layout : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        public override void Write(Utf8JsonWriter writer, WorkbenchLayout value, JsonSerializerOptions options)
+        {
+            if (value.IsUsable()) JsonSerializer.Serialize(writer, value, LayoutOptions);
+            else writer.WriteNullValue();
+        }
+    }
 
     private sealed class Checkpoint(string tempPath, string targetPath) : IWorkspaceSessionCheckpoint
     {

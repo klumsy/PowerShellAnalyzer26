@@ -21,12 +21,34 @@ public sealed class WorkspaceSessionStoreTests
             var session = Assert.IsType<WorkspaceSession>(await store.LoadAsync(directory.FullName, token));
             Assert.False(session.CrashRecoveryEnabled);
             Assert.False(session.IsCrashCheckpoint);
+            Assert.Null(session.Layout);
             Assert.Equal("'kept'", Assert.Single(session.Tabs).Draft);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData("""{"sidebarWidth":999999,"inspectorWidth":240,"runspaceFraction":0.5,"inspectorVisible":true,"centerMode":0,"editorSplit":false,"primaryEditorFraction":0.5}""")]
+    [InlineData("""{"sidebarWidth":"wrong type","unexpected":1}""")]
+    [InlineData("""{"sidebarWidth":236,"inspectorWidth":240,"runspaceFraction":0.5,"inspectorVisible":true,"centerMode":99,"editorSplit":false,"primaryEditorFraction":0.5}""")]
+    public async Task AnInvalidOptionalLayoutDoesNotDiscardTheSavedDraft(string layout)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-session-layout-");
+        try
+        {
+            var file = Path.Combine(directory.CreateSubdirectory("Workspace").FullName, "session.json");
+            await File.WriteAllTextAsync(file,
+                $$"""{"version":1,"session":{"folder":null,"explorerVisible":true,"tabs":[{"title":"Draft.ps1","path":null,"caret":3,"draft":"'kept'","savedTextHash":null}],"activeTab":0,"layout":{{layout}} } }""",
+                token);
+            var session = Assert.IsType<WorkspaceSession>(await new JsonWorkspaceSessionStore().LoadAsync(directory.FullName, token));
+            Assert.Null(session.Layout);
+            Assert.Equal("'kept'", Assert.Single(session.Tabs).Draft);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Fact]

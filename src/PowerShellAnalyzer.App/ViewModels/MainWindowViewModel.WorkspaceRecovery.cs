@@ -236,7 +236,7 @@ public sealed partial class MainWindowViewModel
     }
 
     private RecoveryState CaptureRecoveryState(DocumentTabViewModel? discard = null, bool removeTab = false) =>
-        new(CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null, IsFileExplorerVisible,
+        new(CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null, IsFileExplorerVisible, ReadWorkbenchLayout?.Invoke(),
         Documents.Where(document => !document.IsPreview && !(removeTab && ReferenceEquals(document, discard)))
             .Select((document, index) => new RecoveryTab(index,
             document.Title, document.SourcePath, document.CaretOffset,
@@ -279,8 +279,11 @@ public sealed partial class MainWindowViewModel
                 draft is not null && path is not null ? HashSource(tab.Baseline) : null, recoveredFrom)));
         }
         retained.Sort((left, right) => left.Tab.Index.CompareTo(right.Tab.Index));
-        return new(captured.Folder, captured.ExplorerVisible, retained.Select(item => item.Stored).ToArray(),
-            retained.FindIndex(item => item.Tab.Active), enabled, IsCrashCheckpoint: enabled, OmittedDrafts: omitted);
+        return new WorkspaceSession(captured.Folder, captured.ExplorerVisible, retained.Select(item => item.Stored).ToArray(),
+            retained.FindIndex(item => item.Tab.Active), enabled, IsCrashCheckpoint: enabled, OmittedDrafts: omitted)
+        {
+            Layout = captured.Layout
+        };
     }
 
     private static string Omissions(int count) => count switch
@@ -290,7 +293,7 @@ public sealed partial class MainWindowViewModel
         _ => $" {count} drafts exceeded the recovery limits."
     };
 
-    private sealed record RecoveryState(string? Folder, bool ExplorerVisible, RecoveryTab[] Tabs);
+    private sealed record RecoveryState(string? Folder, bool ExplorerVisible, WorkbenchLayout? Layout, RecoveryTab[] Tabs);
     private sealed record RecoveryTab(int Index, string Title, string? Path, int Caret, string? Draft, string Baseline,
         string? RecoveredFrom, bool Active);
     private sealed class RecoveryPause(Action resume) : IDisposable

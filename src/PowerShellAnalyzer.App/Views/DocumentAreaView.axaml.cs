@@ -333,16 +333,37 @@ public partial class DocumentAreaView : UserControl
     }
 
     internal bool IsEditorSplit { get; private set; }
+    internal double PrimaryEditorFraction { get; private set; } = 0.5;
+    internal event Action? EditorLayoutChanged;
 
     internal bool SetEditorSplit(bool enabled, bool focusEditor = false)
     {
         if (focusEditor) RequestEditorSurface();
         var host = GetEditorSplitHost();
         if (enabled && host is null) return false;
+        var changed = IsEditorSplit != enabled;
         IsEditorSplit = enabled;
-        host?.SetSplit(enabled, focusEditor);
+        host?.SetSplit(enabled, focusEditor, PrimaryEditorFraction);
         UpdateSplitButton();
+        if (changed) EditorLayoutChanged?.Invoke();
         return true;
+    }
+
+    internal void RestoreEditorLayout(bool split, double primaryFraction)
+    {
+        PrimaryEditorFraction = primaryFraction;
+        IsEditorSplit = split;
+        var host = GetEditorSplitHost();
+        host?.SetSplit(split, primaryFraction: primaryFraction);
+        host?.ApplyPrimaryEditorFraction(primaryFraction);
+        UpdateSplitButton();
+    }
+
+    internal void RequestEditorFraction(double fraction)
+    {
+        if (fraction == PrimaryEditorFraction) return;
+        PrimaryEditorFraction = fraction;
+        EditorLayoutChanged?.Invoke();
     }
 
     private DocumentEditorSplitView? GetEditorSplitHost() => this.GetVisualDescendants()
@@ -351,11 +372,15 @@ public partial class DocumentAreaView : UserControl
     private void OnDocumentSplitClick(object? sender, RoutedEventArgs e) =>
         SetEditorSplit(!IsEditorSplit, focusEditor: true);
 
-    private void UpdateSplitButton()
+    internal void UpdateSplitButton()
     {
         if (_splitButton is not { } button) return;
         var label = IsEditorSplit ? "Close Second Editor Pane" : "Split Editor";
         AutomationProperties.SetName(button, label);
-        ToolTip.SetTip(button, $"{label} (Cmd/Ctrl+Alt+Backslash)");
+        var help = IsEditorSplit && GetEditorSplitHost() is { IsSecondaryEditorVisible: false }
+            ? "The second pane returns when the editor area is wider. Toggle to close the saved split."
+            : $"{label} (Cmd/Ctrl+Alt+Backslash)";
+        ToolTip.SetTip(button, help);
+        AutomationProperties.SetHelpText(button, help);
     }
 }

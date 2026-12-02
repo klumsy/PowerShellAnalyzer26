@@ -60,6 +60,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
         WorkbenchSidebar.QuickOpenRequested += OnWorkspaceQuickOpenClick;
         DocumentArea.CompareWithDiskRequested += ShowDiskComparisonAsync;
+        DocumentArea.EditorLayoutChanged += NoteWorkbenchLayoutChange;
         RunspaceWorkspace.PropertiesPointerLayoutChange += (_, _) => InspectorPropertiesView.PrepareForLayoutChange();
         SizeChanged += (_, args) =>
         {
@@ -179,6 +180,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceSymbols;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceReferences;
         viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
+        viewModel.RestoreWorkbenchLayoutRequested += RestoreWorkbenchLayout;
+        viewModel.ReadWorkbenchLayout = CaptureWorkbenchLayout;
         viewModel.DocumentFileInteraction = this;
         viewModel.ResultsExportInteraction = this;
     }
@@ -198,6 +201,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceSymbols;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceReferences;
         viewModel.SourceNavigationRequested -= OnSourceNavigationRequested;
+        viewModel.RestoreWorkbenchLayoutRequested -= RestoreWorkbenchLayout;
+        if (viewModel.ReadWorkbenchLayout == CaptureWorkbenchLayout) viewModel.ReadWorkbenchLayout = null;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;
@@ -232,10 +237,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         if (e.PropertyName == nameof(MainWindowViewModel.IsPropertyPaneVisible))
         {
             SyncInspectorModePresentation();
+            NoteWorkbenchLayoutChange();
         }
         else if (e.PropertyName == nameof(MainWindowViewModel.IsFileExplorerVisible))
         {
             SyncSidePaneLayout();
+            NoteWorkbenchLayoutChange();
         }
     }
 
@@ -245,12 +252,17 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         var startWidth = 0d;
         var beforeKeyWidth = 0d;
         var column = RootWorkbenchGrid.ColumnDefinitions[Grid.GetColumn(pane)];
-        splitter.AddHandler(Thumb.DragStartedEvent, (_, _) => startWidth = column.Width.Value, handledEventsToo: true);
+        splitter.AddHandler(Thumb.DragStartedEvent, (_, _) =>
+        {
+            startWidth = column.Width.Value;
+            if (_trackedViewModel?.IsRestoringWorkspaceSession == true) NoteWorkbenchLayoutChange();
+        }, handledEventsToo: true);
         splitter.AddHandler(Thumb.DragCompletedEvent, (_, _) =>
         {
             if (splitter.IsVisible && startWidth > 0 && column.Width.Value != startWidth)
             {
                 saveWidth(column.Width.Value);
+                NoteWorkbenchLayoutChange();
             }
         }, handledEventsToo: true);
         splitter.AddHandler(KeyDownEvent, (_, _) => beforeKeyWidth = column.Width.Value, RoutingStrategies.Tunnel);
@@ -259,20 +271,25 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             if (args.Key is Key.Left or Key.Right && splitter.IsFocused && column.Width.Value != beforeKeyWidth)
             {
                 saveWidth(column.Width.Value);
+                NoteWorkbenchLayoutChange();
             }
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     public void SetInspectorPaneWidth(double width)
     {
-        _preferredInspectorWidth = Math.Max(MinimumInspectorWidth, width);
+        if (!double.IsFinite(width)) return;
+        _preferredInspectorWidth = Math.Clamp(width, MinimumInspectorWidth, WorkbenchLayout.MaxPreferredWidth);
         SyncSidePaneLayout();
+        NoteWorkbenchLayoutChange();
     }
 
     public void SetSidebarPaneWidth(double width)
     {
-        _preferredSidebarWidth = Math.Max(MinimumSidebarWidth, width);
+        if (!double.IsFinite(width)) return;
+        _preferredSidebarWidth = Math.Clamp(width, MinimumSidebarWidth, WorkbenchLayout.MaxPreferredWidth);
         SyncSidePaneLayout();
+        NoteWorkbenchLayoutChange();
     }
 
     private void SyncSidePaneLayout()
@@ -696,8 +713,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
 
         viewModel.ShowDocumentMap = false;
-        SetCenterLayout(CenterLayout.Balanced);
-        DocumentArea.SetEditorSplit(false);
+        SetCenterLayout(WorkbenchCenterMode.Balanced);
+        DocumentArea.RestoreEditorLayout(split: false, primaryFraction: 0.5);
         viewModel.IsFileExplorerVisible = true;
         viewModel.IsPropertyPaneVisible = true;
         _preferredSidebarWidth = DefaultSidebarWidth;
@@ -710,6 +727,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         SyncSidePaneLayout();
         CenterWorkbenchGrid.RowDefinitions[0].Height = _defaultRunspaceHeight;
         CenterWorkbenchGrid.RowDefinitions[2].Height = _defaultEditorHeight;
+        NoteWorkbenchLayoutChange();
     }
 
     private void OnSplitEditorClick(object? sender, RoutedEventArgs e) =>

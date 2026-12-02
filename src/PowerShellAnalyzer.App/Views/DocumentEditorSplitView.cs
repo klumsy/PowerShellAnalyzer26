@@ -1,21 +1,27 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public sealed class DocumentEditorSplitView : Grid
 {
+    private const double MinimumUsableSplitSpan = 424;
+    private const double MinimumEditorPaneWidth = 160;
     private static readonly IBrush GripBrush = new SolidColorBrush(Color.Parse("#2A3446"));
     private readonly DocumentEditorView _primary;
     private readonly GridSplitter _splitter;
     private DocumentEditorView? _secondary;
     private DocumentEditorView _active;
+    private double _primaryFraction = 0.5;
 
     public DocumentEditorSplitView()
     {
@@ -33,11 +39,17 @@ public sealed class DocumentEditorSplitView : Grid
         SetColumn(_splitter, 1);
         Children.Add(_primary);
         Children.Add(_splitter);
+        TrackEditorSplitter();
+        SizeChanged += (_, args) =>
+        {
+            if (args.WidthChanged && _secondary is not null) SyncSplitPresentation();
+        };
         AddHandler(GotFocusEvent, OnPaneFocused, RoutingStrategies.Bubble, handledEventsToo: true);
         DataContextChanged += (_, _) => BindPanes();
     }
 
     internal DocumentEditorView ActiveEditor => _active;
+    internal bool IsSecondaryEditorVisible => _secondary?.IsEffectivelyVisible == true;
     internal bool IsSyncingBuffer => _primary.IsSyncingBuffer;
     internal void ResetSecondaryOutline() => _secondary?.ResetOutline();
 
@@ -48,7 +60,7 @@ public sealed class DocumentEditorSplitView : Grid
         Dispatcher.UIThread.Post(() =>
         {
             if (this.FindAncestorOfType<DocumentAreaView>() is { } area)
-                SetSplit(area.IsEditorSplit);
+                SetSplit(area.IsEditorSplit, primaryFraction: area.PrimaryEditorFraction);
         }, DispatcherPriority.Loaded);
     }
 
@@ -65,7 +77,7 @@ public sealed class DocumentEditorSplitView : Grid
         if (_secondary is not null) _secondary.DataContext = DataContext;
     }
 
-    internal void SetSplit(bool split, bool focusEditor = false)
+    internal void SetSplit(bool split, bool focusEditor = false, double primaryFraction = 0.5)
     {
         if (split == (_secondary is not null)) return;
         if (split)
@@ -75,14 +87,10 @@ public sealed class DocumentEditorSplitView : Grid
             AutomationProperties.SetName(secondary, "Second editor pane");
             SetColumn(secondary, 2);
             _secondary = secondary;
-            ColumnDefinitions[0].Width = GridLength.Star;
-            ColumnDefinitions[0].MinWidth = 72;
-            ColumnDefinitions[1].Width = GridLength.Auto;
-            ColumnDefinitions[2].Width = GridLength.Star;
-            ColumnDefinitions[2].MinWidth = 72;
-            _splitter.IsVisible = true;
+            _primaryFraction = primaryFraction;
             Children.Add(secondary);
             secondary.DataContext = DataContext;
+            SyncSplitPresentation();
             if (focusEditor)
             {
                 var document = DataContext;
@@ -109,6 +117,67 @@ public sealed class DocumentEditorSplitView : Grid
             ColumnDefinitions[2].Width = new GridLength(0);
             _splitter.IsVisible = false;
             if (focusEditor || keepLocation) _primary.FocusEditor();
+        }
+    }
+
+    internal void ApplyPrimaryEditorFraction(double fraction)
+    {
+        _primaryFraction = fraction;
+        if (!_splitter.IsVisible) return;
+        ColumnDefinitions[0].Width = new GridLength(fraction, GridUnitType.Star);
+        ColumnDefinitions[2].Width = new GridLength(1 - fraction, GridUnitType.Star);
+    }
+
+    private void SyncSplitPresentation()
+    {
+        if (_secondary is not { } secondary) return;
+        var show = Bounds.Width >= MinimumUsableSplitSpan;
+        if (secondary.IsVisible == show && _splitter.IsVisible == show) return;
+
+        if (!show)
+        {
+            var relocateFocus = secondary.IsKeyboardFocusWithin || _splitter.IsFocused;
+            if (ReferenceEquals(_active, secondary))
+            {
+                _active = _primary;
+                _primary.PublishSplitCaret();
+            }
+            if (relocateFocus) _primary.FocusEditor();
+        }
+        secondary.IsVisible = _splitter.IsVisible = show;
+        ColumnDefinitions[0].MinWidth = ColumnDefinitions[2].MinWidth = show ? MinimumEditorPaneWidth : 0;
+        ColumnDefinitions[1].Width = show ? GridLength.Auto : new GridLength(0);
+        if (show) ApplyPrimaryEditorFraction(_primaryFraction);
+        else
+        {
+            ColumnDefinitions[0].Width = GridLength.Star;
+            ColumnDefinitions[2].Width = new GridLength(0);
+        }
+        this.FindAncestorOfType<DocumentAreaView>()?.UpdateSplitButton();
+    }
+
+    private void TrackEditorSplitter()
+    {
+        double beforeDrag = 0;
+        double beforeKey = 0;
+        _splitter.AddHandler(Thumb.DragStartedEvent, (_, _) => beforeDrag = Fraction(), handledEventsToo: true);
+        _splitter.AddHandler(Thumb.DragCompletedEvent, (_, _) => SaveFraction(beforeDrag), handledEventsToo: true);
+        _splitter.AddHandler(KeyDownEvent, (_, _) => beforeKey = Fraction(), RoutingStrategies.Tunnel);
+        _splitter.AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (args.Key is Key.Left or Key.Right && _splitter.IsFocused) SaveFraction(beforeKey);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+
+        double Fraction() => WorkbenchLayout.NormalizeFraction(ColumnDefinitions[0].Width.Value,
+            ColumnDefinitions[2].Width.Value, 0.5);
+
+        void SaveFraction(double previous)
+        {
+            if (!_splitter.IsVisible) return;
+            var current = Fraction();
+            if (current == previous) return;
+            _primaryFraction = current;
+            this.FindAncestorOfType<DocumentAreaView>()?.RequestEditorFraction(current);
         }
     }
 

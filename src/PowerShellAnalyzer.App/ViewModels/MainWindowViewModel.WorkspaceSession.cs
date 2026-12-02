@@ -12,6 +12,18 @@ public sealed partial class MainWindowViewModel
     private readonly IWorkspaceSessionStore _workspaceSessionStore;
     private IDisposable? _workspaceSessionLease;
     private bool _workspaceSessionReady;
+    private bool _workbenchLayoutTouched;
+    private bool _applyingWorkbenchLayout;
+
+    internal Func<WorkbenchLayout>? ReadWorkbenchLayout { get; set; }
+    internal event Action<WorkbenchLayout>? RestoreWorkbenchLayoutRequested;
+
+    internal void NoteWorkbenchLayoutChange()
+    {
+        if (_applyingWorkbenchLayout) return;
+        _workbenchLayoutTouched = true;
+        QueueRecoveryCheckpoint();
+    }
 
     internal bool WorkspaceSessionEnabled { get; }
     internal bool OwnsWorkspaceSession => _workspaceSessionLease is not null;
@@ -27,6 +39,7 @@ public sealed partial class MainWindowViewModel
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
         var explorerVisible = IsFileExplorerVisible;
+        var layout = ReadWorkbenchLayout?.Invoke();
         var crashRecovery = WorkspaceCrashRecoveryEnabled;
         var snapshots = new List<WorkspaceSessionTab>();
         var active = -1;
@@ -43,12 +56,12 @@ public sealed partial class MainWindowViewModel
                 path is null ? document.RecoveredFromPath : null));
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
-            new(folder, explorerVisible, snapshots, active, crashRecovery), CancellationToken.None);
+            new WorkspaceSession(folder, explorerVisible, snapshots, active, crashRecovery) { Layout = layout }, CancellationToken.None);
         return new(checkpoint, IsCurrent);
 
         bool IsCurrent() =>
             !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
-            crashRecovery == WorkspaceCrashRecoveryEnabled &&
+            crashRecovery == WorkspaceCrashRecoveryEnabled && layout == ReadWorkbenchLayout?.Invoke() &&
             folderRevision == Volatile.Read(ref _workspaceOpenRequest) && folder == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
             tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
             tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
@@ -143,7 +156,7 @@ public sealed partial class MainWindowViewModel
                 if (restoreLayout)
                 {
                     SelectedDocument = active ?? Documents.FirstOrDefault();
-                    IsFileExplorerVisible = session.ExplorerVisible;
+                    RestoreWorkspacePresentation(session);
                     var tabs = added == 1 ? "tab" : "tabs";
                     var drafts = recovered == 1 ? "draft" : "drafts";
                     summary = session.IsCrashCheckpoint
@@ -178,6 +191,22 @@ public sealed partial class MainWindowViewModel
 
         bool CanRestoreLayout(long expected) => !_isDisposing && Documents.Count == 0 &&
             Volatile.Read(ref _workspaceOpenRequest) == expected;
+    }
+
+    private void RestoreWorkspacePresentation(WorkspaceSession session)
+    {
+        if (_workbenchLayoutTouched) return;
+        _applyingWorkbenchLayout = true;
+        try
+        {
+            IsFileExplorerVisible = session.ExplorerVisible;
+            if (session.Layout is { } layout && layout.IsUsable())
+            {
+                IsPropertyPaneVisible = layout.InspectorVisible;
+                RestoreWorkbenchLayoutRequested?.Invoke(layout);
+            }
+        }
+        finally { _applyingWorkbenchLayout = false; }
     }
 
     private async Task<string?> ReadRestoredTextAsync(string path, int maxCharacters)
