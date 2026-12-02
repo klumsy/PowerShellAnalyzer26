@@ -18,13 +18,25 @@ public sealed partial class OwnedScriptDebuggerViewModel
             return;
         }
 
-        var finished = _phase == Phase.Finished;
-        var invocation = _invocation;
-        var stop = StopId;
         var options = _launchOptions;
         _restartPending = true;
         try
         {
+            if (options.Settings?.WorkingDirectory is { } directory)
+            {
+                Publish();
+                if (!await Task.Run(() => Directory.Exists(directory)))
+                {
+                    _notice = "The configured working directory is no longer available. The current invocation was not stopped.";
+                    return;
+                }
+                if (_closing || !canLaunchSource() || !ReferenceEquals(_execution, execution) || PendingHostPrompt is not null)
+                    return;
+            }
+
+            var finished = _phase == Phase.Finished;
+            var invocation = _invocation;
+            var stop = StopId;
             if (!finished && (invocation is null || !await RunActionAsync(
                     stop is { } id ? () => invocation.TryResumeAsync(id, DebugResumeActionKind.Stop) : invocation.TryStopRunningAsync,
                     stop, DebugResumeActionKind.Stop, detach: false)))
@@ -71,5 +83,6 @@ public sealed partial class OwnedScriptDebuggerViewModel
         }
     }
 
-    private readonly record struct LaunchOptions(bool CopyBreakpoints, bool ReviewConditions, bool CopyTracepoints);
+    private readonly record struct LaunchOptions(bool CopyBreakpoints, bool ReviewConditions, bool CopyTracepoints,
+        ScriptLaunchOptions? Settings);
 }

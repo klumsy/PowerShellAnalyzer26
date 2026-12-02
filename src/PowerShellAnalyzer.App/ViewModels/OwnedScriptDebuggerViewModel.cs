@@ -28,6 +28,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private bool _restartPending;
     private bool _pausePending;
     private LaunchOptions _launchOptions;
+    private ScriptLaunchOptions? _pendingLaunchSettings;
     private long _launchGeneration;
     private bool _copyWorkspaceBreakpoints = true;
     private bool _reviewBreakpointConditions;
@@ -110,6 +111,13 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     public bool IsReviewingConditions => !_closing && _phase == Phase.Reviewing;
     public string ConditionReviewText { get; private set; } = string.Empty;
     public bool CanLaunch => !_closing && !_restartPending && _phase == Phase.Ready;
+    public string LaunchSettingsSummary => _pendingLaunchSettings is { } settings
+        ? $"{settings.NamedArguments.EnumerateObject().Count()} named / {settings.PositionalArguments.GetArrayLength()} positional" +
+            (settings.WorkingDirectory is null ? "" : " / folder set")
+        : "Default arguments";
+    internal ScriptLaunchOptions? PendingLaunchSettings => _pendingLaunchSettings;
+    internal MainWindowViewModel.ScriptLaunchProfileAccess? LaunchProfiles { get; set; }
+    internal bool CanConfigureLaunch => CanLaunch && canLaunchSource();
     public bool CanPause => !_closing && !_restartPending && !_actionPending && !_pausePending && PendingHostPrompt is null &&
         _phase == Phase.Running && _verifiedEntry;
     public bool CanResume => !_closing && !_restartPending && _phase == Phase.Paused && StopId is not null &&
@@ -146,7 +154,16 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         }
 
         BeginLaunch(new(CopyWorkspaceBreakpoints, CopyWorkspaceBreakpoints && ReviewBreakpointConditions,
-            CopyWorkspaceBreakpoints && CopyWorkspaceTracepoints));
+            CopyWorkspaceBreakpoints && CopyWorkspaceTracepoints, _pendingLaunchSettings));
+    }
+
+    internal bool SetLaunchSettings(ScriptLaunchOptions settings)
+    {
+        if (!CanConfigureLaunch) return false;
+        _pendingLaunchSettings = settings.WorkingDirectory is null && !settings.NamedArguments.EnumerateObject().Any() &&
+            settings.PositionalArguments.GetArrayLength() == 0 ? null : settings;
+        OnPropertyChanged(nameof(LaunchSettingsSummary));
+        return true;
     }
 
     private void BeginLaunch(LaunchOptions options)
@@ -175,9 +192,19 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
     private async Task StartAsync(LaunchOptions options, long generation, CancellationToken token)
     {
-        var (copyBreakpoints, reviewConditions, copyTracepoints) = options;
+        var (copyBreakpoints, reviewConditions, copyTracepoints, settings) = options;
         try
         {
+            if (settings?.WorkingDirectory is { } directory && !await Task.Run(() => Directory.Exists(directory), token))
+            {
+                if (!_closing)
+                {
+                    SetPhase(Phase.Ready, "Working directory unavailable",
+                        "Open Launch Settings to choose another folder. No script was run.");
+                    Publish();
+                }
+                return;
+            }
             var captured = copyBreakpoints ? await captureBreakpoints(reviewConditions, copyTracepoints, token) : null;
             if (_closing)
             {
@@ -216,7 +243,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
 
             ResetInvocationDisplay(copyTracepoints, breakpoints.Any(point => point.Tracepoint is not null));
             Publish();
-            await Task.Run(() => ReadEventsAsync(breakpoints, generation, token));
+            await Task.Run(() => ReadEventsAsync(breakpoints, settings, generation, token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -421,11 +448,14 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         }
     }
 
-    private async Task ReadEventsAsync(IReadOnlyList<OwnedScriptBreakpoint> breakpoints, long generation, CancellationToken token)
+    private async Task ReadEventsAsync(IReadOnlyList<OwnedScriptBreakpoint> breakpoints, ScriptLaunchOptions? settings,
+        long generation, CancellationToken token)
     {
         try
         {
-            await using var invocation = await launcher.LaunchAsync(SourcePath, sourceText, breakpoints, token).ConfigureAwait(false);
+            await using var invocation = await (settings is null
+                ? launcher.LaunchAsync(SourcePath, sourceText, breakpoints, token)
+                : launcher.LaunchAsync(SourcePath, sourceText, breakpoints, settings, token)).ConfigureAwait(false);
             await DispatchAsync(() =>
             {
                 if (!_closing)

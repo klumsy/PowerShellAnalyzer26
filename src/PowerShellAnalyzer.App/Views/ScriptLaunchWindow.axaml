@@ -43,7 +43,8 @@
                      MaxLength="4096" AutomationProperties.Name="PowerShell working directory"/>
             <Button Grid.Column="1" Classes="workbench toolbar" Content="Browse..." Click="OnBrowseClick"/>
           </Grid>
-          <TextBlock Text="If set, the previous location is restored after the launch." FontSize="11" Foreground="#AEBBCD"/>
+          <TextBlock x:Name="LaunchDirectoryNote" Text="If set, the previous location is restored after the launch."
+                     FontSize="11" Foreground="#AEBBCD"/>
         </StackPanel>
         <StackPanel Spacing="3">
           <TextBlock Text="Named parameters" FontWeight="SemiBold"/>

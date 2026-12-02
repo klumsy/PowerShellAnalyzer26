@@ -44,7 +44,12 @@ public partial class MainWindow
         if (_ownedScriptDebuggerWindow is not { } window || !ReferenceEquals(window.DataContext, debugger))
         {
             CloseOwnedScriptDebuggerWindow();
-            window = new OwnedScriptDebuggerWindow { DataContext = debugger, WatchSetPathPicker = _workspacePicker };
+            window = new OwnedScriptDebuggerWindow
+            {
+                DataContext = debugger,
+                WatchSetPathPicker = _workspacePicker,
+                PickLaunchDirectory = _workspacePicker.PickFolderAsync
+            };
             _ownedScriptDebuggerWindow = window;
             window.Closed += (_, _) =>
             {

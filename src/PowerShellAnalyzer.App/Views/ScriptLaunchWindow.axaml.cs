@@ -9,19 +9,39 @@ public partial class ScriptLaunchWindow : Window
 {
     private Func<Window, Task<string?>>? _pickDirectory;
     private bool _checking;
+    private bool _configureOnly;
 
     public ScriptLaunchWindow() => InitializeComponent();
 
     internal ScriptLaunchWindow(MainWindowViewModel.ScriptLaunchTarget target, bool preferDebug,
         Func<Window, Task<string?>> pickDirectory) : this()
     {
-        _pickDirectory = pickDirectory;
-        LaunchTitle.Text = target.Title;
-        LaunchRunspace.Text = $"Launch in {target.Runspace}";
         LaunchRunButton.IsDefault = !preferDebug;
         LaunchDebugButton.IsDefault = preferDebug;
-        if (target.Previous is { } previous) ApplyOptions(previous);
-        ConfigureProfiles(target.Profiles);
+        InitializeSettings(target.Title, $"Launch in {target.Runspace}", target.Previous, target.Profiles, pickDirectory);
+    }
+
+    internal ScriptLaunchWindow(OwnedScriptDebuggerViewModel debugger, Func<Window, Task<string?>>? pickDirectory) : this()
+    {
+        _configureOnly = true;
+        Title = "Private Debug Launch Settings";
+        LaunchRunButton.IsVisible = false;
+        LaunchDebugButton.Content = "Use Settings";
+        LaunchDebugButton.IsDefault = true;
+        LaunchDirectory.PlaceholderText = "Use the private runspace's initial location";
+        LaunchDirectoryNote.Text = "This location applies only to the private runspace.";
+        InitializeSettings(debugger.SourceName, "Configure the private debugger. Nothing starts until you choose Start.",
+            debugger.PendingLaunchSettings, debugger.LaunchProfiles, pickDirectory);
+    }
+
+    private void InitializeSettings(string title, string caption, ScriptLaunchOptions? previous,
+        MainWindowViewModel.ScriptLaunchProfileAccess? profiles, Func<Window, Task<string?>>? pickDirectory)
+    {
+        _pickDirectory = pickDirectory;
+        LaunchTitle.Text = title;
+        LaunchRunspace.Text = caption;
+        if (previous is not null) ApplyOptions(previous);
+        ConfigureProfiles(profiles);
         Opened += (_, _) => LaunchDirectory.Focus();
     }
 

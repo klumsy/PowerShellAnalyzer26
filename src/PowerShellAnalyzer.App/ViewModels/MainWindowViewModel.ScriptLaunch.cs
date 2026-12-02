@@ -18,7 +18,7 @@ public sealed partial class MainWindowViewModel
         var textRevision = document.TextRevision;
         var pathRevision = document.SourcePathRevision;
         ScriptLaunchProfileAccess? profiles = document.SourcePath is { } sourcePath && Path.IsPathFullyQualified(sourcePath)
-            ? new(token => _scriptLaunchProfileStore.LoadAsync(_artifactRoot, sourcePath, token), SaveProfilesAsync)
+            ? CreateScriptLaunchProfileAccess(sourcePath, IsCurrent)
             : null;
         return new(document.DisplayTitle, runspace.Name, document.LastScriptLaunch, profiles, LaunchAsync);
 
@@ -29,13 +29,6 @@ public sealed partial class MainWindowViewModel
             Documents.Contains(document) && Interlocked.Read(ref _sourceRunIntent) == intent &&
             document.TextRevision == textRevision && document.SourcePathRevision == pathRevision;
 
-        Task<ScriptLaunchProfileSet> SaveProfilesAsync(ScriptLaunchProfileSet edited, CancellationToken token)
-        {
-            if (!IsCurrent() || document.SourcePath is not { } scriptPath)
-                throw new InvalidOperationException("The script or runspace changed. Reopen Script Launch before editing profiles.");
-            return _scriptLaunchProfileStore.SaveAsync(_artifactRoot, scriptPath, edited, token);
-        }
-
         async Task<bool> LaunchAsync(ScriptLaunchOptions settings, bool debug)
         {
             if (!IsCurrent()) return false;
@@ -44,6 +37,11 @@ public sealed partial class MainWindowViewModel
             return true;
         }
     }
+
+    private ScriptLaunchProfileAccess CreateScriptLaunchProfileAccess(string sourcePath, Func<bool> isCurrent) => new(
+        token => _scriptLaunchProfileStore.LoadAsync(_artifactRoot, sourcePath, token),
+        (edited, token) => isCurrent() ? _scriptLaunchProfileStore.SaveAsync(_artifactRoot, sourcePath, edited, token) :
+            throw new InvalidOperationException("The script or launch context changed. Reopen Script Launch before editing profiles."));
 
     internal sealed record ScriptLaunchTarget(string Title, string Runspace, ScriptLaunchOptions? Previous,
         ScriptLaunchProfileAccess? Profiles, Func<ScriptLaunchOptions, bool, Task<bool>> Launch);

@@ -58,7 +58,7 @@ public sealed partial class PowerShellSession
     }
 
     internal OwnedDebugInvocation? PrepareOwnedDebugInvocation(string sourcePath, string expectedSource,
-        IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null)
+        IReadOnlyList<OwnedScriptBreakpoint>? breakpoints = null, ScriptLaunchOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(sourcePath);
         ArgumentNullException.ThrowIfNull(expectedSource);
@@ -82,7 +82,7 @@ public sealed partial class PowerShellSession
                 new OwnedDebugIdentity(Environment.ProcessId, _runspace.InstanceId, Guid.NewGuid()),
                 new ExecutionRequest($"& '{path.Replace("'", "''", StringComparison.Ordinal)}'", ExecutionKind.File,
                     Path.GetFileName(path), path, AddToHistory: false, StartInDebugger: true, StepAtEntry: true,
-                    ExpectedSavedFileText: expectedSource) { AllowHostInteraction = true }, breakpoints);
+                    ExpectedSavedFileText: expectedSource) { AllowHostInteraction = true, ScriptLaunch = options }, breakpoints);
         }
     }
 

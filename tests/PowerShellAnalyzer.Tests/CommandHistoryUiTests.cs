@@ -122,9 +122,9 @@ public sealed class CommandHistoryUiTests
         var window = shell.Window;
         var runspace = vm.SelectedRunspace!;
         await Submit(vm, "'ordinary command'");
-        await vm.OpenDocumentFromPathAsync(TestPaths.GetFixturePath("debug-console.ps1"), token);
-        vm.SelectedDocument!.CaretLine = 7;
-        await vm.ToggleBreakpointCommand.ExecuteAsync(null);
+        var source = TestPaths.GetFixturePath("debug-console.ps1");
+        await vm.OpenDocumentFromPathAsync(source, token);
+        await runspace.Session.AddLineBreakpointAsync(source, 7, cancellationToken: token);
         await vm.DebugDocumentCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.Line == 7);
         var stop = runspace.CurrentDebuggerStop;

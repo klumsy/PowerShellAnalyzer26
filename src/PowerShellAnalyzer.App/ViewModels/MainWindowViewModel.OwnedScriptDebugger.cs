@@ -61,8 +61,11 @@ public sealed partial class MainWindowViewModel
         {
             _ = StopOwnedScriptDebuggerAsync(previous);
         }
-        return OwnedScriptDebugger = new OwnedScriptDebuggerViewModel(
+        var debugger = new OwnedScriptDebuggerViewModel(
             _ownedScriptDebugLauncher, path, savedText, CanLaunchSource, CaptureBreakpointsAsync, _commandTextEditService);
+        debugger.LaunchProfiles = CreateScriptLaunchProfileAccess(path,
+            () => ReferenceEquals(OwnedScriptDebugger, debugger) && debugger.CanLaunch && CanLaunchSource());
+        return OwnedScriptDebugger = debugger;
 
         bool CanLaunchSource() => !_isDisposing && ReferenceEquals(SelectedDocument, document) && Documents.Contains(document) &&
             _activeExplorerRelocation?.Contains(path) != true &&

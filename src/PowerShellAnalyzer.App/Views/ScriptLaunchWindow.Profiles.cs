@@ -64,7 +64,8 @@ public partial class ScriptLaunchWindow
         LaunchProfileName.Text = profile.Name;
         ApplyOptions(profile.Options);
         UpdateProfileActions();
-        LaunchProfileStatus.Text = $"Loaded {profile.Name}. Review the settings, then choose Run or Debug.";
+        LaunchProfileStatus.Text = $"Loaded {profile.Name}. Review the settings, then " +
+            (_configureOnly ? "choose Use Settings." : "choose Run or Debug.");
     }
 
     private async void OnSaveProfileClick(object? sender, RoutedEventArgs e) => await SaveProfileAsync();

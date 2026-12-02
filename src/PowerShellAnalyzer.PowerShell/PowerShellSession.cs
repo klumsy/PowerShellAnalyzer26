@@ -118,7 +118,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             throw new ArgumentException("Saved file verification requires a native file execution.", nameof(request));
         }
         if (request.ScriptLaunch is not null && (request.Kind != ExecutionKind.File || request.AddToHistory ||
-            (request.ExpectedSavedFileText is null && request.FileTextOverride is null) || ownedInvocation is not null))
+            (request.ExpectedSavedFileText is null && request.FileTextOverride is null)))
         {
             throw new ArgumentException("Configured launches require verified script source and do not enter history.", nameof(request));
         }

@@ -173,17 +173,24 @@
     <Border Classes="owned-section" Padding="10,8">
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
         <TextBlock Text="{Binding SourceName}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-        <Border Grid.Column="1" Background="#1A3146" CornerRadius="3" Padding="7,3">
+        <Border Grid.Column="1" Background="#1A3146" CornerRadius="3" Padding="7,3" HorizontalAlignment="Right">
           <TextBlock x:Name="OwnedDebugState" Text="{Binding Status}" Foreground="#C3E4FF" FontWeight="SemiBold"
                      AutomationProperties.LiveSetting="Polite"/>
         </Border>
         <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding SourcePath}" Foreground="#A2B5CC"
                    TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding SourcePath}"/>
-        <CheckBox Grid.Row="2" Grid.ColumnSpan="2" x:Name="OwnedDebugCopyBreakpoints"
+        <CheckBox Grid.Row="2" x:Name="OwnedDebugCopyBreakpoints"
                   Content="Copy Workspace Breakpoints" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanLaunch}" IsChecked="{Binding CopyWorkspaceBreakpoints, Mode=TwoWay}"
                   AutomationProperties.HelpText="Copy verified line breakpoints and hit rules from the original idle runspace. Conditions require separate approval."
                   ToolTip.Tip="Clear to start without workspace breakpoints, even if the original runspace is busy."/>
+        <StackPanel Grid.Row="2" Grid.Column="1" IsVisible="{Binding CanLaunch}" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Spacing="6">
+          <TextBlock Text="{Binding LaunchSettingsSummary}" Foreground="#A2B5CC" FontSize="11" VerticalAlignment="Center"
+                     ToolTip.Tip="Arguments and working directory for this private invocation only."/>
+          <Button x:Name="OwnedDebugLaunchSettings" Classes="workbench toolbar" Content="Launch Settings..."
+                  Click="OnConfigureOwnedLaunchClick" AutomationProperties.Name="Configure private script launch"/>
+        </StackPanel>
         <CheckBox Grid.Row="3" Grid.ColumnSpan="2" x:Name="OwnedDebugReviewConditions"
                   Content="Review breakpoint conditions before running" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanRequestConditionReview}" IsChecked="{Binding ReviewBreakpointConditions, Mode=TwoWay}"
