@@ -47,17 +47,18 @@ internal static class OwnedDebuggerNativeContext
 
     internal static bool CanIdentifyLocalCommand => NativeDebuggerCommand?.FieldType == typeof(NativePowerShell);
 
-    internal static NativePowerShell? GetRunningLocalCommand(Runspace runspace, string exactScript)
+    internal static NativePowerShell? GetRunningLocalCommand(Runspace runspace, string exactCommand, bool allowNamedCompletion = false)
     {
         try
         {
             var debugger = runspace.Debugger;
-            // ProcessCommand clones the command but keeps its script string. StopProcessCommand can
+            // ProcessCommand clones the command but keeps its command string. StopProcessCommand can
             // forward to a pushed debugger, so interrupt only this proved local PowerShell instance.
             return NativeDebugger == debugger.GetType() && CanIdentifyLocalCommand &&
                 NativeDebuggerCommand?.GetValue(debugger) is NativePowerShell command && command.IsNested &&
                 command.InvocationStateInfo.State == PSInvocationState.Running && ReferenceEquals(command.Runspace, runspace) &&
-                command.Commands.Commands is [var script] && script.IsScript && ReferenceEquals(script.CommandText, exactScript)
+                command.Commands.Commands is [var invocation] && ReferenceEquals(invocation.CommandText, exactCommand) &&
+                (invocation.IsScript || allowNamedCompletion && exactCommand == "TabExpansion2")
                     ? command : null;
         }
         catch (Exception error) when (IsTupleLookupFailure(error) || error is InvalidOperationException)

@@ -203,6 +203,61 @@ public sealed class PausedEditorCompletionUiTests
     });
 
     [AvaloniaFact]
+    public async Task EscapeInterruptsAPausedEditorCompleterAndTheNextRequestCanInsert()
+    {
+        using var gate = new PausedCompletionGate();
+        var token = TestContext.Current.CancellationToken;
+        await WithStoppedEditorAsync(async ui =>
+        {
+            var stop = ui.GetVerifiedStop();
+            var caret = ui.PlaceCaret(StopLine);
+            Press(ui.Shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            try
+            {
+                await gate.WaitUntilEnteredAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token);
+                Press(ui.Shell.Window, Key.Escape, PhysicalKey.Escape);
+                var probe = await ui.Runspace.Session.ExecuteDebuggerCommandAsync("$psaPausedValue.InnerFirst", cancellationToken: token)
+                    .WaitAsync(TimeSpan.FromSeconds(4), token);
+                Assert.Equal(1, Assert.Single(probe.OutputObjects));
+                Assert.False(gate.ReturnedNormally);
+                ui.AssertNoPopup();
+                Assert.Same(stop, ui.Runspace.CurrentDebuggerStop);
+                Assert.Equal(Source, ui.Editor.Text);
+                Assert.Equal(caret, ui.Editor.CaretOffset);
+                Assert.True(ui.Editor.TextArea.IsFocused);
+            }
+            finally
+            {
+                gate.Release();
+            }
+
+            Press(ui.Shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => ui.View.IsCompletionWindowOpen);
+            AssertOpenWith(ui.View, "InnerFirst");
+            var screenshot = await UiTestHost.CaptureAsync(ui.Shell.Window,
+                "paused-editor-completion-after-cancel.png", ui.Shell.ContentRoot);
+            Assert.True(new FileInfo(screenshot).Length > 0);
+            Press(ui.Shell.Window, Key.Tab, PhysicalKey.Tab);
+            Assert.Same(stop, ui.Runspace.CurrentDebuggerStop);
+            Assert.Equal(Source[..(caret - Prefix.Length)] + "InnerFirst" + Source[caret..], ui.Editor.Text);
+        }, async (vm, runspace) =>
+        {
+            runspace.CommandText = $$"""
+                function global:TabExpansion2 {
+                    param([string]$InputScript, [int]$CursorColumn)
+                    if ($InputScript -cne '$psaPausedValue.In') { return }
+                    {{gate.WaitScript}}
+                    $items = [Collections.ObjectModel.Collection[System.Management.Automation.CompletionResult]]::new()
+                    $items.Add([System.Management.Automation.CompletionResult]::new('InnerFirst', 'InnerFirst', 'Property', 'int InnerFirst=1'))
+                    [System.Management.Automation.CommandCompletion]::new($items, -1, ($CursorColumn - 2), 2)
+                }
+                """;
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        });
+    }
+
+    [AvaloniaFact]
     public async Task FrameRoundTripRetiresAnInFlightPausedSourceReply()
     {
         using var barrier = new PipelineTestBarrier();

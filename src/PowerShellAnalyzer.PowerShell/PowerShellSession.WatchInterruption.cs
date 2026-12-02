@@ -97,7 +97,7 @@ public sealed partial class PowerShellSession
     }
 
     private async Task<bool> InterruptWatchCommandAsync(long stopId, Guid evaluationId, Func<NativePausedWatchEvaluation?> findOwner,
-        bool allowReleasingStop = false)
+        bool allowReleasingStop = false, bool allowNamedCompletion = false)
     {
         if (evaluationId == Guid.Empty)
         {
@@ -125,7 +125,7 @@ public sealed partial class PowerShellSession
                 script = evaluation.CommandText;
             }
 
-            if (script is not null && OwnedDebuggerNativeContext.GetRunningLocalCommand(_runspace, script) is NativePowerShell exact)
+            if (script is not null && OwnedDebuggerNativeContext.GetRunningLocalCommand(_runspace, script, allowNamedCompletion) is NativePowerShell exact)
             {
                 lock (_debugSync)
                 {

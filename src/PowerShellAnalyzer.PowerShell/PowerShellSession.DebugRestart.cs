@@ -36,6 +36,8 @@ public sealed partial class PowerShellSession
                 _pipelineStopRequested = pipeline;
                 _activeEventWriter?.StopDataAdmission();
                 stoppedAtBreakpoint = _debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true;
+                if (stoppedAtBreakpoint)
+                    InterruptWorkbenchCompletionOnResume();
             }
 
             _hostInteraction?.Retire();

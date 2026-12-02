@@ -174,6 +174,63 @@ public sealed class PausedCompletionIntegrationTests
             candidate => candidate.CompletionText == "Get-Process");
     }
 
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("continue")]
+    [InlineData("stop")]
+    [InlineData("dispose")]
+    public async Task RetiringALocalCompletionDoesNotWaitForItsCooperativeCompleter(string action)
+    {
+        using var timeout = CreateTimeout();
+        var token = timeout.Token;
+        using var gate = new PausedCompletionGate();
+        await using var session = new PowerShellSession("cancel-paused-completion");
+        var setup = await session.ExecuteAsync(new ExecutionRequest(gate.Script), token);
+        Assert.Empty(Assert.Single((await DrainAsync(setup, token)).OfType<ExecutionCompletedEvent>()).Summary.Errors);
+        var reader = await StartFixtureAsync(session, token);
+        var first = await ReadStopAsync(reader, token);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var completion = session.CompletePausedDebuggerAsync(first, PausedCompletionGate.Draft,
+            PausedCompletionGate.Draft.Length, request.Token);
+        try
+        {
+            await gate.WaitUntilEnteredAsync(token);
+            switch (action)
+            {
+                case "cancel":
+                    request.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => completion);
+                    var items = await session.CompletePausedDebuggerAsync(first, "Get-Pro", 7, token)
+                        .WaitAsync(TimeSpan.FromSeconds(4), token);
+                    Assert.Contains(items, row => row.CompletionText == "Get-Process");
+                    Assert.False(reader.TryRead(out _));
+                    break;
+                case "continue":
+                    Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, first.StopId, token));
+                    Assert.Empty(await completion.WaitAsync(TimeSpan.FromSeconds(4), token));
+                    var second = await ReadStopAsync(reader, token).WaitAsync(TimeSpan.FromSeconds(4), token);
+                    Assert.NotEqual(first.StopId, second.StopId);
+                    Assert.Equal(first.Line, second.Line);
+                    break;
+                default:
+                    if (action == "dispose")
+                        await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4), token);
+                    else
+                        await session.StopAsync(token);
+                    Assert.Empty(await completion.WaitAsync(TimeSpan.FromSeconds(4), token));
+                    var completed = Assert.Single((await DrainAsync(reader, token).WaitAsync(TimeSpan.FromSeconds(4), token))
+                        .OfType<ExecutionCompletedEvent>());
+                    Assert.True(completed.Summary.WasStopped);
+                    break;
+            }
+            Assert.False(gate.ReturnedNormally);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     private static CancellationTokenSource CreateTimeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -232,16 +289,25 @@ internal sealed class PausedCompletionGate : IDisposable
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("psa-paused-completion-");
     private string EnteredPath => Path.Combine(_directory.FullName, "entered");
     private string ReleasePath => Path.Combine(_directory.FullName, "release");
+    private string ReturnedPath => Path.Combine(_directory.FullName, "returned");
     public bool IsEntered => File.Exists(EnteredPath);
+    public bool ReturnedNormally => File.Exists(ReturnedPath);
 
-    public string Script => $$"""
-        function global:Invoke-PsaCompletionGate { param($Choice) }
-        Register-ArgumentCompleter -CommandName Invoke-PsaCompletionGate -ParameterName Choice -ScriptBlock {
+    public string WaitScript => $$"""
+        if (![System.IO.File]::Exists('{{Quote(EnteredPath)}}')) {
             [System.IO.File]::WriteAllText('{{Quote(EnteredPath)}}', 'entered')
             $deadline = [Environment]::TickCount64 + 12000
             while (![System.IO.File]::Exists('{{Quote(ReleasePath)}}') -and [Environment]::TickCount64 -lt $deadline) {
                 Start-Sleep -Milliseconds 15
             }
+            [System.IO.File]::WriteAllText('{{Quote(ReturnedPath)}}', 'finished')
+        }
+        """;
+
+    public string Script => $$"""
+        function global:Invoke-PsaCompletionGate { param($Choice) }
+        Register-ArgumentCompleter -CommandName Invoke-PsaCompletionGate -ParameterName Choice -ScriptBlock {
+            {{WaitScript}}
             'gate-candidate'
         }
         """;

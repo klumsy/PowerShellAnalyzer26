@@ -566,6 +566,7 @@ public partial class RunspaceWorkspaceView : UserControl
             !string.IsNullOrWhiteSpace(CommandBox.Text))
         {
             e.Handled = true;
+            viewModel.CancelCommandCompletion();
             DismissCommandSuggestions();
             return;
         }

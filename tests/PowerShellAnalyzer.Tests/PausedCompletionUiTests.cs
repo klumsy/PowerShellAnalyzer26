@@ -11,6 +11,47 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class PausedCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task EscapeCancelsInFlightDebugConsoleCompletionWithoutChangingDraftOrStop()
+    {
+        using var gate = new PausedCompletionGate();
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.CommandText = gate.Script;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        await StartWithBreakpointAsync(vm, runspace);
+        var stop = runspace.CurrentDebuggerStop;
+        var (box, popup) = GetCommandControls(shell.Window);
+        Assert.True(box.Focus());
+        box.Text = PausedCompletionGate.Draft;
+        box.CaretIndex = box.Text.Length;
+        Press(shell.Window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        try
+        {
+            await gate.WaitUntilEnteredAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token);
+            Press(shell.Window, Key.Escape, PhysicalKey.Escape);
+            // No edit, focus move, or second Ctrl+Space may be what retires the old request.
+            var probe = await runspace.Session.ExecuteDebuggerCommandAsync("$psaPausedLocalMarker", cancellationToken: token)
+                .WaitAsync(TimeSpan.FromSeconds(4), token);
+            Assert.Equal("first", Assert.Single(probe.OutputObjects));
+            Assert.False(gate.ReturnedNormally);
+        }
+        finally
+        {
+            gate.Release();
+        }
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.True(runspace.IsDebuggerStopped);
+        Assert.Equal(PausedCompletionGate.Draft, box.Text);
+        Assert.Equal(PausedCompletionGate.Draft.Length, box.CaretIndex);
+        Assert.False(popup.IsOpen);
+        Assert.False(vm.IsCommandCompletionRefreshPending);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, row => row.CommandText == PausedCompletionGate.Draft);
+    }
+
+    [AvaloniaFact]
     public async Task PagingThePausedCandidateDetailsDoesNotChangeTheDraftSelectionOrStop()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

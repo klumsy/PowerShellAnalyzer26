@@ -104,7 +104,8 @@ public sealed partial class PowerShellSession
             {
                 return member.ReceiverName is { } name && TryReadStoredCompletionReceiver(scope, name, member.ReceiverAccesses, out var value) &&
                     value is not null && IsCurrent()
-                    ? CompleteStoredMember(text, caretOffset, member, value, cancellationToken) : [];
+                    ? CompleteWorkbenchAtStop(stop, cancellationToken, track =>
+                        CompleteStoredMember(text, caretOffset, member, value, cancellationToken, track)) : [];
             }
 
             return draft.Variables is { } syntax ? CompleteStoredVariable(text, syntax, scope, caretOffset) : [];
@@ -208,7 +209,8 @@ public sealed partial class PowerShellSession
             {
                 return [];
             }
-            return CompleteInDebugger(input, cursor, cancellationToken, hasDictionaryKey ? value : null)
+            return CompleteWorkbenchAtStop(stop, cancellationToken, track =>
+                CompleteInDebugger(input, cursor, cancellationToken, hasDictionaryKey ? value : null, track, trackNamedCommand: true))
                 .Where(item => item.Kind is CompletionKind.Property or CompletionKind.Method &&
                     item.ReplacementIndex >= memberStart && item.ReplacementIndex <= cursor &&
                     item.ReplacementLength >= cursor - item.ReplacementIndex &&

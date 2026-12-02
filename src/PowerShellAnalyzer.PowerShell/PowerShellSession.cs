@@ -660,6 +660,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             {
                 if (_activeProcessAttachBridge is null && _debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true)
                 {
+                    InterruptWorkbenchCompletionOnResume();
                     return Task.CompletedTask;
                 }
                 activePipeline = _pipelineStopRequested = _activePowerShell;
@@ -712,6 +713,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 _pipelineStopRequested = pipeline;
                 if (_debugResumeSource?.TrySetResult(DebugResumeActionKind.Stop) == true)
                 {
+                    InterruptWorkbenchCompletionOnResume();
                     return true;
                 }
             }
@@ -805,7 +807,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
             if (PausedIndexKeySlice.TryCreateConsoleSlot(scriptText, cursorIndex) is not { } key)
             {
-                return CompleteInDebugger(scriptText, cursorIndex, cancellationToken);
+                return CompleteWorkbenchAtStop(stop, cancellationToken, track =>
+                    CompleteInDebugger(scriptText, cursorIndex, cancellationToken, trackCommand: track, trackNamedCommand: true));
             }
 
             return stop is { ActiveFrameIndex: 0, IsAttachedRunspace: false } &&
@@ -828,17 +831,18 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private const string StoredCompletionReceiver = "${__psaStoredCompletionReceiver}";
 
     private IReadOnlyList<CompletionItem> CompleteInDebugger(string scriptText, int cursorIndex, CancellationToken cancellationToken,
-        object? storedReceiver = null, Func<string?, bool>? trackCommand = null)
+        object? storedReceiver = null, Func<string?, bool>? trackCommand = null, bool trackNamedCommand = false)
     {
         return SplatVariableCompletion.Complete(scriptText, cursorIndex, Complete, cancellationToken) ?? Complete(scriptText, cursorIndex);
 
         IReadOnlyList<CompletionItem> Complete(string text, int caret) =>
-            CompleteInDebuggerCore(text, caret, cancellationToken, storedReceiver, trackCommand);
+            CompleteInDebuggerCore(text, caret, cancellationToken, storedReceiver, trackCommand, trackNamedCommand);
     }
 
     private IReadOnlyList<CompletionItem> CompleteInDebuggerCore(string scriptText, int cursorIndex, CancellationToken cancellationToken,
-        object? storedReceiver = null, Func<string?, bool>? trackCommand = null)
+        object? storedReceiver, Func<string?, bool>? trackCommand, bool trackNamedCommand)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (_attachedStopDebugger is not null)
         {
             // The attached runspace owns its completers and breakpoint configuration.
@@ -846,12 +850,20 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
 
         // Match SDK debugger completion: the draft is an argument, never a debugger command or script.
-        var command = storedReceiver is null && trackCommand is null
-            ? new PSCommand().AddCommand("TabExpansion2")
+        PSCommand command;
+        if (storedReceiver is null && (trackCommand is null || trackNamedCommand))
+        {
+            // A wrapper would create a new $local: scope. The unique command string
+            // identifies the nested pipeline without changing the SDK's frame binding.
+            var commandName = trackCommand is null ? "TabExpansion2" : new string("TabExpansion2".AsSpan());
+            if (trackCommand?.Invoke(commandName) == true)
+                return [];
+
+            command = new PSCommand().AddCommand(commandName)
                 .AddParameter("inputScript", scriptText)
-                .AddParameter("cursorColumn", cursorIndex)
-            : null;
-        if (command is null)
+                .AddParameter("cursorColumn", cursorIndex);
+        }
+        else
         {
             var script = new string(("param(" + StoredCompletionReceiver + ", $completionText, $completionCaret) " +
                 "TabExpansion2 -inputScript $completionText -cursorColumn $completionCaret").AsSpan());
@@ -2490,6 +2502,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             if (action == DebugResumeActionKind.Stop)
                 _activeEventWriter?.StopDataAdmission();
 
+            InterruptWorkbenchCompletionOnResume();
             return true;
         }
     }
