@@ -37,8 +37,29 @@ public sealed class ProcessRunspaceAttachIntegrationTests
             var captured = Assert.Single(stopped.Locals, local => local.Name == "probeValue");
             Assert.IsType<int>(captured.RawValue);
             Assert.False(captured.CanSetValue);
+            Assert.Equal("late local", Assert.Single(stopped.Locals, local => local.Name == "probeDynamic").RawValue);
+            Assert.Equal(4.5m, Assert.Single(stopped.Locals, local => local.Name == "probeDecimal").RawValue);
             Assert.Contains(stopped.Locals, local => local is { Name: "probeSecure", RawValue: null, IsTypeOnly: true, DisplayValue: "<redacted>" });
-            Assert.Contains(stopped.Locals, local => local is { Name: "probeMap", RawValue: null, IsTypeOnly: true, DisplayValue: "<type only>" });
+            var map = Assert.Single(stopped.Locals, local => local.Name == "probeMap");
+            Assert.Null(map.RawValue);
+            Assert.False(map.CanSetValue);
+            Assert.Equal("North", Assert.Single(map.CapturedStructure!.Members, member => member.Name == "['Relay']").Value);
+            var caller = Assert.Single(stopped.CallStack, frame => frame.FunctionName == "Invoke-AttachCaller");
+            var callerMap = Assert.Single(caller.Locals, local => local.Name == "probeMap");
+            Assert.Equal("Control", Assert.Single(callerMap.CapturedStructure!.Members, member => member.Name == "['Relay']").Value);
+            Assert.DoesNotContain(caller.Locals, local => local.Name == "probeValue");
+            var details = Assert.Single(map.CapturedStructure.Members, member => member.Name == "['Details']");
+            Assert.Equal("<redacted>", Assert.Single(details.Children, member => member.Name == "Credential").Value);
+            Assert.Equal("Not read", Assert.Single(details.Children, member => member.Name == "Probe").Value);
+            var observations = Assert.Single(details.Children, member => member.Name == "Observations");
+            Assert.Equal("4.75", Assert.Single(observations.Children, member => member.Name == "[0]").Value);
+            Assert.Equal("<type only>", Assert.Single(observations.Children, member => member.Name == "[1]").Value);
+            Assert.Equal("<cycle>", Assert.Single(map.CapturedStructure.Members, member => member.Name == "['Self']").Value);
+            Assert.DoesNotContain(map.CapturedStructure.Members, member => member.WatchSuffix is not null);
+            var large = Assert.Single(stopped.Locals, local => local.Name == "probeLarge").CapturedStructure!;
+            Assert.Contains("capture limit", large.Summary);
+            Assert.Equal(DebuggerLocalStructureCapture.MaxMembersPerBranch, large.Members.Count);
+            Assert.False(File.Exists(target.PassiveProbePath));
             var result = await controller.ExecuteDebuggerCommandAsync("$probeValue", stopped.ActiveFrameIndex, token).WaitAsync(token);
             Assert.Empty(result.Errors);
             Assert.IsType<int>(Assert.Single(result.OutputObjects));
@@ -140,7 +161,22 @@ internal sealed class ProcessAttachFixture : IAsyncDisposable
             function Invoke-ProcessAttachFixture {
                 $probeValue = 100
                 $probeSecure = [securestring]::new()
-                $probeMap = @{ Relay = 'North' }
+                $probeCredential = [pscredential]::new('private test name', $probeSecure)
+                $opaque = [System.IO.DirectoryInfo]::new($Root)
+                Microsoft.PowerShell.Utility\Add-Member -InputObject $opaque -MemberType ScriptMethod -Name GetType -Value {
+                    [IO.File]::WriteAllText([IO.Path]::Combine($Root, 'getter-ran'), 'GetType ran')
+                    throw 'The passive debugger executed a user method'
+                } -Force
+                $bag = [pscustomobject]@{ Observations = @(4.75, $opaque); Credential = $probeCredential }
+                Microsoft.PowerShell.Utility\Add-Member -InputObject $bag -MemberType ScriptProperty -Name Probe -Value {
+                    [IO.File]::WriteAllText([IO.Path]::Combine($Root, 'getter-ran'), 'getter ran')
+                    throw 'The passive debugger executed a user getter'
+                }
+                $probeMap = [ordered]@{ Relay = 'North'; Details = $bag }
+                $probeMap['Self'] = $probeMap
+                $probeLarge = @(1..100)
+                $probeDecimal = [decimal] 4.5
+                Microsoft.PowerShell.Utility\Set-Variable -Name probeDynamic -Value 'late local' -Scope Local
                 [IO.File]::WriteAllText([IO.Path]::Combine($Root, 'ready'), 'running')
                 while (-not [IO.File]::Exists([IO.Path]::Combine($Root, 'release'))) {
                     $probeValue++
@@ -149,7 +185,11 @@ internal sealed class ProcessAttachFixture : IAsyncDisposable
                 }
                 [IO.File]::WriteAllText([IO.Path]::Combine($Root, 'done'), 'target finished')
             }
-            Invoke-ProcessAttachFixture
+            function Invoke-AttachCaller {
+                $probeMap = @{ Relay = 'Control' }
+                Invoke-ProcessAttachFixture
+            }
+            Invoke-AttachCaller
             """);
         var options = new ProcessStartInfo("pwsh") { UseShellExecute = false, RedirectStandardError = true };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", ScriptPath, _root })
@@ -161,6 +201,7 @@ internal sealed class ProcessAttachFixture : IAsyncDisposable
     public int ProcessId => _process.Id;
     public bool HasExited => _process.HasExited;
     public string ScriptPath => Path.Combine(_root, "target.ps1");
+    public string PassiveProbePath => Path.Combine(_root, "getter-ran");
 
     public async Task WaitForReadyAsync(CancellationToken token)
     {

@@ -205,6 +205,13 @@ public sealed class RunspaceAttachIntegrationTests
             var firstValue = Assert.Single(initial.Locals, local => local.Name == "childValue");
             Assert.Equal(41, firstValue.RawValue);
             Assert.Null(firstValue.Change);
+            var capturedChild = Assert.Single(initial.Locals, local => local.Name == "childSnapshot");
+            Assert.Null(capturedChild.RawValue);
+            Assert.False(capturedChild.CanSetValue);
+            Assert.Equal("North", Assert.Single(capturedChild.CapturedStructure!.Members, member => member.Name == "['Station']").Value);
+            Assert.All(capturedChild.CapturedStructure.Members, member => Assert.Null(member.WatchSuffix));
+            var capturedCaller = Assert.Single(caller.Locals, local => local.Name == "childSnapshot");
+            Assert.Equal("Control", Assert.Single(capturedCaller.CapturedStructure!.Members).Value);
             const string signatureText = "Write-Output -InputObject 1";
             Assert.Null(await controller.GetPausedCommandSignatureHelpAsync(initial, signatureText, signatureText.Length, token));
             var passiveWatch = await controller.EvaluatePausedWatchAsync("$childValue", activeFrame.Index,

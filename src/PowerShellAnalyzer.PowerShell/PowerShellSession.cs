@@ -2429,7 +2429,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
         _debuggerLocalChanges.Annotate(owner, callStack, frameLocals, verifiedScopes, newStop);
 
-        var localStructure = attachedDebugger is null ? new DebuggerLocalStructureCapture() : null;
+        var localStructure = new DebuggerLocalStructureCapture(allowMemberWatch: attachedDebugger is null);
         for (var index = 0; index < callStack.Length; index++)
         {
             var frame = callStack[index];
@@ -2453,7 +2453,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                ProjectDebuggerLocals(locals, verifiedScopes[index] ? localStructure : null, readOnlySnapshot))
+                ProjectDebuggerLocals(locals, verifiedScopes[index] ? localStructure : null, readOnlySnapshot || attachedDebugger is not null))
                 { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 

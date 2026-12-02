@@ -9,7 +9,7 @@ using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal sealed class DebuggerLocalStructureCapture
+internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true)
 {
     internal const int MaxMembersPerBranch = 12;
     internal const int MaxDepth = 4;
@@ -34,7 +34,7 @@ internal sealed class DebuggerLocalStructureCapture
         }
 
         _localNodesRemaining = MaxNodesPerLocal;
-        return CaptureStructure(value, depth: 0, string.Empty);
+        return CaptureStructure(value, depth: 0, allowMemberWatch ? string.Empty : null);
     }
 
     private DebugCapturedLocalStructure? CaptureStructure(object? value, int depth, string? parentSuffix)

@@ -65,7 +65,31 @@ public sealed partial class PowerShellSession
     private DebugStopInfo BuildProcessAttachStop(DebuggerStopEventArgs args, Debugger debugger)
     {
         var position = args.InvocationInfo;
-        var frames = new List<DebugCallStackFrameInfo>();
+        var script = position.ScriptName ?? string.Empty;
+        var lineNumber = position.ScriptLineNumber;
+        List<DebugCallStackFrameInfo> frames;
+        using (var projected = new PSDataCollection<PSObject>())
+        {
+            try
+            {
+                debugger.ProcessCommand(new PSCommand().AddScript(ProcessDebuggerSnapshot.BuildScript(HiddenDebuggerLocals), useLocalScope: true), projected);
+                var snapshot = ProcessDebuggerSnapshot.ReadFrames(projected);
+                var first = snapshot.FirstOrDefault(frame => frame.Line == lineNumber &&
+                    string.Equals(frame.ScriptPath, script, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+                if (first is not null)
+                {
+                    frames = snapshot.Skip(first.Index).Select((frame, index) => frame with { Index = index }).ToList();
+                    frames[0] = frames[0] with { Column = position.OffsetInLine };
+                    return CreateStop(frames, 0, frames[0].Locals);
+                }
+            }
+            catch (Exception error) when (error is RuntimeException or InvalidOperationException)
+            {
+                // Older or restricted targets may only provide the basic debugger projection.
+            }
+        }
+
+        frames = [];
         using var output = new PSDataCollection<PSObject>();
         try
         {
@@ -83,16 +107,17 @@ public sealed partial class PowerShellSession
             // A target may disconnect while sending its stack. Keep only the reported stop location.
         }
 
-        var script = position.ScriptName ?? string.Empty;
-        var lineNumber = position.ScriptLineNumber;
         if (frames.Count == 0)
             frames.Add(new(0, position.InvocationName ?? string.Empty, script, lineNumber, position.OffsetInLine, script, []));
 
         var active = FindActiveFrameIndex(frames, args);
         var locals = ReadProcessAttachLocals(debugger);
         frames[active] = frames[active] with { Column = position.OffsetInLine, Locals = locals };
-        return new(script, lineNumber, position.OffsetInLine, frames[active].FunctionName, position.InvocationName ?? string.Empty,
-            active, args.Breakpoints.Select(point => ToBreakpointInfo(point, includeWorkspaceMetadata: false)).ToArray(), frames, locals)
+        return CreateStop(frames, active, locals);
+
+        DebugStopInfo CreateStop(IReadOnlyList<DebugCallStackFrameInfo> stack, int index, IReadOnlyList<DebugVariableInfo> values) => new(
+            script, lineNumber, position.OffsetInLine, stack[index].FunctionName, position.InvocationName ?? string.Empty,
+            index, args.Breakpoints.Select(point => ToBreakpointInfo(point, includeWorkspaceMetadata: false)).ToArray(), stack, values)
         {
             IsAttachedRunspace = true,
             AttachedProcessId = (_activeProcessAttachBridge?.ConnectionInfo as NamedPipeConnectionInfo)?.ProcessId
