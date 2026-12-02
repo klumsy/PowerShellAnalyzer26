@@ -187,7 +187,7 @@ internal sealed class WorkspaceModuleExports(WorkspaceCompletionRequest request,
                         DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
                             load.FolderSuffix.Replace('/', Path.DirectorySeparatorChar))) is not { } folder ||
                         folder.IndexOfAny(['[', ']', '*', '?']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
-                        WorkspaceModuleFolderLoad.Read(folder, token) is not { } snapshot)
+                        WorkspaceModuleFolderLoad.Read(folder, token, load.Recursive) is not { } snapshot)
                         return false;
 
                     _folderReads.Add(snapshot);

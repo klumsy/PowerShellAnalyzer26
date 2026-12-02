@@ -75,6 +75,7 @@ public sealed class WorkspaceModuleSourceUiTests
     [InlineData("nested")]
     [InlineData("split")]
     [InlineData("folder")]
+    [InlineData("recursive-folder")]
     public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -83,6 +84,7 @@ public sealed class WorkspaceModuleSourceUiTests
         var child = layout switch
         {
             "folder" => await WorkspaceModuleFolderLoadTests.WriteFixtureAsync(files, WorkspaceModuleFolderLoadTests.Loop, token),
+            "recursive-folder" => await WorkspaceModuleFolderLoadTests.WriteRecursiveFixtureAsync(files, WorkspaceModuleFolderLoadTests.RecursiveLoop, token),
             "split" => await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token),
             _ => await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token)
         };
@@ -105,12 +107,26 @@ public sealed class WorkspaceModuleSourceUiTests
         caller.CaretOffset = prefix.Length;
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        var added = layout == "recursive-folder"
+            ? Path.Combine(Directory.CreateDirectory(Path.Combine(files.Root, "Public", "Empty")).FullName, "Duplicate.ps1") : null;
         Assert.True(view.FocusEditor());
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
         Assert.Equal(["'North Lab'"], view.VisibleCompletionItems);
+        if (added is not null)
+        {
+            // Keep the original source files unchanged; adding a conflicting child must retire the popup row.
+            await File.WriteAllTextAsync(added, $"function {command} {{ }}", token);
+            Press(Key.Tab, PhysicalKey.Tab);
+            await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+            Assert.Equal(prefix + "Typo" + comment, caller.Text);
+            File.Delete(added);
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+            Assert.Equal(["'North Lab'"], view.VisibleCompletionItems);
+        }
         Press(Key.Tab, PhysicalKey.Tab);
-        Assert.Equal(prefix[..^2] + "'North Lab'" + comment, caller.Text);
+        await UiTestHost.WaitForAsync(() => caller.Text == prefix[..^2] + "'North Lab'" + comment);
 
         editor.CaretOffset = caller.Text.IndexOf("North Lab", StringComparison.Ordinal) + 2;
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);

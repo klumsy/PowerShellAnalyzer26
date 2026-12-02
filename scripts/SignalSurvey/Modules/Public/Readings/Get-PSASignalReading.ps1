@@ -1,3 +1,4 @@
+# Exported by the recursive loader in Measurements.psm1.
 function Get-PSASignalReading {
     [CmdletBinding()]
     param(

@@ -9,15 +9,19 @@ internal static class WorkspaceModuleFolderLoad
     internal const string ForEachItem = "ForEach-Object";
     private const int MaxEntries = 512;
     private const int MaxFiles = 48;
+    private const int MaxDirectories = 64;
+    private const int MaxDepth = 8;
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly Regex Folder = new(@"\A(?:/[A-Za-z0-9_](?:[A-Za-z0-9_. -]*[A-Za-z0-9_-])?)*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    internal sealed record Load(string FolderSuffix, string[] Commands);
-    internal sealed record Snapshot(string Path, DiskSiblingSource.Stamp DirectoryVersion, string[] Files)
+    internal sealed record Load(string FolderSuffix, bool Recursive, string[] Commands);
+    private sealed record Enumeration(string FolderSuffix, bool Recursive);
+    internal sealed record DirectoryVersion(string Path, DiskSiblingSource.Stamp Stamp);
+    internal sealed record Snapshot(string Path, bool Recursive, DirectoryVersion[] Directories, string[] Files)
     {
-        public bool IsCurrent(CancellationToken token) => Read(Path, token) is { } current &&
-            current.DirectoryVersion == DirectoryVersion && current.Files.SequenceEqual(Files, StringComparer.Ordinal);
+        public bool IsCurrent(CancellationToken token) => Read(Path, token, Recursive) is { } current &&
+            current.Directories.SequenceEqual(Directories) && current.Files.SequenceEqual(Files, StringComparer.Ordinal);
     }
 
     internal static Load? Parse(StatementAst statement)
@@ -31,7 +35,8 @@ internal static class WorkspaceModuleFolderLoad
             } && IsOrdinaryLoopVariable(variable.VariablePath.UserPath) &&
             DotsFullName(body, name => Names.Equals(name, variable.VariablePath.UserPath)) && ReadEnumerationCommand(condition) is { } enumerate)
         {
-            return ReadEnumeration(enumerate) is { } suffix ? new(suffix, [enumerate.GetCommandName()!]) : null;
+            return ReadEnumeration(enumerate) is { } listing
+                ? new(listing.FolderSuffix, listing.Recursive, [enumerate.GetCommandName()!]) : null;
         }
         if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } &&
             IsCommand(each, ForEachItem, "Microsoft.PowerShell.Core") &&
@@ -39,8 +44,8 @@ internal static class WorkspaceModuleFolderLoad
                 ParamBlock: null, BeginBlock: null, ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
                 UsingStatements.Count: 0, Attributes.Count: 0 } &&
             DotsFullName(action, name => Names.Equals(name, "_") || Names.Equals(name, "PSItem")) &&
-            ReadEnumeration(list) is { } relative)
-            return new(relative, [list.GetCommandName()!, each.GetCommandName()!]);
+            ReadEnumeration(list) is { } listingPipeline)
+            return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, [list.GetCommandName()!, each.GetCommandName()!]);
         return null;
     }
 
@@ -55,28 +60,59 @@ internal static class WorkspaceModuleFolderLoad
         _ => null
     };
 
-    internal static Snapshot? Read(string path, CancellationToken token)
+    internal static Snapshot? Read(string path, CancellationToken token, bool recursive = false)
     {
-        if (DiskSiblingSource.ReadDirectoryStamp(path, token) is not { } before) return null;
         try
         {
             var files = new List<string>();
+            var folders = new List<DirectoryVersion>();
             var scanned = 0;
-            foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
+            if (!Visit(path, 0)) return null;
+            files.Sort(StringComparer.Ordinal);
+            folders.Sort((left, right) => StringComparer.Ordinal.Compare(left.Path, right.Path));
+            return new(path, recursive, folders.ToArray(), files.ToArray());
+
+            bool Visit(string directory, int depth)
             {
                 token.ThrowIfCancellationRequested();
-                if (++scanned > MaxEntries) return null;
-                if (!entry.Name.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)) continue;
-                // Case variants and provider-specific exclusions are not safe to approximate.
-                if (files.Count == MaxFiles || !entry.Name.EndsWith(".ps1", StringComparison.Ordinal) || entry.Name.StartsWith('.') ||
-                    (entry.Attributes & (FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.System |
-                        FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
-                    return null;
-                files.Add(entry.FullName);
+                if (depth > MaxDepth || folders.Count >= MaxDirectories ||
+                    DiskSiblingSource.ReadDirectoryStamp(directory, token) is not { } before)
+                    return false;
+                folders.Add(new(directory, before));
+
+                foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (++scanned > MaxEntries) return false;
+                    var script = entry.Name.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase);
+                    if (!recursive && !script) continue;
+                    var attributes = entry.Attributes;
+                    if (recursive)
+                    {
+                        // The filesystem provider does not descend into hidden directories without -Force.
+                        if ((attributes & FileAttributes.Hidden) != 0) continue;
+                        if ((attributes & FileAttributes.ReparsePoint) != 0) return false;
+                        if ((attributes & FileAttributes.Directory) != 0)
+                        {
+                            if (entry.Name.IndexOfAny(['[', ']', '*', '?', '\\']) >= 0 ||
+                                (attributes & (FileAttributes.System | FileAttributes.Device)) != 0 ||
+                                !Visit(entry.FullName, depth + 1))
+                                return false;
+                            continue;
+                        }
+                    }
+
+                    if (!script) continue;
+                    // Case variants and provider-specific exclusions are not safe to approximate.
+                    if (files.Count == MaxFiles || !entry.Name.EndsWith(".ps1", StringComparison.Ordinal) || entry.Name.StartsWith('.') ||
+                        recursive && entry.Name.IndexOfAny(['[', ']', '*', '?', '\\']) >= 0 ||
+                        (attributes & (FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.System |
+                            FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                        return false;
+                    files.Add(entry.FullName);
+                }
+                return DiskSiblingSource.ReadDirectoryStamp(directory, token) == before;
             }
-            if (DiskSiblingSource.ReadDirectoryStamp(path, token) != before) return null;
-            files.Sort(StringComparer.Ordinal);
-            return new(path, before, files.ToArray());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -84,19 +120,21 @@ internal static class WorkspaceModuleFolderLoad
         }
     }
 
-    private static string? ReadEnumeration(CommandAst command)
+    private static Enumeration? ReadEnumeration(CommandAst command)
     {
         if (!IsCommand(command, Enumerate, "Microsoft.PowerShell.Management")) return null;
         ExpandableStringExpressionAst? path = null;
         var file = false;
         var filter = false;
         var literal = false;
+        var recursive = false;
         for (var index = 1; index < command.CommandElements.Count; index++)
         {
             if (command.CommandElements[index] is CommandParameterAst { Argument: null } parameter)
             {
                 var name = parameter.ParameterName;
                 if (Names.Equals(name, "File") && !file) file = true;
+                else if (Names.Equals(name, "Recurse") && !recursive) recursive = true;
                 else if ((Names.Equals(name, "Path") || Names.Equals(name, "LiteralPath")) && path is null &&
                     ++index < command.CommandElements.Count && command.CommandElements[index] is ExpandableStringExpressionAst namedPath)
                 {
@@ -122,9 +160,9 @@ internal static class WorkspaceModuleFolderLoad
             quote == 1 && (raw[0] != '"' || raw[^1] != '"')) return null;
         var relative = raw[(quote + root.Extent.Text.Length)..(raw.Length - quote)].Replace('\\', '/');
         var glob = relative.EndsWith("/*.ps1", StringComparison.Ordinal);
-        if (glob == filter || glob && literal) return null;
+        if (glob == filter || glob && literal || recursive && !(literal && file && filter)) return null;
         var folder = glob ? relative[..^6] : relative;
-        return Folder.IsMatch(folder) ? folder.TrimStart('/') : null;
+        return Folder.IsMatch(folder) ? new(folder.TrimStart('/'), recursive) : null;
     }
 
     private static ScriptBlockAst? ReadProcessBody(CommandAst command) => command.CommandElements switch

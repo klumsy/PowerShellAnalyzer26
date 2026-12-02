@@ -107,7 +107,11 @@ internal static class WorkspaceModuleCompletion
                 additions.AddRange(DotSourcedLiteralValues.ProjectValues(invocation, value, export.Function, export.RelativePath, baseline, token));
         }
 
-        return additions.Count > 0 && imports.Reader.IsCurrent() ? [.. baseline, .. additions] : baseline;
+        if (additions.Count == 0 || !imports.Reader.IsCurrent())
+            return baseline;
+
+        var witness = imports.Reader.CreateWitness();
+        return [.. baseline, .. additions.Select(item => item with { SourceDiskWitness = witness })];
 
         void Add(string text, string label, string detail, CompletionKind kind)
         {

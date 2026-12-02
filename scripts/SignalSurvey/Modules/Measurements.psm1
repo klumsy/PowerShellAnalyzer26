@@ -1,4 +1,4 @@
-foreach ($commandFile in Get-ChildItem -LiteralPath "$PSScriptRoot/Public" -File -Filter '*.ps1') {
+foreach ($commandFile in Get-ChildItem -LiteralPath "$PSScriptRoot/Public" -File -Filter '*.ps1' -Recurse) {
     . $commandFile.FullName
 }
 

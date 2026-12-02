@@ -9,6 +9,9 @@ public sealed class WorkspaceModuleFolderLoadTests
     private const string ManifestImport = WorkspaceModuleHelpersTests.ManifestImport;
     private const string Command = WorkspaceModuleHelpersTests.Command;
     internal const string Loop = "foreach ($part in Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File) { . $part.FullName }";
+    internal const string RecursiveLoop = "foreach ($part in Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File -Recurse) { . $part.FullName }";
+    private const string RecursivePipeline = "Microsoft.PowerShell.Management\\Get-ChildItem -File -Recurse -Filter '*.ps1' -LiteralPath \"${PSScriptRoot}/Public\" | " +
+        "Microsoft.PowerShell.Core\\ForEach-Object { . $_.FullName }";
     private const string Wildcard = "Get-ChildItem -Path \"${PSScriptRoot}/Public/*.ps1\" | ForEach-Object { . $_.FullName }";
     private const string Qualified = "Microsoft.PowerShell.Management\\Get-ChildItem $PSScriptRoot/Public -Filter *.ps1 | " +
         "Microsoft.PowerShell.Core\\ForEach-Object -Process { . $PSItem.FullName }";
@@ -20,10 +23,14 @@ public sealed class WorkspaceModuleFolderLoadTests
     [InlineData(Qualified)]
     [InlineData("foreach ($part in (Get-ChildItem -File \"$PSScriptRoot/Public/*.ps1\")) { . $part.FullName }")]
     [InlineData("foreach ($part in @(Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1')) { . $part.FullName }")]
+    [InlineData(RecursiveLoop)]
+    [InlineData(RecursivePipeline)]
     public async Task StaticCandidatesMatchNativeImportWithoutRunningTheLoader(string loader)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
-        var target = await WriteFixtureAsync(files, loader, Token);
+        var target = loader is RecursiveLoop or RecursivePipeline
+            ? await WriteRecursiveFixtureAsync(files, loader, Token)
+            : await WriteFixtureAsync(files, loader, Token);
         await using var session = WorkspaceSession("folder-loader-native");
         var rows = await session.CompleteEditorAsync(files.Request(ManifestImport + "Network\\^"), Token);
         var exports = rows.Where(row => row.ToolTip.StartsWith("Exported by Network", StringComparison.Ordinal))
@@ -40,11 +47,17 @@ public sealed class WorkspaceModuleFolderLoadTests
         Assert.Equal(exports, actual.SkipLast(1).Cast<string>().Select(name => "Network\\" + name).Order(StringComparer.OrdinalIgnoreCase));
     }
 
-    [Fact]
-    public async Task AddAndRemoveInvalidateDefinitionSignatureAndReferencesWithoutAnOldFileChanging()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AddAndRemoveInvalidateDefinitionSignatureAndReferencesWithoutAnOldFileChanging(bool recursive)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
-        var target = await WriteFixtureAsync(files, Loop, Token, openExports: true);
+        var target = recursive
+            ? await WriteRecursiveFixtureAsync(files, RecursiveLoop, Token, openExports: true)
+            : await WriteFixtureAsync(files, Loop, Token, openExports: true);
+        var destination = recursive ? Directory.CreateDirectory(Path.Combine(files.Root, "Public", "Reports", "New")).FullName
+            : Path.Combine(files.Root, "Public");
         await using var session = WorkspaceSession("folder-membership-witness");
         var call = files.Request(ManifestImport + $"Network\\{Command} -Station 'North ^Lab'");
         var definition = Assert.IsType<WorkspaceModuleDefinitionLocation>(await session.GetWorkspaceModuleDefinitionAsync(
@@ -60,7 +73,7 @@ public sealed class WorkspaceModuleFolderLoadTests
         Assert.True(await signature.SourceDiskWitness!.IsCurrentAsync(Token));
         Assert.True(await references.AnchorWitness!.IsCurrentAsync(Token));
 
-        var added = Path.Combine(files.Root, "Public", "Summary.ps1");
+        var added = Path.Combine(destination, "Summary.ps1");
         await File.WriteAllTextAsync(added, "function Get-PsaObservatorySummary { param($Hours) }", Token);
         Assert.False(await definition.DiskWitness.IsCurrentAsync(Token));
         Assert.False(await signature.SourceDiskWitness.IsCurrentAsync(Token));
@@ -78,6 +91,10 @@ public sealed class WorkspaceModuleFolderLoadTests
 
     [Theory]
     [InlineData("Get-ChildItem -Path \"$PSScriptRoot/Public/*.ps1\" -Recurse | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File -Depth 2 | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File -Recurse -FollowSymlink | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -Recurse | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File -Recurse -Force | ForEach-Object { . $_.FullName }")]
     [InlineData("Get-ChildItem -Path \"$PSScriptRoot/Public/*.ps1\" | ForEach-Object -Parallel { . $_.FullName }")]
     [InlineData("Get-ChildItem -Path \"$PSScriptRoot/Public/*.ps1\" | ForEach-Object { . $_.FullName; 'extra' }")]
     [InlineData("foreach ($part in Get-ChildItem -Path \"$PSScriptRoot/Public\" -Filter '*.ps*') { . $part.FullName }")]
@@ -110,17 +127,54 @@ public sealed class WorkspaceModuleFolderLoadTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ConflictingOrExecutableMembersDoNotYieldPartialExports(bool executable)
+    public async Task ConflictingOrExecutableRecursiveMembersDoNotYieldPartialExports(bool executable)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
-        await WriteFixtureAsync(files, Loop, Token);
+        await WriteRecursiveFixtureAsync(files, RecursiveLoop, Token);
         var marker = Path.Combine(files.Root, "unexpected-execution");
-        await File.WriteAllTextAsync(Path.Combine(files.Root, "Public", "Another.ps1"), executable
+        var subfolder = Directory.CreateDirectory(Path.Combine(files.Root, "Public", "Alternate"));
+        await File.WriteAllTextAsync(Path.Combine(subfolder.FullName, "Another.ps1"), executable
             ? $"[IO.File]::WriteAllText('{marker.Replace("'", "''", StringComparison.Ordinal)}', 'unexpected')"
             : $"function {Command} {{ }}", Token);
         await using var session = WorkspaceSession("folder-loader-no-execution");
         await AssertNoExportAsync(session, files);
         Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
+    public async Task RecursiveSnapshotRejectsDirectoryLinksAndDepthOverflow()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WriteRecursiveFixtureAsync(files, RecursiveLoop, Token);
+        var folder = Path.Combine(files.Root, "Public");
+        if (!OperatingSystem.IsWindows())
+        {
+            var alias = Path.Combine(folder, "NestedAlias");
+            Directory.CreateSymbolicLink(alias, Path.Combine(folder, "Commands"));
+            Assert.Null(WorkspaceModuleFolderLoad.Read(folder, Token, recursive: true));
+            Directory.Delete(alias);
+        }
+        var current = folder;
+        for (var depth = 0; depth < 9; depth++)
+            current = Directory.CreateDirectory(Path.Combine(current, "Sub")).FullName;
+        Assert.Null(WorkspaceModuleFolderLoad.Read(folder, Token, recursive: true));
+    }
+
+    [Fact]
+    public async Task HiddenRecursiveTreesAreOmittedByBothStaticAndNativeEnumeration()
+    {
+        if (OperatingSystem.IsWindows()) return; // The fixture uses Unix dot-directory visibility.
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var target = await WriteRecursiveFixtureAsync(files, RecursiveLoop, Token);
+        var folder = Path.Combine(files.Root, "Public");
+        var hidden = Directory.CreateDirectory(Path.Combine(folder, ".hidden"));
+        await File.WriteAllTextAsync(Path.Combine(hidden.FullName, "DoNotLoad.ps1"), "throw 'hidden file was loaded'", Token);
+        var snapshot = Assert.IsType<WorkspaceModuleFolderLoad.Snapshot>(WorkspaceModuleFolderLoad.Read(folder, Token, recursive: true));
+        Assert.Contains(target, snapshot.Files);
+        Assert.Equal(2, snapshot.Files.Length);
+        await using var session = WorkspaceSession("recursive-folder-hidden");
+        var native = await ExecuteAsync(session, $"(Get-ChildItem -LiteralPath '{folder.Replace("'", "''", StringComparison.Ordinal)}' -Filter '*.ps1' -File -Recurse).FullName");
+        Assert.Equal(snapshot.Files, native.Cast<string>().Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -165,6 +219,16 @@ public sealed class WorkspaceModuleFolderLoadTests
                 "@('Get-PsaObservatoryReading', 'Get-PsaObservatorySummary')", StringComparison.Ordinal), token);
         }
         return path;
+    }
+
+    internal static async Task<string> WriteRecursiveFixtureAsync(WorkspaceModuleCompletionTests.Files files, string loader,
+        CancellationToken token, bool openExports = false)
+    {
+        var target = await WriteFixtureAsync(files, loader, token, openExports);
+        File.Delete(Path.Combine(files.Root, "Public", "Load-Commands.ps1"));
+        var aliases = Directory.CreateDirectory(Path.Combine(files.Root, "Public", "Aliases"));
+        await File.WriteAllTextAsync(Path.Combine(aliases.FullName, "Reading.ps1"), "Set-Alias psareading Get-PsaObservatoryReading", token);
+        return target;
     }
 
     private static async Task AssertNoExportAsync(PowerShellSession session, WorkspaceModuleCompletionTests.Files files)
