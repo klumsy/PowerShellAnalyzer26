@@ -157,7 +157,8 @@ public partial class DocumentEditorView
                 };
                 menu.Items.Add(item);
             }
-            if (target?.Kind == BreakpointKind.Command && runspace is { IsBusy: false, IsDebuggerStopped: false })
+            if (target?.Kind == BreakpointKind.Variable ||
+                target?.Kind == BreakpointKind.Command && runspace is { IsBusy: false, IsDebuggerStopped: false })
             {
                 var definition = new MenuItem
                 {

@@ -14,7 +14,8 @@ public sealed record WorkspaceReferenceRequest(string? Root, WorkspaceSource Ori
 public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int Length, int Line, int Column,
     string Preview, bool IsDeclaration, IDefinitionDiskWitness? Witness)
 {
-    public string Kind => IsDeclaration ? "Declaration" : "Call";
+    public string Kind => VariableAccess ?? (IsDeclaration ? "Declaration" : "Call");
+    public string? VariableAccess { get; init; }
     public string Location => $"{Source.DisplayPath}:{Line}:{Column}";
     public bool IsSourceCandidate { get; init; }
     public string HierarchyLocation => $"{Source.ShortDisplayPath}:{Line}:{Column}" + (IsSourceCandidate ? " | Source candidate" : "");
@@ -24,6 +25,13 @@ public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceRef
     int SkippedSources, bool LimitReached, IDefinitionDiskWitness? AnchorWitness)
 {
     public int UnresolvedCalls { get; init; }
+    public bool IsSourceVariable { get; init; }
+    public int OmittedVariableSites { get; init; }
+}
+
+public sealed record SourceVariableNavigation(bool IsVariable, WorkspaceReferences? References)
+{
+    public WorkspaceReference? Definition => References?.Entries.FirstOrDefault();
 }
 
 public sealed record WorkspaceRenameAnalysis(WorkspaceReferences? References, string Message);

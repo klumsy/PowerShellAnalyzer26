@@ -8,7 +8,7 @@
     <StackPanel Spacing="3">
       <TextBlock x:Name="ReferenceHeading" Text="Finding verified references..." FontWeight="SemiBold"
                  AutomationProperties.LiveSetting="Polite"/>
-      <TextBlock Text="Literal source calls only. Aliases, dynamic calls and unverified bindings are not counted."
+      <TextBlock x:Name="ReferenceScope" Text="Literal source calls only. Aliases, dynamic calls and unverified bindings are not counted."
                  FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"/>
     </StackPanel>
     <Border Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">

@@ -45,7 +45,7 @@ public partial class DocumentEditorView
         if (DataContext is not DocumentTabViewModel caller || Editor.Document is not { } editorDocument ||
             this.FindAncestorOfType<DocumentAreaView>() is not { } area ||
             this.FindAncestorOfType<MainWindow>() is not { DataContext: MainWindowViewModel owner } window ||
-            owner.SelectedRunspace is not { IsBusy: false, IsDebuggerStopped: false } runspace ||
+            owner.SelectedRunspace is not { } runspace ||
             !ReferenceEquals(owner.SelectedDocument, caller) || !FocusEditor())
         {
             return;
@@ -60,7 +60,8 @@ public partial class DocumentEditorView
         var text = editorDocument.Text;
         var callerPath = caller.SourcePath;
         var callerRevision = caller.TextRevision;
-        var hasWorkspaceImports = CanResolveWorkspaceDefinition(owner, caller);
+        var commandLookupAllowed = !runspace.IsBusy && !runspace.IsDebuggerStopped;
+        var hasWorkspaceImports = commandLookupAllowed && CanResolveWorkspaceDefinition(owner, caller);
         var snapshots = hasWorkspaceImports ? owner.Documents.Where(document => !ReferenceEquals(document, caller) && document.SourcePath is not null)
             .Select(document => (Document: document, Snapshot: new WorkspaceScriptSnapshot(document.SourcePath!, document.Text, document.TextRevision)))
             .ToArray() : [];
@@ -87,6 +88,23 @@ public partial class DocumentEditorView
 
         try
         {
+            var variable = await PowerShellScriptParseService.GetSourceVariableNavigationAsync(
+                new WorkspaceSource(callerPath, caller.Title, text, null), offset, request.Token);
+            if (!CanApplyReply()) return;
+            if (variable.IsVariable)
+            {
+                if (variable.Definition is { } definitionSite)
+                    ApplyDefinition(caller, variable.References!.Name, definitionSite.Offset);
+                else
+                    owner.StatusText = "No source-local variable definition found. Caller, provider and callback scopes are not inferred.";
+                return;
+            }
+            if (!commandLookupAllowed)
+            {
+                owner.StatusText = "Command definition lookup needs an idle runspace. Source-local variable lookup is available during debugging.";
+                return;
+            }
+
             if (workspaceRequest is not null && PowerShellScriptParseService.MightNavigateToWorkspaceScript(text, offset))
             {
                 var script = await runspace.Session.GetWorkspaceScriptDefinitionAsync(
@@ -265,7 +283,8 @@ public partial class DocumentEditorView
             ReferenceEquals(DataContext, caller) && ReferenceEquals(Editor.Document, editorDocument) &&
             Editor.TextArea.IsFocused && caller.TextRevision == callerRevision && caller.SourcePath == callerPath;
         bool IsCurrentWorkspace() => ReferenceEquals(window.DataContext, owner) &&
-            ReferenceEquals(owner.SelectedRunspace, runspace) && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
+            ReferenceEquals(owner.SelectedRunspace, runspace) &&
+            (!commandLookupAllowed || !runspace.IsBusy && !runspace.IsDebuggerStopped) &&
             workspaceRevision == owner.DefinitionWorkspaceRevision && workspace == owner.WorkspaceFolderPath;
         static bool Matches(DocumentTabViewModel document, WorkspaceScriptSnapshot snapshot) =>
             document.TextRevision == snapshot.Revision && document.SourcePath == snapshot.SourcePath;

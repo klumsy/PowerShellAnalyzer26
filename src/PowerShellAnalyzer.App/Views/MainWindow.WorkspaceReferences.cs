@@ -21,9 +21,9 @@ public partial class MainWindow
             return;
         }
         if (DocumentArea.GetActiveEditorHelpSource() is not { } editor ||
-            owner.CreateWorkspaceReferenceSearch(editor.CaretOffset) is not { } search)
+            owner.CreateWorkspaceReferenceSearch(editor.CaretOffset, allowSourceVariable: true) is not { } search)
         {
-            owner.StatusText = "Find References needs an open script and an idle runspace.";
+            owner.StatusText = "Find References needs an open PowerShell script.";
             return;
         }
 

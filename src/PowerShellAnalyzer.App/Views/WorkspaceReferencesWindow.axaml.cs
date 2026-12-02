@@ -42,14 +42,25 @@ public partial class WorkspaceReferencesWindow : Window
             if (_result is not { } result)
             {
                 ReferenceHeading.Text = "No verified declaration";
-                ReferenceStatus.Text = "Try the name of a source function or filter, or a supported call in an idle runspace.";
+                ReferenceStatus.Text = "Try a source-local variable, a function or filter name, or a supported call in an idle runspace.";
                 return;
             }
             var calls = result.Entries.Count - 1;
-            ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "call" : "calls")}";
-            ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
-                ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
-                : "Searched open PowerShell drafts and available workspace scripts.";
+            if (result.IsSourceVariable)
+            {
+                ReferenceHeading.Text = $"{result.Name}  |  {result.Entries.Count} local {(result.Entries.Count == 1 ? "site" : "sites")}";
+                ReferenceScope.Text = "Source-local parameters, assignments, reads and splats. The definition target is first.";
+                ReferenceStatus.Text = result.OmittedVariableSites > 0
+                    ? $"{result.OmittedVariableSites} same-name site(s) outside this local binding were not included."
+                    : "Searched this script or function scope without running PowerShell commands.";
+            }
+            else
+            {
+                ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "call" : "calls")}";
+                ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
+                    ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
+                    : "Searched open PowerShell drafts and available workspace scripts.";
+            }
             ReferenceList.ItemsSource = result.Entries;
             ReferenceList.SelectedIndex = calls > 0 ? 1 : 0;
             ReferenceList.Focus();
