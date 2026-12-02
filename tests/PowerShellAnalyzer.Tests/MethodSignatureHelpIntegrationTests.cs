@@ -15,6 +15,14 @@ public sealed class MethodSignatureHelpIntegrationTests
     [InlineData("[string]::Join('x', (<caret>", null)]
     [InlineData("[string]::Join('x', <caret>)", null)]
     [InlineData("'[string]::Join(<caret>'", null)]
+    [InlineData("\"Status: $([Math]::Max(<caret>))\"", "Max")]
+    [InlineData("\"Status: $([Math]::Max(<caret>)\"", "Max")]
+    [InlineData("\"Status: $([Math]::Max(<caret>", "Max")]
+    [InlineData("@\"\r\nStatus: $([Array]::IndexOf[int](<caret>))\r\n\"@", "IndexOf")]
+    [InlineData("\"Literal: [Math]::Max(<caret>\"", null)]
+    [InlineData("\"Literal: `$([Math]::Max(<caret>))\"", null)]
+    [InlineData("@'\nStatus: $([Array]::IndexOf[int](<caret>))\n'@", null)]
+    [InlineData("\"Literal: $(# [Math]::Max(<caret>\n)\"", null)]
     [InlineData("[string]::Join(# [Math]::Max(<caret>", null)]
     [InlineData("#requires -Modules PsaMethodAutoFixture\n[string]::Join(<caret>", null)]
     [InlineData("$computed.Value.Substring(<caret>", null)]
@@ -40,6 +48,12 @@ public sealed class MethodSignatureHelpIntegrationTests
     [InlineData("[Array]::IndexOf[int](@(1, 2), <caret>)", "IndexOf", "value", 1)]
     [InlineData("([string]$undefined)?.PadLeft(10, <caret>)", "PadLeft", "paddingChar", 1)]
     [InlineData("[string]::Join('a,b', <caret>", "Join", "value", 1)]
+    [InlineData("\"Status: $([Math]::Max([Math]::Min(1, 2), <caret>3))\"", "Max", "val2", 1)]
+    [InlineData("\"Outer: $([string]::Concat(\"Inner: $([Math]::Max(1, <caret>2))\", 'after'))\"", "Max", "val2", 1)]
+    [InlineData("\"Outer: $([Math]::Max(\"Inner: $([Math]::Min(1, 2)), literal\", <caret>3))\"", "Max", "val2", 1)]
+    [InlineData("\"First: $([Math]::Min(1, 2)); second: $([Math]::Max(1, <caret>3))\"", "Max", "val2", 1)]
+    [InlineData("\"Status: $([Math]::Max(1, <caret>", "Max", "val2", 1)]
+    [InlineData("@\"\r\nRelay: $(('abc').Substring(1, <caret>2))\r\n\"@", "Substring", "length", 1)]
     public async Task FindsOverloadsAndCountsOnlySeparatorsBelongingToTheInvocation(string marked, string member,
         string parameter, int position)
     {
@@ -66,6 +80,8 @@ public sealed class MethodSignatureHelpIntegrationTests
     [InlineData("[Math]::Max(-17.5, <caret>)", "double")]
     [InlineData("[Math]::Max((17), <caret>", "int")]
     [InlineData("[Math]::Max($unknown, 17.5<caret>)", "double")]
+    [InlineData("\"Status: $([Math]::Max(17.5, <caret>", "double")]
+    [InlineData("\"Status: $([Math]::Max(17, <caret>", "int")]
     [InlineData("[System.Text.StringBuilder]::new('North Quay'<caret>)", "string")]
     [InlineData("([System.Text.StringBuilder]::new()).Append($false<caret>)", "bool")]
     public async Task PrefersTypedLiteralMatchesWithoutRemovingOverloads(string marked, string type)
@@ -98,7 +114,28 @@ public sealed class MethodSignatureHelpIntegrationTests
             Assert.Equal(baseline.SelectedIndex, help.SelectedIndex);
             Assert.Equal(baseline.Signatures.Select(signature => signature.Syntax), help.Signatures.Select(signature => signature.Syntax));
         }
+        const string interpolation = "\"Rate: $([Math]::Max($($global:signatureHits++; 17.5), <caret>$unknown))\"";
+        var nested = Assert.IsType<CommandSignatureHelp>(await session.GetCommandSignatureHelpAsync(
+            interpolation.Replace("<caret>", string.Empty, StringComparison.Ordinal),
+            interpolation.IndexOf("<caret>", StringComparison.Ordinal), Token));
+        Assert.Equal("Max", nested.CommandName);
+        Assert.Equal("val2", nested.Signatures[nested.SelectedIndex].ActiveParameter);
         await RunAsync(session, "if ($global:signatureHits -ne 0) { throw 'Signature evaluated a computed argument' }");
+    }
+
+    [Theory]
+    [InlineData("\"Report: $([string]::Join(',', $(Get-Process -Id <caret>)))\"", "Get-Process")]
+    [InlineData("\"Report: $([Math]::Max(1, # not an argument <caret>\n2))\"", null)]
+    [InlineData("\"Report: $([Math]::Max(1, 2)) then [Math]::Min(<caret>\"", null)]
+    public async Task InterpolationKeepsCommandContextsAndStopsAtLiteralTextOrComments(string marked, string? name)
+    {
+        await using var session = new PowerShellSession("interpolation-boundaries");
+        if (name is not null) await RunAsync(session, "Import-Module Microsoft.PowerShell.Management");
+        var caret = marked.IndexOf("<caret>", StringComparison.Ordinal);
+        var text = marked.Replace("<caret>", string.Empty, StringComparison.Ordinal);
+        var help = await session.GetEditorCommandSignatureHelpAsync(text, caret, Token);
+        Assert.Equal(name, help?.CommandName);
+        if (help is not null) Assert.False(help.IsDotNetMethod);
     }
 
     [Fact]

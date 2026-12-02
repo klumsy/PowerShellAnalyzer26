@@ -13,8 +13,10 @@ public sealed class WorkspaceModuleMethodSignatureTests
     [InlineData("[PsaHarborGauge]::new('Pier'^)", "new", "site", 2)]
     [InlineData("[PsaHarborGauge]::new(4, ^)", "new", "level", 2)]
     [InlineData("[PsaHarborGauge]::Category(^)", "Category", "code", 1)]
+    [InlineData("\"Zone: $([PsaHarborGauge]::Category(^))\"", "Category", "code", 1)]
     [InlineData("([PsaHarborGauge]::new('Pier')).Describe('Pier', ^)", "Describe", "limit", 3)]
     [InlineData("$gauge = [PsaHarborGauge]::new('Pier')\n$gauge.Describe(4, ^)", "Describe", "format", 3)]
+    [InlineData("$gauge = [PsaHarborGauge]::new('Pier')\n\"Station: $($gauge.Describe('Pier', ^))\"", "Describe", "limit", 3)]
     [InlineData("param([PsaHarborGauge]$gauge)\n$gauge.Describe(4, ^)", "Describe", "format", 3)]
     [InlineData("function Read-Station([PsaHarborGauge]$gauge) { $gauge.Describe('Pier', ^) }", "Describe", "limit", 3)]
     [InlineData("[PsaHarborGauge]$gauge = $(throw 'never evaluate'); $gauge.Describe(^)", "Describe", "count", 3)]
@@ -51,6 +53,8 @@ public sealed class WorkspaceModuleMethodSignatureTests
     [InlineData("[PsaHarborGauge]::new('Pier').$dynamic(^)")]
     [InlineData("[PsaHarborGauge]::Category[int](^)")]
     [InlineData("class PsaHarborGauge { [string] $Local }\n[PsaHarborGauge]::Category(^)")]
+    [InlineData("$gauge = [PsaHarborGauge]::new('Pier')\n\"$($gauge = 'elsewhere') $($gauge.Describe(^))\"")]
+    [InlineData("$gauge = [PsaHarborGauge]::new('Pier')\n\"$($gauge = 'elsewhere'; $gauge.Describe(^))\"")]
     public async Task DoesNotGuessAnUnprovedReceiverOrCall(string input)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();

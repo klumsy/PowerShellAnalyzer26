@@ -89,6 +89,15 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
                     assignment.Left is VariableExpressionAst:
                     current = current.Parent;
                     break;
+                // A sole expansion with a sole statement cannot run a sibling assignment or command
+                // before reaching this receiver. More complex interpolation stays unproved.
+                case StatementBlockAst { Traps: null or { Count: 0 }, Statements: [var only], Parent: SubExpressionAst expansion }
+                    when ReferenceEquals(only, current) && ReferenceEquals(expansion.SubExpression, current.Parent):
+                    current = expansion;
+                    break;
+                case ExpandableStringExpressionAst { NestedExpressions: [var nested] } text when ReferenceEquals(nested, current):
+                    current = text;
+                    break;
                 default:
                     return null;
             }

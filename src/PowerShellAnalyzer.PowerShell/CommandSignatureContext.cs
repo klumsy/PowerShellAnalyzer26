@@ -66,8 +66,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         {
             return null;
         }
-        if (tokens.Any(token => token.Kind == TokenKind.Comment &&
-            token.Extent.StartOffset <= caret && caret <= token.Extent.EndOffset))
+        if (SignatureTokenStream.IsInComment(tokens, caret))
         {
             return null;
         }
@@ -91,7 +90,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
                 ? (null, Find(source, caret, includeDraft: false)) : default;
         }
         if (ParseWithIsolatedDynamicKeywords(source, out var tokens, out var errors) is not { } script ||
-            tokens.Any(token => token.Kind == TokenKind.Comment && token.Extent.StartOffset <= caret && caret <= token.Extent.EndOffset))
+            SignatureTokenStream.IsInComment(tokens, caret))
         {
             return default;
         }

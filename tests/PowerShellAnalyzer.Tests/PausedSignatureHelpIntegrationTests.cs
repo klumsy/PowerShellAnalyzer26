@@ -31,6 +31,10 @@ public sealed class PausedSignatureHelpIntegrationTests
         var overload = literal.Signatures[literal.SelectedIndex];
         Assert.Equal(CommandSignatureSource.DebuggerFrame, literal.Source);
         Assert.Equal(("val2", "double"), (overload.ActiveParameter, overload.Parameters[1].TypeName));
+        const string interpolation = "\"Station: $($psaMethodText.Substring($($global:psaMethodEffects++; 1), ";
+        var nested = Assert.IsType<CommandSignatureHelp>(await DescribeAsync(session, first, interpolation, token));
+        Assert.Equal(CommandSignatureSource.DebuggerFrame, nested.Source);
+        Assert.Equal(("Substring", "length"), (nested.CommandName, nested.Signatures[nested.SelectedIndex].ActiveParameter));
         Assert.False(reader.TryPeek(out _));
         var witness = await session.TryEvaluatePausedWatchAsync(first.StopId, "$global:psaMethodEffects", 0,
             DebuggerWatchEvaluationMode.Automatic, token);

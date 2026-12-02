@@ -121,9 +121,11 @@ public sealed class MethodSignatureHelpUiTests
     }
 
     [AvaloniaTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task TypedLiteralsRefreshTheOverloadInPlaceWithoutSubmitting(bool editorSurface)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task TypedLiteralsRefreshTheOverloadInPlaceWithoutSubmitting(bool editorSurface, bool interpolated)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
@@ -136,9 +138,9 @@ public sealed class MethodSignatureHelpUiTests
         var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
         var command = workspace.FindControl<TextBox>("CommandBox")!;
         var popup = workspace.FindControl<Popup>("CommandSignaturePopup")!;
-        const string method = "[Math]::Max";
+        var method = interpolated ? "\"Peak reading: $([Math]::Max" : "[Math]::Max";
         var head = editorSurface ? "#region @1  Clamp the reported reading\n" + method : method;
-        var tail = editorSurface ? ")\n#endregion" : ") | Out-String # keep";
+        var tail = (interpolated ? "))\"" : ")") + (editorSurface ? "\n#endregion" : " | Out-String # keep");
         if (editorSurface)
         {
             editor.Text = head + tail;
@@ -168,8 +170,9 @@ public sealed class MethodSignatureHelpUiTests
         Assert.Equal((head + edited + tail, head.Length + edited.Length), editorSurface
             ? (editor.Text, editor.CaretOffset) : (command.Text, command.CaretIndex));
         Assert.True(editorSurface ? view.IsEditorFocused : command.IsFocused);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
-            editorSurface ? "editor-literal-overload-signature.png" : "command-literal-overload-signature.png", shell.ContentRoot)));
+        var surface = editorSurface ? "editor" : "command";
+        var context = interpolated ? "interpolated" : "literal";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"{surface}-{context}-overload-signature.png", shell.ContentRoot)));
 
         var automatic = Signature()!.Syntax;
         Press(window, Key.PageDown, PhysicalKey.PageDown);

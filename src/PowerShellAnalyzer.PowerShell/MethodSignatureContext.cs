@@ -40,9 +40,9 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
             }
 
             var nameEnd = call.GenericTypeArguments is { Count: > 0 } generic ? generic[^1].Extent.EndOffset : call.Member.Extent.EndOffset;
-            var openIndex = Array.FindIndex(tokens, token => token.Kind == TokenKind.LParen &&
-                token.Extent.StartOffset >= nameEnd && token.Extent.EndOffset <= Math.Min(caret, call.Extent.EndOffset));
-            if (openIndex >= 0 && CountArgument(tokens, openIndex, caret) is int index)
+            var callTokens = SignatureTokenStream.At(tokens, call.Member.Extent.StartOffset);
+            var openIndex = FindOpener(callTokens, nameEnd, Math.Min(caret, call.Extent.EndOffset));
+            if (openIndex >= 0 && CountArgument(callTokens, openIndex, caret) is int index)
             {
                 // A dynamic member is still a real invocation, but never evaluate its name to recover metadata.
                 var name = (call.Member as StringConstantExpressionAst)?.Value ?? string.Empty;
@@ -50,15 +50,19 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
                     call.Arguments?.Take(Math.Min(index + 1, MaxLiteralArguments)).Select(argument =>
                         argument.Extent.EndOffset <= caret && !errors.Any(error =>
                             error.Extent.StartOffset < argument.Extent.EndOffset &&
-                            error.Extent.EndOffset > argument.Extent.StartOffset)
+                            error.Extent.EndOffset > argument.Extent.StartOffset && !IsContainerRecovery(error, call))
                             ? GetLiteralType(argument) : null).ToArray() ?? [];
                 var draft = includeDraft && name.Length > 0 ? DraftMethodReceiver.Find(call, errors) : null;
-                return new(call, name, tokens[openIndex].Extent.EndOffset, index, source, literals, draft);
+                return new(call, name, callTokens[openIndex].Extent.EndOffset, index, source, literals, draft);
             }
         }
 
         return null;
     }
+
+    private static bool IsContainerRecovery(ParseError error, InvokeMemberExpressionAst call) =>
+        error.ErrorId is "TerminatorExpectedAtEndOfString" or "IncompleteDollarSubexpressionReference" &&
+        error.Extent.StartOffset < call.Extent.StartOffset && call.Extent.EndOffset <= error.Extent.EndOffset;
 
     private static Type? GetLiteralType(ExpressionAst expression)
     {
@@ -80,12 +84,25 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         };
     }
 
-    private static int? CountArgument(Token[] tokens, int openIndex, int caret)
+    private static int FindOpener(IReadOnlyList<Token> tokens, int afterName, int limit)
+    {
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.Extent.StartOffset >= limit) break;
+            if (token.Kind == TokenKind.LParen && token.Extent.StartOffset >= afterName && token.Extent.EndOffset <= limit)
+                return index;
+        }
+        return -1;
+    }
+
+    private static int? CountArgument(IReadOnlyList<Token> tokens, int openIndex, int caret)
     {
         var pairs = new Stack<TokenKind>();
         var argument = 0;
-        foreach (var token in tokens.AsSpan(openIndex + 1))
+        for (var index = openIndex + 1; index < tokens.Count; index++)
         {
+            var token = tokens[index];
             if (token.Extent.EndOffset > caret || token.Kind == TokenKind.EndOfInput)
             {
                 break;
