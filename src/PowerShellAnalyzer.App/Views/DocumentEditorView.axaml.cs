@@ -68,6 +68,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CancelFormatting();
         RetireBackspaceCompletion();
         EndEditorSnippet();
         CancelCommentHelpScaffold();
@@ -86,6 +87,7 @@ public partial class DocumentEditorView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        CancelFormatting();
         RetireBackspaceCompletion();
         StashOutlineViewState();
         EndEditorSnippet();
@@ -511,6 +513,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
+        CancelFormatting();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         DismissCompletion();
@@ -540,6 +543,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        CancelFormattingIfPositionChanged();
         UpdateCaretMarkerDescription();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
@@ -659,6 +663,13 @@ public partial class DocumentEditorView : UserControl
 
     private async void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
+        if ((e.Key == Key.F || e.PhysicalKey == PhysicalKey.F) && e.KeyModifiers == (KeyModifiers.Alt | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            await FormatEditorAsync(selectionOnly: false);
+            return;
+        }
+
         if (e.Key == Key.L && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift)
                                                or (KeyModifiers.Meta | KeyModifiers.Shift))
         {
@@ -711,6 +722,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorSelectionChanged(object? sender, EventArgs e)
     {
+        CancelFormattingIfPositionChanged();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
         if (_pausedCompletionWindowOwner is not null && !Editor.TextArea.Selection.IsEmpty)

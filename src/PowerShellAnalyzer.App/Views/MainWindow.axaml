@@ -181,6 +181,8 @@
                 <Separator/>
                 <MenuItem Header="Indent Selection" Click="OnIndentMenuItemClick" InputGesture="Tab"/>
                 <MenuItem Header="Outdent Selection" Click="OnOutdentMenuItemClick" InputGesture="Shift+Tab"/>
+                <MenuItem x:Name="FormatDocumentMenuItem" Header="Format Document" Click="OnFormatDocumentClick" InputGesture="Alt+Shift+F"/>
+                <MenuItem x:Name="FormatSelectionMenuItem" Header="Format Selection" Click="OnFormatSelectionClick"/>
                 <MenuItem Header="Comment Selection" Click="OnCommentMenuItemClick"/>
                 <MenuItem Header="Uncomment Selection" Click="OnUncommentMenuItemClick"/>
                 <MenuItem Header="Folding">

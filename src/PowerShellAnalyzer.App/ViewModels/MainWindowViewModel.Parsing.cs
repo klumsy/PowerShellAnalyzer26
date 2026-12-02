@@ -99,6 +99,9 @@ public sealed partial class MainWindowViewModel
     internal Task<ScriptDelimiterMatch?> FindEditorDelimiterAsync(string text, int offset, CancellationToken cancellationToken) =>
         _scriptParseService.FindDelimiterMatchAsync(text, offset, cancellationToken);
 
+    internal Task<ScriptFormatResult> FormatEditorSourceAsync(string text, ScriptFormatSelection? selection, CancellationToken cancellationToken) =>
+        _scriptParseService.FormatEditorSourceAsync(text, selection, cancellationToken);
+
     private Task StartDocumentParse(DocumentTabViewModel document, bool automatic)
     {
         document.AwaitingFirstRestoredParse = false;

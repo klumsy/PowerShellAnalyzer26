@@ -783,6 +783,16 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         DocumentArea.OutdentActiveSelection();
     }
 
+    private async void OnFormatDocumentClick(object? sender, RoutedEventArgs e)
+    {
+        if (DocumentArea.GetActiveEditorView() is { } editor) await editor.FormatEditorAsync(selectionOnly: false);
+    }
+
+    private async void OnFormatSelectionClick(object? sender, RoutedEventArgs e)
+    {
+        if (DocumentArea.GetActiveEditorView() is { } editor) await editor.FormatEditorAsync(selectionOnly: true);
+    }
+
     private void OnCommentMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         DocumentArea.CommentActiveSelection();

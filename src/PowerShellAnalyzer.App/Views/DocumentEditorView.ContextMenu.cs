@@ -173,6 +173,16 @@ public partial class DocumentEditorView
                 }, DispatcherPriority.Input);
                 menu.Items.Add(definition);
             }
+            if (selection is not null)
+            {
+                var format = new MenuItem { Header = "Format Selection" };
+                format.Click += async (_, _) =>
+                {
+                    if (IsCurrentContext() && ReferenceEquals(version, Editor.Document.Version) && Editor.SelectionStart == selectionStart &&
+                        Editor.SelectionLength == selectionLength) await FormatEditorAsync(selectionOnly: true);
+                };
+                menu.Items.Add(format);
+            }
             if (menu.Items.Count == 0)
             {
                 return;
