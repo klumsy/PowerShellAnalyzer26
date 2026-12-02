@@ -604,7 +604,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OpenWorkspaceFolderAsync(folderPath, cancellationToken);
 
     private async Task<bool> OpenWorkspaceFolderAsync(string folderPath, CancellationToken cancellationToken,
-        bool recordRecent = true)
+        bool recordRecent = true, Func<long, bool>? commitIfCurrent = null)
     {
         if (string.IsNullOrWhiteSpace(folderPath))
         {
@@ -620,7 +620,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
             return await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested)
+                if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested ||
+                    commitIfCurrent?.Invoke(request) == false)
                 {
                     return false;
                 }
@@ -654,7 +655,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (request == Volatile.Read(ref _workspaceOpenRequest))
+                if (request == Volatile.Read(ref _workspaceOpenRequest) && commitIfCurrent?.Invoke(request) != false)
                 {
                     StatusText = $"Could not open folder: {error.Message}";
                 }

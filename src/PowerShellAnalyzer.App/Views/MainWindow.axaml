@@ -35,6 +35,25 @@
     </Window.Resources>
 
     <Window.Styles>
+        <Style Selector="Border.external-drop-hint">
+            <Setter Property="BorderBrush" Value="#75C8EF"/>
+            <Setter Property="BorderThickness" Value="2"/>
+            <Setter Property="Background" Value="#19397091"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="ZIndex" Value="10"/>
+        </Style>
+        <Style Selector="Border.external-drop-label">
+            <Setter Property="Background" Value="#1B3044"/>
+            <Setter Property="BorderBrush" Value="#75C8EF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Margin" Value="7"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
         <Style Selector="PathIcon.workbench-glyph">
             <Setter Property="Width" Value="14"/>
             <Setter Property="Height" Value="14"/>
@@ -536,6 +555,11 @@
             <views:WorkbenchSidebarView x:Name="WorkbenchSidebar"
                                         Grid.Column="0"
                                         IsVisible="{Binding IsFileExplorerVisible}"/>
+            <Border x:Name="ExplorerExternalDropHint" Grid.Column="0" Classes="external-drop-hint" IsVisible="False">
+                <Border Classes="external-drop-label">
+                    <TextBlock Text="Drop to open" Foreground="#C7EBFF" FontWeight="SemiBold"/>
+                </Border>
+            </Border>
             <GridSplitter x:Name="SidebarSplitter"
                           Classes="workbench-splitter"
                           AutomationProperties.Name="Resize sidebar"
@@ -562,6 +586,14 @@
                               HorizontalAlignment="Stretch" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
                               Background="{DynamicResource ThemeBorderMidBrush}"/>
                 <views:DocumentAreaView x:Name="DocumentArea" Grid.Row="2"/>
+                <Border x:Name="EditorExternalDropHint" Grid.Row="2" Classes="external-drop-hint" IsVisible="False">
+                    <Border Classes="external-drop-label">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Drop to open" Foreground="#C7EBFF" FontWeight="SemiBold"/>
+                            <TextBlock Text="Files or one workspace folder" Foreground="#ADCADD" FontSize="11"/>
+                        </StackPanel>
+                    </Border>
+                </Border>
             </Grid>
 
             <GridSplitter x:Name="InspectorSplitter"

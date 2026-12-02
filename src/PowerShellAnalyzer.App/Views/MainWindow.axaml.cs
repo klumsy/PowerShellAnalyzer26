@@ -43,6 +43,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         _workspacePicker = workspacePicker ?? new WorkspacePathPicker();
         _workspaceDocumentDialog = workspaceDocumentDialog ?? new WorkspaceDocumentDialog();
         InitializeComponent();
+        ConfigureExternalWorkspaceDrop();
         UpdateToolbarDensity(Width);
         _defaultRunspaceHeight = CenterWorkbenchGrid.RowDefinitions[0].Height;
         _defaultEditorHeight = CenterWorkbenchGrid.RowDefinitions[2].Height;
@@ -110,6 +111,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        CancelExternalWorkspaceDrop();
         _debuggerSessionsWindow?.Close();
         _resultSummaryWindow?.Close();
         _scriptLaunchWindow?.Close();
@@ -144,6 +146,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CancelExternalWorkspaceDrop();
         _debuggerSessionsWindow?.Close();
         _scriptLaunchWindow?.Close();
         CloseWorkspaceReplacement();

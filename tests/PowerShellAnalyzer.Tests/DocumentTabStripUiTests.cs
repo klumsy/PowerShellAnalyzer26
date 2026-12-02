@@ -55,9 +55,11 @@ public sealed class DocumentTabStripUiTests
                 Assert.True(RelativeTo(pair.First, tabs.Viewport).Right <= RelativeTo(pair.Second, tabs.Viewport).Left));
             Assert.Contains(headers, tab => RelativeTo(tab, tabs.Viewport).Left >= tabs.Viewport.Bounds.Width);
             var overflow = RelativeTo(tabs.Overflow, tabs.Strip);
+            var split = RelativeTo(tabs.Split, tabs.Strip);
             Assert.InRange(overflow.Width, 22, 28);
             Assert.InRange(overflow.Height, 20, originalHeight);
-            Assert.Equal(tabs.Strip.Bounds.Width, overflow.Right, 1);
+            Assert.Equal(tabs.Strip.Bounds.Width, split.Right, 1);
+            Assert.Equal(split.Left, overflow.Right, 1);
             Assert.Equal(overflow.Left, RelativeTo(tabs.Viewport, tabs.Strip).Right, 1);
 
             var editor = RelativeTo(Find<Border>(window, "EditorSurface"), tabs.Control);
@@ -104,10 +106,10 @@ public sealed class DocumentTabStripUiTests
         var last = vm.Documents[^1];
         await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(last));
 
-        var fittingWidth = Math.Ceiling(window.Bounds.Width + tabs.Viewport.Extent.Width - tabs.Strip.Bounds.Width) + 2;
+        var fittingWidth = Math.Ceiling(window.Bounds.Width + tabs.Viewport.Extent.Width - tabs.AvailableWidth) + 2;
         window.Width = fittingWidth;
         await UiTestHost.WaitForAsync(() => window.Bounds.Width == fittingWidth && !tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(last));
-        Assert.Equal(tabs.Strip.Bounds.Width, tabs.Viewport.Viewport.Width, 1);
+        Assert.Equal(tabs.AvailableWidth, tabs.Viewport.Viewport.Width, 1);
         Assert.Equal(0, tabs.Viewport.Offset.X);
 
         window.Width = 800;
@@ -243,6 +245,8 @@ public sealed class DocumentTabStripUiTests
         public Grid Strip { get; } = Find<Grid>(window, "DocumentTabStrip");
         public ScrollViewer Viewport { get; } = Find<ScrollViewer>(window, "DocumentTabViewport");
         public Button Overflow { get; } = Find<Button>(window, "DocumentTabOverflow");
+        public Button Split { get; } = Find<Button>(window, "DocumentSplitButton");
+        public double AvailableWidth => Strip.Bounds.Width - Split.Bounds.Width;
         public TabItem[] Headers => Viewport.GetVisualDescendants().OfType<TabItem>().ToArray();
 
         public TabItem Header(DocumentTabViewModel document) => Headers.Single(tab => ReferenceEquals(tab.DataContext, document));
