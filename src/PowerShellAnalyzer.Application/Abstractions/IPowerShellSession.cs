@@ -169,6 +169,17 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<IReadOnlyList<BreakpointInfo>?> TryCaptureIdleBreakpointSnapshotAsync(BreakpointEditContext context,
         CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<BreakpointInfo>?>(null);
 
+    Task<BreakpointSetExport?> TryExportBreakpointSetAsync(string? workspace, IReadOnlyList<BreakpointSetExportTarget> targets,
+        BreakpointEditContext context, CancellationToken cancellationToken) => Task.FromResult<BreakpointSetExport?>(null);
+
+    Task<IReadOnlyList<BreakpointSetReviewRow>?> TryReviewBreakpointSetAsync(string? workspace,
+        IReadOnlyList<PortableBreakpointEntry> entries, BreakpointEditContext context, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<BreakpointSetReviewRow>?>(null);
+
+    Task<IReadOnlyList<ImportedBreakpoint>?> TryImportBreakpointSetAsync(string? workspace,
+        IReadOnlyList<PortableBreakpointEntry> entries, BreakpointEditContext context, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ImportedBreakpoint>?>(null);
+
     bool WorkspaceBreakpointsMuted => false;
 
     // Returns false when the session cannot reserve an idle runspace at submission.

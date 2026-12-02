@@ -12,10 +12,31 @@ public interface IWorkspacePathPicker
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
+    Task<string?> PickBreakpointSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
 }
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickBreakpointSetPathAsync(Window owner, bool export)
+    {
+        var json = new FilePickerFileType("Breakpoint set") { Patterns = ["*.json"], MimeTypes = ["application/json"] };
+        if (export)
+        {
+            using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export Breakpoint Set", SuggestedFileName = "breakpoints.psa-set.json", DefaultExtension = "json",
+                FileTypeChoices = [json], ShowOverwritePrompt = false
+            });
+            return GetLocalPath(item);
+        }
+        var items = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import Breakpoint Set", AllowMultiple = false, FileTypeFilter = [json]
+        });
+        using var selected = items.FirstOrDefault();
+        return GetLocalPath(selected);
+    }
+
     public async Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName)
     {
         var snapshot = new FilePickerFileType("PowerShell Analyzer results snapshot") { Patterns = ["*.psa-results.json"] };

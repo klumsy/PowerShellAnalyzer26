@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        x:Class="PowerShellAnalyzer.App.Views.BreakpointSetReviewWindow"
+        Title="Review Breakpoint Set" Width="570" Height="380" MinWidth="420" MinHeight="270"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark" Background="#0D1117">
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="ReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock Text="New breakpoints are disabled. Review the rules before enabling them." Foreground="#A5B4C9" TextWrapping="Wrap"/>
+    </StackPanel>
+    <ListBox Grid.Row="1" x:Name="ReviewedSetRows" AutomationProperties.Name="Breakpoint set entries"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="views:BreakpointSetReviewDisplay">
+          <StackPanel Spacing="3" Margin="0,3">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <TextBlock Text="{Binding Target}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="#97C8D9"/>
+            </Grid>
+            <TextBlock Text="{Binding Rule}" TextWrapping="Wrap" Foreground="#B7C5D8"/>
+          </StackPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+      <Button x:Name="CancelBreakpointSetButton" Classes="workbench" Content="Cancel" IsDefault="True"
+              IsCancel="True" Click="OnCancel"/>
+      <Button x:Name="ConfirmBreakpointSetButton" Classes="workbench" Content="Import Disabled" Click="OnConfirm"/>
+    </StackPanel>
+  </Grid>
+</Window>

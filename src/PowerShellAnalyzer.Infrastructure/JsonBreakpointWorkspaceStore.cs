@@ -15,7 +15,7 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
     private const int MaxJsonDepth = 8;
     private const UnixFileMode OwnerReadWrite = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -221,7 +221,7 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
     private static InvalidDataException FileTooLarge() =>
         new($"The breakpoint workspace file exceeds the {MaxFileBytes}-byte limit.");
 
-    private static void ValidateBreakpoint(SavedWorkspaceBreakpoint? breakpoint, int index)
+    internal static void ValidateBreakpoint(SavedWorkspaceBreakpoint? breakpoint, int index)
     {
         if (breakpoint is null || !IsIdentifier(breakpoint.RunspaceName, 256) ||
             (breakpoint.SourcePath is not null && !IsIdentifier(breakpoint.SourcePath, 4096)) ||

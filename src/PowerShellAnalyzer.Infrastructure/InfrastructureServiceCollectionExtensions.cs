@@ -20,6 +20,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IScriptLaunchProfileStore, JsonScriptLaunchProfileStore>();
         services.AddSingleton<IWorkspaceSessionStore, JsonWorkspaceSessionStore>();
         services.AddSingleton<IDebuggerWatchSetStore, JsonDebuggerWatchSetStore>();
+        services.AddSingleton<IBreakpointSetStore, JsonBreakpointSetStore>();
         services.AddSingleton<IResultsSnapshotStore, JsonResultsSnapshotStore>();
         return services;
     }

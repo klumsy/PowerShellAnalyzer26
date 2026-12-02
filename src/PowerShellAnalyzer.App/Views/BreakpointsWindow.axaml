@@ -42,7 +42,7 @@
     </Style>
   </Window.Styles>
   <Grid Margin="10" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="5">
-    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
       <TextBlock Text="Breakpoints" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"
                  ToolTip.Tip="Pause at a breakpoint or log line hits with a tracepoint."/>
       <Border Grid.Column="1" Background="#1C2A3A" CornerRadius="4" Padding="7,3" VerticalAlignment="Top">
@@ -53,6 +53,15 @@
                     ToolTip.Tip="Suspend workspace breakpoints in this runspace without changing their settings. Available when idle."
                     IsChecked="{Binding SelectedRunspace.WorkspaceBreakpointsMuted, Mode=OneWay}"
                     Command="{Binding ToggleWorkspaceBreakpointMuteCommand}"/>
+      <Button Grid.Column="3" x:Name="BreakpointSetsButton" Classes="workbench toolbar" Content="Sets"
+              AutomationProperties.Name="Breakpoint sets" ToolTip.Tip="Import or export breakpoint sets (idle runspace).">
+        <Button.Flyout>
+          <MenuFlyout>
+            <MenuItem x:Name="ImportBreakpointSetItem" Header="Import Set..." Click="OnImportBreakpointSet"/>
+            <MenuItem x:Name="ExportBreakpointSetItem" Header="Export Set..." Click="OnExportBreakpointSet"/>
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
     </Grid>
     <Border Grid.Row="1" Background="#151D28" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="5" Padding="6">
       <StackPanel Spacing="4" IsEnabled="{Binding SelectedRunspace.CanEditBreakpointActions}">

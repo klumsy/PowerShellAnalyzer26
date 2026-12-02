@@ -958,6 +958,9 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     internal Task<string?> PickWatchSetFileAsync(MainWindowViewModel owner, bool export) =>
         PickWorkspacePathAsync(owner, () => _workspacePicker.PickDebuggerWatchSetPathAsync(this, export));
 
+    internal Task<string?> PickBreakpointSetFileAsync(MainWindowViewModel owner, BreakpointsWindow dialog, bool export) =>
+        PickWorkspacePathAsync(owner, () => _workspacePicker.PickBreakpointSetPathAsync(dialog, export));
+
     private async Task<T> ShowDocumentDialogAsync<T>(Func<Task<T>> show, T cancel)
     {
         if (DataContext is not MainWindowViewModel viewModel || !IsVisible || _isWorkspacePickerOpen)

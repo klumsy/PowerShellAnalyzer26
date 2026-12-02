@@ -68,11 +68,7 @@ public sealed partial class PowerShellSession
         ArgumentException.ThrowIfNullOrWhiteSpace(definition.Target);
         if (definition.Kind == BreakpointKind.Variable)
         {
-            // Persisted targets contain the native name, not the user's variable expression.
-            // Re-quote it for validation without losing spaces, punctuation, or a literal '$'.
-            var escaped = definition.Target.Replace("`", "``", StringComparison.Ordinal)
-                .Replace("{", "`{", StringComparison.Ordinal).Replace("}", "`}", StringComparison.Ordinal);
-            var name = NormalizeVariableBreakpointTarget("${" + escaped + "}");
+            var name = ValidatePersistedVariable(definition.Target);
             var access = ToNativeVariableAccess(definition.Access ?? VariableBreakpointAccess.Write);
             return RegisterOwnedNamedBreakpoint(definition.Kind, name, access, path, definition.Enabled);
         }
@@ -84,6 +80,15 @@ public sealed partial class PowerShellSession
 
         return RegisterOwnedNamedBreakpoint(definition.Kind, ValidateCommandBreakpointTarget(definition.Target),
             VariableAccessMode.Write, path, definition.Enabled);
+    }
+
+    private static string ValidatePersistedVariable(string? target)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        // Persisted targets contain native names rather than PowerShell expressions.
+        var escaped = target.Replace("`", "``", StringComparison.Ordinal)
+            .Replace("{", "`{", StringComparison.Ordinal).Replace("}", "`}", StringComparison.Ordinal);
+        return NormalizeVariableBreakpointTarget("${" + escaped + "}");
     }
 
     private BreakpointInfo RegisterWorkspaceBreakpoint(
