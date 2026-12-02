@@ -60,7 +60,7 @@ public partial class RunspaceWorkspaceView
         }
     }
 
-    private void SortFromResultHeader(RunspaceTabViewModel runspace, ITreeDataGridSource prior,
+    private async void SortFromResultHeader(RunspaceTabViewModel runspace, ITreeDataGridSource prior,
         TreeDataGridColumnHeader header, string column, int index)
     {
         var grid = ResultsTreeGrid;
@@ -88,13 +88,32 @@ public partial class RunspaceWorkspaceView
         try
         {
             runspace.AddOrReverseResultSort(column);
+            var requestedSort = runspace.ActiveResultSort;
+            if (ReferenceEquals(runspace.GroupedResultsTreeSource, prior) && runspace.IsGroupedResultsUpdating)
+            {
+                var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void ObserveLayout(object? sender, PropertyChangedEventArgs args)
+                {
+                    if (!runspace.ActiveResultSort.SequenceEqual(requestedSort) ||
+                        runspace.SelectedWorkspaceTab != RunspaceWorkspaceTab.ResultsExplorer || !runspace.ShowGroupedResults)
+                        published.TrySetResult(false);
+                    else if (!ReferenceEquals(runspace.GroupedResultsTreeSource, prior) || !runspace.IsGroupedResultsUpdating)
+                        published.TrySetResult(true);
+                }
+
+                runspace.PropertyChanged += ObserveLayout;
+                using var retirement = history.Token.Register(() => published.TrySetResult(false));
+                try { if (!await published.Task) return; }
+                finally { runspace.PropertyChanged -= ObserveLayout; }
+            }
             if (runspace.GroupedResultsTreeSource is { } next && !ReferenceEquals(next, prior))
             {
                 Dispatcher.UIThread.Post(() =>
                 {
                     topLevel.RemoveHandler(GotFocusEvent, ObserveFocus);
                     var currentFocus = focus.GetFocusedElement();
-                    if (newerFocus || request != _resultHeaderFocusRequest || !IsActiveResultGrid(grid, runspace) ||
+                    if (newerFocus || request != _resultHeaderFocusRequest || !runspace.ActiveResultSort.SequenceEqual(requestedSort) ||
+                        !IsActiveResultGrid(grid, runspace) ||
                         !ReferenceEquals(TopLevel.GetTopLevel(grid), topLevel) || !ReferenceEquals(runspace.ResultHistory, history) ||
                         !ReferenceEquals(grid.Source, next) || !ReferenceEquals(runspace.GroupedResultsTreeSource, next) ||
                         (currentFocus is not null && !ReferenceEquals(currentFocus, origin) && !ReferenceEquals(currentFocus, topLevel)))

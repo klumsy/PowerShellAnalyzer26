@@ -59,10 +59,11 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
         }
     }
 
-    [AvaloniaFact]
-    public async Task ProcessesTenThousandOccurrencesWithoutReprojectingRowsAndServicesInputMidBurst()
+    [AvaloniaTheory]
+    [InlineData(10_000)]
+    [InlineData(50_000)]
+    public async Task ProcessesOccurrencesWithoutReprojectingRowsAndServicesInputMidBurst(int total)
     {
-        const int total = 10_000;
         using var barrier = new PipelineTestBarrier();
         var projector = new CountingProjection();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
@@ -78,7 +79,7 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
             {{barrier.WaitScript}}
             for ($i = 1; $i -lt {{total}}; $i++) {
                 if ($i % 500 -eq 0) {
-                    Write-Progress -Id 4 -Activity 'Streaming rows' -Status "Row $i" -PercentComplete ($i / 100)
+                    Write-Progress -Id 4 -Activity 'Streaming rows' -Status "Row $i" -PercentComplete ([int]($i * 100 / {{total}}))
                     Write-Warning "Reached $i"
                 }
                 [pscustomobject]@{ Name = 'row-{0:D5}' -f $i; Count = $i; Group = "group-$($i % 4)" }
@@ -113,7 +114,7 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
                     var posted = Stopwatch.GetTimestamp();
                     var busy = await Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        if (runspace.IsBusy && runspace.ResultRows.Count is >= 2 and < total)
+                        if (runspace.IsBusy && runspace.ResultRows.Count >= 2 && runspace.ResultRows.Count < total)
                         {
                             latency.Add(Stopwatch.GetElapsedTime(posted).TotalMilliseconds);
                             if (!changedSortDuringBurst && runspace.ResultRows.Count >= 128)
@@ -162,7 +163,7 @@ public sealed class LiveResultsBurstUiTests(ITestOutputHelper output)
         Assert.NotEmpty(latency);
         latency.Sort();
         var p95 = latency[(int)Math.Ceiling(latency.Count * 0.95) - 1];
-        output.WriteLine($"10k live rows: {Stopwatch.GetElapsedTime(burstStarted).TotalSeconds:F2}s; " +
+        output.WriteLine($"{total:N0} live rows: {Stopwatch.GetElapsedTime(burstStarted).TotalSeconds:F2}s; " +
             $"{latency.Count} mid-burst input-priority probes, p95 {p95:F1}ms, max {latency[^1]:F1}ms.");
     }
 

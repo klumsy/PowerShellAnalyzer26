@@ -882,7 +882,7 @@ public sealed class MainWindowUiTests
         var fileInfoGroup = runspace.ResultGroups.FirstOrDefault(group => group.Name.Contains("FileInfo", StringComparison.OrdinalIgnoreCase));
         if (fileInfoGroup is not null)
         {
-            var index = runspace.ResultGroups.IndexOf(fileInfoGroup);
+            var index = runspace.ResultGroups.ToList().IndexOf(fileInfoGroup);
             await Dispatcher.UIThread.InvokeAsync(() => runspace.GroupedResultsTreeSource!.RowSelection!.Select(index));
             await UiTestHost.WaitForAsync(() => runspace.ResultSummaryText.Contains(fileInfoGroup.Name, StringComparison.Ordinal));
         }

@@ -34,7 +34,7 @@ public sealed class GroupedResultFilterUiTests
         var leaf = north.Children.Single(node => node.Row?.OutputIndex == 0).Row!;
         var northIndex = Array.IndexOf(original.Items.ToArray(), north);
         original.RowSelection!.SelectedIndex = new IndexPath(northIndex,
-            north.Children.IndexOf(north.Children.Single(node => ReferenceEquals(node.Row, leaf))));
+            north.Children.ToList().FindIndex(node => ReferenceEquals(node.Row, leaf)));
         await UiTestHost.WaitForAsync(() => ReferenceEquals(leaf.Source, runspace.CurrentInspectorRawValue));
         var inspected = runspace.SelectedInspectorTarget;
         var capturedHierarchy = runspace.HierarchicalResultRoots.ToArray();

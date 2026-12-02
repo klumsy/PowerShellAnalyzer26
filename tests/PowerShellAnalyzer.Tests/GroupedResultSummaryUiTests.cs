@@ -119,7 +119,9 @@ public sealed class GroupedResultSummaryUiTests
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 2049);
         runspace.SetResultGroupingKeys(["Zone"]);
-        Assert.Single(runspace.GroupedResultsTreeSource!.Items);
+        Assert.False(shell.Window.FindControl<MenuItem>("SummarizeGroupedResultsMenuItem")!.IsEnabled);
+        await UiTestHost.WaitForAsync(() => !runspace.IsGroupedResultsUpdating && shell.ViewModel.CanOpenGroupedResultSummary);
+        Assert.Equal("Harbor", Assert.Single(runspace.GroupedResultsTreeSource!.Items).GroupKey);
         var dialog = OpenSummary(shell.Window);
         var summary = Assert.IsType<ResultSummaryDraft>(dialog.DataContext);
         await UiTestHost.WaitForAsync(() => summary.CanCopy);

@@ -17,7 +17,13 @@ public sealed partial class MainWindowViewModel
     private readonly ConditionalWeakTable<CancellationTokenSource, PendingHierarchyPages> _pendingHierarchyPages = new();
     private readonly ConditionalWeakTable<object, List<ResultHierarchyArrayEdit>> _pendingTableArrayEdits = new();
     private readonly ConditionalWeakTable<HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>,
-        Dictionary<int, IndexPath>> _groupedOutputPaths = new();
+        PublishedGroupedLayout> _publishedGroupedLayouts = new();
+
+    private sealed class PublishedGroupedLayout(GroupedResultLayout layout)
+    {
+        public GroupedResultLayout Layout { get; } = layout;
+        public HashSet<ResultGroupPath> DisclosedPaths { get; } = [];
+    }
 
     private sealed class PublishedHierarchyObject
     {
@@ -155,7 +161,7 @@ public sealed partial class MainWindowViewModel
                     TrackHierarchyCaptions(history, roots);
                     runspace.HierarchicalResultRoots.AddRange(roots);
                     runspace.NotifyHierarchyFindChanged();
-                    RefreshVisibleResultRows(runspace);
+                    RefreshVisibleResultRows(runspace, appended: true);
                 }
                 else if (failure is not null)
                 {
@@ -512,13 +518,16 @@ public sealed partial class MainWindowViewModel
         {
             runspace.RememberGroupedResultColumnWidths();
             // Sort and grouping preferences belong to the runspace; row identities belong to this result history.
+            var prior = runspace.GroupedResultsTreeSource;
             runspace.GroupedResultsTreeSource = null;
+            prior?.Dispose();
             runspace.HierarchicalResultRoots.Clear();
             runspace.NotifyHierarchyFindChanged();
             runspace.ResultRows.Clear();
-            runspace.VisibleResultRows.Clear();
+            runspace.VisibleResultRows = [];
             runspace.VisibleResultColumns.Clear();
-            runspace.ResultGroups.Clear();
+            runspace.ResultGroups = [];
+            runspace.IsGroupedResultsUpdating = false;
         }
         finally
         {
@@ -530,6 +539,7 @@ public sealed partial class MainWindowViewModel
 
     private void RetireResultHistory(RunspaceTabViewModel runspace)
     {
+        _groupedLayoutQueues.Remove(runspace);
         _publishedHierarchyObjects.Remove(runspace.ResultHistory);
         _pendingHierarchyPages.Remove(runspace.ResultHistory);
         runspace.ResultHistory.Cancel();
@@ -596,94 +606,61 @@ public sealed partial class MainWindowViewModel
 
         // The expander must move with the first displayed column. Rebuild column bindings, not the result tree.
         var source = CreateGroupedResultSourceWithLayout(runspace, runspace.GetDisplayedGroupedResultColumns(), prior.Items);
-        if (_groupedOutputPaths.TryGetValue(prior, out var paths))
+        _publishedGroupedLayouts.TryGetValue(prior, out var published);
+        if (published is not null)
         {
-            _groupedOutputPaths.Add(source, paths);
+            _publishedGroupedLayouts.Add(source, published);
         }
-        PublishGroupedResultSource(runspace, source, prior.Items.Any(node => node.IsGroupExpanded),
+        PublishGroupedResultSource(runspace, source, published, prior.Items.Any(node => node.IsGroup && node.IsGroupExpanded),
             prior.RowSelection?.SelectedIndex ?? default);
         // Both sources observe the retained child collections until the retired binding is released.
         prior.Dispose();
         ApplyActiveResultSelection(runspace, inspect: false);
     }
 
-    private void RefreshGroupedResultsTree(RunspaceTabViewModel runspace, IReadOnlyList<ResultTableRow> sortedRows)
+    private void PublishGroupedLayout(RunspaceTabViewModel runspace, GroupedResultLayout layout)
     {
         var prior = runspace.GroupedResultsTreeSource;
         var priorSelection = prior?.RowSelection?.SelectedItem;
-        var selectedRow = priorSelection?.Row;
         var expandedKeys = runspace.GroupedFilterExpansion ?? [];
-        if (prior is not null)
+        if (prior is not null && _publishedGroupedLayouts.TryGetValue(prior, out var previous))
         {
-            RememberExpanded(prior.Items);
+            // Only paths ever opened can change a remembered disclosure. Do not scan captured leaves.
+            foreach (var key in previous.DisclosedPaths)
+            {
+                if (previous.Layout.GroupPaths[key].Node.IsGroupExpanded) expandedKeys.Add(key);
+                else expandedKeys.Remove(key);
+            }
         }
-        var displayed = runspace.GetDisplayedGroupedResultColumns();
-        var nodes = BuildResultTreeNodes(runspace, sortedRows, displayed.FirstOrDefault() ?? "Result").ToArray();
-        var source = CreateGroupedResultSourceWithLayout(runspace, displayed, nodes);
-        runspace.ResultGroups.Clear();
-        foreach (var group in nodes.Select(node => node.Group).OfType<ResultGroupViewModel>())
+        var published = new PublishedGroupedLayout(layout);
+        foreach (var key in expandedKeys)
         {
-            runspace.ResultGroups.Add(group);
+            if (!layout.GroupPaths.TryGetValue(key, out var location)) continue;
+            location.Node.IsGroupExpanded = true;
+            published.DisclosedPaths.Add(key);
         }
 
         var selectedPath = default(IndexPath);
-        var outputPaths = new Dictionary<int, IndexPath>(sortedRows.Count);
-        RestoreBranch(nodes, default);
-        _groupedOutputPaths.Add(source, outputPaths);
-        PublishGroupedResultSource(runspace, source, expandedKeys.Count > 0, selectedPath);
-
-        void RememberExpanded(IEnumerable<ResultTreeNodeViewModel> branch)
+        if (priorSelection?.GroupPath is { } groupKey && layout.GroupPaths.TryGetValue(groupKey, out var selectedGroup))
         {
-            // Collapsing a parent hides its children, but must not discard their own disclosure state.
-            foreach (var node in branch)
-            {
-                if (node.GroupPath is { } key)
-                {
-                    if (node.IsGroupExpanded)
-                    {
-                        expandedKeys.Add(key);
-                    }
-                    else
-                    {
-                        expandedKeys.Remove(key);
-                    }
-                    RememberExpanded(node.Children);
-                }
-            }
+            selectedPath = selectedGroup.Index;
+        }
+        else if (priorSelection?.Row is { } selectedRow)
+        {
+            layout.OutputPaths.TryGetValue(selectedRow.OutputIndex, out selectedPath);
         }
 
-        void RestoreBranch(IReadOnlyList<ResultTreeNodeViewModel> branch, IndexPath parent)
-        {
-            for (var i = 0; i < branch.Count; i++)
-            {
-                var node = branch[i];
-                var path = parent.Append(i);
-                if (node.GroupPath is { } key)
-                {
-                    node.IsGroupExpanded = expandedKeys.Contains(key);
-                    if (key == priorSelection?.GroupPath)
-                    {
-                        selectedPath = path;
-                    }
-                    RestoreBranch(node.Children, path);
-                }
-                else if (node.Row is { } row)
-                {
-                    outputPaths.Add(row.OutputIndex, path);
-                    if (ReferenceEquals(row, selectedRow))
-                    {
-                        selectedPath = path;
-                    }
-                }
-            }
-        }
+        var source = CreateGroupedResultSourceWithLayout(runspace, runspace.GetDisplayedGroupedResultColumns(), layout.Nodes);
+        _publishedGroupedLayouts.Add(source, published);
+        PublishGroupedResultSource(runspace, source, published, published.DisclosedPaths.Count > 0, selectedPath);
+        prior?.Dispose();
     }
 
     internal bool TryGetGroupedOutputPath(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
         int outputIndex, out IndexPath path)
     {
         path = default;
-        return _groupedOutputPaths.TryGetValue(source, out var paths) && paths.TryGetValue(outputIndex, out path);
+        return _publishedGroupedLayouts.TryGetValue(source, out var published) && published.Layout.OutputPaths.TryGetValue(outputIndex, out path);
     }
 
     private HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> CreateGroupedResultSourceWithLayout(
@@ -704,7 +681,7 @@ public sealed partial class MainWindowViewModel
     }
 
     private void PublishGroupedResultSource(RunspaceTabViewModel runspace, HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
-        bool restoreDisclosure, IndexPath selectedPath)
+        PublishedGroupedLayout? published, bool restoreDisclosure, IndexPath selectedPath)
     {
         if (restoreDisclosure)
         {
@@ -713,6 +690,7 @@ public sealed partial class MainWindowViewModel
         source.RowExpanded += (_, args) =>
         {
             args.Row.Model.IsGroupExpanded = true;
+            if (args.Row.Model.GroupPath is { } key) published?.DisclosedPaths.Add(key);
             if (args.Row.Children is { } children)
             {
                 foreach (var child in children)

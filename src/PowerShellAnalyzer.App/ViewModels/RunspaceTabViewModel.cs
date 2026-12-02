@@ -261,9 +261,19 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public ObservableCollection<string> VisibleResultColumns { get; } = [];
 
-    public ObservableCollection<ResultTableRow> VisibleResultRows { get; } = [];
+    public IReadOnlyList<ResultTableRow> VisibleResultRows { get; internal set; } = [];
 
-    public ObservableCollection<ResultGroupViewModel> ResultGroups { get; } = [];
+    public IReadOnlyList<ResultGroupViewModel> ResultGroups { get; internal set; } = [];
+
+    private bool _isGroupedResultsUpdating;
+    public bool IsGroupedResultsUpdating
+    {
+        get => _isGroupedResultsUpdating;
+        internal set
+        {
+            if (SetProperty(ref _isGroupedResultsUpdating, value)) OnPropertyChanged(nameof(GroupedResultSummaryText));
+        }
+    }
 
     internal AvaloniaList<HierarchicalResultNodeViewModel> HierarchicalResultRoots { get; } = [];
     internal long HierarchyFindRevision { get; private set; }
@@ -442,8 +452,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string ResultSummaryText
     {
         get => _resultSummaryText;
-        set => SetProperty(ref _resultSummaryText, value);
+        set
+        {
+            if (SetProperty(ref _resultSummaryText, value)) OnPropertyChanged(nameof(GroupedResultSummaryText));
+        }
     }
+
+    public string GroupedResultSummaryText => IsGroupedResultsUpdating ? "Arranging captured rows..." : ResultSummaryText;
 
     private int _resultSummaryLineLimit = 1;
 

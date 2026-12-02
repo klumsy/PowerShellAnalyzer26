@@ -908,7 +908,7 @@
               <Panel IsVisible="{Binding !SelectedRunspace.ShowHierarchicalResults}">
                 <TextBlock x:Name="ResultsExplorerSummary" TextWrapping="Wrap"
                            MaxLines="{Binding SelectedRunspace.ResultSummaryLineLimit}"
-                           Classes="explorer-meta" Text="{Binding SelectedRunspace.ResultSummaryText}"
+                           Classes="explorer-meta" Text="{Binding SelectedRunspace.GroupedResultSummaryText}"
                            FontWeight="SemiBold" Margin="2,0,52,0" VerticalAlignment="Center"
                            IsVisible="{Binding !SelectedRunspace.IsTraceResultsMode}">
                   <ToolTip.Tip>
@@ -998,6 +998,7 @@
                   <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
                     <Binding Path="!SelectedRunspace.IsBusy"/>
                     <Binding Path="!SelectedRunspace.IsDebuggerStopped"/>
+                    <Binding Path="!SelectedRunspace.IsGroupedResultsUpdating"/>
                     <Binding Path="!!SelectedRunspace.ResultRows.Count"/>
                   </MultiBinding>
                 </Button.IsEnabled>

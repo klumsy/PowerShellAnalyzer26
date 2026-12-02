@@ -39,6 +39,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly Dictionary<RunspaceTabViewModel, ConsoleTranscriptBlockViewModel> _activeTranscriptBlocks = [];
     private readonly HashSet<RunspaceTabViewModel> _resultPresentationSync = [];
     private readonly IResultTableProjectionService _resultTableProjectionService;
+    private readonly GroupedResultLayoutBuilder _groupedResultLayout;
     private readonly IRegionExecutionService _regionExecutionService;
     private readonly IPowerShellSessionManager _sessionManager;
     private readonly ISnippetCatalog _snippetCatalog;
@@ -79,7 +80,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
         string artifactRoot,
         bool persistBreakpoints = false,
-        WorkspaceSessionPersistence workspaceSessionPersistence = WorkspaceSessionPersistence.Disabled)
+        WorkspaceSessionPersistence workspaceSessionPersistence = WorkspaceSessionPersistence.Disabled,
+        GroupedResultLayoutBuilder? groupedResultLayout = null)
     {
         _sessionManager = sessionManager;
         _chartProjectionService = chartProjectionService;
@@ -88,6 +90,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _onlineHelpEnrichmentService = onlineHelpEnrichmentService;
         _objectDisplayTextService = objectDisplayTextService;
         _resultTableProjectionService = resultTableProjectionService;
+        _groupedResultLayout = groupedResultLayout ?? new();
         _resultsSnapshotStore = resultsSnapshotStore;
         _regionExecutionService = regionExecutionService;
         _paragraphExecutionService = paragraphExecutionService;
@@ -909,7 +912,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 ApplyActiveResultSelection(runspace, inspect: true);
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab)
-                or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.ShowGroupedResults))
+                or nameof(RunspaceTabViewModel.GroupedResultsTreeSource) or nameof(RunspaceTabViewModel.ShowGroupedResults)
+                or nameof(RunspaceTabViewModel.IsGroupedResultsUpdating))
             {
                 if (ReferenceEquals(SelectedRunspace, runspace))
                 {
@@ -3803,28 +3807,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return $"{provider.ProviderName} {provider.ItemKind.ToLowerInvariant()} at {provider.DisplayPath}";
     }
 
-    private void RefreshVisibleResultRows(RunspaceTabViewModel runspace)
-    {
-        if (runspace.CachedResultProjection is not { } projection)
-        {
-            return;
-        }
-        EnsureResultPresentationOptions(runspace, projection);
-
-        ReplaceCollection(runspace.VisibleResultColumns, projection.Columns);
-        var matching = runspace.GroupedFilter?.Match(projection) ?? projection.Rows;
-        var rows = ResultTableSorting.Sort(matching, runspace.ActiveResultSort).ToArray();
-
-        runspace.VisibleResultRows.Clear();
-        foreach (var item in rows)
-        {
-            runspace.VisibleResultRows.Add(item);
-        }
-
-        RefreshGroupedResultsTree(runspace, rows);
-        ApplyActiveResultSelection(runspace, inspect: false);
-    }
-
     private void UpdateResultPresentationSummary(RunspaceTabViewModel runspace)
     {
         var totalCount = runspace.ResultRows.Count;
@@ -4157,7 +4139,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IEnumerable<string> columns,
         IEnumerable<ResultTreeNodeViewModel> nodes)
     {
-        var nodeList = nodes.ToArray();
+        var nodeList = nodes as ResultTreeNodeViewModel[] ?? nodes.ToArray();
         var columnNames = columns.ToArray();
         var firstColumn = columnNames.FirstOrDefault() ?? "Result";
         var source = new HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>(nodeList);
@@ -4280,89 +4262,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     MinWidth = new GridLength(180)
                 }));
         return source;
-    }
-
-    private static IEnumerable<ResultTreeNodeViewModel> BuildResultTreeNodes(
-        RunspaceTabViewModel runspace,
-        IReadOnlyList<ResultTableRow> sortedRows,
-        string firstColumn)
-    {
-        return BuildLevel(sortedRows, 0, null);
-
-        IEnumerable<ResultTreeNodeViewModel> BuildLevel(IEnumerable<ResultTableRow> rows, int depth, ResultGroupPath? parent)
-        {
-            if (depth == runspace.ActiveResultGroupKeys.Count)
-            {
-                return rows.Select(row => new ResultTreeNodeViewModel(GetPrimaryResultLabel(row, firstColumn), row));
-            }
-
-            var column = RunspaceTabViewModel.ResultGroupColumnKey(runspace.ActiveResultGroupKeys[depth]);
-            var buckets = rows.GroupBy(row => row.GetGroupingKey(column))
-                .Select(group => (Rows: group, First: group.MinBy(row => row.OutputIndex)!))
-                .Select(bucket => (bucket.Rows, bucket.First, Caption: GroupCaption(bucket.Rows.Key, bucket.First[column])))
-                .ToArray();
-            var repeatedCaptions = buckets.GroupBy(bucket => bucket.Caption, StringComparer.Ordinal)
-                .Where(captions => captions.Count() > 1).Select(captions => captions.Key).ToHashSet(StringComparer.Ordinal);
-            var usedCaptions = buckets.Select(bucket => bucket.Caption).ToHashSet(StringComparer.Ordinal);
-            var presentFirst = buckets.OrderBy(bucket => bucket.Rows.Key.Kind switch
-            {
-                ResultGroupingKind.Blank => 1,
-                ResultGroupingKind.Deferred => 2,
-                ResultGroupingKind.ReadError => 3,
-                _ => 0
-            });
-            var sortKey = runspace.ActiveResultSort.FirstOrDefault(key => key.Column == column);
-            // Primary sort has already ordered these rows; secondary group keys need their own typed comparison.
-            var ordered = column == runspace.SelectedResultSortColumn ? presentFirst :
-                sortKey.Column is not null ? presentFirst.ThenBy(bucket => bucket.Rows.First(), ResultTableSorting.ByColumn(sortKey)) :
-                    presentFirst.ThenBy(bucket => bucket.Caption, StringComparer.OrdinalIgnoreCase)
-                        .ThenBy(bucket => bucket.Caption, StringComparer.Ordinal).ThenBy(bucket => bucket.Rows.Key.Kind);
-            return ordered.Select(bucket =>
-            {
-                var group = bucket.Rows;
-                var path = new ResultGroupPath(parent, column, group.Key);
-                var name = bucket.Caption;
-                if (repeatedCaptions.Contains(name))
-                {
-                    var qualifier = column == ResultTableColumn.OutputClassKey
-                        ? bucket.First.OutputClass?.FullName ?? group.Key.KindLabel : group.Key.KindLabel;
-                    var qualified = $"{name} ({qualifier})";
-                    name = qualified;
-                    for (var ordinal = 2; !usedCaptions.Add(name); ordinal++)
-                    {
-                        name = $"{qualified} #{ordinal}";
-                    }
-                }
-                var resultGroup = new ResultGroupViewModel(name, group.Count());
-                var label = $"{name} ({resultGroup.ItemCountLabel})";
-                return new ResultTreeNodeViewModel($"{ResultTableColumn.Label(column)} : {label}", groupKey: name,
-                    children: BuildLevel(group, depth + 1, path), displayLabel: label)
-                {
-                    GroupPath = path,
-                    Group = resultGroup
-                };
-            });
-        }
-
-        static string GroupCaption(ResultGroupingKey key, string display) => key.Kind switch
-        {
-            ResultGroupingKind.Blank => "(blank)",
-            ResultGroupingKind.Deferred => "(deferred)",
-            ResultGroupingKind.ReadError => "(read failed)",
-            _ when display is "(blank)" or "(deferred)" or "(read failed)" => $"\"{display}\"",
-            _ => display
-        };
-    }
-
-    private static string GetPrimaryResultLabel(ResultTableRow row, string firstColumn)
-    {
-        var label = row[firstColumn];
-        if (!string.IsNullOrWhiteSpace(label))
-        {
-            return label;
-        }
-
-        return row.Source?.GetType().Name ?? "<result>";
     }
 
     private static string EscapeCsv(string text)

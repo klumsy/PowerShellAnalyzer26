@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -17,10 +16,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
         Row = row;
         GroupKey = groupKey ?? label;
         IsGroup = row is null;
-        foreach (var child in children ?? Array.Empty<ResultTreeNodeViewModel>())
-        {
-            Children.Add(child);
-        }
+        Children = children as ResultTreeNodeViewModel[] ?? children?.ToArray() ?? [];
     }
 
     public string Label { get; }
@@ -39,7 +35,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
     internal ResultGroupViewModel? Group { get; init; }
     internal bool IsGroupExpanded { get; set; }
 
-    public ObservableCollection<ResultTreeNodeViewModel> Children { get; } = [];
+    public IReadOnlyList<ResultTreeNodeViewModel> Children { get; }
 
     public string GetCell(string columnName, string firstColumnName)
     {

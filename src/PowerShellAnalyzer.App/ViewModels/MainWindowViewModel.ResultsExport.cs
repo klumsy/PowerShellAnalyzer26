@@ -28,7 +28,7 @@ public sealed partial class MainWindowViewModel
 
     private bool CanExportGroupedResults() => !_isDisposing && ResultsExportInteraction is not null &&
         SelectedRunspace is { SelectedWorkspaceTab: RunspaceWorkspaceTab.ResultsExplorer, ShowGroupedResults: true,
-            IsBusy: false, IsDebuggerStopped: false, VisibleResultRows.Count: > 0, GroupedResultsTreeSource: not null };
+            IsBusy: false, IsDebuggerStopped: false, IsGroupedResultsUpdating: false, VisibleResultRows.Count: > 0, GroupedResultsTreeSource: not null };
 
     private async Task ExportGroupedResultsAsync(CancellationToken cancellationToken)
     {

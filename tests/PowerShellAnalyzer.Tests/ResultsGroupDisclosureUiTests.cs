@@ -55,7 +55,7 @@ public sealed class ResultsGroupDisclosureUiTests
         Assert.True(north.IsGroupExpanded);
         Assert.False(south.IsGroupExpanded);
         Assert.Same(inspector, runspace.SelectedInspectorTarget);
-        var readyPath = new IndexPath(0, north.Children.IndexOf(ready));
+        var readyPath = new IndexPath(0, north.Children.ToList().IndexOf(ready));
         source.Collapse(readyPath);
         southRow = await FindRowAsync(south);
         Click(southRow.TryGetCell(0)!);
