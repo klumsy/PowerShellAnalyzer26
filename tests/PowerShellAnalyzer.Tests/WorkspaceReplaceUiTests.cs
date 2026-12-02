@@ -1,0 +1,206 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class WorkspaceReplaceUiTests
+{
+    [AvaloniaFact]
+    public async Task ReviewAppliesOnlyCheckedFilesToDraftsAndUndoRestoresThePreviousDraft()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-workspace-replace-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var draftPath = Path.Combine(root.FullName, "01-Draft.ps1");
+            var newPath = Path.Combine(root.FullName, "02-Configuration.psd1");
+            var ignoredPath = Path.Combine(root.FullName, "03-Excluded.ps1");
+            const string diskDraft = "# original saved script\r\n";
+            const string openDraft = "# unsaved\n$station = 'East Relay'\n";
+            const string unopened = "@{\r\n    Label = 'West relay'; Parent = 'North relay'\r\n}\r\n";
+            await File.WriteAllTextAsync(draftPath, diskDraft, token);
+            await File.WriteAllTextAsync(newPath, unopened, token);
+            await File.WriteAllTextAsync(ignoredPath, "'Keep this relay'", token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(draftPath, token);
+            var draft = vm.SelectedDocument!;
+            draft.Text = openDraft;
+
+            Assert.True(UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").TextArea.Focus());
+            var review = await OpenAsync(window, "relay", "station", shortcut: true);
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(review.DataContext);
+            await UiTestHost.WaitForAsync(() => model.CanApply && model.Files.Count == 3);
+            var excluded = Assert.Single(model.Files, file => file.FullPath == ignoredPath);
+            var unopenedRow = Assert.Single(model.Files, file => file.FullPath == newPath);
+            Assert.Equal(2, unopenedRow.Count);
+            Assert.Contains("Parent = 'North station'", Assert.Single(unopenedRow.Lines).After, StringComparison.Ordinal);
+            var list = review.FindControl<ListBox>("WorkspaceReplaceFiles")!;
+            list.SelectedItem = unopenedRow;
+            CheckBox? include = null;
+            await UiTestHost.WaitForAsync(() => (include = list.GetVisualDescendants().OfType<CheckBox>()
+                .FirstOrDefault(control => ReferenceEquals(control.DataContext, excluded))) is { Bounds.Width: > 0 });
+            Click(review, include!);
+            await UiTestHost.WaitForAsync(() => !excluded.Included);
+            Assert.Equal("3 changes in 2 of 3 files", model.SelectionSummary);
+            review.Width = review.MinWidth;
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "workspace-replace-review.png", shell.ContentRoot)));
+
+            await ClickAsync(review, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && vm.HasWorkspaceReplacementUndo);
+            var opened = Assert.Single(vm.Documents, document => document.SourcePath == newPath);
+            Assert.Same(draft, vm.SelectedDocument);
+            Assert.Equal(openDraft.Replace("Relay", "station", StringComparison.Ordinal), draft.Text);
+            Assert.Equal(unopened.Replace("relay", "station", StringComparison.Ordinal), opened.Text);
+            Assert.Equal(unopened, opened.LastSavedText);
+            Assert.True(draft.IsDirty && opened.IsDirty);
+            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == ignoredPath);
+            Assert.Equal(diskDraft, await File.ReadAllTextAsync(draftPath, token));
+            Assert.Equal(unopened, await File.ReadAllTextAsync(newPath, token));
+            Assert.Equal("'Keep this relay'", await File.ReadAllTextAsync(ignoredPath, token));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-replace-drafts.png", shell.ContentRoot)));
+
+            var undo = window.FindControl<MenuItem>("UndoWorkspaceReplaceMenuItem")!;
+            Assert.True(undo.IsEnabled);
+            undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+            Assert.Equal(openDraft, draft.Text);
+            Assert.True(draft.IsDirty);
+            Assert.Equal(unopened, opened.Text);
+            Assert.False(opened.IsDirty);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("disk")]
+    [InlineData("draft")]
+    public async Task AStaleSelectedFileVetoesTheEntireBatch(string changed)
+    {
+        var root = Directory.CreateTempSubdirectory("psa-workspace-replace-stale-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var open = Path.Combine(root.FullName, "Open.ps1");
+            var disk = Path.Combine(root.FullName, "Unopened.ps1");
+            const string text = "'Relay'\n# keep exact\n";
+            await File.WriteAllTextAsync(open, text, token);
+            await File.WriteAllTextAsync(disk, text, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(open, token);
+            var original = vm.SelectedDocument!;
+            var review = await OpenAsync(shell.Window, "Relay", "Station");
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(review.DataContext);
+            await UiTestHost.WaitForAsync(() => model.CanApply && model.Files.Count == 2);
+            var unrelatedEdit = text.Replace("keep exact", "updated", StringComparison.Ordinal);
+            if (changed == "disk") await File.WriteAllTextAsync(disk, unrelatedEdit, token);
+            else original.Text = unrelatedEdit;
+
+            await ClickAsync(review, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => model.Status.Contains("nothing was edited", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(changed == "disk" ? text : unrelatedEdit, original.Text);
+            Assert.Equal(changed == "disk" ? unrelatedEdit : text, await File.ReadAllTextAsync(disk, token));
+            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == disk);
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+            review.Close();
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ASearchLimitDoesNotOfferToReplaceOnlyTheFirstPage()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-workspace-replace-limit-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "many.ps1"), string.Concat(Enumerable.Repeat("'relay'\n", 251)), token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            await shell.ViewModel.OpenFolderAsync(root.FullName, token);
+            var review = await OpenAsync(shell.Window, "relay", "");
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(review.DataContext);
+            await UiTestHost.WaitForAsync(() => model.Status.Contains("Narrow the search", StringComparison.Ordinal));
+            Assert.False(model.CanApply);
+            Assert.Empty(model.Files);
+            review.Close();
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task UndoCannotDiscardLaterDraftEditsAndExplicitSaveWritesOnlyTheChosenTab()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-workspace-replace-save-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var first = Path.Combine(root.FullName, "01.ps1");
+            var second = Path.Combine(root.FullName, "02.ps1");
+            const string original = "'relay'\r\n";
+            const string changed = "'station'\r\n";
+            await File.WriteAllTextAsync(first, original, token);
+            await File.WriteAllTextAsync(second, original, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(root.FullName, token);
+            var review = await OpenAsync(shell.Window, "relay", "station");
+            await ClickAsync(review, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && vm.HasWorkspaceReplacementUndo);
+            var edited = Assert.Single(vm.Documents, document => document.SourcePath == first);
+            var untouched = Assert.Single(vm.Documents, document => document.SourcePath == second);
+            edited.Text += "# later draft\r\n";
+
+            shell.Window.FindControl<MenuItem>("UndoWorkspaceReplaceMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Contains("Cannot undo", vm.StatusText, StringComparison.Ordinal);
+            Assert.Equal(changed + "# later draft\r\n", edited.Text);
+            Assert.Equal(changed, untouched.Text);
+            vm.SelectedDocument = untouched;
+            await vm.SaveSelectedDocumentAsync(token);
+            Assert.Equal(changed, await File.ReadAllTextAsync(second, token));
+            Assert.Equal(original, await File.ReadAllTextAsync(first, token));
+            Assert.False(untouched.IsDirty);
+            Assert.True(edited.IsDirty);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static async Task<WorkspaceReplaceWindow> OpenAsync(Window owner, string query, string replacement, bool shortcut = false)
+    {
+        if (shortcut) owner.KeyPress(Key.H, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.H, null);
+        else owner.FindControl<MenuItem>("ReplaceInFilesMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<WorkspaceReplaceWindow>().Any());
+        var review = Assert.Single(owner.OwnedWindows.OfType<WorkspaceReplaceWindow>());
+        review.FindControl<TextBox>("ReplaceSearchInput")!.Text = query;
+        review.FindControl<TextBox>("ReplaceNewTextInput")!.Text = replacement;
+        await ClickAsync(review, "ReviewWorkspaceReplaceButton");
+        return review;
+    }
+
+    private static async Task ClickAsync(Window window, string name)
+    {
+        var button = window.FindControl<Button>(name)!;
+        await UiTestHost.WaitForAsync(() => button.IsEffectivelyEnabled && button.Bounds.Width > 0);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+        Click(window, button);
+    }
+
+    private static void Click(Window window, Control control)
+    {
+        var center = control.TranslatePoint(control.Bounds.Center - control.Bounds.Position, window)!.Value;
+        window.MouseDown(center, MouseButton.Left);
+        if (window.IsVisible) window.MouseUp(center, MouseButton.Left);
+    }
+}

@@ -153,6 +153,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             }
 
             using var lines = new StringReader(text);
+            string? sourceFingerprint = null;
             var lineNumber = 0;
             while (lines.ReadLine() is { } line)
             {
@@ -181,7 +182,10 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                     matches.Add(new(path, relative, lineNumber, index + 1, line,
                         (previewStart > 0 ? "\u2026" : "") + line[previewStart..index], line[index..next],
                         line[next..previewEnd] + (previewEnd < line.Length ? "\u2026" : ""), eligibleBuffer is not null,
-                        eligibleBuffer?.IsDirty == true, anchor is not null ? eligibleBuffer : null, disk.Witness?.Identity));
+                        eligibleBuffer?.IsDirty == true, anchor is not null ? eligibleBuffer : null, disk.Witness?.Identity)
+                    {
+                        SourceFingerprint = anchor is null ? sourceFingerprint ??= WorkspaceTextMatch.Fingerprint(text) : null
+                    });
                 }
             }
         }

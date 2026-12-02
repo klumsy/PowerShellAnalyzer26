@@ -200,6 +200,10 @@
                 <MenuItem x:Name="FindInFilesMenuItem" Header="Find in Files..." Click="OnFindInFilesClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+F"/>
                 <MenuItem Header="Replace" Click="OnReplaceMenuItemClick" InputGesture="Ctrl+H"/>
+                <MenuItem x:Name="ReplaceInFilesMenuItem" Header="Replace in Files..." Click="OnReplaceInFilesClick"
+                          IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+Shift+H"/>
+                <MenuItem x:Name="UndoWorkspaceReplaceMenuItem" Header="Undo Replace in Files" Click="OnUndoWorkspaceReplaceClick"
+                          IsEnabled="{Binding HasWorkspaceReplacementUndo}"/>
                 <MenuItem Header="Go To Line" Click="OnGotoLineMenuItemClick" InputGesture="Ctrl+G"/>
                 <MenuItem x:Name="WorkspaceSymbolsMenuItem" Header="Go to Symbol..." Click="OnWorkspaceSymbolsClick"
                           InputGesture="Ctrl+Shift+K"/>

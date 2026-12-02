@@ -1,0 +1,81 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:services="using:PowerShellAnalyzer.Application.Services"
+        x:Class="PowerShellAnalyzer.App.Views.WorkspaceReplaceWindow" x:DataType="vm:WorkspaceReplaceViewModel"
+        Title="Replace in Files" Width="800" Height="510" MinWidth="560" MinHeight="350"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#0D1117">
+  <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="9">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="3">
+        <TextBlock Text="Replace in Files" FontSize="17" FontWeight="SemiBold"/>
+        <TextBlock Text="Review literal replacements before editing. No files are saved until you choose Save or Save All."
+                   TextWrapping="Wrap" Foreground="#AEBBCD" FontSize="11"/>
+      </StackPanel>
+      <TextBlock Grid.Column="1" Text="{Binding Scope}" MaxWidth="143" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"
+                 Foreground="#A9C7E7" FontSize="11" VerticalAlignment="Top"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="7" IsEnabled="{Binding !IsBusy}">
+      <TextBox x:Name="ReplaceSearchInput" Classes="workbench-input" MaxLength="256" Text="{Binding Query, Mode=TwoWay}"
+               PlaceholderText="Find literal text" AutomationProperties.Name="Find literal text"/>
+      <TextBox Grid.Column="1" x:Name="ReplaceNewTextInput" Classes="workbench-input" MaxLength="1024"
+               Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="Replace with (empty deletes)" AutomationProperties.Name="Replacement text"/>
+      <CheckBox Grid.Column="2" Content="Match case" IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
+      <Button Grid.Column="3" x:Name="ReviewWorkspaceReplaceButton" Classes="workbench toolbar" Content="Review"
+              IsDefault="True" IsEnabled="{Binding CanReview}" Click="OnReview"/>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="1*,1.9*" ColumnSpacing="8" IsEnabled="{Binding !IsBusy}">
+      <Grid RowDefinitions="Auto,*" RowSpacing="5">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+          <TextBlock Text="Files" FontSize="12" VerticalAlignment="Center" FontWeight="SemiBold"/>
+          <Button Grid.Column="1" Classes="workbench toolbar" Content="All" Click="OnIncludeAll" IsEnabled="{Binding HasFiles}"/>
+          <Button Grid.Column="2" Classes="workbench toolbar" Content="None" Click="OnExcludeAll" IsEnabled="{Binding HasFiles}"/>
+        </Grid>
+        <ListBox Grid.Row="1" x:Name="WorkspaceReplaceFiles" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile, Mode=TwoWay}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="#10161E" BorderBrush="#2A3446" BorderThickness="1"
+                 AutomationProperties.Name="Files with replacements">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorkspaceReplacementFile">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4" ToolTip.Tip="{Binding RelativePath}">
+                <CheckBox IsChecked="{Binding Included, Mode=TwoWay}" AutomationProperties.Name="{Binding RelativePath}"
+                          MinWidth="21" MinHeight="20" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Spacing="2">
+                  <TextBlock Text="{Binding RelativePath}" TextTrimming="LeadingCharacterEllipsis" FontWeight="SemiBold" FontSize="11"/>
+                  <TextBlock Text="{Binding Subtitle}" Foreground="#A9C7E7" FontSize="10"/>
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+      <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="5">
+        <TextBlock Text="Before / After" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" MinHeight="22"/>
+        <ListBox Grid.Row="1" x:Name="WorkspaceReplacePreview" ItemsSource="{Binding SelectedFile.Lines}" IsTabStop="False"
+                 Background="#10161E" BorderBrush="#2A3446" BorderThickness="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="Replacement preview">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="services:WorkspaceReplacement+PreviewLine">
+              <Grid ColumnDefinitions="34,*" RowDefinitions="Auto,Auto" RowSpacing="3" ColumnSpacing="6">
+                <TextBlock Text="{Binding Line}" Foreground="#9BAEC5" FontSize="11"/>
+                <TextBlock Grid.Column="1" Foreground="#EEA3A4" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Consolas, monospace"
+                           FontSize="11"><Run Text="- "/><Run Text="{Binding Before}"/></TextBlock>
+                <TextBlock Grid.Row="1" Grid.Column="1" Foreground="#9AD8AF" TextWrapping="Wrap" FontFamily="Cascadia Code, Menlo, Consolas, monospace"
+                           FontSize="11"><Run Text="+ "/><Run Text="{Binding After}"/></TextBlock>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <StackPanel VerticalAlignment="Center" Spacing="2">
+        <TextBlock Text="{Binding SelectionSummary}" FontWeight="SemiBold" FontSize="11"/>
+        <TextBlock Text="{Binding Status}" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" MaxLines="3"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+      <Button Grid.Column="1" x:Name="ApplyWorkspaceReplaceButton" Classes="workbench toolbar" Content="Apply to Drafts"
+              IsEnabled="{Binding CanApply}" Click="OnApply"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" IsCancel="True" Click="OnClose"/>
+    </Grid>
+  </Grid>
+</Window>

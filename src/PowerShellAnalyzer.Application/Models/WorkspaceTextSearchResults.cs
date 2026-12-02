@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
 namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record WorkspaceTextBuffer(string FullPath, string Text, bool IsDirty, string? SavedText = null);
@@ -13,6 +16,9 @@ public sealed record WorkspaceTextMatch(string FullPath, string RelativePath, in
     string SourceLine, string Before, string MatchedText, string After, bool FromOpenBuffer, bool FromDraft = false,
     WorkspaceTextBuffer? OpenBuffer = null, WorkspaceSearchFileIdentity? Identity = null)
 {
+    public string? SourceFingerprint { get; init; }
+    public static string Fingerprint(string text) => Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(text.AsSpan())));
+
     public string Location => $"{RelativePath}:{Line}:{Column}";
     public string SourceBadge => FromDraft ? "OPEN DRAFT" : FromOpenBuffer ? "OPEN TAB" : "";
     public string AccessibleName => $"{Location}{(FromOpenBuffer ? $", {SourceBadge}" : "")}, {Before}{MatchedText}{After}";

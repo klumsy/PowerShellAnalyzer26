@@ -100,6 +100,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
         CloseWorkspaceTextSearch();
+        CloseWorkspaceReplacement();
         CloseWorkspaceProblems();
         CloseWorkspaceSymbols();
         CloseDiskComparison();
@@ -121,6 +122,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CloseWorkspaceReplacement();
         _runspaceProfileWindow?.Close();
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
@@ -154,6 +156,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.FileExplorerRevealRequested += WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceQuickOpen;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceTextSearch;
+        viewModel.WorkspaceFolderCommitted += CloseWorkspaceReplacement;
         viewModel.WorkspaceFolderCommitted += CloseWorkspaceSymbols;
         viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
         viewModel.DocumentFileInteraction = this;
@@ -171,6 +174,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.FileExplorerRevealRequested -= WorkbenchSidebar.BringRevealedFileIntoView;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceQuickOpen;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceTextSearch;
+        viewModel.WorkspaceFolderCommitted -= CloseWorkspaceReplacement;
         viewModel.WorkspaceFolderCommitted -= CloseWorkspaceSymbols;
         viewModel.SourceNavigationRequested -= OnSourceNavigationRequested;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
@@ -322,6 +326,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             e.Handled = true;
             _ = ShowWorkspaceTextSearchAsync();
+            return;
+        }
+
+        if (e.Key == Key.H && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = ShowWorkspaceReplacementAsync();
             return;
         }
 

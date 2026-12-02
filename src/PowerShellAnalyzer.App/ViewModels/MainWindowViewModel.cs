@@ -590,6 +590,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _folderSearchRoot = searchRoot;
                 searchRoot = null;
                 WorkspaceFolderPath = folderPath;
+                ClearWorkspaceReplacementUndo();
                 IsFileExplorerVisible = true;
                 SelectedFileExplorerItem = null;
                 FileExplorerItems.Clear();
