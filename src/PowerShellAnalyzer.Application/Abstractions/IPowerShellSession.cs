@@ -118,6 +118,16 @@ public interface IPowerShellSession : IAsyncDisposable
         DebugVariableInfo local, string text, CancellationToken cancellationToken = default) =>
         Task.FromResult(new DebuggerLocalEditResult(false, "This session cannot edit debugger locals."));
 
+    Task<InspectorCollectionEditDraft?> OpenDebuggerLocalCollectionAsync(DebugStopInfo stop, int frameIndex,
+        DebugVariableInfo local, CancellationToken cancellationToken = default) =>
+        Task.FromResult<InspectorCollectionEditDraft?>(null);
+
+    Task<DebuggerLocalEditResult> ApplyDebuggerLocalCollectionAsync(InspectorCollectionEditDraft draft,
+        InspectorCollectionEditSubmission submission, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DebuggerLocalEditResult(false, "This session cannot edit debugger locals."));
+
+    void DiscardDebuggerLocalCollection(InspectorCollectionEditDraft draft) { }
+
     Task<HelpContent> GetHelpAsync(string commandName, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<HelpTopic>> ListHelpTopicsAsync(CancellationToken cancellationToken = default) =>

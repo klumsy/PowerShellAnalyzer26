@@ -2426,7 +2426,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         MarkHostCallStackFrames(attachedDebugger, callStack, callStackFrames);
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
-        Dictionary<DebugVariableInfo, PSVariable>? localEditSlots = null;
+        Dictionary<DebugVariableInfo, DebuggerLocalEditSlot>? localEditSlots = null;
         if (!readOnlySnapshot && activeFrameIndex == 0 && activeScope is not null && OwnsEditableLocalScope(callStack[0]))
         {
             localEditSlots = new(ReferenceEqualityComparer.Instance);

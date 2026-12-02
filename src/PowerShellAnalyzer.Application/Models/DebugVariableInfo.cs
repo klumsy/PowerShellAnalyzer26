@@ -11,6 +11,7 @@ public sealed record DebugVariableInfo(
     public DebugCapturedLocalStructure? CapturedStructure { get; init; }
     public DebugVariableChange? Change { get; init; }
     public bool CanSetValue { get; init; }
+    public bool CanEditCollection { get; init; }
 }
 
 public sealed record DebugVariableChange(string? PreviousTypeName, string? PreviousDisplayValue)

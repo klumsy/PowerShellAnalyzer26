@@ -10,7 +10,7 @@ public sealed partial class PowerShellSession
         "The paused value is no longer current. Reopen it from Locals.");
 
     private static readonly CmdletInfo s_getDebuggerScopeVariableCommand = new("Get-Variable", typeof(GetVariableCommand));
-    private Dictionary<DebugVariableInfo, PSVariable>? _debuggerLocalEditSlots;
+    private Dictionary<DebugVariableInfo, DebuggerLocalEditSlot>? _debuggerLocalEditSlots;
 
     private static readonly HashSet<string> AutomaticEditableScopeExclusions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -28,26 +28,30 @@ public sealed partial class PowerShellSession
         frame.InvocationInfo is { MyCommand: FunctionInfo, InvocationName: { Length: > 0 } name } && name != ".";
 
     private static IReadOnlyList<DebugVariableInfo> CaptureEditableDebuggerLocals(PSVariable[] scope,
-        IReadOnlyList<DebugVariableInfo> locals, Dictionary<DebugVariableInfo, PSVariable> slots)
+        IReadOnlyList<DebugVariableInfo> locals, Dictionary<DebugVariableInfo, DebuggerLocalEditSlot> slots)
     {
         var variables = scope.ToDictionary(variable => variable.Name, StringComparer.OrdinalIgnoreCase);
         return locals.Select(local =>
         {
-            if (!variables.TryGetValue(local.Name, out var variable) || !CanEditDebuggerLocal(variable, local))
-            {
+            if (!variables.TryGetValue(local.Name, out var variable) || !IsUnrestrictedLocal(variable))
                 return local;
-            }
-            var editable = local with { CanSetValue = true };
-            slots.Add(editable, variable);
+            var scalar = CanEditDebuggerLocal(variable, local);
+            var collection = CaptureDebuggerLocalCollection(variable, local);
+            if (!scalar && collection is null) return local;
+            var editable = local with { CanSetValue = scalar, CanEditCollection = collection is not null };
+            slots.Add(editable, new(variable, collection));
             return editable;
         }).ToArray();
     }
 
     private static bool CanEditDebuggerLocal(PSVariable variable, DebugVariableInfo local) =>
-        variable.GetType() == typeof(PSVariable) && variable.Options == ScopedItemOptions.None &&
-        variable.Attributes.Count == 0 && !AutomaticEditableScopeExclusions.Contains(local.Name) &&
+        variable.GetType() == typeof(PSVariable) && IsUnrestrictedLocal(variable) &&
         local.RawValue is { } raw && IsCollectionScalar(raw.GetType()) &&
         TryParseCollectionItem(local.DisplayValue, raw.GetType(), out var roundTrip) && SameCollectionValue(raw, roundTrip);
+
+    private static bool IsUnrestrictedLocal(PSVariable variable) =>
+        IsStoredDebuggerVariable(variable) && variable.Options == ScopedItemOptions.None &&
+        variable.Attributes.Count == 0 && !AutomaticEditableScopeExclusions.Contains(variable.Name);
 
     public Task<DebuggerLocalEditResult> SetDebuggerLocalValueAsync(DebugStopInfo stop, int frameIndex,
         DebugVariableInfo local, string text, CancellationToken cancellationToken = default)
@@ -72,13 +76,14 @@ public sealed partial class PowerShellSession
     private DebuggerLocalEditResult SetDebuggerLocalWhileStopped(DebugStopInfo stop, DebugVariableInfo local, object value)
     {
         if (!TryClaimInspectorStop(stop) || _currentDebugStopInfo is not { ActiveFrameIndex: 0 } snapshot ||
-            _debuggerLocalEditSlots is not { } slots || !slots.TryGetValue(local, out var variable) ||
+            _debuggerLocalEditSlots is not { } slots || !slots.TryGetValue(local, out var slot) ||
             _runspace.Debugger.GetCallStack().FirstOrDefault() is not { } currentFrame ||
             !OwnsEditableLocalScope(currentFrame))
         {
             return RetiredLocalEdit;
         }
 
+        var variable = slot.Variable;
         return RunPrivateInspectorOperation(() =>
         {
             // Scope and object identity must both match. A removed-and-recreated variable is not this row.
@@ -106,4 +111,6 @@ public sealed partial class PowerShellSession
             return new DebuggerLocalEditResult(true, RefreshedStop: BuildCurrentDebugStopInfo());
         });
     }
+
+    private sealed record DebuggerLocalEditSlot(PSVariable Variable, CollectionEditState? Collection);
 }

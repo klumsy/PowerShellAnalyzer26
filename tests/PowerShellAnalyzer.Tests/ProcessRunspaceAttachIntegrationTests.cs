@@ -43,6 +43,8 @@ public sealed class ProcessRunspaceAttachIntegrationTests
             var map = Assert.Single(stopped.Locals, local => local.Name == "probeMap");
             Assert.Null(map.RawValue);
             Assert.False(map.CanSetValue);
+            Assert.False(map.CanEditCollection);
+            Assert.Null(await controller.OpenDebuggerLocalCollectionAsync(stopped, stopped.ActiveFrameIndex, map, token));
             Assert.Equal("North", Assert.Single(map.CapturedStructure!.Members, member => member.Name == "['Relay']").Value);
             var caller = Assert.Single(stopped.CallStack, frame => frame.FunctionName == "Invoke-AttachCaller");
             var callerMap = Assert.Single(caller.Locals, local => local.Name == "probeMap");

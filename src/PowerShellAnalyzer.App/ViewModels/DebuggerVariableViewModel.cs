@@ -26,6 +26,7 @@ public sealed class DebuggerVariableViewModel : ViewModelBase
     public string GridValue => VariableInfo.IsTypeOnly ? Structure?.Summary ?? DisplayValue : DisplayValue;
 
     public bool CanSetValue => VariableInfo.CanSetValue;
+    public bool CanEditCollection => VariableInfo.CanEditCollection;
 
     public bool HasChange => VariableInfo.Change is not null;
 

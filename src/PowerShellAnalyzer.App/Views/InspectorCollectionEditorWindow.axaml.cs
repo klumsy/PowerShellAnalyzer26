@@ -37,7 +37,8 @@ public partial class InspectorCollectionEditorWindow : Window
 
     public InspectorCollectionEditorWindow(
         InspectorCollectionEditDraft draft,
-        Func<InspectorCollectionEditSubmission, CancellationToken, Task<string?>> apply)
+        Func<InspectorCollectionEditSubmission, CancellationToken, Task<string?>> apply,
+        string? contextLabel = null)
     {
         ArgumentNullException.ThrowIfNull(draft);
         ArgumentNullException.ThrowIfNull(apply);
@@ -52,9 +53,10 @@ public partial class InspectorCollectionEditorWindow : Window
             draft.ItemTypes?[index] ?? _commonType, draft.Keys?[index])));
 
         InitializeComponent();
+        if (contextLabel is not null) CollectionContextLabel.Text = contextLabel;
         CollectionPropertyName.Text = draft.PropertyName;
         ToolTip.SetTip(CollectionPropertyName, draft.PropertyName);
-        CollectionElementType.Text = _hasItemTypes ? "Value types vary by key" :
+        CollectionElementType.Text = _hasItemTypes ? (_isDictionary ? "Value types vary by key" : "Value types vary by slot") :
             $"{(_isDictionary ? "Value" : "Element")} type: {draft.ElementTypeName}";
         ToolTip.SetTip(CollectionElementType, CollectionElementType.Text);
         ToolTip.SetTip(CollectionSlotCount, $"At most {_maximumItems} items can be staged.");
@@ -71,8 +73,8 @@ public partial class InspectorCollectionEditorWindow : Window
             CollectionShortcuts.Text = "Cmd/Ctrl+Enter apply   Esc cancel";
             CollectionEmptyMessage.Text = "This dictionary has no entries.";
             AutomationProperties.SetHelpText(CollectionSlots, "Use Up and Down to select a key. Add or remove keys before applying.");
-            CollectionNewValueType.ItemsSource = _newItemTypes;
         }
+        CollectionNewValueType.ItemsSource = _newItemTypes;
 
         CollectionValue.TextChanging += (_, _) => StageValue();
         CollectionKey.TextChanging += (_, _) => StageKey();
@@ -137,7 +139,7 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionNoSelection.Text = _slots.Count == 0 ? "Add an item to stage a value." : "Select an item to edit its value.";
         CollectionNoSelection.IsVisible = slot is null;
         CollectionValuePane.IsVisible = slot is not null;
-        CollectionNewValueType.IsVisible = _hasItemTypes && slot is { SourceIndex: null };
+        CollectionNewTypePane.IsVisible = _hasItemTypes && slot is { SourceIndex: null };
         CollectionSetNull.IsVisible = slot is { AllowsNull: true };
         CollectionValueHeading.Text = _hasItemTypes && slot is not null ? $"VALUE / {slot.TypeName.ToUpperInvariant()}" : "VALUE";
         CollectionValueHint.Text = slot switch
@@ -360,7 +362,11 @@ public partial class InspectorCollectionEditorWindow : Window
         var submission = _isDictionary
             ? new InspectorCollectionEditSubmission([], Array.AsReadOnly(_slots.Select(slot => new InspectorDictionaryEntryEdit(
                 slot.Key!, slot.IsNull ? null : slot.Text, slot.SourceIndex, slot.SourceIndex is null && _hasItemTypes ? slot.TypeName : null)).ToArray()))
-            : new InspectorCollectionEditSubmission(Array.AsReadOnly(_slots.Select(slot => slot.IsNull ? null : slot.Text).ToArray()));
+            : _hasItemTypes
+                ? new InspectorCollectionEditSubmission([], MixedArrayEntries: Array.AsReadOnly(_slots.Select(slot =>
+                    new InspectorArrayEntryEdit(slot.IsNull ? null : slot.Text, slot.SourceIndex,
+                        slot.SourceIndex is null ? slot.TypeName : null)).ToArray()))
+                : new InspectorCollectionEditSubmission(Array.AsReadOnly(_slots.Select(slot => slot.IsNull ? null : slot.Text).ToArray()));
         using var pending = new CancellationTokenSource();
         _pendingApply = pending;
         UpdateControls();

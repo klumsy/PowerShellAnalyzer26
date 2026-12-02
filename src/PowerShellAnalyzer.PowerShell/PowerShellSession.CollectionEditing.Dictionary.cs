@@ -7,13 +7,13 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    private static readonly Type[] NewDictionaryValueTypes =
+    private static readonly Type[] NewCollectionValueTypes =
     [
         typeof(string), typeof(bool), typeof(char), typeof(int), typeof(long), typeof(double), typeof(decimal),
         typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(uint), typeof(ulong), typeof(float)
     ];
 
-    private static CollectionEditState? ReadEditableCollection(object raw)
+    private static CollectionEditState? ReadEditableCollection(object raw, bool allowMixedArray = false)
     {
         var collection = UnwrapEditableCollection(raw);
         if (collection is Array { Length: <= MaxEditableCollectionItems } array &&
@@ -21,6 +21,14 @@ public sealed partial class PowerShellSession
             IsCollectionScalar(element))
         {
             return new(element, (Array)array.Clone());
+        }
+
+        if (allowMixedArray && collection is object?[] { Length: <= MaxEditableCollectionItems } mixedArray &&
+            mixedArray.GetType() == typeof(object[]))
+        {
+            var items = (object?[])mixedArray.Clone();
+            var types = items.Select(item => item?.GetType() ?? typeof(string)).ToArray();
+            return types.All(IsCollectionScalar) ? new(typeof(object), items, ItemTypes: types) : null;
         }
 
         if (collection is not IDictionary map || GetEditableDictionaryValueType(map.GetType()) is not { } value ||
@@ -110,7 +118,7 @@ public sealed partial class PowerShellSession
             }
             else
             {
-                type = itemTypes is null ? state.ElementType : NewDictionaryValueTypes.FirstOrDefault(candidate =>
+                type = itemTypes is null ? state.ElementType : NewCollectionValueTypes.FirstOrDefault(candidate =>
                     candidate.Name == (entry.NewValueType ?? nameof(String)));
             }
 

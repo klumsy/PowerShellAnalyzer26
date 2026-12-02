@@ -55,18 +55,7 @@ public sealed partial class PowerShellSession
                     {
                         return null;
                     }
-                    var state = captured.State;
-                    var draft = new InspectorCollectionEditDraft(propertyName, state.ElementType.Name,
-                        state.ElementType == typeof(string),
-                        Array.AsReadOnly(state.Values.Cast<object?>().Select(FormatCollectionItem).ToArray()))
-                    {
-                        Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null,
-                        MaximumItems = MaxEditableCollectionItems,
-                        NewItemTypes = state.ItemTypes is null ? [] : Array.AsReadOnly(NewDictionaryValueTypes.Select(type =>
-                            new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()),
-                        ItemTypes = state.ItemTypes is { } types ? Array.AsReadOnly(types.Select(type =>
-                            new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()) : null
-                    };
+                    var draft = CreateCollectionEditDraft(propertyName, captured.State);
                     _collectionEditLeases.Add(draft, new(snapshot, owner, captured, stamp));
                     return draft;
                 }
@@ -122,44 +111,13 @@ public sealed partial class PowerShellSession
     {
         var (snapshot, owner, original, stamp) = lease;
         var state = original.State;
-        CollectionEditState proposed;
-        if (entries is not null)
-        {
-            if (ParseDictionaryEdits(state, entries, cancellationToken, out var error) is not { } keyed)
-            {
-                return new(null, error);
-            }
-            proposed = keyed;
-        }
-        else
-        {
-            if (state.Keys is not null && items.Count != state.Values.Length)
-            {
-                return new(null, "Supply keys to change the dictionary size.");
-            }
-            if (items.Count > MaxEditableCollectionItems)
-            {
-                return new(null, $"Edit a collection with at most {MaxEditableCollectionItems} items.");
-            }
-
-            var values = Array.CreateInstance(state.ElementType, items.Count);
-            for (var index = 0; index < items.Count; index++)
-            {
-                var type = state.ItemTypes?[index] ?? state.ElementType;
-                if (!TryParseCollectionItem(items[index], type, out var value))
-                {
-                    var label = state.Keys is { } keys ? $"Value for '{keys[index]}'" : $"Item {index + 1}";
-                    return new(null, $"{label} must be a valid {type.Name} value.");
-                }
-                values.SetValue(value, index);
-            }
-            proposed = state with { Values = values };
-        }
+        if (ParseCollectionEdits(state, items, entries, cancellationToken, out var error) is not { } proposed)
+            return new(null, error);
         var parsed = proposed.Values;
         object replacement = parsed;
         ObjectInspectionSnapshot? updated = null;
         IReadOnlyList<object?>? confirmedItems = null;
-        if (!SameCollectionValues(parsed, state.Values) || proposed.Keys is { } nextKeys && !nextKeys.SequenceEqual(state.Keys!, StringComparer.Ordinal))
+        if (!EqualsCollectionProposal(state, proposed))
         {
             confirmedItems = Array.AsReadOnly(parsed.Cast<object?>().ToArray());
             if (proposed.Keys is { } keys)
@@ -207,6 +165,85 @@ public sealed partial class PowerShellSession
             };
         }
     }
+
+    private static InspectorCollectionEditDraft CreateCollectionEditDraft(string name, CollectionEditState state) =>
+        new(name, state.ElementType.Name, state.ElementType == typeof(string),
+            Array.AsReadOnly(state.Values.Cast<object?>().Select(FormatCollectionItem).ToArray()))
+        {
+            Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null,
+            MaximumItems = MaxEditableCollectionItems,
+            NewItemTypes = state.ItemTypes is null ? [] : Array.AsReadOnly(NewCollectionValueTypes.Select(type =>
+                new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()),
+            ItemTypes = state.ItemTypes is { } types ? Array.AsReadOnly(types.Select(type =>
+                new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()) : null
+        };
+
+    private static CollectionEditState? ParseCollectionEdits(CollectionEditState state, IReadOnlyList<string?> items,
+        IReadOnlyList<InspectorDictionaryEntryEdit>? entries, CancellationToken token, out string? error)
+    {
+        if (entries is not null) return ParseDictionaryEdits(state, entries, token, out error);
+        error = null;
+        if (state.Keys is not null && items.Count != state.Values.Length)
+        {
+            error = "Supply keys to change the dictionary size.";
+            return null;
+        }
+        if (items.Count > MaxEditableCollectionItems)
+        {
+            error = $"Edit a collection with at most {MaxEditableCollectionItems} items.";
+            return null;
+        }
+
+        var values = Array.CreateInstance(state.ElementType, items.Count);
+        for (var index = 0; index < items.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var type = state.ItemTypes?[index] ?? state.ElementType;
+            if (!TryParseCollectionItem(items[index], type, out var value))
+            {
+                var label = state.Keys is { } keys ? $"Value for '{keys[index]}'" : $"Item {index + 1}";
+                error = $"{label} must be a valid {type.Name} value.";
+                return null;
+            }
+            values.SetValue(value, index);
+        }
+        return state with { Values = values };
+    }
+
+    private static CollectionEditState? ParseMixedArrayEdits(CollectionEditState state, IReadOnlyList<InspectorArrayEntryEdit> entries,
+        CancellationToken token, out string? error)
+    {
+        error = null;
+        if (state.Keys is not null || state.ItemTypes is not { } originalTypes || entries.Count > MaxEditableCollectionItems)
+        {
+            error = $"Edit a captured array with at most {MaxEditableCollectionItems} items.";
+            return null;
+        }
+
+        var values = new object?[entries.Count];
+        var itemTypes = new Type[entries.Count];
+        var sources = new HashSet<int>();
+        for (var index = 0; index < entries.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var entry = entries[index];
+            var type = entry.SourceIndex is { } source
+                ? (uint)source < (uint)originalTypes.Length && sources.Add(source) && entry.NewValueType is null
+                    ? originalTypes[source] : null
+                : NewCollectionValueTypes.FirstOrDefault(candidate => candidate.Name == (entry.NewValueType ?? nameof(String)));
+            if (type is null || !TryParseCollectionItem(entry.Value, type, out values[index]))
+            {
+                error = $"Item {index + 1} needs a valid {type?.Name ?? "supported literal"} value and a unique source slot.";
+                return null;
+            }
+            itemTypes[index] = type;
+        }
+        return state with { Values = values, ItemTypes = itemTypes };
+    }
+
+    private static bool EqualsCollectionProposal(CollectionEditState current, CollectionEditState proposed) =>
+        SameCollectionValues(proposed.Values, current.Values) &&
+        (proposed.Keys is { } keys ? current.Keys is { } previous && keys.SequenceEqual(previous, StringComparer.Ordinal) : current.Keys is null);
 
     private static CollectionEditSlot[] AdvanceCollectionEditSlots(CollectionEditOwner owner, CollectionEditSlot original,
         ObjectInspectionSnapshot updated, object replacement, CollectionEditState state)
@@ -336,19 +373,24 @@ public sealed partial class PowerShellSession
     private static bool MatchesCapturedSlot(object target, CollectionEditSlot captured)
     {
         if (!ReferenceEquals(ReadCollectionNote(target, captured.Entry.Name), captured.Note) ||
-            !ReferenceEquals(captured.Note.Value, captured.RawValue) ||
-            ReadEditableCollection(captured.RawValue) is not { } live)
+            !ReferenceEquals(captured.Note.Value, captured.RawValue))
         {
             return false;
         }
-        var original = captured.State;
+        return MatchesEditableCollection(captured.RawValue, captured.State);
+    }
+
+    private static bool MatchesEditableCollection(object raw, CollectionEditState original)
+    {
+        if (ReadEditableCollection(raw, allowMixedArray: original.Keys is null && original.ItemTypes is not null) is not { } live)
+            return false;
         if (live.ElementType != original.ElementType || !ReferenceEquals(live.Comparer, original.Comparer))
         {
             return false;
         }
 
         // Hashtable does not promise enumeration order, including after a same-type copy.
-        if (UnwrapEditableCollection(captured.RawValue) is Hashtable && live.Keys is { } liveKeys &&
+        if (UnwrapEditableCollection(raw) is Hashtable && live.Keys is { } liveKeys &&
             original.Keys is { } originalKeys)
         {
             return liveKeys.Length == originalKeys.Length && originalKeys.Select((key, index) =>

@@ -208,6 +208,8 @@ public sealed class RunspaceAttachIntegrationTests
             var capturedChild = Assert.Single(initial.Locals, local => local.Name == "childSnapshot");
             Assert.Null(capturedChild.RawValue);
             Assert.False(capturedChild.CanSetValue);
+            Assert.False(capturedChild.CanEditCollection);
+            Assert.Null(await controller.OpenDebuggerLocalCollectionAsync(initial, activeFrame.Index, capturedChild, token));
             Assert.Equal("North", Assert.Single(capturedChild.CapturedStructure!.Members, member => member.Name == "['Station']").Value);
             Assert.All(capturedChild.CapturedStructure.Members, member => Assert.Null(member.WatchSuffix));
             var capturedCaller = Assert.Single(caller.Locals, local => local.Name == "childSnapshot");

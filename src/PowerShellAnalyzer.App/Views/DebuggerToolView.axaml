@@ -363,6 +363,10 @@
                                 HorizontalAlignment="Right" Click="OnSetDebuggerLocalValueClick"
                                 AutomationProperties.Name="Set selected local value"
                                 IsVisible="{Binding CanSetValue}"/>
+                        <Button x:Name="EditDebuggerLocalCollectionButton" Classes="workbench toolbar" Content="Edit Items..."
+                                HorizontalAlignment="Right" Click="OnEditDebuggerLocalCollectionClick"
+                                AutomationProperties.Name="Edit items in selected local collection"
+                                IsVisible="{Binding CanEditCollection}"/>
                       </StackPanel>
                     </Flyout>
                   </Button.Flyout>
