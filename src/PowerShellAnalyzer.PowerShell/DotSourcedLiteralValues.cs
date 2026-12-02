@@ -118,7 +118,7 @@ internal static class DotSourcedLiteralValues
         };
     }
 
-    private static string Quote(string value, char quote)
+    internal static string Quote(string value, char quote)
     {
         if (quote == '"')
         {

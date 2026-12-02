@@ -34,7 +34,7 @@ internal static class DotSourcedDefinitionResolver
     }
 
     internal static CallSite? FindCallSite(string workspaceRoot, WorkspaceScriptSnapshot caller, int caret,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int? reviewedInitializerOffset = null)
     {
         if ((uint)caret > (uint)caller.Text.Length || !caller.Text.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
             DiskSiblingSource.NormalizeLocalPath(workspaceRoot) is not { } workspace ||
@@ -58,13 +58,14 @@ internal static class DotSourcedDefinitionResolver
         }
 
         return body.Block.Unnamed
-            ? FindOrdinaryCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken)
+            ? FindOrdinaryCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken,
+                reviewedInitializerOffset)
             : FindPipelineCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken);
     }
 
     private static CallSite? FindOrdinaryCallSite(string workspace, string callerPath, ScriptBlockAst script,
         ScriptBlockAst scope, NamedBlockAst block, CommandAst command, StringConstantExpressionAst name,
-        Token[] tokens, ParseError[] errors, CancellationToken cancellationToken)
+        Token[] tokens, ParseError[] errors, CancellationToken cancellationToken, int? reviewedInitializerOffset)
     {
         var statements = block.Statements;
         if (!IsDeclarativeScript(script) ||
@@ -77,9 +78,16 @@ internal static class DotSourcedDefinitionResolver
 
         var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var useIndex = imports.Count;
-        while (useIndex < statements.Count && statements[useIndex] is FunctionDefinitionAst definition)
+        while (useIndex < statements.Count)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var statement = statements[useIndex];
+            if (statement.Extent.StartOffset == reviewedInitializerOffset && IsLiteralInitializer(statement))
+            {
+                useIndex++;
+                continue;
+            }
+            if (statement is not FunctionDefinitionAst definition) break;
             if (ReadDeclaration(scope, definition, tokens, errors) is null)
             {
                 return null;

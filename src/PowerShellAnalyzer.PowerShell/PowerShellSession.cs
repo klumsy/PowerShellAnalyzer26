@@ -1699,6 +1699,14 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
             var items = RunWithoutBreakpoints(() =>
             {
+                if (editor && workspace is not null &&
+                    SplatKeyCompletion.MightCompleteWorkspaceSplat(workspace.Caller.Text, cursorIndex) &&
+                    SplatKeyCompletion.CompleteWorkspace(workspace,
+                        WorkspaceModuleCompletion.MaskWorkspacePreamble(workspace.Caller.Text)?.Text ?? workspace.Caller.Text,
+                        (proof, initializerOffset) => ReadWorkspaceSplatParameters(proof, initializerOffset, HasLiveCommand,
+                            ConfirmWorkspaceBindings, cancellationToken), cancellationToken) is { } workspaceSplat)
+                    return workspaceSplat;
+
                 if (editor && workspace is not null && WorkspaceScriptInvocation.Complete(workspace,
                         path => HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, path), cancellationToken,
                         WorkspaceRelativePath.MightAppear(workspace.Caller.Text) ? ReadWorkspaceScriptDirectory() : null) is { } localScript)

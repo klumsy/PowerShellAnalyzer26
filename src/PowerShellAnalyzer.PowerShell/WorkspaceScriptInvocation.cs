@@ -81,6 +81,21 @@ internal static class WorkspaceScriptInvocation
             ? new(new(target.Source, location, target.FromDraft, target.Witness), call.InvocationPath, call.Relative?.Directory) : null;
     }
 
+    internal static SplatKeyCompletion.WorkspaceParameters? ReadSplatParameters(WorkspaceCompletionRequest request,
+        Func<string, bool> hasOverride, CancellationToken token, RelativeContext? relative)
+    {
+        if (Find(request, onName: true, token, relative) is not { } call || hasOverride(call.InvocationPath) ||
+            ReadTarget(call, request.OpenScripts, token) is not { } target ||
+            DraftFunctionSignature.Read(target.Script, null, token, allowLiteralValidateSet: !MayShadowValidateSet(target.Script)) is not { } signature ||
+            !target.Witness.IsCurrent(token))
+            return null;
+        return new(signature, call.RelativePath, target.Witness);
+
+        static bool MayShadowValidateSet(ScriptBlockAst script) => script.Find(node => node is TypeDefinitionAst type &&
+            (type.Name.Equals("ValidateSet", StringComparison.OrdinalIgnoreCase) ||
+             type.Name.Equals("ValidateSetAttribute", StringComparison.OrdinalIgnoreCase)), true) is not null;
+    }
+
     private static Call? Find(WorkspaceCompletionRequest request, bool onName, CancellationToken token, RelativeContext? relativeContext)
     {
         var (workspaceRoot, caller, caret, _) = request;

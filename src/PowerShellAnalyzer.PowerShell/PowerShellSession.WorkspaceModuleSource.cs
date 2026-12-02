@@ -11,6 +11,35 @@ public sealed partial class PowerShellSession
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindWorkspaceModuleDefinitionAsync(request, cancellationToken), cancellationToken);
 
+    private SplatKeyCompletion.WorkspaceParameters? ReadWorkspaceSplatParameters(WorkspaceCompletionRequest proof,
+        int initializerOffset, Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm,
+        CancellationToken token)
+    {
+        var source = proof.Caller.Text;
+        var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(source);
+        if (preamble is null && WorkspaceScriptInvocation.MightCallScript(source) &&
+            WorkspaceScriptInvocation.ReadSplatParameters(proof,
+                path => HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, path), token,
+                WorkspaceRelativePath.MightAppear(source) ? ReadWorkspaceScriptDirectory() : null) is { } script)
+            return script;
+
+        if (PowerShellScriptParseService.MightImportWorkspaceModule(source) &&
+            WorkspaceModuleCompletion.Resolve(proof, preamble?.Text ?? source, preamble, context: null, token,
+                ReadWorkspaceRequirementContext(preamble, source)) is { } module)
+            return !hasLiveCommand(module.InvocationName) && confirm(module.NativeBindings) &&
+                DraftFunctionSignature.Read(module.Export.Function, token, allowLiteralValidateSet: module.Export.LiteralValues) is { } signature
+                    ? new(signature, module.Export.RelativePath, module.Witness) : null;
+
+        if (preamble is null && DotSourcedDefinitionResolver.FindCallSite(proof.WorkspaceRoot, proof.Caller, proof.CaretOffset,
+                token, reviewedInitializerOffset: initializerOffset) is { } site &&
+            !site.LocalNames.Contains(site.Name.Value) && !hasLiveCommand(site.Name.Value) &&
+            DotSourcedDefinitionResolver.ReadGraph(site, proof.OpenScripts, token) is { } graph &&
+            graph.Find(site.Name.Value) is { } declaration && graph.IsCurrent(token) &&
+            DraftFunctionSignature.Read(declaration.Definition, token, allowLiteralValidateSet: site.CanReadLiteralValidateSet) is { } helper)
+            return new(helper, declaration.Source.RelativePath, DotSourcedDefinitionResolver.CreateWitness(graph));
+        return null;
+    }
+
     private async Task<WorkspaceModuleDefinitionLocation?> FindWorkspaceModuleDefinitionAsync(
         WorkspaceCompletionRequest request, CancellationToken cancellationToken)
     {

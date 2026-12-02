@@ -4,7 +4,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class SplatKeyCompletion
+internal static partial class SplatKeyCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly Parameter[] CommonBindings =
@@ -158,7 +158,7 @@ internal static class SplatKeyCompletion
         script.Find(node => scope.MayRunBeforeCall(node) && EditorDraftScope.ChangesCommandBindings(node),
             searchNestedScriptBlocks: true) is null ? scope : null;
 
-    private static SplatTarget? FindSplatTarget(HashtableAst table)
+    private static SplatTarget? FindSplatTarget(HashtableAst table, bool allowWorkspaceScript = false)
     {
         if (table.Parent is not CommandExpressionAst { Parent: AssignmentStatementAst assignment } value ||
             !ReferenceEquals(assignment.Right, value) || assignment.Operator != TokenKind.Equals ||
@@ -174,8 +174,7 @@ internal static class SplatKeyCompletion
             block.Statements[index + 1] is not PipelineAst { PipelineElements: [CommandAst command, ..] } ||
             command.InvocationOperator is not (TokenKind.Unknown or TokenKind.Ampersand) ||
             command.Redirections.Count != 0 ||
-            command.CommandElements is not [StringConstantExpressionAst name, ..] ||
-            !IsLiteralName(name) || !CommandSignatureContext.IsCommandName(name.Value) ||
+            ReadName(command.CommandElements[0], allowWorkspaceScript) is not { } name ||
             command.CommandElements.Skip(1).OfType<VariableExpressionAst>().Where(static item => item.Splatted).Take(2).ToArray()
                 is not [VariableExpressionAst { VariablePath.IsUnqualified: true } splat] ||
             !Names.Equals(variable.VariablePath.UserPath, splat.VariablePath.UserPath) ||
@@ -190,7 +189,18 @@ internal static class SplatKeyCompletion
                 !ReferenceEquals(reference, variable) && !ReferenceEquals(reference, splat) &&
                 Names.Equals(reference.VariablePath.UserPath[(reference.VariablePath.UserPath.LastIndexOf(':') + 1)..],
                     variable.VariablePath.UserPath), searchNestedScriptBlocks: true) is null
-            ? new(block, command, name.Value, splat) : null;
+            ? new(block, command, name, splat) : null;
+
+        static string? ReadName(CommandElementAst word, bool allowScript) => word switch
+        {
+            StringConstantExpressionAst literal when IsLiteralName(literal) &&
+                (CommandSignatureContext.IsCommandName(literal.Value) || allowScript &&
+                    literal.Value.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
+                    WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal)) => literal.Value,
+            ExpandableStringExpressionAst path when allowScript &&
+                DotSourcedDefinitionResolver.GetHelperRelativePath(path) is not null => path.Extent.Text,
+            _ => null
+        };
     }
 
     private static bool IsSupportedCallElement(CommandElementAst element)
