@@ -10,6 +10,14 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 
     public static bool OpensSplatVariableSlot(string source, int caret) => SplatVariableCompletion.OpensSlot(source, caret);
 
+    public static Task<SourceParameterUse?> GetSourceParameterUseAsync(string source, int caret,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => SourceParameterDefinition.FindUse(source, caret, cancellationToken), cancellationToken);
+
+    public static Task<SourceParameterDeclaration?> GetSourceParameterDeclarationAsync(string source, SourceParameterUse use,
+        int commandOffset, bool scriptEntry, CancellationToken cancellationToken = default) =>
+        Task.Run(() => SourceParameterDefinition.FindDeclaration(source, use, commandOffset, scriptEntry, cancellationToken), cancellationToken);
+
     public static Task<SourceVariableNavigation> GetSourceVariableNavigationAsync(WorkspaceSource source, int caret,
         CancellationToken cancellationToken = default) =>
         Task.Run(() => SourceVariableNavigationResolver.Find(source, caret, cancellationToken), cancellationToken);

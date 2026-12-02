@@ -179,7 +179,8 @@ internal static class WorkspaceScriptInvocation
         {
             token.ThrowIfCancellationRequested();
             if (ReferenceEquals(statement, pipeline)) return true;
-            if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsBareName(definition.Name) ||
+            if (SplatKeyCompletion.IsVerifiedSourceInitializer(statement, command) ||
+                statement is FunctionDefinitionAst definition && CommandSignatureContext.IsBareName(definition.Name) ||
                 statement is AssignmentStatementAst
                 {
                     Operator: TokenKind.Equals, Left: VariableExpressionAst { VariablePath.IsUnqualified: true } variable,

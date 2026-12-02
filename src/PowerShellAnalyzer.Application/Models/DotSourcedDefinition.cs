@@ -28,6 +28,9 @@ public sealed record WorkspaceModuleDefinitionLocation(WorkspaceScriptSnapshot T
 public sealed record WorkspaceScriptDefinitionLocation(WorkspaceScriptSnapshot Target, int Offset,
     bool FromOpenDraft, IDefinitionDiskWitness DiskWitness);
 
+public sealed record SourceParameterUse(string Spelling, int CommandOffset);
+public sealed record SourceParameterDeclaration(string Name, int Offset);
+
 public interface IDefinitionDiskWitness
 {
     Task<bool> IsCurrentAsync(CancellationToken cancellationToken);

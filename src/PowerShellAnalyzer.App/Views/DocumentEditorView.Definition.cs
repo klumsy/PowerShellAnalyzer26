@@ -67,6 +67,7 @@ public partial class DocumentEditorView
             .ToArray() : [];
         var workspaceRequest = hasWorkspaceImports ? new DotSourcedDefinitionRequest(workspace,
             new WorkspaceScriptSnapshot(callerPath!, text, callerRevision), offset, snapshots.Select(item => item.Snapshot).ToArray()) : null;
+        SourceParameterUse? parameter = null;
 
         using var request = new CancellationTokenSource();
         _definitionRequest = request;
@@ -105,34 +106,40 @@ public partial class DocumentEditorView
                 return;
             }
 
-            if (workspaceRequest is not null && PowerShellScriptParseService.MightNavigateToWorkspaceScript(text, offset))
+            parameter = await PowerShellScriptParseService.GetSourceParameterUseAsync(text, offset, request.Token);
+            if (!CanApplyReply()) return;
+            var commandOffset = parameter?.CommandOffset ?? offset;
+            if (workspaceRequest is not null) workspaceRequest = workspaceRequest with { CaretOffset = commandOffset };
+
+            if (workspaceRequest is not null && PowerShellScriptParseService.MightNavigateToWorkspaceScript(text, commandOffset))
             {
                 var script = await runspace.Session.GetWorkspaceScriptDefinitionAsync(
-                    new(workspaceRequest.WorkspaceRoot, workspaceRequest.Caller, offset, workspaceRequest.OpenScripts), request.Token);
+                    new(workspaceRequest.WorkspaceRoot, workspaceRequest.Caller, commandOffset, workspaceRequest.OpenScripts), request.Token);
                 if (!CanApplyReply()) return;
                 if (script is not null)
                 {
+                    var destination = await ResolveDestinationAsync(script.Target.Text, script.Target.SourcePath, script.Offset, scriptEntry: true);
+                    if (destination is null) return;
                     if (!await VerifySourcesAsync(script.DiskWitness)) return;
                     var targetScript = script.FromOpenDraft
                         ? Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, script.Target)).Document
                         : owner.OpenVerifiedWorkspaceScript(script);
                     if (targetScript is not null && (!script.FromOpenDraft || owner.Documents.Contains(targetScript) && Matches(targetScript, script.Target)))
-                        ApplyDefinition(targetScript, targetScript.Title, script.Offset);
+                        ApplyDefinition(targetScript, parameter is null ? targetScript.Title : destination.Name, destination.Offset);
                     return;
                 }
             }
 
-            var local = await runspace.Session.GetBufferDefinitionAsync(text, offset, workspaceRequest, request.Token);
+            var local = await runspace.Session.GetBufferDefinitionAsync(text, commandOffset, workspaceRequest, request.Token);
             if (!CanApplyReply())
             {
                 return;
             }
             if (local is not null)
             {
-                if (local.ImportWitness is null || await VerifySourcesAsync(local.ImportWitness))
-                {
-                    ApplyDefinition(caller, local.Name, local.NameOffset);
-                }
+                var destination = await ResolveDestinationAsync(text, local.Name, local.NameOffset);
+                if (destination is not null && (local.ImportWitness is null || await VerifySourcesAsync(local.ImportWitness)))
+                    ApplyDefinition(caller, destination.Name, destination.Offset);
                 return;
             }
 
@@ -146,37 +153,40 @@ public partial class DocumentEditorView
             if (definition is not { } result)
             {
                 var module = workspaceRequest is null ? null : await runspace.Session.GetWorkspaceModuleDefinitionAsync(
-                    new(workspaceRequest.WorkspaceRoot, workspaceRequest.Caller, offset, workspaceRequest.OpenScripts), request.Token);
+                    new(workspaceRequest.WorkspaceRoot, workspaceRequest.Caller, commandOffset, workspaceRequest.OpenScripts), request.Token);
                 if (!CanApplyReply()) return;
                 if (module is not null)
                 {
-                    if ((uint)module.NameOffset >= (uint)module.Target.Text.Length || !await VerifySourcesAsync(module.DiskWitness))
+                    var destination = await ResolveDestinationAsync(module.Target.Text, module.Name, module.NameOffset);
+                    if (destination is null || !await VerifySourcesAsync(module.DiskWitness))
                         return;
                     var moduleTarget = module.FromOpenDraft
                         ? Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, module.Target)).Document
                         : owner.OpenVerifiedModuleDefinition(module);
                     if (moduleTarget is not null && (!module.FromOpenDraft || owner.Documents.Contains(moduleTarget) && Matches(moduleTarget, module.Target)))
-                        ApplyDefinition(moduleTarget, module.Name, module.NameOffset, module.IsLoaded, module.ModuleName);
+                        ApplyDefinition(moduleTarget, destination.Name, destination.Offset, module.IsLoaded, module.ModuleName);
                     else
                         owner.StatusText = "The open document differs from the module definition. No edits were changed.";
                     return;
                 }
 
-                var loaded = await runspace.Session.GetLoadedDefinitionAsync(text, offset, request.Token);
+                var loaded = await runspace.Session.GetLoadedDefinitionAsync(text, commandOffset, request.Token);
                 if (!CanApplyReply())
                 {
                     return;
                 }
                 if (loaded is null)
                 {
-                    owner.StatusText = "No verified definition found in this draft, its helpers or local modules, or the selected runspace.";
+                    owner.StatusText = parameter is null
+                        ? "No verified definition found in this draft, its helpers or local modules, or the selected runspace."
+                        : $"No verified source declaration found for -{parameter.Spelling}. Built-in or dynamic parameters may not have a source declaration.";
                 }
-                else if ((uint)loaded.NameOffset < (uint)loaded.Target.Text.Length &&
-                    await VerifySourcesAsync(loaded.DiskWitness))
+                else if (await ResolveDestinationAsync(loaded.Target.Text, loaded.Name, loaded.NameOffset) is { } destination &&
+                         await VerifySourcesAsync(loaded.DiskWitness))
                 {
                     if (owner.OpenVerifiedLoadedDefinition(loaded) is { } loadedTarget)
                     {
-                        ApplyDefinition(loadedTarget, loaded.Name, loaded.NameOffset, loaded: true);
+                        ApplyDefinition(loadedTarget, destination.Name, destination.Offset, loaded: true);
                     }
                     else
                     {
@@ -186,7 +196,8 @@ public partial class DocumentEditorView
                 return;
             }
 
-            if ((uint)result.NameOffset >= (uint)result.Target.Text.Length)
+            var helperDestination = await ResolveDestinationAsync(result.Target.Text, result.Name, result.NameOffset);
+            if (helperDestination is null)
             {
                 return;
             }
@@ -213,7 +224,7 @@ public partial class DocumentEditorView
                 }
             }
 
-            ApplyDefinition(target, result.Name, result.NameOffset);
+            ApplyDefinition(target, helperDestination.Name, helperDestination.Offset);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -245,6 +256,18 @@ public partial class DocumentEditorView
             }
         }
 
+        async Task<SourceParameterDeclaration?> ResolveDestinationAsync(string source, string command, int position, bool scriptEntry = false)
+        {
+            if ((uint)position >= (uint)source.Length) return null;
+            if (parameter is not { } use) return new(command, position);
+            var location = await PowerShellScriptParseService.GetSourceParameterDeclarationAsync(
+                source, use, position, scriptEntry, request.Token);
+            if (!CanApplyReply()) return null;
+            if (location is null)
+                owner.StatusText = $"No source declaration for -{use.Spelling} in this command. Use the full parameter name or a declared alias.";
+            return location;
+        }
+
         async Task<bool> VerifySourcesAsync(IDefinitionDiskWitness witness)
         {
             var isCurrent = await witness.IsCurrentAsync(request.Token);
@@ -271,7 +294,9 @@ public partial class DocumentEditorView
             var targetPath = target.SourcePath;
             target.CaretOffset = nameOffset;
             owner.SelectedDocument = target;
-            var origin = loaded ? "Loaded definition" : module is null ? "Definition" : $"Module definition ({module})";
+            var kind = parameter is null ? "definition" : "parameter definition";
+            var origin = loaded ? $"Loaded {kind}" : module is not null ? $"Module {kind} ({module})" :
+                parameter is null ? "Definition" : "Parameter definition";
             owner.StatusText = $"{origin}: {name} in {target.Title}";
             area.RevealSourceLocation(target, nameOffset, () =>
                 IsCurrentWorkspace() && ReferenceEquals(owner.SelectedDocument, target) && owner.Documents.Contains(target) &&

@@ -17,6 +17,37 @@ internal static partial class SplatKeyCompletion
         Common("OutVariable", "ov"), Common("PipelineVariable", "pv")
     ];
 
+    internal static SourceParameterUse? FindSourceParameterUse(ScriptBlockAst script, int caret, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var key = script.FindAll(static node => node is StringConstantExpressionAst { Parent: HashtableAst }, true)
+            .Cast<StringConstantExpressionAst>().FirstOrDefault(literal =>
+                literal.Extent.StartOffset <= caret && caret <= literal.Extent.EndOffset &&
+                IsLiteralName(literal) && CommandSignatureContext.IsBareName(literal.Value));
+        if (key is not { Parent: HashtableAst table } || !table.KeyValuePairs.Any(pair => ReferenceEquals(pair.Item1, key)) ||
+            ReadSourceSplat(table) is not { } target)
+            return null;
+        return new SourceParameterUse(key.Value, target.Command.CommandElements[0].Extent.StartOffset);
+    }
+
+    internal static bool IsVerifiedSourceInitializer(StatementAst statement, CommandAst command) =>
+        statement is AssignmentStatementAst { Right: CommandExpressionAst { Expression: HashtableAst table } } &&
+        ReadSourceSplat(table) is { } target && ReferenceEquals(command, target.Command);
+
+    private static SplatTarget? ReadSourceSplat(HashtableAst table)
+    {
+        if (table.Parent?.Parent is not AssignmentStatementAst { Left: VariableExpressionAst variable } ||
+            IsReservedSplatVariable(variable.VariablePath.UserPath))
+            return null;
+        var keys = new HashSet<string>(Names);
+        return table.KeyValuePairs.All(pair => pair.Item1 is StringConstantExpressionAst name && IsLiteralName(name) &&
+            CommandSignatureContext.IsBareName(name.Value) && keys.Add(name.Value) && IsWorkspaceLiteral(pair.Item2))
+            ? FindSplatTarget(table, allowWorkspaceScript: true) : null;
+    }
+
+    private static bool IsReservedSplatVariable(string name) =>
+        new[] { "PSScriptRoot", "PSCommandPath", "PSDefaultParameterValues", "PSBoundParameters", "args", "input" }.Contains(name, Names);
+
     public static CompletionItem[] CompleteIfMissing(string source, int caret, CompletionItem[] baseline,
         Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken,
         Func<string, bool>? hasLiveCommand = null)

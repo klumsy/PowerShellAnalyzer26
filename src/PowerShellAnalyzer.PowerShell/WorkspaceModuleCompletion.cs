@@ -368,6 +368,7 @@ internal static class WorkspaceModuleCompletion
                     continue;
                 }
                 if (WorkspaceModuleExports.IsLiteralInitializer(statement) ||
+                    call is not null && SplatKeyCompletion.IsVerifiedSourceInitializer(statement, invocation) ||
                     !block.Unnamed && statement is PipelineAst { PipelineElements: [
                         CommandExpressionAst { Redirections.Count: 0,
                             Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } or ConstantExpressionAst }] })

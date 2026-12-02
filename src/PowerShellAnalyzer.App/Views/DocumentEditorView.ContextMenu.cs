@@ -10,6 +10,7 @@ using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -70,6 +71,7 @@ public partial class DocumentEditorView
         var selection = selectionLength > 0 && (pointer is null || offset >= selectionStart && offset < selectionStart + selectionLength)
             ? Editor.SelectedText : null;
         var watch = owner.CaptureEditorWatch(document, selection, offset, atCaret: pointer is null);
+        var canResolveCommands = !runspace.IsBusy && !runspace.IsDebuggerStopped;
         var scrollOffset = textView.ScrollOffset;
         var focused = topLevel.FocusManager?.GetFocusedElement();
         var anchor = pointer ??
@@ -80,6 +82,8 @@ public partial class DocumentEditorView
         async Task ResolveAndOpenAsync()
         {
             var target = await Task.Run(() => EditorBreakpointTarget.Resolve(text, offset, atCaret: pointer is null));
+            var parameter = canResolveCommands && target is null
+                ? await PowerShellScriptParseService.GetSourceParameterUseAsync(text, offset) : null;
             if (request != _editorMenuRequest || !ReferenceEquals(version, Editor.Document.Version) ||
                 !ReferenceEquals(topLevel, TopLevel.GetTopLevel(this)) || !IsEffectivelyVisible || !IsCurrentContext() ||
                 !ReferenceEquals(focused, topLevel.FocusManager?.GetFocusedElement()) || caret != Editor.CaretOffset ||
@@ -158,7 +162,8 @@ public partial class DocumentEditorView
                 menu.Items.Add(item);
             }
             if (target?.Kind == BreakpointKind.Variable ||
-                target?.Kind == BreakpointKind.Command && runspace is { IsBusy: false, IsDebuggerStopped: false })
+                (target?.Kind == BreakpointKind.Command || parameter is not null) &&
+                runspace is { IsBusy: false, IsDebuggerStopped: false })
             {
                 var definition = new MenuItem
                 {

@@ -25,7 +25,7 @@ internal static partial class SplatKeyCompletion
             token.ThrowIfCancellationRequested();
             if (FindSplatTarget(table, allowWorkspaceScript: true) is not { } target ||
                 table.Parent?.Parent is not AssignmentStatementAst { Left: VariableExpressionAst variable } assignment ||
-                IsReserved(variable.VariablePath.UserPath) ||
+                IsReservedSplatVariable(variable.VariablePath.UserPath) ||
                 table.KeyValuePairs.Any(pair => pair.Item1 is not StringConstantExpressionAst name ||
                     !IsLiteralName(name) || !CommandSignatureContext.IsBareName(name.Value)))
                 continue;
@@ -83,8 +83,6 @@ internal static partial class SplatKeyCompletion
         }
         return null;
 
-        static bool IsReserved(string name) => new[] { "PSScriptRoot", "PSCommandPath", "PSDefaultParameterValues", "PSBoundParameters",
-            "args", "input" }.Contains(name, Names);
     }
 
     private static WorkspaceSplatSite? FindWorkspaceSite(string source, int caret, HashtableAst table, ParseError[] errors)

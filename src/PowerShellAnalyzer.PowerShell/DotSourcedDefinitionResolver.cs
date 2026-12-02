@@ -82,7 +82,8 @@ internal static class DotSourcedDefinitionResolver
         {
             cancellationToken.ThrowIfCancellationRequested();
             var statement = statements[useIndex];
-            if (statement.Extent.StartOffset == reviewedInitializerOffset && IsLiteralInitializer(statement))
+            if (statement.Extent.StartOffset == reviewedInitializerOffset && IsLiteralInitializer(statement) ||
+                SplatKeyCompletion.IsVerifiedSourceInitializer(statement, command))
             {
                 useIndex++;
                 continue;
