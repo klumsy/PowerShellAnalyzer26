@@ -8,6 +8,7 @@ using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -178,6 +179,39 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             _report["PinnedWatch"] = new[] { "40", "42" };
             await CaptureAsync(window, "native-debugger.png");
 
+            Stage("Switch between two native debugger stops");
+            var firstFrame = runspace.SelectedCallStackFrame;
+            await vm.NewRunspaceCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(10));
+            var alternate = vm.SelectedRunspace!;
+            if (ReferenceEquals(runspace, alternate)) throw new InvalidOperationException("A separate runspace did not open");
+            InvokeKeyBinding(window, Key.F11, PhysicalKey.F11);
+            await WaitUntilAsync(() => alternate.IsDebuggerStopped && alternate.SelectedCallStackFrame?.FrameInfo.Line == 1);
+            var alternateFrame = alternate.SelectedCallStackFrame;
+
+            window.FindControl<MenuItem>("DebuggerSessionsMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var sessions = window.OwnedWindows.OfType<DebuggerSessionsWindow>().Single();
+            var sessionsModel = (DebuggerSessionsViewModel)sessions.DataContext!;
+            await WaitUntilAsync(() => sessions.TryGetPlatformHandle() is { Handle: var handle } && handle != IntPtr.Zero &&
+                sessionsModel.Sessions.Count(row => row.IsPaused) == 2);
+            var row = sessionsModel.Sessions.Single(row => row.Name == runspace.Name);
+            var list = FindByName<ListBox>(sessions, "DebugSessionsList");
+            await WaitUntilAsync(() => list.ContainerFromItem(row) is { IsEffectivelyVisible: true });
+            Peer<ISelectionItemProvider>(list.ContainerFromItem(row)!).Select();
+            await WaitUntilAsync(() => ReferenceEquals(sessionsModel.SelectedSession, row));
+            await CaptureAsync(sessions, "native-debug-sessions.png");
+            Peer<IInvokeProvider>(FindByName<Button>(sessions, "DebugSessionsReveal")).Invoke();
+            await WaitUntilAsync(() => !sessions.IsVisible && ReferenceEquals(vm.SelectedRunspace, runspace) && IsStoppedAt(3));
+            if (!ReferenceEquals(firstFrame, runspace.SelectedCallStackFrame) || !alternate.IsDebuggerStopped ||
+                !ReferenceEquals(alternateFrame, alternate.SelectedCallStackFrame))
+                throw new InvalidOperationException("Routing from Debug Sessions changed a debugger's stopped frame.");
+            _report["DebugSessions"] = new { Stops = new[] { row.Location, "StationReading.ps1:1:1" }, Revealed = row.Location };
+
+            vm.SelectedRunspace = alternate;
+            InvokeKeyBinding(window, Key.F5, PhysicalKey.F5);
+            await WaitUntilAsync(() => !alternate.IsBusy);
+            vm.SelectedRunspace = runspace;
+            await WaitUntilAsync(() => IsStoppedAt(3));
+
             Stage("Continue to the typed results grid");
             InvokeKeyBinding(window, Key.F5, PhysicalKey.F5);
             await WaitUntilAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped && runspace.GroupedResultsTreeSource is not null);
@@ -192,9 +226,7 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             await VerifyHtmlAsync(runspace, "Updated relay 43");
 
             Stage("Restore each runspace's rendered HTML");
-            await vm.NewRunspaceCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(10));
-            var alternate = vm.SelectedRunspace!;
-            if (ReferenceEquals(runspace, alternate)) throw new InvalidOperationException("A separate runspace did not open");
+            vm.SelectedRunspace = alternate;
             await VerifyHtmlAsync(alternate, "Second runspace 17");
             vm.SelectedRunspace = runspace;
             if (runspace.SelectedWorkspaceTab != RunspaceWorkspaceTab.Html)

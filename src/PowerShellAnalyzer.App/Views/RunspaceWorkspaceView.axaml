@@ -442,9 +442,19 @@
                              FontWeight="SemiBold"
                              VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis"/>
-                  <PathIcon Grid.Column="2" IsVisible="{Binding HasPendingHostPrompt}" Width="9" Height="9"
-                            Foreground="#F1BD69" Data="M1,1 H9 V7 H5 L2,9 V7 H1 Z M3,3 V5 H7 V3 Z"
-                            AutomationProperties.Name="Waiting for PowerShell input" ToolTip.Tip="Waiting for PowerShell input"/>
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3">
+                    <Grid>
+                      <PathIcon x:Name="RunspacePausedBadge" IsVisible="{Binding IsDebuggerStopped}" Width="9" Height="9"
+                                Foreground="#FFCC85" Data="M1,1 H4 V9 H1 Z M6,1 H9 V9 H6 Z"
+                                AutomationProperties.Name="Debugger paused" ToolTip.Tip="{Binding DebuggerFooterStatus}"/>
+                      <PathIcon IsVisible="{Binding IsDebuggerPausePending}" Width="9" Height="9"
+                                Foreground="#A5B7D1" Data="M4,0 H6 V6 H4 Z M4,8 H6 V10 H4 Z"
+                                AutomationProperties.Name="Debugger pause requested" ToolTip.Tip="Pause requested"/>
+                    </Grid>
+                    <PathIcon IsVisible="{Binding HasPendingHostPrompt}" Width="9" Height="9"
+                              Foreground="#F1BD69" Data="M1,1 H9 V7 H5 L2,9 V7 H1 Z M3,3 V5 H7 V3 Z"
+                              AutomationProperties.Name="Waiting for PowerShell input" ToolTip.Tip="Waiting for PowerShell input"/>
+                  </StackPanel>
                   <Button Grid.Column="3" x:Name="RunspaceTabCloseButton" Classes="compact"
                           Width="18" Height="18" MinWidth="0" MinHeight="0" Padding="3"
                           Background="Transparent" IsEnabled="{Binding CanCloseTab}" Click="OnRunspaceTabCloseClick"

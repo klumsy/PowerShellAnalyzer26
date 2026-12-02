@@ -242,6 +242,7 @@
                           InputGesture="Ctrl+Shift+OemMinus"/>
             </MenuItem>
             <MenuItem x:Name="DebugMenu" Header="_Debug">
+                <MenuItem x:Name="DebuggerSessionsMenuItem" Header="Debug Sessions..." Click="OnDebuggerSessionsClick"/>
                 <MenuItem Header="Start Or Continue" Command="{Binding StartOrContinueDebugCommand}" InputGesture="F5"/>
                 <MenuItem x:Name="DebugSelectionMenuItem" Header="Debug Selection" InputGesture="Ctrl+F11"
                           Click="OnDebugSelectionClick" IsEnabled="{Binding !SelectedRunspace.IsBusy}"

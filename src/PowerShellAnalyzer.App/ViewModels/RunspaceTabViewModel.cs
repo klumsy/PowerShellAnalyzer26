@@ -235,7 +235,9 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set
         {
             var wasEditable = CanEditBreakpointActions;
+            if (ReferenceEquals(_currentDebuggerStop, value)) return;
             _currentDebuggerStop = value;
+            OnPropertyChanged(nameof(CurrentDebuggerStop));
             if (wasEditable != CanEditBreakpointActions)
             {
                 OnPropertyChanged(nameof(CanEditBreakpointActions));

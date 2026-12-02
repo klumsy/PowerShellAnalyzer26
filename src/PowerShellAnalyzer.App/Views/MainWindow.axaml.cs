@@ -96,6 +96,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        _debuggerSessionsWindow?.Close();
         _scriptLaunchWindow?.Close();
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
@@ -125,6 +126,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        _debuggerSessionsWindow?.Close();
         _scriptLaunchWindow?.Close();
         CloseWorkspaceReplacement();
         _runspaceProfileWindow?.Close();

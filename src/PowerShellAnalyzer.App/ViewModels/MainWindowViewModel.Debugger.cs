@@ -68,6 +68,9 @@ public sealed partial class MainWindowViewModel
     private bool CanShowNextStatement() => SelectedRunspace is { } runspace &&
         GetVerifiedPausedStatement(runspace) is not null;
 
+    internal static bool CanRevealDebuggerSessionStop(RunspaceTabViewModel runspace) =>
+        GetVerifiedPausedStatement(runspace) is not null;
+
     private Task ShowNextStatementAsync()
     {
         if (SelectedRunspace is not { } runspace || GetVerifiedPausedStatement(runspace) is not { } statement)
