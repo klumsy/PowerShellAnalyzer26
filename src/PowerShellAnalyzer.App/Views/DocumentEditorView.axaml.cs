@@ -818,21 +818,28 @@ public partial class DocumentEditorView : UserControl
         _workspaceCompletion = workspace;
         try
         {
+            var sourceIndexOnly = false;
             if (automatic)
             {
                 await Task.Delay(100, refresh.Token);
                 if (!await Task.Run(() => EditorCompletionTrigger.IsEligible(text, caret), refresh.Token))
                 {
-                    return;
+                    // Do not promote a nested index receiver to native automatic completion.
+                    // The draft-only route cannot run a live getter or custom indexer.
+                    sourceIndexOnly = caret > 0 && text[caret - 1] == '[' &&
+                        text.AsSpan(0, caret).Contains("@{", StringComparison.Ordinal);
+                    if (!sourceIndexOnly) return;
                 }
             }
 
             refresh.Token.ThrowIfCancellationRequested();
             var completions = paused is not null
                 ? await owner.GetPausedEditorCompletionsAsync(paused, caret, refresh.Token)
-                : workspace is null
-                    ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
-                    : await runspace.Session.CompleteEditorAsync(workspace.CompletionRequest, refresh.Token);
+                : sourceIndexOnly
+                    ? await runspace.Session.CompleteDraftIndexAsync(text, caret, refresh.Token)
+                    : workspace is null
+                        ? await owner.GetEditorCompletionsAsync(text, caret, refresh.Token)
+                        : await runspace.Session.CompleteEditorAsync(workspace.CompletionRequest, refresh.Token);
             if (!ReferenceEquals(_completionRefresh, refresh) || refresh.IsCancellationRequested ||
                 !Editor.TextArea.IsFocused || !CanInsert())
             {

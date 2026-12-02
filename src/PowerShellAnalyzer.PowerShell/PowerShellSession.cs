@@ -805,6 +805,25 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         CompleteAsync(request.Caller.Text, request.CaretOffset, editor: true, cancellationToken, request);
 
+    public Task<IReadOnlyList<CompletionItem>> CompleteDraftIndexAsync(string text, int caret,
+        CancellationToken cancellationToken = default) => Task.Run<IReadOnlyList<CompletionItem>>(async () =>
+    {
+        if (_isDebuggerStopped) return [];
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_isDebuggerStopped) return [];
+            var source = PowerShellScriptParseService.MaskWorkspaceModulePreamble(text);
+            return DraftObjectMemberCompletion.CompleteIndex(source, caret, HasLiveDraftVariable, cancellationToken) ?? [];
+        }
+        finally
+        {
+            _executionGate.Release();
+        }
+    }, cancellationToken);
+
+    private bool HasLiveDraftVariable(VariablePath path) => _watchSessionState.PSVariable.Get(path.UserPath) is not null;
+
     private Task<IReadOnlyList<CompletionItem>> CompleteAsync(
         string scriptText,
         int cursorIndex,
@@ -1731,7 +1750,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
                 if (IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken) is { } keys)
                 {
-                    return keys;
+                    return keys.Length != 0 ? keys : DraftIndex() ?? keys;
                 }
                 if (SplatVariableCompletion.Complete(scriptText, cursorIndex, Complete, cancellationToken) is { } splats)
                 {
@@ -1762,8 +1781,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 var baseline = editor
                     ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
                     : Complete(scriptText, cursorIndex);
+                if (baseline.Length == 0 && DraftIndex() is { Length: > 0 } draftKeys)
+                    return draftKeys;
                 baseline = DraftObjectMemberCompletion.Append(scriptText, cursorIndex, baseline,
-                    path => _watchSessionState.PSVariable.Get(path.UserPath) is not null, cancellationToken);
+                    HasLiveDraftVariable, cancellationToken);
                 if (editor)
                 {
                     baseline = DraftClrEventCompletion.Append(scriptText, cursorIndex, baseline, _runspace,
@@ -1794,6 +1815,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
             CompletionItem[] Complete(string text, int caret) =>
                 ProjectCompletions(CommandCompletion.CompleteInput(text, caret, options: null, completionPowerShell));
+
+            CompletionItem[]? DraftIndex() =>
+                DraftObjectMemberCompletion.CompleteIndex(scriptText, cursorIndex, HasLiveDraftVariable, cancellationToken);
 
             IEnumerable<PSModuleInfo> ReadLoadedModules()
             {

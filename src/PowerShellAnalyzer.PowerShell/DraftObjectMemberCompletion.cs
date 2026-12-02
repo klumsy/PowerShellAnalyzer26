@@ -25,14 +25,14 @@ internal static class DraftObjectMemberCompletion
         if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out _, out var errors) is not { } script ||
             errors.Any(error => error.ErrorId != "MissingPropertyName" ||
                 error.Extent.StartOffset != caret || error.Extent.EndOffset != caret) ||
-            script.Find(node => node is TypeDefinitionAst type && Names.Equals(type.Name, "pscustomobject"), true) is not null)
+            HasConflictingLiteralType(script))
             return native;
 
         var matches = script.FindAll(node => node is MemberExpressionAst member &&
             member is not InvokeMemberExpressionAst && !member.Static && ReadSlot(member) is not null, true).Take(2).ToArray();
         if (matches is not [MemberExpressionAst access] || ReadSlot(access) is not { } slot ||
             native.Any(item => item.ReplacementIndex != slot.Start || item.ReplacementLength != slot.Length) ||
-            Resolve(access.Expression, bindVariable: true, depth: 0) is not { } receiver ||
+            Resolve(access, access.Expression, hasLiveVariable, token) is not { } receiver ||
             ReadRecord(receiver) is not { } fields)
             return native;
 
@@ -65,33 +65,95 @@ internal static class DraftObjectMemberCompletion
                 return (start, end - start, source[(start + 1)..caret].Replace("''", "'", StringComparison.Ordinal), true);
             return null;
         }
+    }
 
-        ExpressionAst? Resolve(ExpressionAst expression, bool bindVariable, int depth)
+    internal static CompletionItem[]? CompleteIndex(string source, int caret, Func<VariablePath, bool> hasLiveVariable,
+        CancellationToken token)
+    {
+        if (source.Length > 65_536 || caret < 2 || caret > source.Length)
+            return null;
+        var prefix = source.AsSpan(0, caret);
+        if (!prefix.Contains("@{", StringComparison.Ordinal) ||
+            prefix[^1] != '[' && !prefix.Contains("['", StringComparison.Ordinal) && !prefix.Contains("[\"", StringComparison.Ordinal) ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(source, out _, out var errors) is not { } script ||
+            errors.Any(error => error.ErrorId != "MissingArrayIndexExpression" ||
+                error.Extent.StartOffset != caret || error.Extent.EndOffset != caret) ||
+            HasConflictingLiteralType(script))
+            return null;
+
+        var matches = script.FindAll(node => node is IndexExpressionAst index && ReadSlot(index) is not null, true).Take(2).ToArray();
+        if (matches is not [IndexExpressionAst access] || ReadSlot(access) is not { } slot ||
+            Resolve(access, access.Target, hasLiveVariable, token) is not { } receiver ||
+            ReadDictionary(receiver) is not { } keys)
+            return null;
+
+        return keys.Keys.Where(key => key.StartsWith(slot.Prefix, StringComparison.OrdinalIgnoreCase))
+            .Order(Names).Select(key => new CompletionItem(IndexKeyCompletion.QuoteKey(key), key,
+                $"Source dictionary key\n{key}", slot.Start, slot.Length, CompletionKind.Property)).ToArray();
+
+        (int Start, int Length, string Prefix)? ReadSlot(IndexExpressionAst index)
+        {
+            if (!IndexKeyCompletion.TryGetBracket(source, index, out var bracket)) return null;
+            var start = bracket + 1;
+            if (caret == start && IndexKeyCompletion.IsEmptyIndex(source, index, bracket) && errors.Length == 1)
+                return (start, 0, "");
+            if (errors.Length != 0 || index.Index is not StringConstantExpressionAst literal ||
+                literal.Extent.StartOffset != start || caret <= start || caret >= literal.Extent.EndOffset)
+                return null;
+            var prefix = source.AsSpan(start + 1, caret - start - 1);
+            var end = literal.Extent.EndOffset;
+            if (literal.StringConstantType == StringConstantType.SingleQuoted && source[start] == '\'' && source[end - 1] == '\'')
+            {
+                var decoded = prefix.ToString().Replace("''", "'", StringComparison.Ordinal);
+                return literal.Value.StartsWith(decoded, StringComparison.Ordinal) ? (start, end - start, decoded) : null;
+            }
+            if (literal.StringConstantType == StringConstantType.DoubleQuoted && source[start] == '"' && source[end - 1] == '"' &&
+                prefix.IndexOfAny('`', '"', '$') < 0 && literal.Value.AsSpan().StartsWith(prefix, StringComparison.Ordinal))
+                return (start, end - start, prefix.ToString());
+            return null;
+        }
+    }
+
+    private static ExpressionAst? Resolve(ExpressionAst access, ExpressionAst receiver,
+        Func<VariablePath, bool> hasLiveVariable, CancellationToken token)
+    {
+        return Visit(receiver, bindVariable: true, depth: 0);
+
+        ExpressionAst? Visit(ExpressionAst expression, bool bindVariable, int depth)
         {
             token.ThrowIfCancellationRequested();
             if (depth == 12) return null;
             return expression switch
             {
                 ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] } } =>
-                    Resolve(inner.Expression, bindVariable, depth + 1),
+                    Visit(inner.Expression, bindVariable, depth + 1),
                 VariableExpressionAst { Splatted: false } variable when bindVariable =>
                     FindInitializer(access, variable, hasLiveVariable) is { } initializer
-                        ? Resolve(initializer, bindVariable: false, depth + 1) : null,
+                        ? Visit(initializer, bindVariable: false, depth + 1) : null,
                 MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } member
                     when member is not InvokeMemberExpressionAst =>
-                    Resolve(member.Expression, bindVariable, depth + 1) is { } parent &&
-                    ReadRecord(parent)?.GetValueOrDefault(property.Value) is { } value
-                        ? Resolve(value, bindVariable: false, depth + 1) : null,
+                    Visit(member.Expression, bindVariable, depth + 1) is { } parent &&
+                    (ReadRecord(parent) ?? (Reserved.Contains(property.Value) ? null : ReadDictionary(parent)))
+                        ?.GetValueOrDefault(property.Value) is { } value
+                        ? Visit(value, bindVariable: false, depth + 1) : null,
+                IndexExpressionAst { Index: StringConstantExpressionAst key } indexed =>
+                    Visit(indexed.Target, bindVariable, depth + 1) is { } mapping &&
+                    ReadDictionary(mapping)?.GetValueOrDefault(key.Value) is { } value
+                        ? Visit(value, bindVariable: false, depth + 1) : null,
                 IndexExpressionAst { Index: ConstantExpressionAst { Value: int index } } indexed when index >= 0 =>
-                    Resolve(indexed.Target, bindVariable, depth + 1) is { } collection &&
+                    Visit(indexed.Target, bindVariable, depth + 1) is { } collection &&
                     ReadLiteralItem(collection, index) is { } value
-                        ? Resolve(value, bindVariable: false, depth + 1) : null,
+                        ? Visit(value, bindVariable: false, depth + 1) : null,
                 _ => expression
             };
         }
     }
 
-    private static ExpressionAst? FindInitializer(MemberExpressionAst access, VariableExpressionAst receiver,
+    private static bool HasConflictingLiteralType(ScriptBlockAst script) =>
+        script.Find(node => node is TypeDefinitionAst type &&
+            (Names.Equals(type.Name, "pscustomobject") || Names.Equals(type.Name, "ordered")), true) is not null;
+
+    private static ExpressionAst? FindInitializer(ExpressionAst access, VariableExpressionAst receiver,
         Func<VariablePath, bool> hasLiveVariable)
     {
         if (LocalName(receiver) is not { } name || hasLiveVariable(receiver.VariablePath) ||
@@ -131,16 +193,20 @@ internal static class DraftObjectMemberCompletion
     {
         if (expression is not ConvertExpressionAst record || !Names.Equals(record.Type.TypeName.FullName, "pscustomobject"))
             return null;
-        var child = record.Child;
-        if (child is ConvertExpressionAst ordered && Names.Equals(ordered.Type.TypeName.FullName, "ordered"))
-            child = ordered.Child;
-        if (child is not HashtableAst table || table.KeyValuePairs.Count > 128)
+        return ReadDictionary(record.Child, recordFields: true);
+    }
+
+    private static Dictionary<string, ExpressionAst?>? ReadDictionary(ExpressionAst expression, bool recordFields = false)
+    {
+        if (expression is ConvertExpressionAst ordered && Names.Equals(ordered.Type.TypeName.FullName, "ordered"))
+            expression = ordered.Child;
+        if (expression is not HashtableAst table || table.KeyValuePairs.Count > 128)
             return null;
         var fields = new Dictionary<string, ExpressionAst?>(Names);
         foreach (var (key, value) in table.KeyValuePairs)
         {
             if (key is not StringConstantExpressionAst literal || string.IsNullOrWhiteSpace(literal.Value) ||
-                literal.Value.Length > 256 || literal.Value.Any(char.IsControl) || Reserved.Contains(literal.Value) ||
+                literal.Value.Length > 256 || literal.Value.Any(char.IsControl) || recordFields && Reserved.Contains(literal.Value) ||
                 !fields.TryAdd(literal.Value,
                     value is PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } field] }
                         ? field.Expression : null))
@@ -164,7 +230,8 @@ internal static class DraftObjectMemberCompletion
             _ => null
         };
         return values is { Count: <= 64 } && index < values.Count &&
-            values.All(item => item is ConstantExpressionAst || item is not null && ReadRecord(item) is not null) ? values[index] : null;
+            values.All(item => item is ConstantExpressionAst ||
+                item is not null && (ReadRecord(item) is not null || ReadDictionary(item) is not null)) ? values[index] : null;
     }
 
     private static bool IsBare(string name) => name.Length != 0 &&

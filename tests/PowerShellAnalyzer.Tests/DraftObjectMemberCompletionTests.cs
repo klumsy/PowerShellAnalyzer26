@@ -5,6 +5,18 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DraftObjectMemberCompletionTests
 {
+    private const string Dictionary = """
+        $inventory = [ordered]@{
+            'Relay stations' = @{
+                "O'Brien" = 17
+                Spare = 22
+            }
+            Relay = [pscustomobject]@{ LatencyMs = 42 }
+            Spares = @(@{ West = 1 }, @{ East = 2 })
+        }
+
+        """;
+
     private const string Definition = """
         $relay = [pscustomobject]@{
             Router = [pscustomobject][ordered]@{
@@ -65,6 +77,71 @@ public sealed class DraftObjectMemberCompletionTests
         const string native = "([pscustomobject]@{ Items = @([pscustomobject]@{ One = 1 }, [pscustomobject]@{ Two = 2 }) }).Items[1].Tw";
         var candidate = Assert.Single(await session.CompleteAsync(native, native.Length, token), item => item.CompletionText == "Two");
         Assert.StartsWith("int Two", candidate.ToolTip);
+    }
+
+    [Theory]
+    [InlineData("$inventory['Relay stations'][^] | Out-Null", "", "O'Brien", "'O''Brien'")]
+    [InlineData("$inventory['Relay stations']['O^Typo'] # keep", "'OTypo'", "O'Brien", "'O''Brien'")]
+    [InlineData("$inventory['Relay stations'][\"O^Typo\"] # keep", "\"OTypo\"", "O'Brien", "'O''Brien'")]
+    [InlineData("$inventory['Relay stations']?[^]", "", "O'Brien", "'O''Brien'")]
+    [InlineData("$inventory['Spares'][1][^]", "", "East", "'East'")]
+    [InlineData("${inventory}?[^] | Out-Null", "", "Relay stations", "'Relay stations'")]
+    [InlineData("$inventory['Relay'].Lat^Typo | Out-Null", "LatTypo", "LatencyMs", "LatencyMs")]
+    [InlineData("$inventory.Relay.Lat^", "Lat", "LatencyMs", "LatencyMs")]
+    public async Task CompletesNestedDictionaryKeysAndRecordFieldsBeforeExecutionOnBothSurfaces(
+        string query, string replaced, string name, string inserted)
+    {
+        var marked = Dictionary + query;
+        var caret = marked.IndexOf('^');
+        var text = marked.Remove(caret, 1);
+        await using var session = new PowerShellSession("draft dictionaries");
+        var token = TestContext.Current.CancellationToken;
+        foreach (var rows in new[]
+        {
+            await session.CompleteEditorAsync(text, caret, token),
+            await session.CompleteAsync(text, caret, token)
+        })
+        {
+            var item = Assert.Single(rows, item => item.ListItemText == name);
+            Assert.Equal((CompletionKind.Property, inserted, replaced),
+                (item.Kind, item.CompletionText, text.Substring(item.ReplacementIndex, item.ReplacementLength)));
+            Assert.StartsWith("Source ", item.ToolTip);
+        }
+    }
+
+    [Theory]
+    [InlineData("$inventory[$unknown][^]")]
+    [InlineData("$inventory['missing'][^]")]
+    [InlineData("$inventory['Relay stations'] = @{}; $inventory['Relay stations'][^]")]
+    [InlineData("Get-Something; $inventory['Relay stations'][^]")]
+    [InlineData("& { $inventory['Relay stations'][^] }")]
+    public async Task DraftOnlyIndexDoesNotGuessDynamicKeysOrPossiblyMutatedReceivers(string query)
+    {
+        var marked = Dictionary + query;
+        var caret = marked.IndexOf('^');
+        await using var session = new PowerShellSession("draft-only dictionary");
+        Assert.Empty(await session.CompleteDraftIndexAsync(marked.Remove(caret, 1), caret, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task DraftOnlyIndexDoesNotRunValueExpressionsOrFallBackToAnExistingLiveReceiver()
+    {
+        const string marked = "$inventory = @{ Inner = @{ Candidate = $($global:psaDraftIndexRan = $true) } }; $inventory['Inner'][^]";
+        var caret = marked.IndexOf('^');
+        var text = marked.Remove(caret, 1);
+        await using var session = new PowerShellSession("draft dictionary precedence");
+        var token = TestContext.Current.CancellationToken;
+        var key = Assert.Single(await session.CompleteDraftIndexAsync(text, caret, token));
+        Assert.Equal("'Candidate'", key.CompletionText);
+        var seeded = await session.ExecuteAsync(new ExecutionRequest(
+            "$global:inventory = [pscustomobject]@{}; Add-Member -InputObject $inventory -MemberType ScriptProperty -Name Inner -Value { $global:psaDraftIndexRan = $true; @{ Hidden = 1 } }"), token);
+        await foreach (var evt in seeded.ReadAllAsync(token))
+            Assert.IsNotType<ErrorReceivedEvent>(evt);
+        Assert.Empty(await session.CompleteDraftIndexAsync(text, caret, token));
+        var witness = await session.ExecuteAsync(new ExecutionRequest("[bool]$global:psaDraftIndexRan"), token);
+        await foreach (var evt in witness.ReadAllAsync(token))
+            if (evt is ExecutionCompletedEvent completed)
+                Assert.False(Assert.IsType<bool>(Assert.Single(completed.Summary.OutputObjects)));
     }
 
     [Fact]

@@ -40,6 +40,10 @@ public interface IPowerShellSession : IAsyncDisposable
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         CompleteEditorAsync(request.Caller.Text, request.CaretOffset, cancellationToken);
 
+    Task<IReadOnlyList<CompletionItem>> CompleteDraftIndexAsync(
+        string text, int caret, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<CompletionItem>>([]);
+
     Task<AliasExpansion?> GetAliasExpansionAsync(
         string scriptText, int caretOffset, CancellationToken cancellationToken = default);
 

@@ -18,6 +18,56 @@ public sealed class IndexKeyCompletionUiTests
     private static readonly string[] Keys = ["'North station'", "'O''Brien'", "'D\u2019\u2019Arcy'", "'$(1+1)'", "'Region'"];
 
     [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedDraftIndexProducesLiteralKeysWithoutRunningTheDraft(bool commandBar)
+    {
+        const string head = """
+            $inventory = [ordered]@{
+                'Relay stations' = @{
+                    "O'Brien" = 17
+                    Spare = 22
+                }
+            }
+            $inventory['Relay stations']
+            """;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        if (commandBar)
+        {
+            var command = UiTestHost.FindRequiredDescendant<TextBox>(window, "CommandBox");
+            var popup = UiTestHost.FindRequiredDescendant<RunspaceWorkspaceView>(window)
+                .FindControl<Popup>("CommandSuggestionPopup")!;
+            command.Text = head + "['OTypo'" + Suffix;
+            command.CaretIndex = head.Length + "['O".Length;
+            Assert.True(command.Focus());
+            window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+            await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Count == 1);
+            var row = Assert.Single(runspace.CommandSuggestions);
+            Assert.Equal("'O''Brien'", row.CompletionText);
+            Press(window, Key.Tab, PhysicalKey.Tab);
+            Assert.Equal(head + "['O''Brien'" + Suffix, command.Text);
+            Assert.Equal(head.Length + "['O''Brien'".Length, command.CaretIndex);
+            Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+            return;
+        }
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(editorView);
+        editor.Text = head + Suffix;
+        editor.CaretOffset = head.Length;
+        Assert.True(editorView.FocusEditor());
+        window.KeyTextInput("[");
+        await UiTestHost.WaitForAsync(() => editorView.IsCompletionWindowOpen && editorView.VisibleCompletionItems.Count >= 2);
+        Assert.Equal(["'O''Brien'", "'Spare'"], editorView.VisibleCompletionItems);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "editor-nested-dictionary-completion.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(head + "['O''Brien'" + Suffix, editor.Text);
+        Assert.Equal(head.Length + "['O''Brien'".Length, editor.CaretOffset);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
