@@ -8,12 +8,46 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class MainWindow
 {
     private CommandHistoryWindow? _commandHistoryWindow;
+    private HistoryScriptBuilderWindow? _historyScriptBuilder;
 
     private async void OnCommandHistoryClick(object? sender, RoutedEventArgs e) => await ShowCommandHistoryAsync();
 
+    private async void OnHistoryScriptBuilderClick(object? sender, RoutedEventArgs e)
+    {
+        if (!IsVisible || DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } owner ||
+            _commandHistoryWindow is not null || _historyScriptBuilder is not null)
+            return;
+
+        var origin = FocusManager?.GetFocusedElement();
+        RunspaceWorkspace.DismissCommandEntryAssist();
+        var window = new HistoryScriptBuilderWindow { DataContext = new HistoryScriptBuilderViewModel(runspace) };
+        _historyScriptBuilder = window;
+        var text = await window.ShowDialog<string?>(this);
+        if (!ReferenceEquals(_historyScriptBuilder, window))
+            return;
+
+        _historyScriptBuilder = null;
+        if (!IsOwnerCurrent())
+            return;
+        var draft = text is not null ? owner.CreateHistoryDraft(runspace, text) : null;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_historyScriptBuilder is not null || _commandHistoryWindow is not null || !IsOwnerCurrent())
+                return;
+            if (draft is not null && ReferenceEquals(owner.SelectedDocument, draft))
+                DocumentArea.FocusActiveEditor();
+            else if (draft is null && (origin is not Control { IsEffectivelyVisible: true } control || GetTopLevel(control) != this || !control.Focus()))
+                RunspaceWorkspace.FocusCommandEntry();
+        }, DispatcherPriority.Loaded);
+
+        bool IsOwnerCurrent() => IsVisible && ReferenceEquals(DataContext, owner) &&
+            ReferenceEquals(owner.SelectedRunspace, runspace) && !runspace.IsRetired;
+    }
+
     private async Task ShowCommandHistoryAsync()
     {
-        if (!IsVisible || DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } model)
+        if (!IsVisible || _historyScriptBuilder is not null ||
+            DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } model)
             return;
         if (_commandHistoryWindow is { } existing)
         {
@@ -62,5 +96,8 @@ public partial class MainWindow
         var window = _commandHistoryWindow;
         _commandHistoryWindow = null;
         window?.Close();
+        var builder = _historyScriptBuilder;
+        _historyScriptBuilder = null;
+        builder?.Close();
     }
 }

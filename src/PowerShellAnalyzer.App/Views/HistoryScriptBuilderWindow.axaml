@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.HistoryScriptBuilderWindow"
+        x:DataType="vm:HistoryScriptBuilderViewModel"
+        Title="Build Script from History" Width="750" Height="460" MinWidth="550" MinHeight="345"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10" Margin="12">
+    <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto">
+      <TextBlock Text="Build Script from History" FontWeight="SemiBold" FontSize="15"/>
+      <TextBlock Grid.Column="1" Text="{Binding RunspaceName}" Foreground="#AEBBCD" FontSize="11"
+                 MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="Turn selected Console commands into an untitled script. No script file is written or run."
+                 Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="5*,6*" ColumnSpacing="10">
+      <Grid RowDefinitions="Auto,Auto,*" RowSpacing="5">
+        <TextBlock Text="Console commands" FontWeight="SemiBold" FontSize="12"/>
+        <TextBox x:Name="BuilderQuery" Grid.Row="1" Classes="workbench-input" MaxLength="4096"
+                 Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Find commands" AutomationProperties.Name="Find Console commands"/>
+        <ListBox x:Name="BuilderList" Grid.Row="2" ItemsSource="{Binding VisibleRows}" Background="#0F141C"
+                 BorderThickness="1" BorderBrush="#2A3446" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="Console commands, oldest first">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="3,0,5,0"/>
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:HistoryScriptRow">
+              <CheckBox IsChecked="{Binding Included, Mode=TwoWay}" AutomationProperties.Name="{Binding AccessibleLabel}"
+                        MinHeight="26" HorizontalContentAlignment="Stretch">
+                <Grid ColumnDefinitions="30,*" ColumnSpacing="4">
+                  <TextBlock Text="{Binding Number}" Foreground="#93A6BC" FontSize="10.5" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                             FontFamily="monospace" FontSize="11" VerticalAlignment="Center" ToolTip.Tip="{Binding AccessibleLabel}"/>
+                </Grid>
+              </CheckBox>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+      <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="5">
+        <TextBlock Text="Draft preview" FontWeight="SemiBold" FontSize="12"/>
+        <TextBox x:Name="BuilderPreview" Grid.Row="1" Classes="workbench-input" Text="{Binding Draft, Mode=OneWay}"
+                 PlaceholderText="Selected commands appear here" FontFamily="monospace" FontSize="12"
+                 IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="Read-only draft preview"/>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
+      <TextBlock Text="{Binding Status}" Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Grid.Row="1" Text="Review before running: commands may depend on earlier runspace state."
+                 Opacity="0.72" FontSize="10.5" TextWrapping="Wrap"/>
+      <Button x:Name="CreateHistoryScriptButton" Grid.Column="1" Grid.RowSpan="2" Classes="workbench toolbar"
+              Content="Create Draft" IsEnabled="{Binding CanCreate}" Click="OnCreateDraftClick" VerticalAlignment="Center"/>
+      <Button Grid.Column="2" Grid.RowSpan="2" Classes="workbench toolbar" Content="Cancel"
+              IsCancel="True" Click="OnCancelClick" VerticalAlignment="Center"/>
+    </Grid>
+  </Grid>
+</Window>

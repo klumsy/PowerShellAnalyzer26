@@ -742,11 +742,22 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void CreateNewDocument()
     {
+        CreateUntitledDocument(string.Empty);
+    }
+
+    internal DocumentTabViewModel? CreateHistoryDraft(RunspaceTabViewModel runspace, string text) =>
+        !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) && !runspace.IsRetired && text.Length != 0
+            ? CreateUntitledDocument(text) : null;
+
+    private DocumentTabViewModel CreateUntitledDocument(string text)
+    {
         var title = $"Untitled{_untitledDocumentCounter++}.ps1";
         var document = CreateDocumentTab(title, string.Empty);
+        document.Text = text;
         Documents.Add(document);
         SelectedDocument = document;
         StatusText = $"Created {title}";
+        return document;
     }
 
     private void InitializeRunspaceProjection(RunspaceTabViewModel runspace, BreakpointWorkspaceRestore restoredBreakpoints)
