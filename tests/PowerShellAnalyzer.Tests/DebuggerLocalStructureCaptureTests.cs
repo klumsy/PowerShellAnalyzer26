@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Specialized;
 using System.Management.Automation;
 using System.Security;
@@ -8,6 +9,19 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerLocalStructureCaptureTests
 {
+    [Fact]
+    public void HashtableBrowseDoesNotUseAnUntrustedComparerOrWatchItsKeys()
+    {
+        var comparer = new CountingComparer();
+        var table = new Hashtable(comparer) { ["Station"] = "North" };
+        var before = comparer.Calls;
+        var structure = Assert.IsType<DebugCapturedLocalStructure>(new DebuggerLocalStructureCapture().Capture(table));
+        var member = Assert.Single(structure.Members);
+        Assert.Equal(("['Station']", "North"), (member.Name, member.Value));
+        Assert.Null(member.WatchSuffix);
+        Assert.Equal(before, comparer.Calls);
+    }
+
     [Fact]
     public void WatchPathsRoundTripLiteralKeysAndDoNotInferAnAddressFromDisplayText()
     {
@@ -119,5 +133,21 @@ public sealed class DebuggerLocalStructureCaptureTests
     private sealed class ThrowingProbe
     {
         public override string ToString() => throw new InvalidOperationException("Do not format unknown objects.");
+    }
+
+    private sealed class CountingComparer : IEqualityComparer
+    {
+        internal int Calls { get; private set; }
+        public new bool Equals(object? left, object? right)
+        {
+            Calls++;
+            return StringComparer.Ordinal.Equals(left as string, right as string);
+        }
+
+        public int GetHashCode(object value)
+        {
+            Calls++;
+            return StringComparer.Ordinal.GetHashCode((string)value);
+        }
     }
 }

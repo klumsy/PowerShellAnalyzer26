@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             xmlns:models="using:PowerShellAnalyzer.Application.Models"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              xmlns:converters="using:Avalonia.Data.Converters"
              x:Class="PowerShellAnalyzer.App.Views.DebuggerToolView"
@@ -280,37 +281,76 @@
                         Classes="workbench toolbar"
                         Content="View Value"
                         AutomationProperties.Name="View selected local value"
-                        ToolTip.Tip="Read the captured value, or press Ctrl/Cmd+C in Locals to copy the selected row's details."
-                        IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}"
-                        IsEnabled="{Binding SelectedRunspace.SelectedDebuggerLocal, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        ToolTip.Tip="Inspect the captured value (Enter in Locals)."
+                        IsVisible="{Binding SelectedRunspace.IsDebuggerStopped}">
+                  <Button.IsEnabled>
+                    <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                      <Binding Path="SelectedRunspace.IsDebuggerLocalsExpanded"/>
+                      <Binding Path="SelectedRunspace.SelectedDebuggerLocal" Converter="{x:Static ObjectConverters.IsNotNull}"/>
+                    </MultiBinding>
+                  </Button.IsEnabled>
                   <Button.Flyout>
-                    <Flyout Placement="LeftEdgeAlignedTop">
-                      <StackPanel Width="300" Spacing="4">
-                        <TextBlock Text="{Binding SelectedRunspace.SelectedDebuggerLocal.Name}"
+                    <Flyout Placement="LeftEdgeAlignedTop" Opening="OnLocalValueOpening" Opened="OnLocalValueOpened"
+                            Closed="OnLocalValueClosed">
+                      <StackPanel x:DataType="vm:DebuggerVariableViewModel" Width="320" Spacing="4" KeyboardNavigation.TabNavigation="Cycle">
+                        <TextBlock Text="{Binding Name}"
                                    Classes="debugger-heading"
-                                   TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding SelectedRunspace.SelectedDebuggerLocal.TypeName}"
+                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding TypeName}"
                                    Classes="debugger-detail"
-                                   TextWrapping="Wrap"/>
+                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding TypeName}"/>
                         <TextBox x:Name="LocalValueBox"
                                  Classes="workbench-input"
-                                 Text="{Binding SelectedRunspace.SelectedDebuggerLocal.DisplayValue, Mode=OneWay}"
+                                 Text="{Binding DisplayValue, Mode=OneWay}"
                                  AutomationProperties.Name="Captured local value"
+                                 IsVisible="{Binding !HasCapturedStructure}"
                                  IsReadOnly="True"
                                  AcceptsReturn="True"
                                  TextWrapping="Wrap"
                                  MaxHeight="180"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-                        <StackPanel IsVisible="{Binding SelectedRunspace.SelectedDebuggerLocal.HasChange}" Spacing="4">
+                        <StackPanel IsVisible="{Binding HasCapturedStructure}" Spacing="4">
+                          <TextBlock Text="{Binding Structure.Summary}" Classes="debugger-detail" TextWrapping="Wrap"/>
+                          <Border BorderBrush="{StaticResource DebuggerDividerBrush}" BorderThickness="1"
+                                  Background="{StaticResource DebuggerSurfaceBrush}" CornerRadius="4" Padding="2">
+                            <TreeView x:Name="DebuggerLocalMembers" Classes="compact-tree" MaxHeight="184"
+                                      ItemsSource="{Binding Structure.Members}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      SelectionChanged="OnLocalMemberSelectionChanged" AutomationProperties.Name="Captured local members"
+                                      AutomationProperties.HelpText="Use arrow keys to browse. Ctrl or Cmd+C copies the selected value.">
+                              <TreeView.Resources>
+                                <x:Double x:Key="TreeViewItemIndent">10</x:Double>
+                              </TreeView.Resources>
+                              <TreeView.ItemTemplate>
+                                <TreeDataTemplate x:DataType="models:DebugCapturedLocalMember" ItemsSource="{Binding Children}">
+                                  <Grid ColumnDefinitions="*,1.2*" ColumnSpacing="6" MinHeight="21">
+                                    <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Name}" Classes="debugger-cell"
+                                               VerticalAlignment="Center" FontSize="11"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Value}" ToolTip.Tip="{Binding ValueDetails}"
+                                               Classes="debugger-cell" Foreground="#AFC7E2" VerticalAlignment="Center" FontSize="11"/>
+                                  </Grid>
+                                </TreeDataTemplate>
+                              </TreeView.ItemTemplate>
+                            </TreeView>
+                          </Border>
+                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                            <TextBlock Text="Read-only snapshot" Classes="debugger-detail" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" x:Name="AddLocalMemberWatch" Classes="workbench toolbar" Content="Add to Watch"
+                                    IsEnabled="False" Click="OnLocalMemberWatchClick" ToolTip.Tip="Watch this stored member without evaluating it."/>
+                            <Button Grid.Column="2" x:Name="PinLocalMemberWatch" Classes="workbench toolbar" Content="Pin"
+                                    IsEnabled="False" Click="OnLocalMemberWatchClick" AutomationProperties.Name="Pin captured member in Watch"
+                                    ToolTip.Tip="Watch this stored member and retain its latest value when execution resumes."/>
+                          </Grid>
+                        </StackPanel>
+                        <StackPanel IsVisible="{Binding HasChange}" Spacing="4">
                           <TextBlock Classes="debugger-detail debugger-local-changed"
-                                     Text="{Binding SelectedRunspace.SelectedDebuggerLocal.ChangeLabel}"/>
-                          <StackPanel IsVisible="{Binding SelectedRunspace.SelectedDebuggerLocal.HasPreviousValue}" Spacing="2">
+                                     Text="{Binding ChangeLabel}"/>
+                          <StackPanel IsVisible="{Binding HasPreviousValue}" Spacing="2">
                             <TextBlock Classes="debugger-detail"
-                                       Text="{Binding SelectedRunspace.SelectedDebuggerLocal.PreviousValueLabel}"
+                                       Text="{Binding PreviousValueLabel}"
                                        TextWrapping="Wrap"/>
                             <TextBox x:Name="PreviousLocalValueBox"
                                      Classes="workbench-input"
-                                     Text="{Binding SelectedRunspace.SelectedDebuggerLocal.PreviousDisplayValue, Mode=OneWay}"
+                                     Text="{Binding PreviousDisplayValue, Mode=OneWay}"
                                      AutomationProperties.Name="Previous captured local value"
                                      IsReadOnly="True"
                                      AcceptsReturn="True"
@@ -322,7 +362,7 @@
                         <Button x:Name="EditDebuggerLocalValueButton" Classes="workbench toolbar" Content="Set Value..."
                                 HorizontalAlignment="Right" Click="OnSetDebuggerLocalValueClick"
                                 AutomationProperties.Name="Set selected local value"
-                                IsVisible="{Binding SelectedRunspace.SelectedDebuggerLocal.CanSetValue}"/>
+                                IsVisible="{Binding CanSetValue}"/>
                       </StackPanel>
                     </Flyout>
                   </Button.Flyout>
@@ -355,7 +395,7 @@
                         Margin="6,0"
                         Classes="compact-grid"
                         AutomationProperties.Name="Debugger locals"
-                        AutomationProperties.HelpText="Ctrl/Cmd+F filters locals. Ctrl/Cmd+C copies the selected local's captured details."
+                        AutomationProperties.HelpText="Enter inspects the selected local. Ctrl/Cmd+F filters locals. Ctrl/Cmd+C copies captured details."
                         ToolTip.Tip="Ctrl/Cmd+C copies the selected local and its frame details without evaluating it."
                         IsVisible="{Binding !SelectedRunspace.HasNoMatchingDebuggerLocals}"
                         ItemsSource="{Binding SelectedRunspace.DebuggerLocalRows}"
@@ -369,7 +409,7 @@
                         MaxHeight="160">
                 <DataGrid.Columns>
                   <DataGridTextColumn x:DataType="vm:DebuggerVariableViewModel" Header="Name" Binding="{Binding Name}" Width="*" MinWidth="48"/>
-                  <DataGridTemplateColumn Header="Value" SortMemberPath="DisplayValue" Width="1.4*" MinWidth="48">
+                  <DataGridTemplateColumn Header="Value" SortMemberPath="GridValue" Width="1.4*" MinWidth="48">
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate x:DataType="vm:DebuggerVariableViewModel">
                         <Grid ColumnDefinitions="Auto,*" Margin="6,0" ToolTip.Tip="{Binding ValueTooltip}">
@@ -379,7 +419,7 @@
                           <TextBlock x:Name="LocalCellValue" Grid.Column="1" Classes="debugger-cell"
                                      Classes.debugger-local-changed="{Binding HasChange}"
                                      AutomationProperties.HelpText="{Binding ChangeLabel}"
-                                     VerticalAlignment="Center" Text="{Binding DisplayValue}"/>
+                                     VerticalAlignment="Center" Text="{Binding GridValue}"/>
                         </Grid>
                       </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>

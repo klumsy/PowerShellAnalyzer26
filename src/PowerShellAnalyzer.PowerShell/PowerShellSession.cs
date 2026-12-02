@@ -2406,7 +2406,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
         _debuggerLocalChanges.Annotate(owner, callStack, frameLocals, verifiedScopes, newStop);
 
-        var localStructure = readOnlySnapshot ? new DebuggerLocalStructureCapture() : null;
+        var localStructure = attachedDebugger is null ? new DebuggerLocalStructureCapture() : null;
         for (var index = 0; index < callStack.Length; index++)
         {
             var frame = callStack[index];
@@ -2430,7 +2430,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                readOnlySnapshot ? SnapshotOwnedLocals(locals, verifiedScopes[index] ? localStructure : null) : locals)
+                ProjectDebuggerLocals(locals, verifiedScopes[index] ? localStructure : null, readOnlySnapshot))
                 { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 
@@ -2440,7 +2440,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         if (!readOnlySnapshot && activeFrameIndex == 0 && activeScope is not null && OwnsEditableLocalScope(callStack[0]))
         {
             localEditSlots = new(ReferenceEqualityComparer.Instance);
-            var editableLocals = CaptureEditableDebuggerLocals(activeScope, frameLocals[0], localEditSlots);
+            var editableLocals = CaptureEditableDebuggerLocals(activeScope, callStackFrames[0].Locals, localEditSlots);
             frameLocals[0] = editableLocals;
             callStackFrames[0] = callStackFrames[0] with { Locals = editableLocals };
         }

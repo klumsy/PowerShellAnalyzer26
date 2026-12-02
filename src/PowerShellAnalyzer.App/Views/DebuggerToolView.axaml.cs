@@ -38,14 +38,7 @@ public partial class DebuggerToolView : UserControl
         WatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
         PinnedWatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
         ConfigureWatchValue();
-        ViewLocalValueButton.PropertyChanged += (_, change) =>
-        {
-            if (change.Property == IsVisibleProperty && !ViewLocalValueButton.IsVisible ||
-                change.Property == IsEnabledProperty && !ViewLocalValueButton.IsEnabled)
-            {
-                ViewLocalValueButton.Flyout?.Hide();
-            }
-        };
+        ConfigureLocalValue();
         CallStackActionsButton.PropertyChanged += (_, change) =>
         {
             if (change.Property == IsVisibleProperty && !CallStackActionsButton.IsVisible ||
@@ -107,6 +100,7 @@ public partial class DebuggerToolView : UserControl
     private void TrackWatchRunspace()
     {
         _watchValueFlyout.Hide();
+        _localValueFlyout.Hide();
         if (_watchRunspace is not null)
         {
             _watchRunspace.PinnedWatchEntries.CollectionChanged -= OnPinnedWatchEntriesChanged;
@@ -132,6 +126,8 @@ public partial class DebuggerToolView : UserControl
         {
             return;
         }
+
+        SyncLocalValue();
 
         if (e.PropertyName == nameof(RunspaceTabViewModel.WatchContextVersion) ||
             e.PropertyName == nameof(RunspaceTabViewModel.IsDebuggerWatchExpanded) && !runspace.IsDebuggerWatchExpanded ||

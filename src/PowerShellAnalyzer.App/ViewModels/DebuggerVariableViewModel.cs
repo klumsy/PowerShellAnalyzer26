@@ -19,6 +19,12 @@ public sealed class DebuggerVariableViewModel : ViewModelBase
 
     public object? RawValue => VariableInfo.RawValue;
 
+    public DebugCapturedLocalStructure? Structure => VariableInfo.CapturedStructure;
+
+    public bool HasCapturedStructure => Structure is not null;
+
+    public string GridValue => VariableInfo.IsTypeOnly ? Structure?.Summary ?? DisplayValue : DisplayValue;
+
     public bool CanSetValue => VariableInfo.CanSetValue;
 
     public bool HasChange => VariableInfo.Change is not null;
@@ -38,7 +44,7 @@ public sealed class DebuggerVariableViewModel : ViewModelBase
 
     public string ValueTooltip => HasChange
         ? $"{TypeName}\n{ChangeLabel}. Select View Value for details."
-        : $"{TypeName}\n{DisplayValue}";
+        : $"{TypeName}\n{GridValue}";
 
     public string Summary => $"{Name} = {DisplayValue}";
 }

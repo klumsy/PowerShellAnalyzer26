@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Specialized;
 using System.Globalization;
 using System.Management.Automation;
@@ -50,11 +51,10 @@ internal sealed class DebuggerLocalStructureCapture
                         return new Slot(segment, array.GetValue(index), WatchSegment: segment);
                     }));
         }
-        if (raw?.GetType() == typeof(OrderedDictionary))
+        if (raw is IDictionary map && (raw.GetType() == typeof(OrderedDictionary) || raw.GetType() == typeof(Hashtable)))
         {
-            var map = (OrderedDictionary)raw;
             return CaptureContainer(map, Count(map.Count, "entry", "entries"), depth, parentSuffix,
-                OrderedEntries(map, permitWatch: parentSuffix is not null));
+                DictionaryEntries(map, permitWatch: parentSuffix is not null));
         }
         if (raw is PSCustomObject && value is PSObject bag &&
             InstanceMembers?.GetValue(bag) is IEnumerable<PSMemberInfo> stored)
@@ -144,9 +144,9 @@ internal sealed class DebuggerLocalStructureCapture
         }
     }
 
-    private static IEnumerable<Slot> OrderedEntries(OrderedDictionary map, bool permitWatch)
+    private static IEnumerable<Slot> DictionaryEntries(IDictionary map, bool permitWatch)
     {
-        // Enumerate this exact BCL type in insertion order without a key lookup or comparer call.
+        // Enumerate exact BCL maps without looking up keys or invoking their comparer.
         var canWatch = permitWatch && map.Count is > 0 and <= 64 && KnownStringDictionary.CaptureStoredKeys(map).Length == map.Count;
         var entries = map.GetEnumerator();
         for (var index = 0; index <= MaxMembersPerBranch && entries.MoveNext(); index++)
