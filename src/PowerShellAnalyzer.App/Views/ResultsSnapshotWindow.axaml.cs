@@ -36,7 +36,7 @@ public partial class ResultsSnapshotWindow : Window
     }
 
     private static TextColumn<ResultSnapshotNode, string> Column(string title,
-        System.Linq.Expressions.Expression<Func<ResultSnapshotNode, string>> text, double width, double minWidth) =>
+        System.Linq.Expressions.Expression<Func<ResultSnapshotNode, string?>> text, double width, double minWidth) =>
         new(title, text, width: new GridLength(width, GridUnitType.Star),
             options: new TextColumnOptions<ResultSnapshotNode> { MinWidth = new GridLength(minWidth), IsTextSearchEnabled = true });
 
