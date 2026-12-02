@@ -55,6 +55,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IObjectDisplayTextService objectDisplayTextService,
         IResultTableProjectionService resultTableProjectionService,
         IResultsSnapshotStore resultsSnapshotStore,
+        IResultsLayoutStore resultsLayoutStore,
         IRegionExecutionService regionExecutionService,
         IParagraphExecutionService paragraphExecutionService,
         ISnippetCatalog snippetCatalog,
@@ -90,6 +91,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _resultTableProjectionService = resultTableProjectionService;
         _groupedResultLayout = groupedResultLayout ?? new();
         _resultsSnapshotStore = resultsSnapshotStore;
+        _resultsLayoutStore = resultsLayoutStore;
         _regionExecutionService = regionExecutionService;
         _paragraphExecutionService = paragraphExecutionService;
         _snippetCatalog = snippetCatalog;
@@ -940,6 +942,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     ExportGroupedResultsCommand.NotifyCanExecuteChanged();
                     OnPropertyChanged(nameof(CanOpenGroupedResultChart));
                     OnPropertyChanged(nameof(CanOpenGroupedResultSummary));
+                    OnPropertyChanged(nameof(CanUseResultsLayout));
                     SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();
                     if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
                         runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart)
@@ -2905,6 +2908,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ExportGroupedResultsCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanOpenGroupedResultChart));
         OnPropertyChanged(nameof(CanOpenGroupedResultSummary));
+        OnPropertyChanged(nameof(CanUseResultsLayout));
         SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();

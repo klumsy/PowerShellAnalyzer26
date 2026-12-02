@@ -11,6 +11,7 @@ public interface IWorkspacePathPicker
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
+    Task<string?> PickResultsLayoutPathAsync(Window owner, bool save) => Task.FromResult<string?>(null);
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
     Task<string?> PickBreakpointSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
     Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf) => Task.FromResult<string?>(null);
@@ -21,6 +22,27 @@ public interface IWorkspacePathPicker
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickResultsLayoutPathAsync(Window owner, bool save)
+    {
+        var layout = new FilePickerFileType("PowerShell Analyzer results layout") { Patterns = ["*.psa-layout.json"] };
+        if (save)
+        {
+            using var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save Results Layout", SuggestedFileName = "results.psa-layout.json",
+                DefaultExtension = "json", FileTypeChoices = [layout], ShowOverwritePrompt = false
+            });
+            return GetLocalPath(file);
+        }
+
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Apply Results Layout", AllowMultiple = false, FileTypeFilter = [layout]
+        });
+        using var selected = files.FirstOrDefault();
+        return GetLocalPath(selected);
+    }
+
     public async Task<string?> PickSnippetExchangePathAsync(Window owner, bool export)
     {
         var portable = new FilePickerFileType("VS Code snippets") { Patterns = ["*.code-snippets"] };

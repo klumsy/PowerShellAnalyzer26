@@ -25,6 +25,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IDebuggerWatchWorkspaceStore, JsonDebuggerWatchWorkspaceStore>();
         services.AddSingleton<IBreakpointSetStore, JsonBreakpointSetStore>();
         services.AddSingleton<IResultsSnapshotStore, JsonResultsSnapshotStore>();
+        services.AddSingleton<IResultsLayoutStore, JsonResultsLayoutStore>();
         return services;
     }
 }

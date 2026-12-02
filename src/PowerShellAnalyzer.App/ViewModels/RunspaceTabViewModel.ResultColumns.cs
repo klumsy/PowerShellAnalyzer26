@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -21,6 +22,49 @@ public sealed partial class RunspaceTabViewModel
     }
 
     internal bool HasGroupedResultColumnOrder => _groupedResultColumnOrder.Count > 0;
+
+    internal ResultsLayout CaptureResultsLayout()
+    {
+        var ordered = GetOrderedGroupedResultColumns();
+        var displayed = GetDisplayedGroupedResultColumns().ToHashSet(StringComparer.Ordinal);
+        var live = ((IColumns?)GroupedResultsTreeSource?.Columns)?.Where(column => column.Tag is string)
+            .ToDictionary(column => (string)column.Tag!, column => column.Width, StringComparer.Ordinal);
+        return new(ordered.Select(name =>
+        {
+            var width = live is not null && live.TryGetValue(name, out var current) ? current :
+                _groupedResultColumnWidths.GetValueOrDefault(name);
+            return new ResultsLayoutColumn(name, displayed.Contains(name),
+                width.IsAbsolute && double.IsFinite(width.Value) && width.Value > 0 ? Math.Min(width.Value, ResultsLayout.WidthLimit) : null);
+        }).ToArray(), ActiveResultGroupKeys.ToArray(), ActiveResultSort.ToArray());
+    }
+
+    internal void ApplyResultsLayoutColumns(IReadOnlyList<ResultsLayoutColumn> columns)
+    {
+        var byName = columns.ToDictionary(column => column.Key, StringComparer.Ordinal);
+        _groupedResultColumnOrder.RemoveAll(byName.ContainsKey);
+        _groupedResultColumnOrder.InsertRange(0, columns.Select(column => column.Key));
+        if (_groupedResultColumnOrder.Count > MaxRememberedResultColumnOrder)
+            _groupedResultColumnOrder.RemoveRange(MaxRememberedResultColumnOrder,
+                _groupedResultColumnOrder.Count - MaxRememberedResultColumnOrder);
+        ApplyGroupedResultColumnVisibility(columns.Where(column => column.Shown)
+            .Select(column => column.Key).ToHashSet(StringComparer.Ordinal));
+
+        foreach (var column in columns)
+        {
+            if (column.Width is { } width) _groupedResultColumnWidths[column.Key] = new GridLength(width);
+            else _groupedResultColumnWidths.Remove(column.Key);
+        }
+        while (_groupedResultColumnWidths.Count > MaxRememberedResultColumnWidths)
+            _groupedResultColumnWidths.Remove(_groupedResultColumnWidths.Keys.First(key => !byName.ContainsKey(key)));
+
+        // The next rebuild remembers widths from this source before restoring them on the replacement.
+        if (GroupedResultsTreeSource is not { Columns: { } live }) return;
+        for (var index = 0; index < live.Count; index++)
+        {
+            if (live[index].Tag is string key && byName.TryGetValue(key, out var column))
+                live.SetColumnWidth(index, column.Width is { } width ? new GridLength(width) : DefaultResultColumnWidth(false, index));
+        }
+    }
 
     private string[] GetOrderedGroupedResultColumns()
     {

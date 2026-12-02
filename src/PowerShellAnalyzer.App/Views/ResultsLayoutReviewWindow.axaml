@@ -1,0 +1,91 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.ResultsLayoutReviewWindow" x:DataType="vm:ResultsLayoutReview"
+        Title="Apply Results Layout" Width="620" Height="440" MinWidth="520" MinHeight="370"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Window.Resources>
+    <x:Double x:Key="DataGridSortIconMinWidth">14</x:Double>
+  </Window.Resources>
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="TextBlock.layout-detail">
+      <Setter Property="Foreground" Value="#A5B7D1"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="TextBlock.layout-cell">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="Margin" Value="7,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="TextBlock.unavailable">
+      <Setter Property="Foreground" Value="#F2C08C"/>
+    </Style>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Padding" Value="7,0"/>
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="Background" Value="#1C2836"/>
+      <Setter Property="Foreground" Value="#B6C9DD"/>
+    </Style>
+    <Style Selector="DataGridCell">
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="9">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="9">
+      <StackPanel Spacing="3">
+        <TextBlock Text="Apply results layout" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding FileName}" Classes="layout-detail" ToolTip.Tip="{Binding FileName}"/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#1C3041" CornerRadius="4" Padding="8,5" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Target}" MaxWidth="140" TextTrimming="CharacterEllipsis"
+                   Foreground="#B8D9EC" FontSize="11" ToolTip.Tip="{Binding Target}"/>
+      </Border>
+    </Grid>
+    <Border Grid.Row="1" Background="#151E2A" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" Padding="8,6">
+      <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
+        <TextBlock Text="Group by" FontSize="11" FontWeight="SemiBold"/>
+        <TextBlock Grid.Column="1" Text="{Binding Grouping}" Classes="layout-detail" ToolTip.Tip="{Binding Grouping}"/>
+        <TextBlock Grid.Row="1" Text="Sort by" FontSize="11" FontWeight="SemiBold"/>
+        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Sorting}" Classes="layout-detail" ToolTip.Tip="{Binding Sorting}"/>
+      </Grid>
+    </Border>
+    <Border Grid.Row="2" Background="#101924" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <DataGrid x:Name="ResultsLayoutColumns" ItemsSource="{Binding Columns}" Classes="compact-grid"
+                IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
+                AutomationProperties.Name="Results layout column review">
+        <DataGrid.Columns>
+          <DataGridTemplateColumn x:DataType="vm:ResultsLayoutReview+ColumnRow" Header="Column" Width="*" MinWidth="100"
+                                  ClipboardContentBinding="{Binding Name}">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:ResultsLayoutReview+ColumnRow">
+                <TextBlock Text="{Binding Name}" Classes="layout-cell" ToolTip.Tip="{Binding Name}"/>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn x:DataType="vm:ResultsLayoutReview+ColumnRow" Header="Visibility" Width="92" Binding="{Binding Visibility}"/>
+          <DataGridTextColumn x:DataType="vm:ResultsLayoutReview+ColumnRow" Header="Width" Width="80" Binding="{Binding Width}"/>
+          <DataGridTemplateColumn x:DataType="vm:ResultsLayoutReview+ColumnRow" Header="Action" Width="102" ClipboardContentBinding="{Binding State}">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:ResultsLayoutReview+ColumnRow">
+                <TextBlock Text="{Binding State}" Classes="layout-cell" Classes.unavailable="{Binding Unavailable}"/>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
+    </Border>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <StackPanel Spacing="3" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="11"/>
+        <TextBlock Text="{Binding Notice}" FontSize="11" Foreground="#A5B7D1" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Button Grid.Column="1" x:Name="ResultsLayoutApplyButton" Classes="workbench toolbar" Content="Apply Layout"
+              IsEnabled="{Binding CanApply}" VerticalAlignment="Bottom" Click="OnApply"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Cancel" IsCancel="True" VerticalAlignment="Bottom" Click="OnCancel"/>
+    </Grid>
+  </Grid>
+</Window>
