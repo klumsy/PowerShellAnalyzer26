@@ -11,9 +11,10 @@ internal static partial class SourceRecordOutput
     internal abstract record Value;
     internal sealed record Fields(IReadOnlyDictionary<string, Value> Members, bool IsDictionary = false, bool CaseSensitive = false) : Value;
     internal sealed record Items(IReadOnlyList<Value> Elements) : Value;
+    internal sealed record GroupMembers(Fields Element, int MaxRecords) : Value;
     internal sealed record Output(Fields Record, int MaxRecords);
     private sealed record Opaque : Value;
-    private static readonly Value Unknown = new Opaque();
+    internal static readonly Value Unknown = new Opaque();
 
     internal static Output? Read(ScriptBlockAst body, CancellationToken token)
     {
