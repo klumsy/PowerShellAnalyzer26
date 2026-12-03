@@ -2033,7 +2033,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     }
                     else
                     {
-                        RejectOwnedBreakpoint(ownedInvocation, unadmitted.Point.Line);
+                        RejectOwnedBreakpoint(ownedInvocation, unadmitted);
                     }
                     return;
                 }
@@ -2150,7 +2150,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     {
                         // A native path match can be a different version loaded by this script.
                         // Fail this owned run explicitly rather than losing a concurrent Step or parking on stale text.
-                        RejectOwnedBreakpoint(ownedInvocation, point.Point.Line);
+                        RejectOwnedBreakpoint(ownedInvocation, point);
                         return;
                     }
                 }
@@ -2249,15 +2249,15 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
                 else
                 {
-                    RejectOwnedBreakpoint(invocation, copied.Point.Line);
+                    RejectOwnedBreakpoint(invocation, copied);
                 }
                 return true;
             }
         }
 
-        void RejectOwnedBreakpoint(OwnedDebugInvocation invocation, int line)
+        void RejectOwnedBreakpoint(OwnedDebugInvocation invocation, OwnedScriptBreakpointBinding binding)
         {
-            var sourceError = $"The owned debugger could not verify the saved-source breakpoint at line {line}.";
+            var sourceError = $"The owned debugger could not verify the saved-source breakpoint at {binding.LocationLabel}.";
             invocation.RetireCondition();
             invocation.SourceVerificationError = sourceError;
             eventArgs.ResumeAction = DebuggerResumeAction.Stop;
@@ -2289,7 +2289,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                                 DebugResumeActionKind.StepOver or DebugResumeActionKind.StepOut) &&
                             steppedTrace is { } trace && !stopInfo.WasPauseRequested && CanCaptureOwnedTracepoint(trace.Binding, writer))
                         {
-                            PublishTracepoint(writer, trace.Binding.Point, trace.Registration, trace.Values);
+                            PublishTracepoint(writer, trace.Point, trace.Registration, trace.Values);
                         }
                         break;
                     }

@@ -21,7 +21,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private Task? _disposal;
     private Phase _phase;
     private string _phaseStatus = "Ready to start";
-    private string _notice = "Copies verified workspace line breakpoints and hit rules. Conditions require separate approval.";
+    private string _notice = "Copies verified lines and saved-script command or variable breakpoints. Conditions require approval.";
     private bool _verifiedEntry;
     private bool _finishedRunCanRestart;
     private bool _actionPending;
@@ -270,7 +270,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private async Task<bool> ReviewConditionsAsync(BreakpointCapture captured, CancellationToken token)
     {
         ConditionReviewText = string.Join("\n\n", captured.Breakpoints.Where(point => point.Condition is not null)
-            .Select(point => $"Line {point.Line}{(DescribeHitRule(point.HitFilter) is { } rule ? $" ({rule})" : "")}\n{point.Condition}"));
+            .Select(point => $"{char.ToUpperInvariant(point.LocationLabel[0])}{point.LocationLabel[1..]}{(DescribeHitRule(point.HitFilter) is { } rule ? $" ({rule})" : "")}\n{point.Condition}"));
         var decision = _conditionReview = new(TaskCreationOptions.RunContinuationsAsynchronously);
         SetPhase(Phase.Reviewing, "Review breakpoint conditions",
             "These expressions can execute code in the private session. Only approve the conditions shown above.");

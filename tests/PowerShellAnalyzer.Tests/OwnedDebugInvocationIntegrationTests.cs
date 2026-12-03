@@ -12,6 +12,110 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Theory]
+    [InlineData(BreakpointKind.Command, null, false, 2, 4, 6)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.Write, false, 1, 3, 5)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.Read, false, 2, 4, 6)]
+    [InlineData(BreakpointKind.Command, null, true, 4)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.Write, true, 3)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.ReadWrite, true, 2)]
+    public async Task OwnedNamedBreakpointsUseNativeScopedHitsAndFreshCounts(BreakpointKind kind,
+        VariableBreakpointAccess? access, bool withPolicy, params int[] expectedLines)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var other = new Script("${relay reading} = 39\nWrite-Output ${relay reading}");
+        using var script = new Script($$"""
+            ${relay reading} = 1
+            Write-Output ${relay reading}
+            ${relay reading} = 2
+            Write-Output ${relay reading}
+            ${relay reading} = 3
+            Write-Output ${relay reading}
+            & '{{other.Path.Replace("'", "''")}}'
+            $global:privateConditionVisits
+            """);
+        var target = kind == BreakpointKind.Command ? "Write-Outpu?" : "relay reading";
+        var filter = withPolicy ? new BreakpointHitFilter(BreakpointHitMode.Exactly, 2) : null;
+        var expectedValue = access == VariableBreakpointAccess.ReadWrite ? 1 : 2;
+        var condition = withPolicy
+            ? "$($global:privateConditionVisits++; ${relay reading} -eq " + expectedValue + ")"
+            : null;
+        var spec = new OwnedScriptBreakpoint(0, filter, condition) { Kind = kind, Target = target, Access = access };
+        await using var owner = new PowerShellSession("private-named-breakpoints");
+        int? priorId = null;
+
+        for (var launch = 0; launch < 2; launch++)
+        {
+            Assert.Empty((await FinishAsync(await owner.ExecuteAsync(new("$global:privateConditionVisits = 0"), token), token)).Errors);
+            var invocation = Prepare(owner, script, spec);
+            var lease = Acquire(owner, invocation);
+            var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+            var entry = await ReadStopAsync(events, token);
+            Assert.Empty(entry.Breakpoints);
+            var point = Assert.Single(owner.GetBreakpointSnapshot());
+            Assert.Equal((kind, target, access, 0), (point.Kind, point.Target, point.Access, point.HitCount));
+            Assert.NotEqual(priorId, point.Id);
+            priorId = point.Id;
+            Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+
+            for (var index = 0; index < expectedLines.Length; index++)
+            {
+                var hit = await ReadOwnedNamedStopAsync(events, token);
+                Assert.True(hit.WasOwnedScriptBreakpoint);
+                Assert.Equal((script.Path, expectedLines[index]), (hit.ScriptPath, hit.Line));
+                Assert.Equal(point with { HitCount = withPolicy ? 2 : index + 1 }, Assert.Single(hit.Breakpoints));
+                Assert.True(lease.TryResume(hit.StopId, DebugResumeActionKind.Continue));
+            }
+
+            var summary = await FinishAsync(events, token);
+            Assert.Empty(summary.Errors);
+            Assert.Equal(new object[] { 1, 2, 3, 39, withPolicy ? 1 : 0 }, summary.OutputObjects);
+            Assert.Empty(owner.GetBreakpointSnapshot());
+        }
+    }
+
+    private static async Task<DebugStopInfo> ReadOwnedNamedStopAsync(ChannelReader<SessionEvent> events, CancellationToken token)
+    {
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            if (item is DebuggerStoppedEvent stop) return stop.StopInfo;
+            if (item is ExecutionCompletedEvent completed)
+                Assert.Fail($"Expected named breakpoint stop. Errors: {string.Join(" | ", completed.Summary.Errors)}. " +
+                    $"Outputs: {string.Join(" | ", completed.Summary.OutputObjects)}.");
+        }
+        throw new InvalidOperationException("The invocation ended without a named breakpoint stop.");
+    }
+
+    [Theory]
+    [InlineData(BreakpointKind.Command, null)]
+    [InlineData(BreakpointKind.Variable, VariableBreakpointAccess.Write)]
+    public async Task OwnedNamedConditionCannotRunAgainstReplacementSourceAtTheSamePath(
+        BreakpointKind kind, VariableBreakpointAccess? access)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("'outer entry'\n& $PSCommandPath\n'unreached tail'\n");
+        const string replacement = "$reading = 41\nWrite-Output 'unreviewed command'\n";
+        await using var owner = new PowerShellSession("private-named-replacement-source");
+        owner.NativeRunspace.SessionStateProxy.SetVariable("unexpectedNamedCondition", 0);
+        var definition = new OwnedScriptBreakpoint(0, Condition: "$($global:unexpectedNamedCondition++; $true)")
+        {
+            Kind = kind, Target = kind == BreakpointKind.Command ? "Write-Output" : "reading", Access = access
+        };
+        var invocation = Prepare(owner, script, definition);
+        var lease = Acquire(owner, invocation);
+        var events = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var stop = await ReadStopAsync(events, token);
+        await File.WriteAllTextAsync(script.Path, replacement, token);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        var summary = await FinishAsync(events, token);
+        Assert.Contains(summary.Errors, error => error.Contains("could not verify the saved-source breakpoint", StringComparison.Ordinal));
+        Assert.Equal("outer entry", Assert.Single(summary.OutputObjects));
+        Assert.Equal(0, owner.NativeRunspace.SessionStateProxy.GetVariable("unexpectedNamedCondition"));
+        Assert.Empty(owner.GetBreakpointSnapshot());
+    }
+
+    [Theory]
     [InlineData("$relay.Banks[0] = [ordered]@{ 'east/relay' = $savedStation }")]
     [InlineData("$relay.Banks[0]['east/relay'] = [pscustomobject]@{ Reading = 42 }")]
     [InlineData("$savedStation.PSObject.Properties.Remove('Reading'); $savedStation | Add-Member NoteProperty Reading 42")]

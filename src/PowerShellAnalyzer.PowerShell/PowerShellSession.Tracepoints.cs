@@ -179,9 +179,9 @@ public sealed partial class PowerShellSession
     {
         if (stop.Breakpoints.Count != 0 || _tracepointHits > TracepointHitLimit ||
             invocation.Request.SourcePath is not { } expectedPath || !SameBreakpointPath(stop.InvocationInfo.ScriptName, expectedPath) ||
-            invocation.NativeBreakpoints.FirstOrDefault(binding => binding.IsTracepoint &&
-                binding.Point.Line == stop.InvocationInfo.ScriptLineNumber &&
-                binding.Point.Column == stop.InvocationInfo.OffsetInLine) is not { } binding)
+            invocation.NativeBreakpoints.FirstOrDefault(binding => binding.IsTracepoint && binding.Point is LineBreakpoint line &&
+                line.Line == stop.InvocationInfo.ScriptLineNumber &&
+                line.Column == stop.InvocationInfo.OffsetInLine) is not { Point: LineBreakpoint point } binding)
         {
             return null;
         }
@@ -190,7 +190,6 @@ public sealed partial class PowerShellSession
             if (_debuggerPauseRequested || !CanCaptureOwnedTracepoint(invocation, writer)) return null;
         }
 
-        var point = binding.Point;
         var debugger = _runspace.Debugger;
         if (!ReferenceEquals(debugger.GetBreakpoint(point.Id), point) ||
             GetTracepointRegistration(point) is not { } registration || !ReferenceEquals(registration.Owned, binding) ||
@@ -209,7 +208,7 @@ public sealed partial class PowerShellSession
         var values = _tracepointHits == TracepointHitLimit ? [] :
             ReadTracepointValues(registration, hit.Frame, hitSessionState: null, executionStatus: null,
                 OwnedDebuggerNativeContext.GetCurrentFrameStoredVariables(hit.Frame));
-        return new(binding, registration, values);
+        return new(binding, point, registration, values);
     }
 
     private static TracepointValue[] ReadTracepointValues(TracepointRegistration registration, CallStackFrame frame,
@@ -298,7 +297,7 @@ public sealed partial class PowerShellSession
 
     private sealed record TracepointDefinition(TracepointInfo Info, TracepointCapturePath[] Paths, TracepointMessageTemplate? Template);
 
-    private sealed record PendingSteppedTrace(OwnedScriptBreakpointBinding Binding, TracepointRegistration Registration,
+    private sealed record PendingSteppedTrace(OwnedScriptBreakpointBinding Binding, LineBreakpoint Point, TracepointRegistration Registration,
         TracepointValue[] Values);
 
     private sealed record TracepointRegistration(int BreakpointId, TracepointDefinition Definition, OwnedScriptBreakpointBinding? Owned)

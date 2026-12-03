@@ -194,7 +194,7 @@
         <CheckBox Grid.Row="2" x:Name="OwnedDebugCopyBreakpoints"
                   Content="Copy Workspace Breakpoints" MinHeight="22" Padding="4,0" FontSize="11.5"
                   IsVisible="{Binding CanLaunch}" IsChecked="{Binding CopyWorkspaceBreakpoints, Mode=TwoWay}"
-                  AutomationProperties.HelpText="Copy verified line breakpoints and hit rules from the original idle runspace. Conditions require separate approval."
+                  AutomationProperties.HelpText="Copy verified line breakpoints, saved-script command and variable rules, and hit filters from the original idle runspace. Conditions require separate approval."
                   ToolTip.Tip="Clear to start without workspace breakpoints, even if the original runspace is busy."/>
         <StackPanel Grid.Row="2" Grid.Column="1" IsVisible="{Binding CanLaunch}" Orientation="Horizontal"
                     HorizontalAlignment="Right" Spacing="6">

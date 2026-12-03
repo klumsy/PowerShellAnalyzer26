@@ -94,7 +94,10 @@ public sealed partial class MainWindowViewModel
             }
 
             var plan = Array.AsReadOnly(captured.Select(point =>
-                new OwnedScriptBreakpoint(point.Line, point.HitFilter, point.Condition, point.Tracepoint)).ToArray());
+                new OwnedScriptBreakpoint(point.Line, point.HitFilter, point.Condition, point.Tracepoint)
+                {
+                    Kind = point.Kind, Target = point.Target, Access = point.Access
+                }).ToArray());
             return new(plan, async confirmToken => await ReadEligibleAsync(confirmToken) is { } current &&
                 captured.Length == current.Length &&
                 captured.Zip(current).All(pair => SameOwnedBreakpointPlan(pair.First, pair.Second)));
@@ -111,18 +114,17 @@ public sealed partial class MainWindowViewModel
                     return null;
                 }
 
-                return snapshot.Where(point => point.Kind == BreakpointKind.Line && PathsEqual(point.Path, path))
-                    .GroupBy(point => (point.Line, IsTracepoint: point.Tracepoint is not null)).Where(group => group.Count() == 1)
+                return snapshot.Where(point => PathsEqual(point.Path, path))
+                    .GroupBy(point => (point.Kind, point.Line, point.Access, point.Target?.ToUpperInvariant(),
+                        IsTracepoint: point.Tracepoint is not null)).Where(group => group.Count() == 1)
                     .Select(group => group.Single())
                     .Where(point => point is { IsWorkspaceOwned: true, Enabled: true, IsMuted: false, IsBindingSuppressed: false,
                         Column: 0, HasCustomAction: false } &&
                         (point.Tracepoint is null || includeTracepoints && point is { Condition: null, HitFilter: null }) &&
                         (includeConditions || point.Condition is null) &&
-                        point.HitFilter is not { IsValid: false } &&
-                        owner.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) && ReferenceEquals(tracked.Document, document) &&
-                        tracked.Witness is { } witness && witness.Line == point.Line && tracked.Anchor.Line == point.Line &&
-                        witness.TextHash == hash && PathsEqual(witness.Path, path))
-                    .OrderBy(point => point.Line).ThenBy(point => point.Tracepoint is not null).Select(point => point with
+                        point.HitFilter is not { IsValid: false } && HasReviewedSource(point))
+                    .OrderBy(point => point.Kind).ThenBy(point => point.Line).ThenBy(point => point.Tracepoint is not null)
+                    .ThenBy(point => point.Id).Select(point => point with
                     {
                         HitCount = 0,
                         Tracepoint = point.Tracepoint is { } trace
@@ -130,6 +132,18 @@ public sealed partial class MainWindowViewModel
                             : null
                     }).ToArray();
             }
+
+            bool HasReviewedSource(BreakpointInfo point) => point.Kind switch
+            {
+                BreakpointKind.Line => owner.SourceBreakpointAnchors.TryGetValue(point.Id, out var tracked) &&
+                    ReferenceEquals(tracked.Document, document) && tracked.Witness is { } witness &&
+                    witness.Line == point.Line && tracked.Anchor.Line == point.Line && witness.TextHash == hash && PathsEqual(witness.Path, path),
+                // Named targets bind to a native command or access, not a text anchor. The private
+                // runtime still proves the exact frozen launch source at every admitted hit.
+                BreakpointKind.Command => point is { Line: 0, Target.Length: > 0, Access: null, Tracepoint: null },
+                BreakpointKind.Variable => point is { Line: 0, Target.Length: > 0, Access: not null, Tracepoint: null },
+                _ => false
+            };
         }
     }
 

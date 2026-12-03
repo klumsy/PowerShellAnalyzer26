@@ -24,6 +24,68 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task CopiesOnlyScopedNamedBreakpointsAndReviewsTheirNativeHitRules()
+    {
+        using var files = new ScriptFile("$reading = 12\nWrite-Output 'first packet'\n$reading = 42\n$reading\n");
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var owner = Assert.Single(vm.Runspaces);
+        await vm.OpenDocumentFromPathAsync(files.Path, token);
+        var command = await owner.Session.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", sourcePath: files.Path,
+            cancellationToken: token);
+        var variable = await owner.Session.AddNamedBreakpointAsync(BreakpointKind.Variable, "reading", sourcePath: files.Path,
+            cancellationToken: token);
+        await owner.Session.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", cancellationToken: token);
+        var disabled = await owner.Session.AddNamedBreakpointAsync(BreakpointKind.Variable, "reading", VariableBreakpointAccess.Read,
+            files.Path, token);
+        Assert.True(await owner.Session.SetBreakpointEnabledAsync(disabled.Id, false, token));
+        var edit = Assert.IsAssignableFrom<BreakpointEditContext>(owner.Session.CaptureBreakpointEditContext(null));
+        const string condition = "$reading -eq 42";
+        Assert.True(await owner.Session.TrySetNamedBreakpointPolicyAsync(variable, condition, new(BreakpointHitMode.Exactly, 2), edit, token));
+        var expected = owner.Session.GetBreakpointSnapshot();
+
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        Click(window, window.FindControl<CheckBox>("OwnedDebugReviewConditions")!);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        var preview = window.FindControl<TextBox>("OwnedDebugConditionPreview")!;
+        await UiTestHost.WaitForAsync(() => debugger.IsReviewingConditions && preview.IsFocused);
+        Assert.Equal($"Variable reading (Write) (exactly 2)\n{condition}", preview.Text);
+        Assert.Null(debugger.StopId);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-named-breakpoint-review.png", shell.ContentRoot)));
+        Click(window, Button(window, "OwnedDebugApproveConditions"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanReplace || debugger.CanResume && debugger.Location.Contains(":2:"));
+        Assert.True(debugger.CanResume, debugger.Notice);
+        var first = Assert.Single(debugger.CaptureStopHistory()[0].BreakpointHits);
+        Assert.Equal(("Command", "Write-Output", 1), (first.Kind, first.Target, first.HitCount));
+        Assert.NotEqual(command.Id, first.Id);
+
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanReplace || debugger.CanResume && debugger.Location.Contains(":3:"));
+        Assert.True(debugger.CanResume, debugger.Notice);
+        var second = Assert.Single(debugger.CaptureStopHistory()[0].BreakpointHits);
+        Assert.NotEqual(variable.Id, second.Id);
+        Assert.Equal(("Variable", "reading", 2, "Write", "Exactly 2", condition),
+            (second.Kind, second.Target, second.HitCount, second.Access, second.HitRule, second.Condition));
+        Assert.Contains(debugger.Locals, row => row.Name == "reading" && row.Value == "42");
+        Click(window, Button(window, "OwnedDebugBreakpointHits"));
+        var history = Assert.Single(window.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(history, "owned-named-breakpoint-hits.png", shell.ContentRoot)));
+        history.Close();
+
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("42", debugger.Output);
+        Assert.False(owner.IsDebuggerStopped);
+        Assert.Equal(expected, owner.Session.GetBreakpointSnapshot());
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardReviewFocusesTheExpressionAndEscapeCancelsWithoutRunning()
     {
         using var files = new ScriptFile("'target'\n");

@@ -5,6 +5,7 @@ using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using System.Reflection;
 using NativePowerShell = System.Management.Automation.PowerShell;
+using StackTrace = System.Diagnostics.StackTrace;
 
 namespace PowerShellAnalyzer.PowerShell;
 
@@ -20,6 +21,8 @@ internal static class OwnedDebuggerNativeContext
         NativeDebugger?.GetField("s_emptyBreakpointList", BindingFlags.Static | BindingFlags.NonPublic);
     private static readonly FieldInfo? NativeCurrentStop = NativeDebugger?.GetField("_currentInvocationInfo", PrivateInstance);
     private static readonly FieldInfo? NativeDebuggerCommand = NativeDebugger?.GetField("_psDebuggerCommand", PrivateInstance);
+    private static readonly MethodInfo? NativeVariableDispatch = NativeDebugger?.GetMethod("GetVariableBreakpointsToTrigger", PrivateInstance,
+        [typeof(string), typeof(bool)]);
     private static readonly PropertyInfo? BreakpointList =
         typeof(ReadOnlyCollection<Breakpoint>).GetProperty("Items", PrivateInstance);
     private static readonly FieldInfo? NativePosition = typeof(InvocationInfo).GetField("_scriptPosition", PrivateInstance);
@@ -47,6 +50,16 @@ internal static class OwnedDebuggerNativeContext
     internal static IScriptExtent? GetSequencePoint(InvocationInfo invocation) => NativePosition?.GetValue(invocation) as IScriptExtent;
 
     internal static bool CanIdentifyLocalCommand => NativeDebuggerCommand?.FieldType == typeof(NativePowerShell);
+
+    internal static bool CanVerifyVariableAction => NativeVariableDispatch?.ReturnType == typeof(List<VariableBreakpoint>);
+
+    // The variable dispatcher invokes its actions under a native try/finally, without
+    // setting InBreakpoint. Keep that proof separate from line and command actions.
+    internal static bool IsVariableActionDispatch(Debugger debugger) => NativeDebugger == debugger.GetType() &&
+        CanVerifyVariableAction && new StackTrace(fNeedFileInfo: false).GetFrames().Any(frame => Equals(frame.GetMethod(), NativeVariableDispatch));
+
+    internal static bool IsExactActionFrame(CallStackFrame frame, ScriptBlock? action) => action is not null &&
+        FrameContext?.GetValue(frame) is { } context && ReferenceEquals(ContextScriptBlock?.GetValue(context), action);
 
     internal static NativePowerShell? GetRunningLocalCommand(Runspace runspace, string exactCommand, bool allowNamedCompletion = false)
     {
@@ -175,7 +188,7 @@ internal static class OwnedDebuggerNativeContext
         return null;
     }
 
-    internal static InjectedBreakpointSlot? FindInjectedBreakpointSlot(CallStackFrame action, LineBreakpoint point)
+    internal static InjectedBreakpointSlot? FindInjectedBreakpointSlot(CallStackFrame action, Breakpoint point)
     {
         // Breakpoint.Trigger uses a fresh local scope. The engine's own access path finds the
         // physical leaf for Underbar, including when the action's locals span multiple tuples.
