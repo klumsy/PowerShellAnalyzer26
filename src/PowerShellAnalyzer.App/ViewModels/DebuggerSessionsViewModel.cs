@@ -24,6 +24,7 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
     public string Summary => $"{_sessions.Count(row => row.IsPaused)} paused / {_sessions.Count} {(_sessions.Count == 1 ? "session" : "sessions")}";
     public string Feedback { get => _feedback; private set => SetProperty(ref _feedback, value); }
     public bool CanControlSelected => CaptureSelectedStop() is not null;
+    public bool CanUseSelectedActions => CanControlSelected || CaptureSelectedSnapshot() is not null;
 
     public DebuggerSessionRow? SelectedSession
     {
@@ -31,7 +32,7 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
         set
         {
             if (value is not null && !_sessions.Contains(value)) return;
-            if (SetProperty(ref _selectedSession, value)) OnPropertyChanged(nameof(CanControlSelected));
+            if (SetProperty(ref _selectedSession, value)) NotifySelectedActions();
         }
     }
 
@@ -48,15 +49,54 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
             ? new(row, null, 0, privateStop) : null;
     }
 
-    internal async Task<bool> TryResumeAsync(ResumeTicket target, DebugResumeActionKind action)
+    internal SnapshotTicket? CaptureSelectedSnapshot()
     {
-        if (!OwnsSelection() || action is not (DebugResumeActionKind.Continue or DebugResumeActionKind.StepOver or
-            DebugResumeActionKind.StepInto or DebugResumeActionKind.StepOut)) return false;
+        if (SelectedSession is not { } row || !ContainsCurrent(row)) return null;
+        var recording = row.Runspace?.CaptureCurrentDebuggerSnapshot() ?? row.PrivateDebugger?.CaptureCurrentDebuggerSnapshot();
+        return recording is not null ? new(row, recording) : null;
+    }
+
+    internal DebuggerStopHistoryViewModel? OpenSnapshot(SnapshotTicket target)
+    {
+        if (CaptureSelectedSnapshot() is not { } current || !ReferenceEquals(current.Row, target.Row) ||
+            !ReferenceEquals(current.Recording, target.Recording))
+        {
+            Feedback = "That stop changed. Open Actions again for the current stop.";
+            return null;
+        }
+
+        return new([target.Recording], $"DEBUG SESSIONS / {target.Row.Name}", isSingleSnapshot: true);
+    }
+
+    internal static bool AllowsStop(ResumeTicket target) => target.WorkbenchStop is { IsAttachedRunspace: false } ||
+        target.PrivateStop is not null;
+
+    internal bool CanStop(ResumeTicket target) => AllowsStop(target) && IsCurrentStop(target);
+
+    internal Task<bool> TryStopReviewedAsync(ResumeTicket target) => AllowsStop(target)
+        ? ApplyAsync(target, DebugResumeActionKind.Stop) : Task.FromResult(false);
+
+    internal Task<bool> TryResumeAsync(ResumeTicket target, DebugResumeActionKind action) =>
+        action is DebugResumeActionKind.Continue or DebugResumeActionKind.StepOver or
+            DebugResumeActionKind.StepInto or DebugResumeActionKind.StepOut
+            ? ApplyAsync(target, action) : Task.FromResult(false);
+
+    private bool IsCurrentStop(ResumeTicket target) => CaptureSelectedStop() is { } current &&
+        ReferenceEquals(current.Row, target.Row) && current.DeliveryId == target.DeliveryId &&
+        ReferenceEquals(current.WorkbenchStop, target.WorkbenchStop) && current.PrivateStop == target.PrivateStop;
+
+    private async Task<bool> ApplyAsync(ResumeTicket target, DebugResumeActionKind action)
+    {
+        if (!IsCurrentStop(target))
+        {
+            if (OwnsSelection()) Feedback = "That stop changed or is not ready. No action was sent to a new stop.";
+            return false;
+        }
 
         var accepted = target switch
         {
             { Row.Runspace: { } runspace, WorkbenchStop: { } stop } =>
-                await _owner.TryResumeWorkbenchStopAsync(runspace, target.DeliveryId, stop, action, OwnsSelection),
+                await _owner.TryResumeWorkbenchStopAsync(runspace, target.DeliveryId, stop, action, () => IsCurrentStop(target)),
             { Row.PrivateDebugger: { } debugger, PrivateStop: { } stop } => await debugger.TryResumeAsync(stop, action),
             _ => false
         };
@@ -74,11 +114,13 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
         DebugResumeActionKind.StepOver => "Step Over",
         DebugResumeActionKind.StepInto => "Step Into",
         DebugResumeActionKind.StepOut => "Step Out",
+        DebugResumeActionKind.Stop => "Stop",
         _ => "Debugger action"
     };
 
     internal sealed record ResumeTicket(DebuggerSessionRow Row, DebugStopInfo? WorkbenchStop, long DeliveryId,
         OwnedScriptDebuggerViewModel.OwnedStopTicket? PrivateStop);
+    internal sealed record SnapshotTicket(DebuggerSessionRow Row, DebuggerStopArchive.RecordedStop Recording);
 
     private void ReconcileSessions()
     {
@@ -119,7 +161,13 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
     {
         if (!string.IsNullOrEmpty(e.PropertyName)) return;
         OnPropertyChanged(nameof(Summary));
-        if (ReferenceEquals(sender, SelectedSession)) OnPropertyChanged(nameof(CanControlSelected));
+        if (ReferenceEquals(sender, SelectedSession)) NotifySelectedActions();
+    }
+
+    private void NotifySelectedActions()
+    {
+        OnPropertyChanged(nameof(CanControlSelected));
+        OnPropertyChanged(nameof(CanUseSelectedActions));
     }
 
     public void Dispose()
@@ -204,7 +252,8 @@ public sealed class DebuggerSessionRow : ViewModelBase, IDisposable
             nameof(RunspaceTabViewModel.DebuggerFooterStatus) or nameof(RunspaceTabViewModel.DebuggerStopReason) or
             nameof(RunspaceTabViewModel.HasPendingHostPrompt) or nameof(RunspaceTabViewModel.IsWatchResumePending) or
             nameof(RunspaceTabViewModel.IsPausedWatchActive) or nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy) or
-            nameof(RunspaceTabViewModel.PendingDebuggerCommand) or nameof(RunspaceTabViewModel.CurrentDebuggerStop))
+            nameof(RunspaceTabViewModel.PendingDebuggerCommand) or nameof(RunspaceTabViewModel.CurrentDebuggerStop) or
+            nameof(RunspaceTabViewModel.CanBrowseDebuggerStopHistory) or nameof(RunspaceTabViewModel.IsApplyingDebuggerStop))
             OnPropertyChanged(string.Empty);
     }
 

@@ -67,9 +67,9 @@
       </ListBox>
     </Border>
     <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-      <Button x:Name="DebugSessionsResume" Classes="workbench toolbar" Padding="10,3" Content="Resume..."
-              IsEnabled="{Binding CanControlSelected}" ToolTip.Tip="Continue or step the selected stop without switching runspaces"
-              Click="OnResumeClick"/>
+      <Button x:Name="DebugSessionsActions" Classes="workbench toolbar" Padding="10,3" Content="Actions..."
+              IsEnabled="{Binding CanUseSelectedActions}" ToolTip.Tip="Inspect, continue, step or stop the selected context without switching runspaces"
+              Click="OnActionsClick"/>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
         <Button x:Name="DebugSessionsClose" Classes="workbench toolbar" Padding="10,3" Content="Close" Click="OnCloseClick"/>
         <Button x:Name="DebugSessionsReveal" Classes="workbench toolbar" Padding="10,3" Content="Show Statement"

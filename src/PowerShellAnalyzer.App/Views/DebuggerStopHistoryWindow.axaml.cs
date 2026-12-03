@@ -37,6 +37,12 @@ public partial class DebuggerStopHistoryWindow : Window
         {
             if (!IsVisible) return;
             if (_history?.ShowBreakpointHits == true) StopHistoryBreakpointHits.Focus(NavigationMethod.Tab);
+            else if (_history?.IsSingleSnapshot == true)
+            {
+                if (StopHistoryLocals.ItemsSource is { } && _history.SelectedFrame?.Locals.Count > 0)
+                    StopHistoryLocals.Focus(NavigationMethod.Tab);
+                else StopHistoryClose.Focus(NavigationMethod.Tab);
+            }
             else FocusSelectedStop();
         }, DispatcherPriority.Loaded);
         StopHistoryLocals.AddHandler(KeyDownEvent, (_, e) =>

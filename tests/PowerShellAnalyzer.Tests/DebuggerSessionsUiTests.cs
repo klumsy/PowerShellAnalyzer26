@@ -14,6 +14,120 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerSessionsUiTests
 {
     [AvaloniaFact]
+    public async Task InspectsAndStopsOnlyTheReviewedBackgroundExecution()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-debug-snapshot-");
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var relayPath = Path.Combine(folder.FullName, "Read-Relay.ps1");
+            var pierPath = Path.Combine(folder.FullName, "Read-Pier.ps1");
+            await File.WriteAllTextAsync(relayPath, """
+                function Read-RelayPacket {
+                    $packet = [pscustomobject]@{ Station = 'North relay'; Reading = 42 }
+                    $status = 'Checking'
+                    $packet.Reading++
+                    $status = 'Ready'
+                    'background should not reach this statement'
+                }
+                $survey = 'Coastal network'
+                Read-RelayPacket
+                """, token);
+            await File.WriteAllTextAsync(pierPath, "$pier = 'East quay'\n$pier\n", token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(folder.FullName);
+            var vm = shell.ViewModel;
+            var relay = Assert.Single(vm.Runspaces);
+            Assert.True(vm.TryRenameRunspace(relay, "Relay telemetry"));
+            await PauseAsync(relay, relayPath, 3);
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            var pier = vm.SelectedRunspace!;
+            await PauseAsync(pier, pierPath, 2);
+            var foregroundStop = pier.CurrentDebuggerStop;
+            var foregroundFrame = pier.SelectedCallStackFrame;
+            var foregroundDocument = vm.SelectedDocument!;
+            var foregroundCaret = foregroundDocument.CaretOffset;
+            relay.CommandText = "'background draft'";
+            pier.CommandText = "'foreground draft'";
+
+            var sessions = OpenSessions(shell.Window);
+            var model = Assert.IsType<DebuggerSessionsViewModel>(sessions.DataContext);
+            model.SelectedSession = Assert.Single(model.Sessions, row => ReferenceEquals(row.Runspace, relay));
+            var old = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
+            var oldSnapshot = Assert.IsType<DebuggerSessionsViewModel.SnapshotTicket>(model.CaptureSelectedSnapshot());
+            var syntheticAttach = old with { WorkbenchStop = old.WorkbenchStop! with { IsAttachedRunspace = true } };
+            Assert.False(DebuggerSessionsViewModel.AllowsStop(syntheticAttach));
+            await ChooseActionAsync(sessions, "Inspect Stop...");
+            var snapshotWindow = Assert.Single(sessions.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+            var history = Assert.IsType<DebuggerStopHistoryViewModel>(snapshotWindow.DataContext);
+            Assert.True(history.IsSingleSnapshot);
+            Assert.Same(oldSnapshot.Recording, history.SelectedStop);
+            Assert.Null(history.Navigate);
+            Assert.Equal(3, history.SelectedFrame!.Source!.MarkedLine);
+            Assert.False(snapshotWindow.FindControl<ListBox>("StopHistoryList")!.IsEffectivelyVisible);
+            Assert.False(snapshotWindow.FindControl<Button>("StopHistoryGoToSource")!.IsEffectivelyVisible);
+            var packet = Assert.Single(history.SelectedFrame.Locals, row => row.Name == "packet");
+            history.SelectedLocal = packet;
+            var members = snapshotWindow.FindControl<Button>("StopHistoryViewMembers")!;
+            await UiTestHost.WaitForAsync(() => members.IsEffectivelyEnabled && members.Bounds.Width > 0);
+            Click(snapshotWindow, members);
+            await UiTestHost.WaitForAsync(() => history.ShowMembers && snapshotWindow.FindControl<TreeView>("StopHistoryMembers")!.IsEffectivelyVisible);
+            Assert.Contains(history.ViewedStructure!.Members, row => row.Name == "Reading" && row.Value == "42");
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(snapshotWindow, "debug-sessions-background-snapshot.png", shell.ContentRoot)));
+            Assert.Same(foregroundStop, pier.CurrentDebuggerStop);
+            Assert.Same(old.WorkbenchStop, relay.CurrentDebuggerStop);
+
+            Assert.True(await model.TryResumeAsync(old, DebugResumeActionKind.StepOver));
+            await UiTestHost.WaitForAsync(() => relay.CurrentDebuggerStop?.Line == 4 && model.CanControlSelected);
+            Assert.Same(oldSnapshot.Recording, history.SelectedStop);
+            Assert.Equal(3, history.SelectedFrame!.Source!.MarkedLine);
+            snapshotWindow.Close();
+            Assert.Null(model.OpenSnapshot(oldSnapshot));
+            Assert.False(await model.TryStopReviewedAsync(old));
+
+            await ChooseActionAsync(sessions, "Stop Execution...");
+            var review = Assert.Single(sessions.OwnedWindows.OfType<DebuggerSessionStopReviewWindow>());
+            Assert.Equal("Relay telemetry", review.FindControl<TextBlock>("StopReviewSession")!.Text);
+            Assert.Equal("Workbench runspace", review.FindControl<TextBlock>("StopReviewKind")!.Text);
+            Assert.EndsWith("Read-Relay.ps1:4:5", review.FindControl<TextBlock>("StopReviewLocation")!.Text, StringComparison.Ordinal);
+            var confirm = review.FindControl<Button>("StopReviewConfirm")!;
+            var reviewed = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
+            Assert.True(confirm.IsEnabled);
+            Assert.True(await model.TryResumeAsync(reviewed, DebugResumeActionKind.StepOver));
+            await UiTestHost.WaitForAsync(() => relay.CurrentDebuggerStop?.Line == 5 && !confirm.IsEnabled);
+            Assert.False(await model.TryStopReviewedAsync(reviewed));
+            Click(review, review.FindControl<Button>("StopReviewCancel")!);
+            await UiTestHost.WaitForAsync(() => !review.IsVisible);
+            Assert.True(relay.IsBusy);
+
+            await ChooseActionAsync(sessions, "Stop Execution...");
+            review = Assert.Single(sessions.OwnedWindows.OfType<DebuggerSessionStopReviewWindow>());
+            confirm = review.FindControl<Button>("StopReviewConfirm")!;
+            await UiTestHost.WaitForAsync(() => confirm.IsEffectivelyEnabled && confirm.Bounds.Width > 0);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "debug-sessions-stop-review.png", shell.ContentRoot)));
+            Click(review, confirm);
+            await UiTestHost.WaitForAsync(() => !relay.IsBusy && relay.StatusText == "Execution stopped.");
+            Assert.DoesNotContain(relay.ResultRows, row => row is string text && text.Contains("should not reach", StringComparison.Ordinal));
+            Assert.Same(pier, vm.SelectedRunspace);
+            Assert.Same(foregroundStop, pier.CurrentDebuggerStop);
+            Assert.Same(foregroundFrame, pier.SelectedCallStackFrame);
+            Assert.Same(foregroundDocument, vm.SelectedDocument);
+            Assert.Equal(foregroundCaret, foregroundDocument.CaretOffset);
+            Assert.Equal("'background draft'", relay.CommandText);
+            Assert.Equal("'foreground draft'", pier.CommandText);
+            Assert.True(sessions.IsVisible);
+
+            async Task PauseAsync(RunspaceTabViewModel runspace, string path, int line)
+            {
+                await vm.OpenDocumentFromPathAsync(path, token);
+                Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, line, cancellationToken: token));
+                await vm.DebugDocumentCommand.ExecuteAsync(null);
+                await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop?.Line == line && runspace.CaptureCurrentDebuggerSnapshot() is not null);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
     public async Task StepsAndContinuesAnExactBackgroundStopWithoutSwitchingTheActiveWorkbench()
     {
         var folder = Directory.CreateTempSubdirectory("psa-background-step-");
@@ -48,13 +162,13 @@ public sealed class DebuggerSessionsUiTests
             Click(sessions, list.ContainerFromItem(relayRow)!);
             Assert.Same(relayRow, model.SelectedSession);
             var old = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
-            var canceledMenu = await OpenResumeMenuAsync(sessions);
-            var resumeButton = sessions.FindControl<Button>("DebugSessionsResume")!;
+            var canceledMenu = await OpenActionsMenuAsync(sessions);
+            var actionsButton = sessions.FindControl<Button>("DebugSessionsActions")!;
             sessions.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-            await UiTestHost.WaitForAsync(() => !canceledMenu.IsOpen && resumeButton.ContextMenu is null);
+            await UiTestHost.WaitForAsync(() => !canceledMenu.IsOpen && actionsButton.ContextMenu is null);
             Assert.True(sessions.IsVisible);
             Assert.Same(old.WorkbenchStop, first.CurrentDebuggerStop);
-            await ChooseResumeAsync(sessions, "Step Over");
+            await ChooseActionAsync(sessions, "Step Over");
             await UiTestHost.WaitForAsync(() => first.CurrentDebuggerStop is { Line: 3 } stop && stop.StopId != old.WorkbenchStop!.StopId &&
                 model.CanControlSelected && model.Feedback.StartsWith("Step Over requested", StringComparison.Ordinal));
             var stepped = first.CurrentDebuggerStop;
@@ -72,7 +186,7 @@ public sealed class DebuggerSessionsUiTests
             Assert.True(sessions.IsVisible);
             Assert.Same(relayRow, model.SelectedSession);
 
-            await ChooseResumeAsync(sessions, "Continue");
+            await ChooseActionAsync(sessions, "Continue");
             await UiTestHost.WaitForAsync(() => !first.IsBusy && !model.CanControlSelected && model.Summary == "1 paused / 2 sessions");
             Assert.Contains("43", first.ConsoleTranscript, StringComparison.Ordinal);
             Assert.Same(foregroundStop, second.CurrentDebuggerStop);
@@ -108,14 +222,27 @@ public sealed class DebuggerSessionsUiTests
         await UiTestHost.WaitForAsync(() => debugger.CanResume);
         model.SelectedSession = Assert.Single(model.Sessions, item => ReferenceEquals(item.PrivateDebugger, debugger));
         var old = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
-        await ChooseResumeAsync(sessions, "Step Over");
+        await ChooseActionAsync(sessions, "Step Over");
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 2);
         await debugger.RestartAsync();
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 1);
         var fresh = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
         Assert.NotEqual(old.PrivateStop!.Value.Generation, fresh.PrivateStop!.Value.Generation);
         Assert.False(await model.TryResumeAsync(old, DebugResumeActionKind.Continue));
+        Assert.False(await model.TryStopReviewedAsync(old));
         Assert.Equal(fresh.PrivateStop.Value.Id, debugger.StopId);
+        await ChooseActionAsync(sessions, "Inspect Stop...");
+        var snapshot = Assert.Single(sessions.OwnedWindows.OfType<DebuggerStopHistoryWindow>());
+        var history = Assert.IsType<DebuggerStopHistoryViewModel>(snapshot.DataContext);
+        Assert.True(history.IsSingleSnapshot);
+        Assert.Equal(1, history.SelectedFrame!.Source!.MarkedLine);
+        snapshot.Close();
+        await ChooseActionAsync(sessions, "Stop Execution...");
+        var review = Assert.Single(sessions.OwnedWindows.OfType<DebuggerSessionStopReviewWindow>());
+        var confirm = review.FindControl<Button>("StopReviewConfirm")!;
+        await UiTestHost.WaitForAsync(() => confirm.IsEffectivelyEnabled && confirm.Bounds.Width > 0);
+        Click(review, confirm);
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Stopped" && !model.CanUseSelectedActions);
         Assert.Same(current, vm.SelectedRunspace);
         Assert.False(current.IsBusy);
         Assert.True(sessions.IsVisible);
@@ -260,16 +387,16 @@ public sealed class DebuggerSessionsUiTests
         return Assert.Single(window.OwnedWindows.OfType<DebuggerSessionsWindow>());
     }
 
-    private static async Task ChooseResumeAsync(DebuggerSessionsWindow sessions, string label)
+    private static async Task ChooseActionAsync(DebuggerSessionsWindow sessions, string label)
     {
-        var menu = await OpenResumeMenuAsync(sessions);
+        var menu = await OpenActionsMenuAsync(sessions);
         var item = Assert.Single(menu.Items.OfType<MenuItem>(), menuItem => Equals(menuItem.Header, label));
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
 
-    private static async Task<ContextMenu> OpenResumeMenuAsync(DebuggerSessionsWindow sessions)
+    private static async Task<ContextMenu> OpenActionsMenuAsync(DebuggerSessionsWindow sessions)
     {
-        var button = sessions.FindControl<Button>("DebugSessionsResume")!;
+        var button = sessions.FindControl<Button>("DebugSessionsActions")!;
         await UiTestHost.WaitForAsync(() => button.IsEffectivelyEnabled && button.Bounds.Width > 0);
         Click(sessions, button);
         await UiTestHost.WaitForAsync(() => button.ContextMenu?.IsOpen == true);

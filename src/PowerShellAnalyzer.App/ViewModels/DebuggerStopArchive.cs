@@ -21,8 +21,9 @@ public sealed class DebuggerStopArchive
     private long _runNumber;
 
     internal int Count => _stops.Count;
-    internal bool LatestHasBreakpointHits(long runId, long stopId) => runId == _lastRunId &&
-        _stops.LastOrDefault() is { BreakpointHits.Count: > 0 } latest && latest.StopId == stopId;
+    internal bool LatestHasBreakpointHits(long runId, long stopId) => CaptureLatest(runId, stopId)?.BreakpointHits.Count > 0;
+    internal RecordedStop? CaptureLatest(long runId, long stopId) => runId == _lastRunId &&
+        _stops.LastOrDefault() is { } latest && latest.StopId == stopId ? latest : null;
     internal IReadOnlyList<RecordedStop> Capture() => _stops.Reverse().ToArray();
 
     internal bool Record(StopCapture capture, string reason, DateTimeOffset timestamp, long runId)

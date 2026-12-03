@@ -33,8 +33,8 @@ public partial class DebuggerSessionsWindow : Window
         _openSession = openSession;
         Closed += (_, _) =>
         {
-            DebugSessionsResume.ContextMenu?.Close();
-            DebugSessionsResume.ContextMenu = null;
+            DebugSessionsActions.ContextMenu?.Close();
+            DebugSessionsActions.ContextMenu = null;
             _openSession = null;
             model.Dispose();
         };
@@ -44,29 +44,69 @@ public partial class DebuggerSessionsWindow : Window
     private async void OnOpenDebuggerClick(object? sender, RoutedEventArgs e) => await OpenSelectedAsync(showStatement: false);
     private async void OnShowStatementClick(object? sender, RoutedEventArgs e) => await OpenSelectedAsync(showStatement: true);
 
-    private void OnResumeClick(object? sender, RoutedEventArgs e)
+    private void OnActionsClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not DebuggerSessionsViewModel model || model.CaptureSelectedStop() is not { } stop) return;
+        if (DataContext is not DebuggerSessionsViewModel model) return;
+        var stop = model.CaptureSelectedStop();
+        var snapshot = model.CaptureSelectedSnapshot();
+        if (stop is null && snapshot is null) return;
 
-        var menu = new ContextMenu { Placement = PlacementMode.Bottom, PlacementTarget = DebugSessionsResume };
+        var menu = new ContextMenu { Placement = PlacementMode.Bottom, PlacementTarget = DebugSessionsActions };
         menu.Closed += (_, _) => Dispatcher.UIThread.Post(() =>
         {
-            if (ReferenceEquals(DebugSessionsResume.ContextMenu, menu)) DebugSessionsResume.ContextMenu = null;
+            if (ReferenceEquals(DebugSessionsActions.ContextMenu, menu)) DebugSessionsActions.ContextMenu = null;
         }, DispatcherPriority.Background);
-        foreach (var action in new[] { DebugResumeActionKind.Continue, DebugResumeActionKind.StepOver,
-            DebugResumeActionKind.StepInto, DebugResumeActionKind.StepOut })
+        if (snapshot is not null)
         {
-            var item = new MenuItem { Header = DebuggerSessionsViewModel.ActionLabel(action), StaysOpenOnClick = true };
+            AddAction("Inspect Stop...", async () =>
+            {
+                if (model.OpenSnapshot(snapshot) is not { } capture) return;
+                var window = new DebuggerStopHistoryWindow { DataContext = capture };
+                await window.ShowDialog(this);
+            });
+            if (stop is not null) menu.Items.Add(new Separator());
+        }
+        if (stop is not null)
+        {
+            foreach (var action in new[] { DebugResumeActionKind.Continue, DebugResumeActionKind.StepOver,
+                DebugResumeActionKind.StepInto, DebugResumeActionKind.StepOut })
+                AddAction(DebuggerSessionsViewModel.ActionLabel(action), () => model.TryResumeAsync(stop, action));
+            if (DebuggerSessionsViewModel.AllowsStop(stop))
+            {
+                menu.Items.Add(new Separator());
+                AddAction("Stop Execution...", () => ConfirmStopAsync(model, stop));
+            }
+        }
+
+        DebugSessionsActions.ContextMenu = menu;
+        menu.Open(DebugSessionsActions);
+
+        void AddAction(string label, Func<Task> perform)
+        {
+            var item = new MenuItem { Header = label, StaysOpenOnClick = true };
             item.Click += async (_, _) =>
             {
                 if (!menu.IsOpen) return;
                 menu.Close();
-                if (IsVisible && ReferenceEquals(DataContext, model)) await model.TryResumeAsync(stop, action);
+                if (IsVisible && ReferenceEquals(DataContext, model)) await perform();
             };
             menu.Items.Add(item);
         }
-        DebugSessionsResume.ContextMenu = menu;
-        menu.Open(DebugSessionsResume);
+    }
+
+    private async Task ConfirmStopAsync(DebuggerSessionsViewModel model, DebuggerSessionsViewModel.ResumeTicket target)
+    {
+        var review = new DebuggerSessionStopReviewWindow(target.Row.Name, target.Row.Kind, target.Row.FullLocation);
+        review.SetStopAvailable(model.CanStop(target));
+        model.PropertyChanged += Update;
+        try
+        {
+            if (await review.ShowDialog<bool>(this) && IsVisible && ReferenceEquals(DataContext, model))
+                await model.TryStopReviewedAsync(target);
+        }
+        finally { model.PropertyChanged -= Update; }
+
+        void Update(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => review.SetStopAvailable(model.CanStop(target));
     }
 
     private async void OnSessionDoubleTapped(object? sender, TappedEventArgs e)
@@ -82,7 +122,7 @@ public partial class DebuggerSessionsWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            if (DebugSessionsResume.ContextMenu is { IsOpen: true } resumeMenu) resumeMenu.Close();
+            if (DebugSessionsActions.ContextMenu is { IsOpen: true } actions) actions.Close();
             else Close();
         }
         else if (e.Key == Key.Enter && DebugSessionsList.IsKeyboardFocusWithin)

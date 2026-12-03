@@ -10,6 +10,10 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     internal IReadOnlyList<DebuggerStopArchive.RecordedStop> CaptureStopHistory() => _stopHistory.Capture();
 
+    internal DebuggerStopArchive.RecordedStop? CaptureCurrentDebuggerSnapshot() =>
+        !_closing && !_restartPending && !_actionPending && _phase == Phase.Paused && StopId is { } stopId
+            ? _stopHistory.CaptureLatest(_launchGeneration, stopId) : null;
+
     private void RecordStop(CapturedStop stop, string reason, DateTimeOffset timestamp, long generation) =>
         _stopHistory.Record(stop.Recording, reason, timestamp, generation);
 

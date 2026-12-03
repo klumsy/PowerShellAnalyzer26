@@ -22,13 +22,15 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 
     internal DebuggerStopHistoryViewModel(IReadOnlyList<DebuggerStopArchive.RecordedStop> stops, string contextLabel,
         long? initialBreakpointStopId = null,
-        Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? navigate = null)
+        Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? navigate = null,
+        bool isSingleSnapshot = false)
     {
         Stops = stops;
         _visibleStops = stops;
         _selectedRun = new(null, "All runs");
         Runs = [_selectedRun, .. stops.Select(stop => stop.RunNumber).Distinct().Select(number => new RunFilter(number, $"Run {number}"))];
         ContextLabel = contextLabel;
+        IsSingleSnapshot = isSingleSnapshot;
         Navigate = navigate;
         _selectedStop = initialBreakpointStopId is { } id ? stops.FirstOrDefault(stop => stop.StopId == id) : stops.FirstOrDefault();
         _selectedFrame = _selectedStop?.ExecutionFrame;
@@ -53,8 +55,12 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         }
     }
     public string ContextLabel { get; }
+    public bool IsSingleSnapshot { get; }
+    public string Heading => IsSingleSnapshot ? "Stop snapshot" : "Stop history";
+    public string WindowTitle => IsSingleSnapshot ? "Debugger Stop Snapshot" : "Debugger Stop History";
     internal Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? Navigate { get; }
-    public string Summary => SelectedRun.RunNumber is not null
+    public string Summary => IsSingleSnapshot && SelectedStop is { } snapshot ? $"{snapshot.Label}  /  {snapshot.TimestampLabel}"
+        : SelectedRun.RunNumber is not null
         ? $"{VisibleStops.Count} retained {(VisibleStops.Count == 1 ? "stop" : "stops")}"
         : Stops.FirstOrDefault() is { } latest && latest.Number > Stops.Count
         ? $"{Stops.Count} latest of {latest.Number} stops"
@@ -98,8 +104,8 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     public bool HasNoSource => SelectedFrame?.Source is null;
     public bool HasSourceJump => Navigate is not null && SelectedFrame?.JumpTarget is not null;
     public bool CanJumpToSource => HasSourceJump && !_isNavigating;
-    public string Status => string.IsNullOrEmpty(_navigationStatus)
-        ? "Read-only captures. Comparison matches names, not scopes or live objects." : _navigationStatus;
+    public string Status => IsSingleSnapshot ? "Read-only capture. Does not follow live execution or change the selected runspace."
+        : string.IsNullOrEmpty(_navigationStatus) ? "Read-only captures. Comparison matches names, not scopes or live objects." : _navigationStatus;
 
     internal bool IsNavigating
     {

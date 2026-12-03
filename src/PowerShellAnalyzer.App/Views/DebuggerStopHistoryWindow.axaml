@@ -5,9 +5,9 @@
         xmlns:views="using:PowerShellAnalyzer.App.Views"
         x:Class="PowerShellAnalyzer.App.Views.DebuggerStopHistoryWindow"
         x:DataType="vm:DebuggerStopHistoryViewModel"
-        Title="Debugger Stop History" Width="750" Height="460" MinWidth="600" MinHeight="380"
+        Title="{Binding WindowTitle}" Width="750" Height="460" MinWidth="600" MinHeight="380"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
-        Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Debugger stop history">
+        Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="{Binding WindowTitle}">
   <Window.Resources>
     <x:Double x:Key="DataGridSortIconMinWidth">0</x:Double>
   </Window.Resources>
@@ -62,11 +62,11 @@
       <StackPanel Spacing="2">
         <TextBlock Text="{Binding ContextLabel}" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"
                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ContextLabel}"/>
-        <TextBlock Text="Stop history" FontSize="19" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding Heading}" FontSize="19" FontWeight="SemiBold"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Bottom">
         <Button x:Name="StopHistorySetBaseline" Classes="workbench toolbar" Content="Set Baseline"
-                IsEnabled="{Binding CanSetBaseline}" Click="OnSetBaselineClick"
+                IsEnabled="{Binding CanSetBaseline}" IsVisible="{Binding !IsSingleSnapshot}" Click="OnSetBaselineClick"
                 ToolTip.Tip="Pin the selected recorded frame, then choose another verified frame to compare."/>
         <Button x:Name="StopHistoryClearBaseline" Classes="workbench toolbar" Content="Clear"
                 IsVisible="{Binding HasBaseline}" Click="OnClearBaselineClick"
@@ -76,8 +76,8 @@
         </Border>
       </StackPanel>
     </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="180,*" ColumnSpacing="8">
-      <Border Classes="history-panel">
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+      <Border Classes="history-panel" IsVisible="{Binding !IsSingleSnapshot}" Width="180" Margin="0,0,8,0">
         <Grid RowDefinitions="Auto,*,Auto">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" Margin="8,4">
             <TextBlock Text="Stops" FontWeight="SemiBold" Foreground="#B9CCDE" VerticalAlignment="Center"/>

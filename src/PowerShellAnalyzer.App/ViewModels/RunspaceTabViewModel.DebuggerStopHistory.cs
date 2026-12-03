@@ -11,6 +11,10 @@ public sealed partial class RunspaceTabViewModel
 
     internal IReadOnlyList<DebuggerStopArchive.RecordedStop> CaptureDebuggerStopHistory() => _debuggerStopArchive.Capture();
 
+    internal DebuggerStopArchive.RecordedStop? CaptureCurrentDebuggerSnapshot() =>
+        !IsRetired && IsDebuggerStopped && !IsWatchResumePending && !IsApplyingDebuggerStop && CurrentDebuggerStop is { StopId: > 0 } stop
+            ? _debuggerStopArchive.CaptureLatest(ExecutionDeliveryId, stop.StopId) : null;
+
     internal void RecordDebuggerStop(long deliveryId, DebuggerStopArchive.StopCapture stop, DateTimeOffset timestamp)
     {
         var reason = string.IsNullOrWhiteSpace(DebuggerStopReason) ? "Debugger stop" : DebuggerStopReason;

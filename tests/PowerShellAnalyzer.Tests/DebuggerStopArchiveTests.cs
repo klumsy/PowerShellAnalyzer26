@@ -15,9 +15,14 @@ public sealed class DebuggerStopArchiveTests
         var withoutHit = DebuggerStopArchive.Project(stop with { Breakpoints = [] });
         var now = DateTimeOffset.UtcNow;
         Assert.True(archive.Record(withHit, "First", now, runId: 10));
+        var first = Assert.IsType<DebuggerStopArchive.RecordedStop>(archive.CaptureLatest(10, 1));
         Assert.True(archive.LatestHasBreakpointHits(10, 1));
         Assert.False(archive.LatestHasBreakpointHits(11, 1));
         Assert.True(archive.Record(withoutHit, "Second", now, runId: 20));
+        Assert.Null(archive.CaptureLatest(10, 1));
+        var second = Assert.IsType<DebuggerStopArchive.RecordedStop>(archive.CaptureLatest(20, 1));
+        Assert.Equal("First", first.Reason);
+        Assert.Equal("Second", second.Reason);
         Assert.False(archive.LatestHasBreakpointHits(20, 1));
         Assert.False(archive.Record(withHit with { StopId = 99 }, "Late", now, runId: 10));
         Assert.False(archive.Record(withHit, "Duplicate", now, runId: 20));
@@ -26,6 +31,8 @@ public sealed class DebuggerStopArchiveTests
         for (var id = 2; id <= DebuggerStopArchive.StopLimit; id++)
             Assert.True(archive.Record(withoutHit with { StopId = id }, "Second", now, runId: 20));
         var kept = archive.Capture();
+        Assert.Null(archive.CaptureLatest(20, 1));
+        Assert.Same(kept[0], archive.CaptureLatest(20, DebuggerStopArchive.StopLimit));
         Assert.Equal(DebuggerStopArchive.StopLimit, kept.Count);
         Assert.All(kept, item => Assert.Equal(2, item.RunNumber));
         Assert.Equal(33, kept[0].Number);
