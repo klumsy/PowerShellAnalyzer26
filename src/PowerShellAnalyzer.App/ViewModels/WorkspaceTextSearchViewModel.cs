@@ -112,10 +112,14 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     }
     public bool CanSearch => _fileFilterError is null && _opening is null && _search is null &&
         Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
+    public bool CanOfferReplacement => Folder is null;
+    public bool CanPrepareReplacement => CanOfferReplacement && CanSearch && Query.AsSpan().IndexOfAny('\r', '\n', '\0') < 0;
     public bool CanOpen => _opening is null && SelectedMatch is { } match && ContainsExactMatch(match);
     internal bool HasSearched => _hasSearched;
     internal bool IsCurrent => _isCurrent();
     internal bool ContainsExactMatch(WorkspaceTextMatch match) => Matches.Any(candidate => ReferenceEquals(candidate, match));
+    internal WorkspaceReplaceSeed? PrepareReplacement() => CanPrepareReplacement && IsCurrent
+        ? new(Query, MatchCase, FilePatterns) : null;
 
     internal async Task SearchAsync(CancellationToken lifetime)
     {
@@ -127,7 +131,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         SelectedMatch = null;
         Matches = [];
         Status = $"Searching {ScopeKind} files...";
-        OnPropertyChanged(nameof(CanSearch));
+        NotifySearchActions();
         try
         {
             var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token, _fileFilter);
@@ -158,7 +162,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
             if (ReferenceEquals(_search, request))
             {
                 _search = null;
-                OnPropertyChanged(nameof(CanSearch));
+                NotifySearchActions();
             }
         }
 
@@ -177,7 +181,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         _opening = request;
         Preview = null;
         OnPropertyChanged(nameof(CanOpen));
-        OnPropertyChanged(nameof(CanSearch));
+        NotifySearchActions();
         try
         {
             if (Folder is not null)
@@ -210,7 +214,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
             {
                 _opening = null;
                 OnPropertyChanged(nameof(CanOpen));
-                OnPropertyChanged(nameof(CanSearch));
+                NotifySearchActions();
             }
         }
         return null;
@@ -230,7 +234,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         SelectedMatch = null;
         Matches = [];
         Status = _fileFilterError ?? $"Press Enter or Search to scan the {ScopeKind}.";
-        OnPropertyChanged(nameof(CanSearch));
+        NotifySearchActions();
     }
 
     private void RetireOpen()
@@ -238,11 +242,19 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         if (_opening is not { } old) return;
         _opening = null;
         old.Cancel();
+        NotifySearchActions();
+    }
+
+    private void NotifySearchActions()
+    {
         OnPropertyChanged(nameof(CanSearch));
+        OnPropertyChanged(nameof(CanPrepareReplacement));
     }
 }
 
-internal sealed record WorkspaceTextSearchActivation(WorkspaceTextMatch Match, DocumentTabViewModel Document, string? SourcePath);
+internal abstract record WorkspaceTextSearchExit;
+internal sealed record WorkspaceTextSearchActivation(WorkspaceTextMatch Match, DocumentTabViewModel Document, string? SourcePath) : WorkspaceTextSearchExit;
+internal sealed record WorkspaceReplaceSeed(string Query, bool MatchCase, string FilePatterns) : WorkspaceTextSearchExit;
 internal sealed record WorkspaceTextSearchAction(WorkspaceTextSearchActivation? Activation, WorkspaceTextSearchPreview? Preview);
 
 public sealed record WorkspaceTextSearchPreview(string Location, string Text, int MatchStart, int MatchLength)

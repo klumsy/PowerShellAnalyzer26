@@ -20,12 +20,13 @@ public sealed partial class MainWindowViewModel
         bool SameWorkspace() => !_isDisposing && WorkspaceFolderPath == root && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest);
         bool IsCurrent() => SameWorkspace() && isOriginCurrent();
 
-        async Task<WorkspaceReplacementReview> ReviewAsync(string query, string replacement, bool matchCase, CancellationToken token)
+        async Task<WorkspaceReplacementReview> ReviewAsync(string query, string replacement, bool matchCase,
+            WorkspaceSearchPathFilter? filter, CancellationToken token)
         {
             var open = Documents.Where(document => document.SourcePath is not null).Select(document => new WorkspaceReplacementBuffer(
                 new WorkspaceTextBuffer(document.SourcePath!, document.Text, document.IsDirty, document.LastSavedText), document,
                 document.TextRevision, document.SourcePathRevision)).ToArray();
-            var hits = await _workspaceTextSearch.FindAsync(root, query, matchCase, open.Select(item => item.Buffer).ToArray(), token).ConfigureAwait(false);
+            var hits = await _workspaceTextSearch.FindAsync(root, query, matchCase, open.Select(item => item.Buffer).ToArray(), token, filter).ConfigureAwait(false);
             if (hits.ResultLimitReached || hits.ScanLimitReached)
                 return new([], "Search reached a scan or result limit. Narrow the search before replacing.");
 
@@ -37,6 +38,8 @@ public sealed partial class MainWindowViewModel
                 var relative = Path.GetRelativePath(root, group.Key);
                 if (Path.IsPathRooted(relative) || relative.Split(Path.DirectorySeparatorChar)[0] is "." or "..")
                     return new([], "A match is outside the open workspace. Nothing was reviewed.");
+                if (filter?.IncludesFile(relative.Replace(Path.DirectorySeparatorChar, '/')) == false)
+                    return new([], "A match is outside the file filter. Nothing was reviewed.");
                 var buffer = open.FirstOrDefault(item => PathsEqual(item.Buffer.FullPath, group.Key));
                 if ((buffer is not null) != first.FromOpenBuffer || group.Any(hit => hit.FromOpenBuffer != first.FromOpenBuffer))
                     return Changed(first.RelativePath);
@@ -45,7 +48,7 @@ public sealed partial class MainWindowViewModel
                 if (original is null) return Changed(first.RelativePath);
                 var change = await Task.Run(() => WorkspaceReplacement.Compose(original, group.ToArray(), replacement, token), token).ConfigureAwait(false);
                 if (change is null) return Changed(first.RelativePath);
-                if (change.Edits.Count > 0) files.Add(new(group.Key, first.RelativePath, buffer, change));
+                if (change.Edits.Count > 0) files.Add(new(group.Key, relative, buffer, change));
             }
             var skipped = hits.SkippedItems > 0 ? $" {hits.SkippedItems} unreadable, binary, or oversized item(s) were skipped." : "";
             return new(files, (files.Count == 0 ? "No changes to review." : "Review the changes and choose files to edit.") + skipped);

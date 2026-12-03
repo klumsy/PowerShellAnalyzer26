@@ -72,13 +72,16 @@
                AutomationProperties.Name="Read-only match snapshot"
                Text="{Binding Preview.Text, Mode=OneWay}"/>
     </Grid>
-    <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
       <TextBlock x:Name="WorkspaceSearchStatus" Text="{Binding Status}" VerticalAlignment="Center"
                  FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                  ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
       <Button x:Name="WorkspaceSearchOpenButton" Grid.Column="1" Classes="workbench toolbar" Content="{Binding MatchAction}"
               IsEnabled="{Binding CanOpen}" Click="OnOpenClick"/>
-      <Button Grid.Column="2" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+      <Button x:Name="WorkspaceSearchReplaceButton" Grid.Column="2" Classes="workbench toolbar" Content="Replace..."
+              ToolTip.Tip="Review replacements using this search and file filter" IsVisible="{Binding CanOfferReplacement}"
+              IsEnabled="{Binding CanPrepareReplacement}" Click="OnPrepareReplacementClick"/>
+      <Button Grid.Column="3" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
     </Grid>
   </Grid>
 </Window>

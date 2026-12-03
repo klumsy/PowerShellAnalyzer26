@@ -47,10 +47,10 @@ public partial class MainWindow
             row.DataContextChanged += OnOriginDataContextChanged;
         }
 
-        WorkspaceTextSearchActivation? activation;
+        WorkspaceTextSearchExit? result;
         try
         {
-            activation = await window.ShowDialog<WorkspaceTextSearchActivation?>(this);
+            result = await window.ShowDialog<WorkspaceTextSearchExit?>(this);
         }
         finally
         {
@@ -66,6 +66,12 @@ public partial class MainWindow
         }
 
         _workspaceTextSearchWindow = null;
+        if (result is WorkspaceReplaceSeed seed && IsVisible && ReferenceEquals(DataContext, viewModel) && search.IsCurrent)
+        {
+            await ShowWorkspaceReplacementAsync(seed: seed);
+            return;
+        }
+
         Dispatcher.UIThread.Post(() =>
         {
             if (_workspaceTextSearchWindow is not null || !IsVisible || !ReferenceEquals(DataContext, viewModel) || !search.IsCurrent)
@@ -73,7 +79,7 @@ public partial class MainWindow
                 return;
             }
 
-            if (activation is { Match: var match, Document: var document })
+            if (result is WorkspaceTextSearchActivation { Match: var match, Document: var document } activation)
             {
                 if (ReferenceEquals(viewModel.SelectedDocument, document) && document.SourcePath == activation.SourcePath &&
                     match.LocateIn(document.Text) is { } offset)

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -34,17 +35,20 @@ internal enum WorkspaceEditMode { ReplaceInFiles, RenameSymbol, RenameLocalVaria
 public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
 {
     private const int MaximumSelectedFiles = 40;
-    private readonly Func<string, string, bool, CancellationToken, Task<WorkspaceReplacementReview>> _review;
+    private readonly Func<string, string, bool, WorkspaceSearchPathFilter?, CancellationToken, Task<WorkspaceReplacementReview>> _review;
     private readonly Func<IReadOnlyList<WorkspaceReplacementFile>, CancellationToken, Task<string?>> _apply;
     private readonly Func<bool> _isCurrent;
     private CancellationTokenSource? _operation;
     private IReadOnlyList<WorkspaceReplacementFile> _files = [];
     private WorkspaceReplacementFile? _selected;
     private string _query = "", _replacement = "", _status = "Enter literal text and review the changes before editing.";
+    private string _filePatterns = "";
+    private WorkspaceSearchPathFilter? _fileFilter;
+    private string? _fileFilterError;
     private bool _matchCase, _closed;
 
     internal WorkspaceReplaceViewModel(string root,
-        Func<string, string, bool, CancellationToken, Task<WorkspaceReplacementReview>> review,
+        Func<string, string, bool, WorkspaceSearchPathFilter?, CancellationToken, Task<WorkspaceReplacementReview>> review,
         Func<IReadOnlyList<WorkspaceReplacementFile>, CancellationToken, Task<string?>> apply, Func<bool> isCurrent,
         WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles)
     {
@@ -79,12 +83,24 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     public string Query { get => _query; set { if (SetProperty(ref _query, value ?? "")) ResetReview(); } }
     public string Replacement { get => _replacement; set { if (SetProperty(ref _replacement, value ?? "")) ResetReview(); } }
     public bool MatchCase { get => _matchCase; set { if (SetProperty(ref _matchCase, value)) ResetReview(); } }
+    public string FilePatterns
+    {
+        get => _filePatterns;
+        set
+        {
+            if (!IsLiteral || !SetProperty(ref _filePatterns, value ?? "")) return;
+            WorkspaceSearchPathFilter.TryParse(_filePatterns, out _fileFilter, out _fileFilterError);
+            OnPropertyChanged(nameof(HasFilePatterns));
+            ResetReview();
+        }
+    }
+    public bool HasFilePatterns => FilePatterns.Length != 0;
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
     public IReadOnlyList<WorkspaceReplacementFile> Files => _files;
     public WorkspaceReplacementFile? SelectedFile { get => _selected; set => SetProperty(ref _selected, value); }
     public bool IsBusy => _operation is not null;
     public bool CanReview => !_closed && !IsBusy && WorkspaceReplacement.IsValidReplacement(Replacement) &&
-        (IsRename ? !string.IsNullOrWhiteSpace(Replacement) : Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query) &&
+        (IsRename ? !string.IsNullOrWhiteSpace(Replacement) : _fileFilterError is null && Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query) &&
          Query.AsSpan().IndexOfAny('\r', '\n', '\0') < 0);
     public bool CanApply => !_closed && !IsBusy && SelectedCount is > 0 and <= MaximumSelectedFiles;
     public bool HasFiles => Files.Count > 0;
@@ -92,9 +108,15 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
         ? IsRename ? $"This rename exceeds the {MaximumSelectedFiles}-file batch limit." : $"Select at most {MaximumSelectedFiles} files per batch."
         : IsLocalRename ? $"{Files[0].Count} edits in this draft"
         : IsRename ? $"{Files.Sum(file => file.Count)} verified edits in {Files.Count} files"
-        : $"{Files.Where(file => file.Included).Sum(file => file.Count)} changes in {SelectedCount} of {Files.Count} files";
+        : LiteralSelectionSummary();
 
     private int SelectedCount => Files.Count(file => file.Included);
+
+    private string LiteralSelectionSummary()
+    {
+        var changes = Files.Where(file => file.Included).Sum(file => file.Count);
+        return $"{changes} {(changes == 1 ? "change" : "changes")} in {SelectedCount} of {Files.Count} {(Files.Count == 1 ? "file" : "files")}";
+    }
 
     internal async Task ReviewAsync()
     {
@@ -104,7 +126,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
             IsRename ? "Verifying declarations and calls..." : "Reviewing workspace matches...";
         await RunAsync(async token =>
         {
-            var review = await _review(Query, Replacement, MatchCase, token);
+            var review = await _review(Query, Replacement, MatchCase, _fileFilter, token);
             if (!IsCurrent(token)) return false;
             SetFiles(review.Files);
             Status = review.Message;
@@ -158,7 +180,8 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     {
         _operation?.Cancel();
         SetFiles([]);
-        Status = IsRename ? "Review the edits for the current name." : "Review again to see changes for the current search and replacement text.";
+        Status = _fileFilterError ?? (IsRename ? "Review the edits for the current name." :
+            "Review the current text and file scope before editing.");
     }
 
     private void SetFiles(IReadOnlyList<WorkspaceReplacementFile> files)

@@ -17,7 +17,8 @@ public partial class MainWindow
     internal Task ShowLocalVariableRenameAsync(int caret) =>
         ShowWorkspaceReplacementAsync(WorkspaceEditMode.RenameLocalVariable, caret);
 
-    private async Task ShowWorkspaceReplacementAsync(WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles, int? targetCaret = null)
+    private async Task ShowWorkspaceReplacementAsync(WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles,
+        int? targetCaret = null, WorkspaceReplaceSeed? seed = null)
     {
         if (_workspaceReplacement is { } existing)
         {
@@ -45,6 +46,12 @@ public partial class MainWindow
             else if (mode == WorkspaceEditMode.RenameLocalVariable)
                 workspace.StatusText = "Put the caret on a PowerShell variable in the current editor.";
             return;
+        }
+        if (seed is not null)
+        {
+            model.Query = seed.Query;
+            model.MatchCase = seed.MatchCase;
+            model.FilePatterns = seed.FilePatterns;
         }
         dialog = new WorkspaceReplaceWindow { DataContext = model };
         _workspaceReplacement = dialog;

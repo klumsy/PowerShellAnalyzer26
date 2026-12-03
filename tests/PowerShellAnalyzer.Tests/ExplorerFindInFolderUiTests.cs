@@ -50,6 +50,7 @@ public sealed class ExplorerFindInFolderUiTests
         Assert.False(Assert.IsType<FileExplorerItemViewModel>(row.DataContext).IsExpanded);
         var search = await OpenFolderSearchAsync(host, row, pointer);
         Assert.Equal(folder, Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext).ScopePath);
+        Assert.False(search.FindControl<Button>("WorkspaceSearchReplaceButton")!.IsVisible);
         var list = Results(search);
         UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchFiles").Text = "*.ps1; !nested/ignored.ps1";
         Submit(search, "needle");

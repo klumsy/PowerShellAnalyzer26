@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
         xmlns:services="using:PowerShellAnalyzer.Application.Services"
         x:Class="PowerShellAnalyzer.App.Views.WorkspaceReplaceWindow" x:DataType="vm:WorkspaceReplaceViewModel"
         Title="{Binding Title}" Width="800" Height="510" MinWidth="560" MinHeight="350"
@@ -15,16 +16,33 @@
       <TextBlock Grid.Column="1" Text="{Binding Scope}" MaxWidth="143" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"
                  Foreground="#A9C7E7" FontSize="11" VerticalAlignment="Top"/>
     </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="7"
-          IsEnabled="{Binding !IsBusy}" IsVisible="{Binding IsLiteral}">
-      <TextBox x:Name="ReplaceSearchInput" Classes="workbench-input" MaxLength="256" Text="{Binding Query, Mode=TwoWay}"
-               PlaceholderText="Find literal text" AutomationProperties.Name="Find literal text"/>
-      <TextBox Grid.Column="1" x:Name="ReplaceNewTextInput" Classes="workbench-input" MaxLength="1024"
-               Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="Replace with (empty deletes)" AutomationProperties.Name="Replacement text"/>
-      <CheckBox Grid.Column="2" Content="Match case" IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
-      <Button Grid.Column="3" x:Name="ReviewWorkspaceReplaceButton" Classes="workbench toolbar" Content="Review"
-              IsDefault="True" IsEnabled="{Binding CanReview}" Click="OnReview"/>
-    </Grid>
+    <StackPanel Grid.Row="1" Spacing="7" IsVisible="{Binding IsLiteral}">
+      <Grid ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="7" IsEnabled="{Binding !IsBusy}">
+        <TextBox x:Name="ReplaceSearchInput" Classes="workbench-input" MaxLength="256" Text="{Binding Query, Mode=TwoWay}"
+                 PlaceholderText="Find literal text" AutomationProperties.Name="Find literal text"/>
+        <TextBox Grid.Column="1" x:Name="ReplaceNewTextInput" Classes="workbench-input" MaxLength="1024"
+                 Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="Replace with (empty deletes)" AutomationProperties.Name="Replacement text"/>
+        <CheckBox x:Name="ReplaceMatchCase" Grid.Column="2" Content="Match case" IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
+        <Button Grid.Column="3" x:Name="ReviewWorkspaceReplaceButton" Classes="workbench toolbar" Content="Review"
+                IsDefault="True" IsEnabled="{Binding CanReview}" Click="OnReview"/>
+      </Grid>
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+        <TextBlock Text="Files" VerticalAlignment="Center" FontSize="11" Foreground="#AEBBCD"/>
+        <TextBox Grid.Column="1" x:Name="ReplaceFilesInput" Classes="workbench-input"
+                 MaxLength="{x:Static models:WorkspaceSearchPathFilter.MaxLength}"
+                 Text="{Binding FilePatterns, Mode=TwoWay}" PlaceholderText="All supported files (e.g. *.ps1; !tests/**)"
+                 AutomationProperties.Name="File path filter"
+                 ToolTip.Tip="Separate case-insensitive patterns with semicolons. Use * or ? within a name, ** across folders, and ! to exclude. Paths are relative to the workspace.">
+          <TextBox.InnerRightContent>
+            <Button x:Name="ReplaceClearFilesButton" Classes="workbench-filter-clear" Margin="3,0,2,0"
+                    IsVisible="{Binding HasFilePatterns}" AutomationProperties.Name="Clear file path filter"
+                    ToolTip.Tip="Review all supported files" Click="OnClearFilePatterns">
+              <PathIcon Width="9" Height="9" Data="{StaticResource WorkbenchClearFilterIcon}"/>
+            </Button>
+          </TextBox.InnerRightContent>
+        </TextBox>
+      </Grid>
+    </StackPanel>
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="7"
           IsEnabled="{Binding !IsBusy}" IsVisible="{Binding IsRename}">
       <TextBox x:Name="RenameSymbolInput" Classes="workbench-input" MaxLength="128"
@@ -36,7 +54,7 @@
     <Grid Grid.Row="2" ColumnDefinitions="1*,1.9*" ColumnSpacing="8" IsEnabled="{Binding !IsBusy}">
       <Grid RowDefinitions="Auto,*" RowSpacing="5" IsVisible="{Binding !IsLocalRename}">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
-          <TextBlock Text="Files" FontSize="12" VerticalAlignment="Center" FontWeight="SemiBold"/>
+          <TextBlock Text="Matching Files" FontSize="12" VerticalAlignment="Center" FontWeight="SemiBold"/>
           <Button Grid.Column="1" Classes="workbench toolbar" Content="All" Click="OnIncludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsLiteral}"/>
           <Button Grid.Column="2" Classes="workbench toolbar" Content="None" Click="OnExcludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsLiteral}"/>
         </Grid>

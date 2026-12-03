@@ -107,7 +107,8 @@ public sealed partial class MainWindowViewModel
         WorkspaceReplaceViewModel CreateRename(Func<bool> isDialogCurrent) =>
             new(root!, ReviewRenameAsync, ApplyRenameAsync, isDialogCurrent, WorkspaceEditMode.RenameSymbol);
 
-        async Task<WorkspaceReplacementReview> ReviewRenameAsync(string _, string newName, bool __, CancellationToken token)
+        async Task<WorkspaceReplacementReview> ReviewRenameAsync(string _, string newName, bool __,
+            WorkspaceSearchPathFilter? unusedFilter, CancellationToken token)
         {
             renamePreview = null;
             if (!CanApplyRename() || await CaptureRequestAsync(token) is not { } request || !CanApplyRename())

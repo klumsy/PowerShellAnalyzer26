@@ -89,6 +89,11 @@ public partial class WorkspaceTextSearchWindow : Window
 
     private async void OnOpenClick(object? sender, RoutedEventArgs e) => await OpenSelectionAsync();
 
+    private void OnPrepareReplacementClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is WorkspaceTextSearchViewModel viewModel && viewModel.PrepareReplacement() is { } seed) Close(seed);
+    }
+
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
     private async Task OpenSelectionAsync()

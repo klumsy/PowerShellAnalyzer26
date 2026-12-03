@@ -7,13 +7,177 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceReplaceUiTests
 {
+    [AvaloniaFact]
+    public async Task FindHandoffRechecksScopeAndCaseAndOnlyEditsReviewedDrafts()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-replace-scope-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var activeDir = root.CreateSubdirectory("services");
+            var archiveDir = root.CreateSubdirectory("archive");
+            var active = Path.Combine(activeDir.FullName, "Active.ps1");
+            var next = Path.Combine(activeDir.FullName, "Worker.ps1");
+            var excluded = Path.Combine(archiveDir.FullName, "Previous.ps1");
+            var notes = Path.Combine(root.FullName, "Notes.md");
+            const string initial = "# Relay / relay\r\n";
+            foreach (var path in new[] { active, next, excluded, notes }) await File.WriteAllTextAsync(path, initial, token);
+            await File.WriteAllTextAsync(Path.Combine(archiveDir.FullName, "Bulk.ps1"), string.Concat(Enumerable.Repeat(initial, 300)), token);
+
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var window = shell.Window;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(excluded, token);
+            var excludedDraft = vm.SelectedDocument!;
+            excludedDraft.Text += "# do not touch Relay\n";
+            await vm.OpenDocumentFromPathAsync(active, token);
+            var activeDraft = vm.SelectedDocument!;
+            const string draftText = "$service = 'Relay' # relay\r\n";
+            activeDraft.Text = draftText;
+
+            window.FindControl<MenuItem>("FindInFilesMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<WorkspaceTextSearchWindow>().Any());
+            var search = Assert.Single(window.OwnedWindows.OfType<WorkspaceTextSearchWindow>());
+            search.FindControl<TextBox>("WorkspaceSearchQuery")!.Text = "Relay";
+            search.FindControl<CheckBox>("WorkspaceSearchMatchCase")!.IsChecked = true;
+            const string scope = "*.ps1; !archive/**";
+            search.FindControl<TextBox>("WorkspaceSearchFiles")!.Text = scope;
+            await ClickAsync(search, "WorkspaceSearchButton");
+            var results = search.FindControl<ListBox>("WorkspaceSearchResults")!;
+            await UiTestHost.WaitForAsync(() => results.ItemCount == 2);
+
+            await ClickAsync(search, "WorkspaceSearchReplaceButton");
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<WorkspaceReplaceWindow>().Any());
+            var review = Assert.Single(window.OwnedWindows.OfType<WorkspaceReplaceWindow>());
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(review.DataContext);
+            var replacement = review.FindControl<TextBox>("ReplaceNewTextInput")!;
+            var filter = review.FindControl<TextBox>("ReplaceFilesInput")!;
+            await UiTestHost.WaitForAsync(() => replacement.IsKeyboardFocusWithin);
+            Assert.False(search.IsVisible);
+            Assert.Equal("Relay", review.FindControl<TextBox>("ReplaceSearchInput")!.Text);
+            Assert.Equal(scope, filter.Text);
+            Assert.True(review.FindControl<CheckBox>("ReplaceMatchCase")!.IsChecked);
+            Assert.Empty(model.Files);
+            Assert.False(model.CanApply);
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+
+            replacement.Text = "Station";
+            await ClickAsync(review, "ReviewWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => model.CanApply && model.Files.Count == 2);
+            Assert.All(model.Files, file => Assert.Equal(1, file.Count));
+            Assert.Equal(new[] { active, next }, model.Files.Select(file => file.FullPath));
+
+            filter.Text = "../outside/**";
+            Assert.False(model.CanApply);
+            Assert.False(model.CanReview);
+            Assert.Empty(model.Files);
+            await ClickAsync(review, "ReplaceClearFilesButton");
+            Assert.True(filter.IsKeyboardFocusWithin);
+            Assert.False(model.HasFilePatterns);
+            Assert.True(model.CanReview);
+            filter.Text = "services/Active.ps1";
+            await ClickAsync(review, "ReviewWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => model.CanApply && model.Files.Count == 1);
+            Assert.Equal(active, Assert.Single(model.Files).FullPath);
+            Assert.Equal("1 change in 1 of 1 file", model.SelectionSummary);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "workspace-replace-path-filter.png", shell.ContentRoot)));
+
+            await ClickAsync(review, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && vm.HasWorkspaceReplacementUndo);
+            Assert.Equal("$service = 'Station' # relay\r\n", activeDraft.Text);
+            Assert.Equal(initial + "# do not touch Relay\n", excludedDraft.Text);
+            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == next || document.SourcePath == notes);
+            foreach (var path in new[] { active, next, excluded, notes }) Assert.Equal(initial, await File.ReadAllTextAsync(path, token));
+            vm.UndoWorkspaceReplacement();
+            Assert.Equal(draftText, activeDraft.Text);
+            Assert.True(activeDraft.IsDirty);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ChangingFileScopeDiscardsAReviewThatCompletesAfterCancellation()
+    {
+        var response = new TaskCompletionSource<WorkspaceReplacementReview>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken reviewToken = default;
+        using var model = new WorkspaceReplaceViewModel(Path.GetTempPath(), (_, _, _, _, token) =>
+        {
+            reviewToken = token;
+            return response.Task;
+        }, (_, _) => throw new InvalidOperationException("Never apply a canceled review."), () => true);
+        model.Query = "Relay";
+        model.FilePatterns = "*.ps1";
+        var pending = model.ReviewAsync();
+        Assert.True(model.IsBusy);
+        model.FilePatterns = "../not-in-workspace/**";
+        var error = model.Status;
+        Assert.True(reviewToken.IsCancellationRequested);
+        response.SetResult(new([], "Stale review"));
+        await pending;
+        Assert.False(model.IsBusy);
+        Assert.False(model.CanReview);
+        Assert.False(model.CanApply);
+        Assert.Equal(error, model.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task ChangingFileScopeDuringApplyLeavesTheDraftsUnchangedEvenIfTheReadFinishes()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-replace-scope-apply-");
+        var token = TestContext.Current.CancellationToken;
+        var source = new DelayNextReadSearch();
+        const string original = "# Relay\r\n";
+        try
+        {
+            var path = Path.Combine(root.FullName, "Target.ps1");
+            await File.WriteAllTextAsync(path, original, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+                services.AddSingleton<IWorkspaceTextSearch>(source));
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(root.FullName, token);
+            var review = await OpenAsync(shell.Window, "Relay", "Station");
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(review.DataContext);
+            await UiTestHost.WaitForAsync(() => model.CanApply);
+            Assert.Equal(path, Assert.Single(model.Files).FullPath);
+            source.DelayNextRead = true;
+
+            await ClickAsync(review, "ApplyWorkspaceReplaceButton");
+            var readToken = await source.ReadRequested.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            var filter = review.FindControl<TextBox>("ReplaceFilesInput")!;
+            Assert.True(filter.IsEffectivelyEnabled);
+            filter.Text = "Other.ps1";
+            Assert.True(readToken.IsCancellationRequested);
+            source.FinishRead.SetResult(original);
+            await UiTestHost.WaitForAsync(() => !model.IsBusy);
+            Assert.True(review.IsVisible);
+            Assert.Empty(model.Files);
+            Assert.False(model.CanApply);
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+            Assert.DoesNotContain(vm.Documents, document => document.SourcePath == path);
+            Assert.Equal(original, await File.ReadAllTextAsync(path, token));
+            await ClickAsync(review, "ReviewWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => !model.IsBusy && model.Status == "No changes to review.");
+            review.Close();
+        }
+        finally
+        {
+            source.FinishRead.TrySetCanceled();
+            root.Delete(recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task ReviewAppliesOnlyCheckedFilesToDraftsAndUndoRestoresThePreviousDraft()
     {
@@ -202,5 +366,25 @@ public sealed class WorkspaceReplaceUiTests
         var center = control.TranslatePoint(control.Bounds.Center - control.Bounds.Position, window)!.Value;
         window.MouseDown(center, MouseButton.Left);
         if (window.IsVisible) window.MouseUp(center, MouseButton.Left);
+    }
+
+    private sealed class DelayNextReadSearch : IWorkspaceTextSearch
+    {
+        private readonly WorkspaceTextSearch _search = new();
+        public bool DelayNextRead { get; set; }
+        public TaskCompletionSource<CancellationToken> ReadRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<string?> FinishRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase, IReadOnlyList<WorkspaceTextBuffer> openBuffers,
+            CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
+            _search.FindAsync(root, query, matchCase, openBuffers, cancellationToken, files);
+
+        public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken)
+        {
+            if (!DelayNextRead) return _search.ReadSourceAsync(root, filePath, cancellationToken);
+            DelayNextRead = false;
+            ReadRequested.SetResult(cancellationToken);
+            return FinishRead.Task;
+        }
     }
 }

@@ -26,7 +26,8 @@ public sealed partial class MainWindowViewModel
             root == WorkspaceFolderPath && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) &&
             !_documentFileOperationInProgress && _activeExplorerRelocation is null;
 
-        async Task<WorkspaceReplacementReview> ReviewAsync(string _, string name, bool __, CancellationToken token)
+        async Task<WorkspaceReplacementReview> ReviewAsync(string _, string name, bool __,
+            WorkspaceSearchPathFilter? unusedFilter, CancellationToken token)
         {
             preview = null;
             if (!CanEdit()) return Stale();
