@@ -1,0 +1,65 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.InspectorObjectPickerWindow"
+        Title="Find Object" Width="560" Height="402" MinWidth="360" MinHeight="286"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="2">
+        <TextBlock Text="Find Object" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock x:Name="InspectorObjectRunspace" Foreground="#AEBBCD" FontSize="11" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#1A2838" CornerRadius="3" Padding="7,3" VerticalAlignment="Center">
+        <TextBlock Text="CAPTURED TARGETS" Foreground="#ABCBE9" FontSize="10" FontWeight="SemiBold"/>
+      </Border>
+    </Grid>
+    <TextBox Grid.Row="1" x:Name="InspectorObjectQuery" Classes="workbench-input" MinHeight="28" Padding="7,3"
+             MaxLength="180" PlaceholderText="Search name, type, source, or #number"
+             AutomationProperties.Name="Find a captured object"
+             AutomationProperties.HelpText="All search words must match. Type a number with a hash for an exact row. Up and Down move; Enter inspects."
+             TextChanged="OnQueryChanged"/>
+    <Border Grid.Row="2" Background="#121C28" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <Grid RowDefinitions="Auto,*">
+        <Border Background="#1A2838" Padding="9,4,10,4">
+          <Grid ColumnDefinitions="58,*,80" ColumnSpacing="8">
+            <TextBlock Text="ROW" FontSize="10" FontWeight="SemiBold" Foreground="#ABCBE9"/>
+            <TextBlock Grid.Column="1" Text="OBJECT / TYPE" FontSize="10" FontWeight="SemiBold" Foreground="#ABCBE9"/>
+            <TextBlock Grid.Column="2" Text="SOURCE" FontSize="10" FontWeight="SemiBold" Foreground="#ABCBE9"/>
+          </Grid>
+        </Border>
+        <ListBox Grid.Row="1" x:Name="InspectorObjectMatches" Classes="compact-list" Background="Transparent"
+                 Padding="1,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="Captured objects" SelectionChanged="OnSelectionChanged" DoubleTapped="OnObjectDoubleTapped">
+          <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:InspectorObjectChoice">
+              <Grid ColumnDefinitions="58,*,80" ColumnSpacing="8" MinHeight="32" Margin="3,0,5,0"
+                    AutomationProperties.Name="{Binding AccessibleLabel}">
+                <TextBlock Text="{Binding OrdinalLabel}" FontSize="11" Foreground="#ABCBE9" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
+                  <TextBlock Text="{Binding Identity}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding Identity}"/>
+                  <TextBlock Text="{Binding TypeName}" FontSize="10" Foreground="#BDCCDD" TextTrimming="LeadingCharacterEllipsis"
+                             ToolTip.Tip="{Binding TypeName}"/>
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="{Binding SourceKind}" FontSize="11" VerticalAlignment="Center"
+                           Foreground="#BDCCDD" TextTrimming="CharacterEllipsis"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Grid.Row="1" x:Name="InspectorObjectEmpty" Text="No matching objects" Foreground="#AEBBCD" IsVisible="False"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock x:Name="InspectorObjectStatus" Foreground="#AEBBCD" FontSize="11" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
+      <Button Grid.Column="2" x:Name="InspectorObjectAccept" Classes="workbench toolbar" Content="Inspect Object"
+              IsEnabled="False" Click="OnAcceptClick"/>
+    </Grid>
+  </Grid>
+</Window>

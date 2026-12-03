@@ -144,6 +144,8 @@ internal sealed partial class SmokeRun
         _report["CompactWorkflow"] = new { ExplorerFile = Path.GetFileName(path), Result = "North Beacon", SignalDb = -38,
             Filter = runspace.GroupedFilter?.Query, PartialDocumentTabMasked = true, BothRailsReclaimed = true,
             DraftPreserved = true, SameExecution = true };
+        await ResizeAsync(window.MinWidth, window.MinHeight);
+        await VerifyNativeObjectSearchAsync(window, runspace, selector);
 
         async Task ResizeAsync(double width, double height)
         {
@@ -207,5 +209,41 @@ internal sealed partial class SmokeRun
                 return $"'{control.Name}' at {bounds} could not be hit; actual target {ancestry}.";
             });
         }
+    }
+
+    private async Task VerifyNativeObjectSearchAsync(MainWindow window, RunspaceTabViewModel runspace, ComboBox selector)
+    {
+        Stage("Search a large object capture while leaving Properties on its original object");
+        var input = FindById<TextBox>(window, "PsaConsoleInput");
+        Peer<IValueProvider>(input).SetValue("""
+            foreach ($i in 1..2048) {
+                $side = if ($i % 2 -eq 0) { 'west' } else { 'east' }
+                [pscustomobject]@{ Name = 'Relay {0} {1:0000}' -f $side, $i; Reading = $i * 10 }
+            }
+            """);
+        Invoke(FindById<Button>(window, "PsaConsoleRun"));
+        await WaitUntilAsync(() => !runspace.IsBusy && runspace.InspectorTargets.Count == 2048 &&
+            runspace.CurrentInspectorSnapshot is { IsPreview: false });
+        var first = runspace.SelectedInspectorTarget;
+        Require(selector.Focus(), "Could not focus the native inspection target field.");
+        Press(selector, Key.Space, PhysicalKey.Space, KeyModifiers.Control);
+        var picker = await GetDialogAsync<InspectorObjectPickerWindow>(window);
+        var query = FindByName<TextBox>(picker, "InspectorObjectQuery");
+        var rows = FindByName<ListBox>(picker, "InspectorObjectMatches");
+        await WaitUntilAsync(() => query.IsFocused && rows.ItemCount == 2048 && rows.ContainerFromIndex(0) is { Bounds.Height: > 0 });
+        var visible = rows.GetVisualDescendants().OfType<ListBoxItem>().Count(row => row.IsEffectivelyVisible);
+        Require(visible is > 0 and <= 48, "Find Object did not virtualize the native list.");
+        Peer<IValueProvider>(query).SetValue("west relay output pscustomobject");
+        await WaitUntilAsync(() => rows.ItemCount == 1024);
+        Require(ReferenceEquals(first, runspace.SelectedInspectorTarget), "Filtering changed the object shown in Properties.");
+        await CaptureAsync(picker, "native-inspector-find-object.png");
+        Peer<IValueProvider>(query).SetValue("#2040");
+        await WaitUntilAsync(() => rows.ItemCount == 1 && FindByName<Button>(picker, "InspectorObjectAccept").IsEffectivelyEnabled);
+        var scale = picker.RenderScaling;
+        Press(query, Key.Enter, PhysicalKey.Enter);
+        await WaitUntilAsync(() => !picker.IsVisible && runspace.SelectedInspectorTarget?.PickerOrdinal == 2040 &&
+            runspace.InspectorEntries.Any(entry => entry is { Name: "Reading", DisplayValue: "20400" }));
+        _report["InspectorObjectSearch"] = new { Captures = 2048, VisibleContainers = visible, WestMatches = 1024,
+            SelectedOrdinal = 2040, Reading = 20400, DialogScale = scale };
     }
 }

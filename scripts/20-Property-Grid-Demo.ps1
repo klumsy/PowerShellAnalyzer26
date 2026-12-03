@@ -51,3 +51,16 @@ $telemetryDraft = [pscustomobject]@{
 }
 $telemetryDraft.Router.LatencyMs
 #endregion
+
+#region @5 Find an object in a large capture
+# Focus the Properties object selector and press Ctrl+Space.
+# Try 'west relay output', then '#2040' for Relay west 2040, Reading 20400.
+foreach ($sample in 1..2048) {
+    $district = if ($sample % 2 -eq 0) { 'west' } else { 'east' }
+    [pscustomobject]@{
+        Name     = 'Relay {0} {1:0000}' -f $district, $sample
+        District = $district
+        Reading  = $sample * 10
+    }
+}
+#endregion

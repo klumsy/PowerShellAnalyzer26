@@ -142,7 +142,7 @@
         <ComboBox x:Name="InspectorTargetPicker"
                   Classes="workbench-input"
                   AutomationProperties.Name="Inspection target"
-                  AutomationProperties.HelpText="Type an object name to find it. Use the row numbers to distinguish objects with the same name."
+                  AutomationProperties.HelpText="Type an object name for quick selection, or press Ctrl+Space to search captured objects by name, type, source, or row number."
                   IsTextSearchEnabled="True"
                   TextSearch.TextBinding="{ReflectionBinding PickerIdentity}"
                   PlaceholderText="Select an object"
@@ -344,6 +344,8 @@
                   <MenuItem Header="Clear Comparison Baseline"
                             IsEnabled="{Binding !!SelectedRunspace.InspectorBaseline}" Click="OnClearInspectorBaselineClick"/>
                   <Separator/>
+                  <MenuItem x:Name="FindInspectorObjectMenuItem" Header="Find Object..." InputGesture="Ctrl+Space"
+                            IsEnabled="{Binding !!SelectedRunspace.InspectorTargets.Count}" Click="OnFindInspectorObjectClick"/>
                   <MenuItem Header="Go to Captured Path..." InputGesture="Ctrl+G"
                             IsEnabled="{Binding !!SelectedRunspace.CurrentInspectorSnapshot}" Click="OnGoToCapturedInspectorPathClick"/>
                   <MenuItem x:Name="ShareInspectorSheetMenuItem" Header="Share Visible Properties..." Click="OnShareInspectorSheetClick">

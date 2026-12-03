@@ -37,6 +37,7 @@ public partial class InspectorToolView : UserControl
         ConfigureDetailsSizing();
         ConfigureInspectorSelection();
         ConfigureInspectorRowActions();
+        InspectorTargetPicker.AddHandler(KeyDownEvent, OnInspectorObjectSearchKeyDown, RoutingStrategies.Tunnel);
         InspectorPropertySheetList.AddHandler(KeyDownEvent, OnPropertySheetKeyDown, RoutingStrategies.Tunnel);
         InspectorDetailsTree.AddHandler(KeyDownEvent, OnInspectorTreeCopyKeyDown, RoutingStrategies.Tunnel);
         InspectorPropertyFilter.AddHandler(KeyDownEvent, OnInspectorFilterKeyDown, RoutingStrategies.Tunnel);
