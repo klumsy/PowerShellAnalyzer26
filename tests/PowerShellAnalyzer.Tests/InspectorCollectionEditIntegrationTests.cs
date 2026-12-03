@@ -23,6 +23,123 @@ public sealed class InspectorCollectionEditIntegrationTests
         $global:psaCollectionSibling
         """;
 
+    [Fact]
+    public async Task NestedArrayEditPatchesEveryPathToTheOwningNoteWithoutUpdatingOtherReferences()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("nested-edit-array");
+        var output = await RunAsync(session, """
+            $global:psaNestedGetterReads = 0
+            $samples = [int[]](12, 24)
+            $plan = [pscustomobject]@{ Samples = $samples }
+            $plan | Add-Member ScriptProperty Deferred { $global:psaNestedGetterReads++; ,$this.Samples }
+            [pscustomobject]@{ Plan = $plan; Alias = $plan; Independent = [pscustomobject]@{ Samples = $samples } }
+            """, ct);
+        var target = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var owner = Assert.IsType<PSObject>(target.Properties["Plan"].Value);
+        Assert.Same(owner, target.Properties["Alias"].Value);
+        var other = Assert.IsType<PSObject>(target.Properties["Independent"].Value);
+        var original = Samples(owner);
+        Assert.Same(original, Samples(other));
+        var capture = await CaptureAsync(session, target, ct);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorNestedCollectionEditAsync(target, capture, "$.Plan.Samples", ct));
+        Assert.Equal("$.Plan.Samples", draft.PropertyName);
+        Assert.Equal(["12", "24"], draft.Items);
+        Assert.Null(await session.OpenInspectorNestedCollectionEditAsync(target, capture, "$.Plan.Deferred", ct));
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["no", "25"], ct)).Snapshot);
+        Assert.Same(original, Samples(owner));
+
+        var applied = await session.ApplyInspectorCollectionEditAsync(draft, ["14", "25", "36"], ct);
+        var updated = Assert.IsType<ObjectInspectionSnapshot>(applied.Snapshot);
+        Assert.Same(owner, applied.Replacement?.Owner);
+        Assert.Equal(new[] { 14, 25, 36 }, Samples(owner));
+        Assert.Same(original, Samples(other));
+        Assert.Equal(new[] { 12, 24 }, original);
+        Assert.Equal(["14", "25", "36"], Assert.Single(Child(updated, "Plan").Children, node => node.Name == "Samples").Children.Select(node => node.DisplayValue));
+        Assert.Equal(["14", "25", "36"], Assert.Single(Child(updated, "Alias").Children, node => node.Name == "Samples").Children.Select(node => node.DisplayValue));
+        Assert.Equal(["12", "24"], Assert.Single(Child(updated, "Independent").Children).Children.Select(node => node.DisplayValue));
+        Assert.Equal(["14", "25", "36"], (await session.OpenInspectorNestedCollectionEditAsync(target, updated, "$.Alias.Samples", ct))?.Items);
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaNestedGetterReads"));
+    }
+
+    [Fact]
+    public async Task MapTraversalSupportsACollectionAtTheInspectionDepthLimitAndQuotesExactKeys()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("nested-edit-map");
+        var output = await RunAsync(session, """
+            $rates = [System.Collections.Generic.OrderedDictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+            $rates.Add("O'Brien", 12)
+            $station = [pscustomobject]@{ Limits = $rates }
+            [pscustomobject]@{ Stations = [ordered]@{ 'North Bay' = $station }; Other = $rates }
+            """, ct);
+        var target = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var capture = await CaptureAsync(session, target, ct);
+        const string path = "$.Stations['North Bay'].Limits";
+        var branch = Assert.Single(Assert.Single(Child(capture, "Stations").Children).Children);
+        Assert.True(branch.CanEditNestedCollection);
+        Assert.Empty(branch.Children);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorNestedCollectionEditAsync(target, capture, path, ct));
+        Assert.Equal(["O'Brien"], draft.Keys);
+
+        var result = await session.ApplyInspectorDictionaryEditAsync(draft, [new("D'Angelo", "41", 0)], ct);
+        var updated = Assert.IsType<ObjectInspectionSnapshot>(result.Snapshot);
+        var replacement = Assert.IsAssignableFrom<IDictionary>(result.Replacement?.Value);
+        Assert.Equal(41, replacement["d'angelo"]);
+        var key = Assert.Single(Assert.Single(Assert.Single(Child(updated, "Stations").Children).Children).Children);
+        Assert.Equal(path + "['D''Angelo']", key.CapturedPath);
+        Assert.Equal("41", key.DisplayValue);
+        Assert.Equal("12", Assert.Single(Child(updated, "Other").Children).DisplayValue);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedCollectionDraftCannotFollowAReboundArrayPositionOrLaterPipeline(bool runNewPipeline)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("nested-edit-stale-route");
+        var output = await RunAsync(session, """
+            $owner = [pscustomobject]@{ Samples = [int[]](3, 4) }
+            [pscustomobject]@{ Stations = @($owner) }
+            """, ct);
+        var target = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var array = Assert.IsType<object[]>(target.Properties["Stations"].Value);
+        var initial = Assert.IsType<PSObject>(array[0]);
+        var capture = await CaptureAsync(session, target, ct);
+        const string path = "$.Stations[0].Samples";
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorNestedCollectionEditAsync(target, capture, path, ct));
+        if (runNewPipeline) await RunAsync(session, "42", ct);
+        else array[0] = new PSObject();
+
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["44"], ct)).Snapshot);
+        Assert.Null(await session.OpenInspectorNestedCollectionEditAsync(target, capture, path, ct));
+        Assert.Equal(new[] { 3, 4 }, Samples(initial));
+    }
+
+    [Fact]
+    public async Task OversizedNonFiniteAndPreviewCollectionsStayReadOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("nested-edit-limits");
+        var output = await RunAsync(session, """
+            $holder = [pscustomobject]@{ Large = [int[]](1..21); NonFinite = [double[]]@([double]::NaN); Small = [int[]](5, 7) }
+            [pscustomobject]@{ Holder = $holder }
+            """, ct);
+        var target = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var capture = await CaptureAsync(session, target, ct);
+        Assert.True(Assert.Single(Child(capture, "Holder").Children, node => node.Name == "Small").CanEditNestedCollection);
+        foreach (var name in new[] { "Large", "NonFinite" })
+        {
+            var node = Assert.Single(Child(capture, "Holder").Children, child => child.Name == name);
+            Assert.False(node.CanEditNestedCollection);
+            Assert.Null(await session.OpenInspectorNestedCollectionEditAsync(target, capture, node.CapturedPath!, ct));
+        }
+        var preview = Assert.IsType<ObjectInspectionSnapshot>(await session.InspectObjectAsync(target, true, null, 0, ct));
+        Assert.Null(await session.OpenInspectorNestedCollectionEditAsync(target, preview, "$.Holder.Small", ct));
+    }
+
     [Theory]
     [InlineData("Dictionary")]
     [InlineData("OrderedDictionary")]

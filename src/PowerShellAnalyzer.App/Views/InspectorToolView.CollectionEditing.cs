@@ -12,24 +12,31 @@ public partial class InspectorToolView
 
     private async void OnInspectorEditCollectionClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { IsEffectivelyEnabled: true, IsEffectivelyVisible: true, DataContext: PropertyEntryViewModel entry })
+        if (sender is Button { IsEffectivelyEnabled: true, IsEffectivelyVisible: true, DataContext: { } row })
         {
-            await ShowInspectorCollectionEditorAsync(entry);
+            await ShowInspectorCollectionEditorAsync(row);
         }
     }
 
-    private async Task ShowInspectorCollectionEditorAsync(PropertyEntryViewModel entry)
+    private async Task ShowInspectorCollectionEditorAsync(object row)
     {
-        if (_retireInspectorCollection is not null || _edit?.Entry is { IsEditing: true } or { IsCommitting: true } ||
+        if (_retireInspectorCollection is not null || _openingNestedEditor || _edit?.Entry is { IsEditing: true } or { IsCommitting: true } ||
             DataContext is not MainWindowViewModel owner || TopLevel.GetTopLevel(this) is not Window parent ||
-            owner.CaptureInspectorCollectionContext(entry) is not { } context)
+            owner.CaptureInspectorCollectionContext(row) is not { } context)
         {
             return;
         }
 
         var runspace = context.Runspace;
+        if (row is InspectorInlineRowViewModel)
+        {
+            if (!ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace)) return;
+            SelectInlineSheetRow(runspace, row);
+            if (!owner.IsInspectorCollectionContextCurrent(context)) return;
+        }
         var source = runspace.InspectorSelectionSource;
         var sheetPath = runspace.SelectedInspectorEntry?.CapturedPath;
+        var inlinePath = runspace.InlineSelectionPath;
         var treePath = runspace.SelectedPropertyNode?.CapturedPath;
         using var lifetime = new CancellationTokenSource();
         InspectorCollectionEditorWindow? dialog = null;
@@ -83,12 +90,16 @@ public partial class InspectorToolView
             owner.PropertyChanged -= OnContextChanged;
             runspace.PropertyChanged -= OnContextChanged;
             _retireInspectorCollection = null;
+            if (row is InspectorInlineRowViewModel && dialog is not null && !lifetime.IsCancellationRequested &&
+                ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) && ReferenceEquals(runspace.InspectedTarget, context.Target) &&
+                runspace.FindInlineSheetRow(context.Path) is { } current)
+                SelectInlineSheetRow(runspace, current);
         }
 
         void OnContextChanged(object? sender, PropertyChangedEventArgs args)
         {
             if (!context.IsPublishing && (!owner.IsInspectorCollectionContextCurrent(context) ||
-                source != runspace.InspectorSelectionSource || sheetPath != runspace.SelectedInspectorEntry?.CapturedPath ||
+                source != runspace.InspectorSelectionSource || inlinePath != runspace.InlineSelectionPath || sheetPath != runspace.SelectedInspectorEntry?.CapturedPath ||
                 treePath != runspace.SelectedPropertyNode?.CapturedPath))
             {
                 Retire();

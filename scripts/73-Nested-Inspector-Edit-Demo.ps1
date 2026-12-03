@@ -47,3 +47,19 @@ function Invoke-StationReview {
 
 Invoke-StationReview
 #endregion
+
+#region @4 Edit a nested collection while browsing live results
+$relayRates = [ordered]@{ 'North pier' = 12; "O'Brien gate" = 24 }
+$nightPlan = [pscustomobject]@{ Duty = 'Night relay'; Rates = $relayRates; Samples = [int[]](4, 7, 9) }
+$stationPlan = [pscustomobject]@{
+    Station = 'Harbor station'
+    Plan = $nightPlan
+    Stations = [ordered]@{ 'North Bay' = $nightPlan }
+}
+$stationPlan
+$nightPlan
+[pscustomobject]@{ Duty = 'Separate reference'; Rates = $relayRates }
+# Select Harbor station in Properties. Expand Plan and use Edit Items on Rates
+# or Samples. Try changing North pier to 46. The separate reference keeps 12.
+# Expand Stations > North Bay to find the same Rates property through a map.
+#endregion

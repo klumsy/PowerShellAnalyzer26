@@ -182,30 +182,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         {
             DisplayValue = details,
             Children = root.Children.Select(node => node.CapturedPath == path
-                ? node with
-                {
-                    DisplayValue = updated.Value,
-                    CapturedValue = updated.CapturedValue,
-                    HasCapturedCollectionItems = values.Count > 0,
-                    CollectionContinuation = null,
-                    ComparisonKind = keys is null ? InspectionComparisonKind.Array : InspectionComparisonKind.Dictionary,
-                    ComparisonType = replacement.GetType().FullName,
-                    ComparisonChildrenComplete = true,
-                    Children = values.Select((item, index) =>
-                    {
-                        var key = keys?[index];
-                        var itemPath = key is null ? CapturedPropertyPath.Index(path, index) :
-                            CapturedPropertyPath.DictionaryKey(path, key, index);
-                        return new ObjectInspectionNode(key ?? itemPath[path.Length..], item?.GetType().Name ?? "null",
-                            DescribeValue(item, evaluate: false), [], itemPath)
-                        {
-                            CapturedValue = CaptureReusableValue(item),
-                            ComparisonKind = GetComparisonKind(item),
-                            ComparisonType = (item is PSObject wrapped ? wrapped.BaseObject : item)?.GetType().FullName ?? "null"
-                        };
-                    }).ToArray()
-                }
-                : node).ToArray()
+                ? DescribeReplacementCollectionNode(node, path, replacement, values, keys) : node).ToArray()
         }).ToArray();
         return snapshot with
         {
@@ -215,6 +192,64 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             Tree = tree
         };
     }
+
+    public static ObjectInspectionSnapshot ReplaceCapturedNestedCollection(ObjectInspectionSnapshot snapshot,
+        InspectorCollectionReplacement change, IReadOnlyList<object?> values, IReadOnlyList<string>? keys)
+    {
+        var tree = Replace(snapshot.Tree, null);
+        return ReferenceEquals(tree, snapshot.Tree) ? snapshot : snapshot with { Tree = tree };
+
+        IReadOnlyList<ObjectInspectionNode> Replace(IReadOnlyList<ObjectInspectionNode> nodes, string? memberPath)
+        {
+            ObjectInspectionNode[]? updated = null;
+            for (var index = 0; index < nodes.Count; index++)
+            {
+                var node = nodes[index];
+                ObjectInspectionNode next;
+                if (memberPath is not null && node.CapturedPath == memberPath && ReferenceEquals(node.CapturedValue?.Value, change.Previous))
+                {
+                    next = DescribeReplacementCollectionNode(node, memberPath, change.Value, values, keys);
+                }
+                else
+                {
+                    var path = ReferenceEquals(node.CapturedValue?.Value, change.Owner) && node.CapturedPath is { } ownerPath
+                        ? CapturedPropertyPath.Property(ownerPath, change.Member) : null;
+                    var children = Replace(node.Children, path);
+                    next = ReferenceEquals(children, node.Children) ? node : node with { Children = children };
+                }
+                if (!ReferenceEquals(next, node))
+                {
+                    updated ??= nodes.ToArray();
+                    updated[index] = next;
+                }
+            }
+            return updated ?? nodes;
+        }
+    }
+
+    private static ObjectInspectionNode DescribeReplacementCollectionNode(ObjectInspectionNode node, string path, object replacement,
+        IReadOnlyList<object?> values, IReadOnlyList<string>? keys) => node with
+    {
+        DisplayValue = DescribeValue(replacement, evaluate: false),
+        CapturedValue = CaptureReusableValue(replacement),
+        HasCapturedCollectionItems = values.Count > 0,
+        CollectionContinuation = null,
+        ComparisonKind = keys is null ? InspectionComparisonKind.Array : InspectionComparisonKind.Dictionary,
+        ComparisonType = replacement.GetType().FullName,
+        ComparisonChildrenComplete = true,
+        Children = values.Select((item, index) =>
+        {
+            var key = keys?[index];
+            var itemPath = key is null ? CapturedPropertyPath.Index(path, index) : CapturedPropertyPath.DictionaryKey(path, key, index);
+            return new ObjectInspectionNode(key ?? itemPath[path.Length..], item?.GetType().Name ?? "null",
+                DescribeValue(item, evaluate: false), [], itemPath)
+            {
+                CapturedValue = CaptureReusableValue(item),
+                ComparisonKind = GetComparisonKind(item),
+                ComparisonType = (item is PSObject wrapped ? wrapped.BaseObject : item)?.GetType().FullName ?? "null"
+            };
+        }).ToArray()
+    };
 
     private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken)
     {

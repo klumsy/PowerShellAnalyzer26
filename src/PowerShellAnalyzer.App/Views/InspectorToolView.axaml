@@ -570,6 +570,15 @@
                       <PathIcon Width="12" Height="12" Foreground="#9CBDE4" IsHitTestVisible="False"
                                 Data="M1,9 L1,12 4,12 11,5 8,2 Z M9,1 L12,4 13,3 A1,1 0 0 0 13,2 L11,0 A1,1 0 0 0 10,0 Z"/>
                     </Button>
+                    <Button Grid.Column="1" x:Name="InspectorEditNestedItems" Classes="inspector-sort"
+                            IsVisible="{Binding Node.CanEditNestedCollection}" Focusable="False"
+                            Width="22" MinWidth="22" MinHeight="20" Padding="0"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="Edit nested collection items" ToolTip.Tip="Edit Items (Ctrl or Cmd+Enter on the row)"
+                            Click="OnInspectorEditCollectionClick">
+                      <PathIcon Width="12" Height="12" Foreground="#9CBDE4" IsHitTestVisible="False"
+                                Data="M1,9 L1,12 4,12 11,5 8,2 Z M9,1 L12,4 13,3 A1,1 0 0 0 13,2 L11,0 A1,1 0 0 0 10,0 Z"/>
+                    </Button>
                   </Grid>
                 </Grid>
               </Border>

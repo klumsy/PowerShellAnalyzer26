@@ -291,10 +291,11 @@ public partial class InspectorToolView : UserControl
         }
 
         if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
-            e.Source is ListBoxItem { DataContext: PropertyEntryViewModel { CanEditCollection: true } collection })
+            e.Source is ListBoxItem { DataContext: PropertyEntryViewModel { CanEditCollection: true } or
+                InspectorInlineRowViewModel { Node.CanEditNestedCollection: true } } collectionRow)
         {
             e.Handled = true;
-            await ShowInspectorCollectionEditorAsync(collection);
+            await ShowInspectorCollectionEditorAsync(collectionRow.DataContext!);
             return;
         }
 

@@ -13,6 +13,8 @@ public sealed record ObjectInspectionNode(
     public CapturedInspectionValue? CapturedValue { get; internal init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool CanEditNestedNote { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanEditNestedCollection { get; init; }
     internal InspectionComparisonKind ComparisonKind { get; init; }
     internal string? ComparisonType { get; init; }
     internal bool ComparisonChildrenComplete { get; init; }

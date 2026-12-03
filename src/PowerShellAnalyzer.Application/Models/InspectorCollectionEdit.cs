@@ -22,4 +22,8 @@ public sealed record InspectorCollectionEditResult(ObjectInspectionSnapshot? Sna
 {
     public IReadOnlyList<object?>? ConfirmedItems { get; init; }
     public IReadOnlyList<string>? ConfirmedKeys { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public InspectorCollectionReplacement? Replacement { get; init; }
 }
+
+public sealed record InspectorCollectionReplacement(object Owner, string Member, object Previous, object Value);

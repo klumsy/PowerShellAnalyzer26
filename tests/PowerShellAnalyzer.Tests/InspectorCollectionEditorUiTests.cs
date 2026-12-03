@@ -25,6 +25,88 @@ public sealed class InspectorCollectionEditorUiTests
     private const string ItemPath = "$.Samples[1]";
     private const string OtherItemsPath = "$.OtherItems";
 
+    [AvaloniaFact]
+    public async Task NestedCollectionDialogUsesTheSelectedPathAndRefreshesLiveResultAliases()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 1100;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(276);
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.IsHierarchicalResultsMode = true;
+        runspace.CommandText = """
+            $map = [ordered]@{ 'North pier' = 12; "O'Brien gate" = 24 }
+            $plan = [pscustomobject]@{ Duty = 'Night relay'; Rates = $map }
+            [pscustomobject]@{ Station = 'Harbor station'; Plan = $plan }
+            $plan
+            [pscustomobject]@{ Duty = 'Separate reference'; Rates = $map }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 3);
+        var source = runspace.HierarchicalResultsTreeSource!;
+        var nested = await ExpandChild(new IndexPath(0), "Plan");
+        var edited = await ExpandChild(nested, "Rates");
+        var alias = await ExpandChild(new IndexPath(1), "Rates");
+        var unaffected = await ExpandChild(new IndexPath(2), "Rates");
+        var original = Node(edited).RawValue;
+        Assert.Same(original, Node(alias).RawValue);
+        Assert.Same(original, Node(unaffected).RawValue);
+
+        var target = Assert.IsType<InspectorTargetViewModel>(runspace.FindInspectorTarget(Assert.IsType<PSObject>(runspace.ResultRows[0])));
+        runspace.SelectedInspectorTarget = target;
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var sheet = UiTestHost.FindRequiredDescendant<ListBox>(inspector, "InspectorPropertySheetList");
+        await UiTestHost.WaitForAsync(() => runspace.InspectionRequest is null &&
+            runspace.InspectorEntries.Any(entry => entry is { Name: "Plan", CanExpandInline: true }));
+        var plan = Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Plan");
+        await UiTestHost.WaitForAsync(() => sheet.ContainerFromItem(plan) is { Bounds.Height: > 0 });
+        Click(UiTestHost.FindRequiredDescendant<Button>(sheet.ContainerFromItem(plan)!, "InspectorRootDisclosure"));
+        const string path = "$.Plan.Rates";
+        await UiTestHost.WaitForAsync(() => Row() is { Bounds.Height: > 0 } &&
+            runspace.FindInlineSheetRow(path) is { Node.CanEditNestedCollection: true });
+        var transcript = runspace.TranscriptBlocks.Count;
+        Click(UiTestHost.FindRequiredDescendant<Button>(Row()!, "InspectorEditNestedItems"));
+        var cancelled = await FindDialogAsync(window, path, "Value types vary by key", "2 keys");
+        DialogControl<TextBox>(cancelled, "CollectionValue").Text = "99";
+        cancelled.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await WaitForDismissalAsync(window, cancelled);
+        Assert.Same(original, Node(edited).RawValue);
+
+        Click(Row()!);
+        window.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+        var dialog = await FindDialogAsync(window, path, "Value types vary by key", "2 keys");
+        DialogControl<TextBox>(dialog, "CollectionValue").Text = "46";
+        await CaptureAsync(dialog, "inspector-nested-collection-editor.png", shell.ContentRoot);
+        Click(DialogControl<Button>(dialog, "CollectionApply"));
+        await WaitForDismissalAsync(window, dialog);
+        await UiTestHost.WaitForAsync(() => Node(edited).Children.FirstOrDefault()?.Contents == "46" && Row() is { IsFocused: true });
+        Assert.Equal("46", Node(alias).Children[0].Contents);
+        Assert.Same(Node(alias).RawValue, Node(edited).RawValue);
+        Assert.Same(original, Node(unaffected).RawValue);
+        Assert.Equal("12", Node(unaffected).Children[0].Contents);
+        Assert.Same(source, runspace.HierarchicalResultsTreeSource);
+        Assert.Same(target, runspace.InspectedTarget);
+        Assert.Equal(transcript, runspace.TranscriptBlocks.Count);
+        Assert.True(runspace.FindInlineSheetRow(path)!.Node.CanEditNestedCollection);
+        await CaptureAsync(window, "inspector-nested-collection-applied.png", shell.ContentRoot);
+
+        ListBoxItem? Row() => runspace.FindInlineSheetRow(path) is { } row ? sheet.ContainerFromItem(row) as ListBoxItem : null;
+        HierarchicalResultNodeViewModel Node(IndexPath index) => source.TryGetModelAt(index, out var node) ? node! : throw new InvalidOperationException();
+        async Task<IndexPath> ExpandChild(IndexPath parent, string name)
+        {
+            source.Expand(parent);
+            await UiTestHost.WaitForAsync(() => Node(parent).Children.Any(child => child.Name == name));
+            var child = Assert.Single(Node(parent).Children, item => item.Name == name);
+            var index = parent.Append(Node(parent).Children.IndexOf(child));
+            source.Expand(index);
+            await UiTestHost.WaitForAsync(() => Node(index).Children.Count != 0);
+            return index;
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]

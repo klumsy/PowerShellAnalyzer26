@@ -1,13 +1,20 @@
 using System.Collections;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal InspectorCollectionContext? CaptureInspectorCollectionContext(PropertyEntryViewModel entry)
+    internal InspectorCollectionContext? CaptureInspectorCollectionContext(object row)
     {
-        if (!entry.CanEditCollection || SelectedRunspace is not
+        var path = row switch
+        {
+            PropertyEntryViewModel { CanEditCollection: true } entry => entry.CapturedPath,
+            InspectorInlineRowViewModel { Node.CanEditNestedCollection: true } nested => nested.Node.CapturedPath,
+            _ => null
+        };
+        if (path is null || SelectedRunspace is not
             {
                 InspectedTarget: { DebuggerScope: null } target,
                 InspectorSessionSnapshot: { IsPreview: false } authority,
@@ -17,7 +24,7 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        var context = new InspectorCollectionContext(runspace, target, entry, authority, projection);
+        var context = new InspectorCollectionContext(runspace, target, row, path, authority, projection);
         return IsInspectorCollectionContextCurrent(context) ? context : null;
     }
 
@@ -28,11 +35,17 @@ public sealed partial class MainWindowViewModel
         ReferenceEquals(context.Runspace.InspectorSessionSnapshot, context.Authority) &&
         ReferenceEquals(context.Runspace.CurrentInspectorSnapshot, context.Projection) &&
         context.Runspace.InspectionRequest is null && !context.Runspace.IsWatchResumePending &&
-        CanInspectTargetLive(context.Runspace, context.Target) && context.Runspace.InspectorEntries.Contains(context.Entry);
+        CanInspectTargetLive(context.Runspace, context.Target) && (context.Row switch
+        {
+            PropertyEntryViewModel entry => context.Runspace.InspectorEntries.Contains(entry),
+            InspectorInlineRowViewModel inline => ReferenceEquals(context.Runspace.FindInlineSheetRow(context.Path), inline),
+            _ => false
+        });
 
     internal Task<InspectorCollectionEditDraft?> OpenInspectorCollectionAsync(InspectorCollectionContext context,
-        CancellationToken cancellationToken) => context.Runspace.Session.OpenInspectorCollectionEditAsync(
-            context.Target.RawValue, context.Authority, context.Entry.Name, cancellationToken);
+        CancellationToken cancellationToken) => context.Row is PropertyEntryViewModel entry
+        ? context.Runspace.Session.OpenInspectorCollectionEditAsync(context.Target.RawValue, context.Authority, entry.Name, cancellationToken)
+        : context.Runspace.Session.OpenInspectorNestedCollectionEditAsync(context.Target.RawValue, context.Authority, context.Path, cancellationToken);
 
     internal static void DiscardInspectorCollection(InspectorCollectionContext context, InspectorCollectionEditDraft draft) =>
         context.Runspace.Session.DiscardInspectorCollectionEdit(draft);
@@ -67,18 +80,15 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        var member = context.Entry.Name;
-        var previous = context.Authority.SummaryEntries.FirstOrDefault(entry => entry.Name == member && entry.CanEditCollection);
-        var confirmed = updated.SummaryEntries.FirstOrDefault(entry => entry.Name == member && entry.CanEditCollection);
         IResultHierarchyCollectionEdit? resultsEdit = null;
-        if (previous?.RawValue is { } oldValue && result.ConfirmedItems is { } values)
+        if (result is { Replacement: { } change, ConfirmedItems: { } values })
         {
-            resultsEdit = confirmed?.RawValue switch
+            resultsEdit = change.Value switch
             {
                 Array replacement when values.Count == replacement.Length =>
-                    new ResultHierarchyArrayEdit(context.Target.RawValue, member, oldValue, replacement, values),
+                    new ResultHierarchyArrayEdit(change.Owner, change.Member, change.Previous, replacement, values),
                 IDictionary replacement when result.ConfirmedKeys is { } keys && keys.Count == values.Count =>
-                    new ResultHierarchyDictionaryEdit(context.Target.RawValue, member, oldValue, replacement, keys, values),
+                    new ResultHierarchyDictionaryEdit(change.Owner, change.Member, change.Previous, replacement, keys, values),
                 _ => null
             };
         }
@@ -91,7 +101,7 @@ public sealed partial class MainWindowViewModel
                 try
                 {
                     ApplyInspectorSnapshot(runspace, updated, CaptureInspectorSelection(runspace),
-                        displaySnapshot: PreserveOtherPagedBranches(context, updated));
+                        displaySnapshot: PreserveOtherPagedBranches(context, updated, result));
                 }
                 finally
                 {
@@ -107,7 +117,7 @@ public sealed partial class MainWindowViewModel
     }
 
     private static ObjectInspectionSnapshot? PreserveOtherPagedBranches(InspectorCollectionContext context,
-        ObjectInspectionSnapshot updated)
+        ObjectInspectionSnapshot updated, InspectorCollectionEditResult result)
     {
         if (ReferenceEquals(context.Authority, context.Projection) || context.Projection.Tree.Count != 1 ||
             updated.Tree.Count != 1)
@@ -115,8 +125,12 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
+        if (context.Row is InspectorInlineRowViewModel)
+            return result is { Replacement: { } change, ConfirmedItems: { } items }
+                ? ObjectInspectionService.ReplaceCapturedNestedCollection(context.Projection, change, items, result.ConfirmedKeys) : null;
+
         var root = updated.Tree[0];
-        var path = context.Entry.CapturedPath;
+        var path = context.Path;
         var branch = root.Children.Single(child => child.CapturedPath == path);
         return updated with
         {
@@ -128,7 +142,7 @@ public sealed partial class MainWindowViewModel
     }
 
     internal sealed record InspectorCollectionContext(RunspaceTabViewModel Runspace, InspectorTargetViewModel Target,
-        PropertyEntryViewModel Entry, ObjectInspectionSnapshot Authority, ObjectInspectionSnapshot Projection)
+        object Row, string Path, ObjectInspectionSnapshot Authority, ObjectInspectionSnapshot Projection)
     {
         internal bool IsPublishing { get; set; }
     }

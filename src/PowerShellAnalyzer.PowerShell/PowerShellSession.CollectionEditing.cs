@@ -18,12 +18,21 @@ public sealed partial class PowerShellSession
     private readonly ConditionalWeakTable<InspectorCollectionEditDraft, CollectionEditLease> _collectionEditLeases = new();
     private long _collectionEditWriteVersion;
 
-    public async Task<InspectorCollectionEditDraft?> OpenInspectorCollectionEditAsync(object target,
-        ObjectInspectionSnapshot snapshot, string propertyName, CancellationToken cancellationToken = default)
+    public Task<InspectorCollectionEditDraft?> OpenInspectorCollectionEditAsync(object target,
+        ObjectInspectionSnapshot snapshot, string propertyName, CancellationToken cancellationToken = default) =>
+        OpenCollectionSlotAsync(target, snapshot, CapturedPropertyPath.Property(CapturedPropertyPath.Root, propertyName),
+            nested: false, cancellationToken);
+
+    public Task<InspectorCollectionEditDraft?> OpenInspectorNestedCollectionEditAsync(object target,
+        ObjectInspectionSnapshot snapshot, string path, CancellationToken cancellationToken = default) =>
+        OpenCollectionSlotAsync(target, snapshot, path, nested: true, cancellationToken);
+
+    private async Task<InspectorCollectionEditDraft?> OpenCollectionSlotAsync(object target,
+        ObjectInspectionSnapshot snapshot, string path, bool nested, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_collectionEditOwners.TryGetValue(snapshot, out var owner) || !ReferenceEquals(owner.Target, target) ||
-            owner.Slots.FirstOrDefault(slot => slot.Entry.Name == propertyName) is not { } captured)
+            owner.Slots.FirstOrDefault(slot => slot.Path == path && (slot.Entry is null) == nested) is not { } captured)
         {
             return null;
         }
@@ -50,12 +59,13 @@ public sealed partial class PowerShellSession
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (GetCollectionEditStamp() is not { } stamp || stamp.ExecutionVersion != executionVersion ||
+                        stamp.ExecutionVersion != owner.ExecutionVersion ||
                         !IsCollectionRunspaceIdle() || !OwnsCollectionEdit(snapshot, owner) ||
-                        !MatchesCapturedSlot(target, captured))
+                        !MatchesCapturedSlot(captured))
                     {
                         return null;
                     }
-                    var draft = CreateCollectionEditDraft(propertyName, captured.State);
+                    var draft = CreateCollectionEditDraft(nested ? captured.Path : captured.Note.Name, captured.State);
                     _collectionEditLeases.Add(draft, new(snapshot, owner, captured, stamp));
                     return draft;
                 }
@@ -117,19 +127,21 @@ public sealed partial class PowerShellSession
         object replacement = parsed;
         ObjectInspectionSnapshot? updated = null;
         IReadOnlyList<object?>? confirmedItems = null;
+        InspectorCollectionReplacement? change = null;
         if (!EqualsCollectionProposal(state, proposed))
         {
             confirmedItems = Array.AsReadOnly(parsed.Cast<object?>().ToArray());
             if (proposed.Keys is { } keys)
             {
-                var map = BuildReplacementDictionary(original.RawValue, proposed, confirmedItems);
-                replacement = map;
-                updated = ObjectInspectionService.ReplaceCapturedDictionary(snapshot, original.Entry, map, confirmedItems, keys);
+                replacement = BuildReplacementDictionary(original.RawValue, proposed, confirmedItems);
             }
-            else
-            {
-                updated = ObjectInspectionService.ReplaceCapturedArray(snapshot, original.Entry, parsed);
-            }
+            change = new(original.Container, original.Note.Name, original.RawValue, replacement);
+            updated = original.Entry is not { } entry
+                ? ObjectInspectionService.ReplaceCapturedNestedCollection(snapshot, change, confirmedItems, proposed.Keys)
+                : replacement is IDictionary map
+                    ? ObjectInspectionService.ReplaceCapturedDictionary(snapshot, entry, map, confirmedItems, proposed.Keys!)
+                    : ObjectInspectionService.ReplaceCapturedArray(snapshot, entry, parsed);
+            if (ReferenceEquals(updated, snapshot)) return new(null, CollectionChanged);
         }
         var updatedSlots = updated is null ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement, proposed);
 
@@ -139,7 +151,7 @@ public sealed partial class PowerShellSession
             cancellationToken.ThrowIfCancellationRequested();
             if (!_collectionEditLeases.TryGetValue(draft, out var currentLease) || !ReferenceEquals(currentLease, lease) ||
                 GetCollectionEditStamp() != stamp || !IsCollectionRunspaceIdle() || !OwnsCollectionEdit(snapshot, owner) ||
-                !MatchesCapturedSlot(owner.Target, original))
+                !MatchesCapturedSlot(original))
             {
                 _collectionEditLeases.Remove(draft);
                 return new(null, CollectionChanged);
@@ -162,7 +174,8 @@ public sealed partial class PowerShellSession
             return new(updated, null)
             {
                 ConfirmedItems = confirmedItems,
-                ConfirmedKeys = proposed.Keys is { } keys ? Array.AsReadOnly(keys) : null
+                ConfirmedKeys = proposed.Keys is { } keys ? Array.AsReadOnly(keys) : null,
+                Replacement = change
             };
         }
     }
@@ -249,14 +262,14 @@ public sealed partial class PowerShellSession
     private static CollectionEditSlot[] AdvanceCollectionEditSlots(CollectionEditOwner owner, CollectionEditSlot original,
         ObjectInspectionSnapshot updated, object replacement, CollectionEditState state)
     {
-        var updatedEntry = updated.SummaryEntries.Single(entry => entry.Name == original.Entry.Name);
-        var updatedSlot = original with
+        var advanced = state with { Values = (Array)state.Values.Clone() };
+        return owner.Slots.Select(slot => ReferenceEquals(slot.Container, original.Container) && ReferenceEquals(slot.Note, original.Note)
+            ? slot with
         {
-            Entry = updatedEntry,
+            Entry = slot.Entry is null ? null : updated.SummaryEntries.Single(entry => entry.Name == slot.Note.Name),
             RawValue = replacement,
-            State = state with { Values = (Array)state.Values.Clone() }
-        };
-        return owner.Slots.Select(slot => ReferenceEquals(slot, original) ? updatedSlot : slot).ToArray();
+            State = advanced
+        } : slot).ToArray();
     }
 
     private bool TryClaimCollectionEditGate()
@@ -298,51 +311,39 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private ObjectInspectionSnapshot CaptureCollectionEdits(object target, ObjectInspectionSnapshot snapshot)
+    private ObjectInspectionSnapshot CaptureCollectionEdits(object target, ObjectInspectionSnapshot snapshot, CancellationToken token = default)
     {
-        if (snapshot.IsPreview || target is not PSObject { BaseObject: PSCustomObject } || snapshot.Tree.Count != 1)
+        if (snapshot is not { IsPreview: false, Tree: [var root] } || GetCollectionEditStamp() is not { } stamp)
         {
             return snapshot;
         }
 
-        var root = snapshot.Tree[0];
         var entries = snapshot.SummaryEntries.ToArray();
         var slots = new List<CollectionEditSlot>();
+        var changed = false;
         for (var index = 0; index < entries.Length; index++)
         {
+            token.ThrowIfCancellationRequested();
             var entry = entries[index];
-            if (!entry.IsWritable || entry.IsError || entry.RawValue is not { } raw ||
-                ReadEditableCollection(raw) is not { } state)
-            {
-                continue;
-            }
-
             var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
-            var branch = root.Children.FirstOrDefault(node => node.CapturedPath == path);
-            if (branch is not { CollectionContinuation: null } ||
-                !branch.HasCapturedCollectionItems && state.Values.Length != 0 ||
-                branch.Children.Count != state.Values.Length || ReadCollectionNote(target, entry.Name) is not { } note ||
-                !ReferenceEquals(note.Value, raw))
+            var slot = entry is { IsWritable: true, IsError: false, RawValue: { } raw } &&
+                root.Children.FirstOrDefault(node => node.CapturedPath == path) is { } branch
+                ? CaptureCollectionSlot(target, branch, raw, [], entry) : null;
+            var editable = slot is not null;
+            if (editable != entry.CanEditCollection)
             {
-                continue;
+                changed = true;
+                entries[index] = entry with { CanEditCollection = editable };
             }
-
-            if (!CapturedItemsMatch(path, branch, state))
-            {
-                continue;
-            }
-
-            var editable = entry with { CanEditCollection = true };
-            entries[index] = editable;
-            slots.Add(new(editable, note, raw, state));
+            if (slot is not null) slots.Add(slot with { Entry = entries[index] });
         }
-        if (slots.Count == 0)
+        var annotated = ReferenceEquals(root.CapturedValue?.Value, target) ? CaptureNestedCollectionSlots(root, slots, [], token) : root;
+        var captured = !changed && ReferenceEquals(annotated, root) && slots.Count == 0 ? snapshot : snapshot with
         {
-            return snapshot;
-        }
-
-        var captured = snapshot with { SummaryEntries = Array.AsReadOnly(entries) };
-        _collectionEditOwners.Add(captured, new(target, slots.ToArray()));
+            SummaryEntries = changed ? Array.AsReadOnly(entries) : snapshot.SummaryEntries,
+            Tree = ReferenceEquals(annotated, root) ? snapshot.Tree : [annotated]
+        };
+        if (slots.Count > 0) _collectionEditOwners.Add(captured, new(target, slots.ToArray(), stamp.ExecutionVersion));
         return captured;
     }
 
@@ -371,9 +372,10 @@ public sealed partial class PowerShellSession
         extended.Members[propertyName] is PSNoteProperty { IsSettable: true, IsInstance: true } note &&
         note.GetType() == typeof(PSNoteProperty) && note.Name == propertyName ? note : null;
 
-    private static bool MatchesCapturedSlot(object target, CollectionEditSlot captured)
+    private static bool MatchesCapturedSlot(CollectionEditSlot captured)
     {
-        if (!ReferenceEquals(ReadCollectionNote(target, captured.Entry.Name), captured.Note) ||
+        if (!captured.Route.All(static step => step()) ||
+            !ReferenceEquals(ReadCollectionNote(captured.Container, captured.Note.Name), captured.Note) ||
             !ReferenceEquals(captured.Note.Value, captured.RawValue))
         {
             return false;
@@ -475,9 +477,9 @@ public sealed partial class PowerShellSession
     }
 
     private readonly record struct CollectionEditStamp(long ExecutionVersion, long WriteVersion);
-    private sealed record CollectionEditOwner(object Target, CollectionEditSlot[] Slots);
-    private sealed record CollectionEditSlot(ObjectInspectionEntry Entry, PSNoteProperty Note, object RawValue,
-        CollectionEditState State);
+    private sealed record CollectionEditOwner(object Target, CollectionEditSlot[] Slots, long ExecutionVersion);
+    private sealed record CollectionEditSlot(string Path, object Container, PSNoteProperty Note, object RawValue,
+        CollectionEditState State, Func<bool>[] Route, ObjectInspectionEntry? Entry = null);
     private sealed record CollectionEditState(Type ElementType, Array Values,
         string[]? Keys = null, object? Comparer = null, Type[]? ItemTypes = null);
     private sealed record CollectionEditLease(ObjectInspectionSnapshot Snapshot, CollectionEditOwner Owner,

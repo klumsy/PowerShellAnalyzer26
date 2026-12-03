@@ -34,7 +34,7 @@ public sealed partial class PowerShellSession
                 cancellationToken: cancellationToken, evaluateDeferred: evaluateDeferred));
             if (debuggerStop is null)
             {
-                snapshot = CaptureCollectionEdits(target, snapshot);
+                snapshot = CaptureCollectionEdits(target, snapshot, cancellationToken);
                 if (!evaluateDeferred) snapshot = CaptureNestedNoteEdits(target, snapshot, cancellationToken);
             }
             else if (!evaluateDeferred && local is not null && CaptureDebuggerNestedRoot(debuggerStop, debuggerFrame, local, target) is { } root)
