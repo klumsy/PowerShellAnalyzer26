@@ -11,7 +11,7 @@ internal static class DeclaredOutputTypeCompletion
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     internal static CompletionItem[]? TryComplete(string source, int caret, WorkspaceCompletionRequest? request,
-        Func<WorkspaceCompletionRequest, Declaration?> resolve, Func<VariablePath, bool> hasLiveVariable,
+        Func<WorkspaceCompletionRequest, VariablePath?, Declaration?> resolve, Func<VariablePath, bool> hasLiveVariable,
         Func<string, VariablePath?, IDefinitionDiskWitness?> witnessDraftBinding,
         Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
@@ -20,7 +20,8 @@ internal static class DeclaredOutputTypeCompletion
     {
         var original = request?.Caller.Text ?? source;
         var mightBeLocal = original.Contains("OutputType", StringComparison.OrdinalIgnoreCase);
-        var mightBeExternal = request is not null && (PowerShellScriptParseService.MightImportWorkspaceModule(original) ||
+        var mightBeExternal = request is not null && (WorkspaceScriptInvocation.MightCallScript(original) ||
+            PowerShellScriptParseService.MightImportWorkspaceModule(original) ||
             original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase));
         if (original.Length > 65_536 || caret <= 0 || caret > original.Length ||
             !mightBeLocal && !mightBeExternal ||
@@ -42,18 +43,19 @@ internal static class DeclaredOutputTypeCompletion
         }
         if (script is null || errors.Length != 0 ||
             (FindMember(script, text, caret, inserted, hasLiveVariable) ?? FindProperty(script, text, caret)) is not { } slot ||
-            slot.Producer is not { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0,
-                CommandElements: [StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name, ..] } ||
+            slot.Producer is not { InvocationOperator: TokenKind.Unknown or TokenKind.Ampersand, Redirections.Count: 0,
+                CommandElements: [var name, ..] } ||
             name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(slot.Producer))
             return null;
 
         var declaration = mightBeLocal && preamble is null
-            ? ReadDraftDeclaration(script, slot, name, tokens, errors, witnessDraftBinding, token) : null;
+            && slot.Producer.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } bare
+            ? ReadDraftDeclaration(script, slot, bare, tokens, errors, witnessDraftBinding, token) : null;
         // Existing SDK inference (and custom completion) wins for same-buffer declarations.
         if (declaration is not null && readNative().Length > 0) return null;
         if (declaration is null && mightBeExternal && request is not null)
-            declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset });
-        if (declaration is null || GetDeclaredType(declaration.Function) is not { } type) return null;
+            declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Receiver);
+        if (declaration is null) return null;
         var witness = declaration.Witness;
         if (slot.Consumer is { } consumer)
         {
@@ -67,7 +69,7 @@ internal static class DeclaredOutputTypeCompletion
 
         // Ask the SDK only about a typed null and an exact member prefix. Neither
         // the source producer nor an argument completer on the consumer can run here.
-        var probe = $"([{type}]$null).";
+        var probe = $"([{declaration.TypeName}]$null).";
         var rows = complete(probe + slot.Prefix, probe.Length + slot.Prefix.Length);
         return rows.Where(row => row.ReplacementIndex == probe.Length && row.ReplacementLength == slot.Prefix.Length &&
                 (row.Kind == CompletionKind.Property || slot.Consumer?.IsMember != false && row.Kind == CompletionKind.Method))
@@ -110,9 +112,9 @@ internal static class DeclaredOutputTypeCompletion
         }
 
         if (CommandSignatureContext.FindDraftFunction(script, slot.Producer, name.Value, tokens, errors) is not { } function ||
-            GetDeclaredType(function, script) is null || witnessBinding(name.Value, slot.Receiver) is not { } witness)
+            GetDeclaredType(function.Body, script) is not { } type || witnessBinding(name.Value, slot.Receiver) is not { } witness)
             return null;
-        return new(function, $"{function.Name} in this draft", new HashSet<string>(Names), witness);
+        return new(type, $"{function.Name} in this draft", new HashSet<string>(Names), witness);
     }
 
     private static Slot? FindMember(ScriptBlockAst script, string text, int caret, bool inserted, Func<VariablePath, bool> hasLiveVariable)
@@ -202,13 +204,13 @@ internal static class DeclaredOutputTypeCompletion
         return null;
     }
 
-    private static string? GetDeclaredType(FunctionDefinitionAst function, ScriptBlockAst? draft = null)
+    internal static string? GetDeclaredType(ScriptBlockAst body, ScriptBlockAst? typeScope = null)
     {
-        var attributes = function.Body.ParamBlock?.Attributes.Where(attribute => attribute.TypeName.FullName is var name &&
+        var attributes = body.ParamBlock?.Attributes.Where(attribute => attribute.TypeName.FullName is var name &&
             (Names.Equals(name, "OutputType") || Names.Equals(name, "OutputTypeAttribute") ||
              Names.Equals(name, "System.Management.Automation.OutputTypeAttribute"))).Take(2).ToArray();
         if (attributes is not [{ NamedArguments.Count: 0, PositionalArguments: [TypeExpressionAst literal] } attribute] ||
-            draft?.Find(node => node is TypeDefinitionAst declared && (Names.Equals(declared.Name, "OutputType") ||
+            typeScope?.Find(node => node is TypeDefinitionAst declared && (Names.Equals(declared.Name, "OutputType") ||
                 Names.Equals(declared.Name, "OutputTypeAttribute") || Names.Equals(declared.Name, literal.TypeName.FullName)), true) is not null ||
             attribute.TypeName.GetReflectionAttributeType() != typeof(OutputTypeAttribute) ||
             literal.TypeName is not TypeName || MethodSignatureContext.ResolveType(literal.TypeName) is not { FullName: { } name } type ||
@@ -218,7 +220,7 @@ internal static class DeclaredOutputTypeCompletion
         return name;
     }
 
-    internal sealed record Declaration(FunctionDefinitionAst Function, string Path, IReadOnlySet<string> PossibleShadows,
+    internal sealed record Declaration(string TypeName, string Path, IReadOnlySet<string> PossibleShadows,
         IDefinitionDiskWitness Witness);
     private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
         VariablePath? Receiver = null);

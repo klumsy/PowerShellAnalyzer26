@@ -96,7 +96,22 @@ internal static class WorkspaceScriptInvocation
              type.Name.Equals("ValidateSetAttribute", StringComparison.OrdinalIgnoreCase)), true) is not null;
     }
 
-    private static Call? Find(WorkspaceCompletionRequest request, bool onName, CancellationToken token, RelativeContext? relativeContext)
+    internal static OutputProjection? ReadOutput(WorkspaceCompletionRequest request, Func<string, bool> hasOverride,
+        CancellationToken token, RelativeContext? relative)
+    {
+        if (Find(request, onName: true, token, relative, resultProducer: true) is not { } call ||
+            hasOverride(call.InvocationPath) || EditorDraftScope.HasUncertainParameters(call.Command) ||
+            ReadTarget(call, request.OpenScripts, token) is not { Script.DynamicParamBlock: null } target ||
+            DeclaredOutputTypeCompletion.GetDeclaredType(target.Script, target.Script) is not { } type ||
+            !target.Witness.IsCurrent(token)) return null;
+
+        var declarations = target.Script.FindAll(node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
+            .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(new(type, call.RelativePath, declarations, target.Witness), call.InvocationPath, call.Relative?.Directory);
+    }
+
+    private static Call? Find(WorkspaceCompletionRequest request, bool onName, CancellationToken token,
+        RelativeContext? relativeContext, bool resultProducer = false)
     {
         var (workspaceRoot, caller, caret, _) = request;
         var text = caller.Text;
@@ -114,7 +129,8 @@ internal static class WorkspaceScriptInvocation
             return null;
 
         var name = command.CommandElements[0];
-        if (onName && (caret < name.Extent.StartOffset || caret > name.Extent.EndOffset))
+        if (onName && (caret < name.Extent.StartOffset || caret > name.Extent.EndOffset) ||
+            resultProducer && command.InvocationOperator == TokenKind.Dot)
             return null;
 
         string? targetPath = null;
@@ -140,7 +156,7 @@ internal static class WorkspaceScriptInvocation
 
         if (targetPath is null || DiskSiblingSource.NormalizeLocalPath(targetPath) is not { } path || Paths.Equals(callerPath, path) ||
             !Path.GetExtension(path).Equals(".ps1", StringComparison.OrdinalIgnoreCase) || !WorkspaceModuleExports.IsInside(root, path) ||
-            !HasStablePathBindings(script, command, token) || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
+            !HasStablePathBindings(script, command, token, resultProducer) || !DiskSiblingSource.IsOrdinaryFile(callerPath, token))
             return null;
         return new(callerPath, path, invocationPath!, Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'),
             script, tokens, command, relativeUse);
@@ -165,12 +181,14 @@ internal static class WorkspaceScriptInvocation
              raw.Length >= 2 && raw[1..^1].SequenceEqual(literal.Value));
     }
 
-    private static bool HasStablePathBindings(ScriptBlockAst script, CommandAst command, CancellationToken token)
+    private static bool HasStablePathBindings(ScriptBlockAst script, CommandAst command, CancellationToken token, bool resultProducer)
     {
         // Even an absolute PowerShell command path can be the name of an alias.
         // Don't infer past an arbitrary command, nested scope or prior iteration.
         if (command.Parent is not PipelineAst pipeline || pipeline.PipelineElements[0] != command ||
-            script.EndBlock is not { Unnamed: true, Traps: null or { Count: 0 } } root || !ReferenceEquals(pipeline.Parent, root) ||
+            script.EndBlock is not { Unnamed: true, Traps: null or { Count: 0 } } root ||
+            (resultProducer ? DeclaredOutputTypeCompletion.FindProducerStatement(pipeline, root)
+                : ReferenceEquals(pipeline.Parent, root) ? pipeline : null) is not { } use ||
             script.ParamBlock?.Parameters.Any(parameter => IsScriptRoot(parameter.Name)) == true ||
             DraftFunctionSignature.Read(script, null, token, allowLiteralValidateSet: true) is null)
             return false;
@@ -178,7 +196,7 @@ internal static class WorkspaceScriptInvocation
         foreach (var statement in root.Statements)
         {
             token.ThrowIfCancellationRequested();
-            if (ReferenceEquals(statement, pipeline)) return true;
+            if (ReferenceEquals(statement, use)) return true;
             if (SplatKeyCompletion.IsVerifiedSourceInitializer(statement, command) ||
                 statement is FunctionDefinitionAst definition && CommandSignatureContext.IsBareName(definition.Name) ||
                 statement is AssignmentStatementAst
@@ -211,6 +229,7 @@ internal static class WorkspaceScriptInvocation
 
     public sealed record DefinitionProjection(WorkspaceScriptDefinitionLocation Location, string InvocationPath, string? Directory);
     public sealed record SignatureProjection(CommandSignatureHelp Help, string InvocationPath, string? Directory);
+    internal sealed record OutputProjection(DeclaredOutputTypeCompletion.Declaration Declaration, string InvocationPath, string? Directory);
     private sealed record Call(string CallerPath, string TargetPath, string InvocationPath, string RelativePath,
         ScriptBlockAst Caller, Token[] Tokens, CommandAst Command, RelativeContext? Relative);
     private sealed record Target(WorkspaceScriptSnapshot Source, ScriptBlockAst Script, Token[] Tokens, bool FromDraft, Witness Witness);

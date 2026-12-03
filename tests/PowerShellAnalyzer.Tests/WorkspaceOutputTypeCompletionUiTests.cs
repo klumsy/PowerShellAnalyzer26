@@ -11,6 +11,71 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceOutputTypeCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task CompanionOutputRepairsTheExactPropertyAndRetiresWhenTheTargetDraftChanges()
+    {
+        using var files = new WorkspaceScriptInvocationTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(files.Target, CompanionOutputCompletionTests.Producer, token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.Target, token);
+        var dependency = vm.SelectedDocument!;
+        await vm.OpenDocumentFromPathAsync(files.Caller, token);
+        var caller = vm.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        const string prefix = WorkspaceScriptInvocationTests.Call + " -Station 'North' |\n    Select-Object -Property Name,";
+        const string suffix = " # preserve this";
+        const string draft = prefix + "ExtTypo" + suffix;
+        window.Width = 1200;
+        window.Height = 770;
+        SetDraft();
+        await CompleteAsync();
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("Declared output: jobs/Route plan.ps1", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "companion-output-completion.png", shell.ContentRoot)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => caller.Text == prefix + "Extension" + suffix);
+        Assert.Equal(prefix.Length + "Extension".Length, caller.CaretOffset);
+        Assert.False(File.Exists(files.ExecutionMarker));
+
+        SetDraft();
+        await CompleteAsync();
+        dependency.Text = "[OutputType([datetime])]\nparam()\nthrow 'Do not run'";
+        await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+        Assert.Equal(draft, caller.Text);
+        caller.Text = prefix + "DayTypo" + suffix;
+        caller.CaretOffset = prefix.Length + 3;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.VisibleCompletionItems.Contains("Day"));
+        Assert.DoesNotContain("Extension", view.VisibleCompletionItems);
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => caller.Text == prefix + "Day" + suffix);
+        Assert.Equal(CompanionOutputCompletionTests.Producer, await File.ReadAllTextAsync(files.Target, token));
+        Assert.False(File.Exists(files.ExecutionMarker));
+
+        void SetDraft()
+        {
+            caller.Text = draft;
+            caller.CaretOffset = prefix.Length + 3;
+            Assert.True(view.FocusEditor());
+        }
+
+        async Task CompleteAsync()
+        {
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => view.VisibleCompletionItems.Contains("Extension") &&
+                window.GetVisualDescendants().OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        }
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task UnsavedDeclaredOutputCompletesInTheEditorAndRejectsAReboundProducerOnTab()
     {
         var token = TestContext.Current.CancellationToken;

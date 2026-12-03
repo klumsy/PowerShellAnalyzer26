@@ -1775,7 +1775,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 CompletionItem[] ReadNativeEditor() => nativeEditor ??=
                     EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
                 if (editor && DeclaredOutputTypeCompletion.TryComplete(scriptText, cursorIndex, workspace,
-                        proof => ReadWorkspaceOutputDeclaration(proof, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
+                        (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
                         HasLiveDraftVariable, WitnessDraftOutputBinding, ReadNativeEditor,
                         FindContextCommand, Complete, WitnessOutputConsumer, cancellationToken) is { } outputMembers)
                     return outputMembers;

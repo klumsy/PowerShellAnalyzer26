@@ -12,11 +12,21 @@ public sealed partial class PowerShellSession
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindWorkspaceModuleDefinitionAsync(request, cancellationToken), cancellationToken);
 
-    private DeclaredOutputTypeCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request,
+    private DeclaredOutputTypeCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request, VariablePath? receiver,
         Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm, CancellationToken token)
     {
         var source = request.Caller.Text;
         var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(source);
+        if (preamble is null && WorkspaceScriptInvocation.MightCallScript(source) &&
+            WorkspaceScriptInvocation.ReadOutput(request,
+                path => HasWorkspaceScriptOverride(_runspace.SessionStateProxy.InvokeCommand, path), token,
+                WorkspaceRelativePath.MightAppear(source) ? ReadWorkspaceScriptDirectory() : null) is { } script)
+            return script.Declaration with
+            {
+                Witness = new OutputTypeWitness(script.Declaration.Witness, async cancellation =>
+                    await ConfirmDefinitionAsync(commands => CanUseWorkspaceScript(commands, script.InvocationPath, script.Directory) &&
+                        ReceiverUnbound() ? script.InvocationPath : null, cancellation).ConfigureAwait(false) is not null)
+            };
         if (PowerShellScriptParseService.MightImportWorkspaceModule(source) &&
             WorkspaceModuleCompletion.Resolve(request, preamble?.Text ?? source, preamble, context: null, token,
                 ReadWorkspaceRequirementContext(preamble, source), resultProducer: true) is { } module)
@@ -32,10 +42,13 @@ public sealed partial class PowerShellSession
                 DotSourcedDefinitionResolver.CreateWitness(graph), site.Name.Value);
         return null;
 
-        DeclaredOutputTypeCompletion.Declaration Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
-            IDefinitionDiskWitness witness, string invocation) => new(function, path, shadows, new OutputTypeWitness(witness, async cancellation =>
-                await ConfirmDefinitionAsync(commands => HasEditorCompletionCommand(commands, invocation) ? null : invocation,
-                    cancellation).ConfigureAwait(false) is not null));
+        bool ReceiverUnbound() => receiver is null || !HasLiveDraftVariable(receiver);
+
+        DeclaredOutputTypeCompletion.Declaration? Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
+            IDefinitionDiskWitness witness, string invocation) => DeclaredOutputTypeCompletion.GetDeclaredType(function.Body) is { } type
+            ? new(type, path, shadows, new OutputTypeWitness(witness, async cancellation =>
+                await ConfirmDefinitionAsync(commands => !HasEditorCompletionCommand(commands, invocation) && ReceiverUnbound()
+                        ? invocation : null, cancellation).ConfigureAwait(false) is not null)) : null;
     }
 
     private sealed record OutputTypeWitness(IDefinitionDiskWitness? Source, Func<CancellationToken, Task<bool>> Binding)
