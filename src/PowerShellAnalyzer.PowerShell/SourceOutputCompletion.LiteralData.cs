@@ -42,7 +42,8 @@ internal static partial class SourceOutputCompletion
             !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
             SourceRecordOutput.ReadLiteralInput(source.Literal, token) is not { } output)
             return null;
-        return new(new Shape.Record(output.Record, output.MaxRecords), "literal PowerShell records", new HashSet<string>(Names),
+        return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows },
+            "literal PowerShell records", new HashSet<string>(Names),
             watchBinding(name.Value, first.ImplementingType, slot.Variables, null));
     }
 

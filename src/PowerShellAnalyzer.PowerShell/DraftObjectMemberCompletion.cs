@@ -81,8 +81,10 @@ internal static class DraftObjectMemberCompletion
             HasConflictingLiteralType(script))
             return null;
 
-        var matches = script.FindAll(node => node is IndexExpressionAst index && ReadSlot(index) is not null, true).Take(2).ToArray();
-        if (matches is not [IndexExpressionAst access] || ReadSlot(access) is not { } slot ||
+        var matches = script.FindAll(node => node is IndexExpressionAst index &&
+            IndexKeyCompletion.ReadLiteralSlot(source, index, caret, errors) is not null, true).Take(2).ToArray();
+        if (matches is not [IndexExpressionAst access] ||
+            IndexKeyCompletion.ReadLiteralSlot(source, access, caret, errors) is not { } slot ||
             Resolve(access, access.Target, hasLiveVariable, token) is not { } receiver ||
             ReadDictionary(receiver) is not { } keys)
             return null;
@@ -91,27 +93,6 @@ internal static class DraftObjectMemberCompletion
             .Order(Names).Select(key => new CompletionItem(IndexKeyCompletion.QuoteKey(key), key,
                 $"Source dictionary key\n{key}", slot.Start, slot.Length, CompletionKind.Property)).ToArray();
 
-        (int Start, int Length, string Prefix)? ReadSlot(IndexExpressionAst index)
-        {
-            if (!IndexKeyCompletion.TryGetBracket(source, index, out var bracket)) return null;
-            var start = bracket + 1;
-            if (caret == start && IndexKeyCompletion.IsEmptyIndex(source, index, bracket) && errors.Length == 1)
-                return (start, 0, "");
-            if (errors.Length != 0 || index.Index is not StringConstantExpressionAst literal ||
-                literal.Extent.StartOffset != start || caret <= start || caret >= literal.Extent.EndOffset)
-                return null;
-            var prefix = source.AsSpan(start + 1, caret - start - 1);
-            var end = literal.Extent.EndOffset;
-            if (literal.StringConstantType == StringConstantType.SingleQuoted && source[start] == '\'' && source[end - 1] == '\'')
-            {
-                var decoded = prefix.ToString().Replace("''", "'", StringComparison.Ordinal);
-                return literal.Value.StartsWith(decoded, StringComparison.Ordinal) ? (start, end - start, decoded) : null;
-            }
-            if (literal.StringConstantType == StringConstantType.DoubleQuoted && source[start] == '"' && source[end - 1] == '"' &&
-                prefix.IndexOfAny('`', '"', '$') < 0 && literal.Value.AsSpan().StartsWith(prefix, StringComparison.Ordinal))
-                return (start, end - start, prefix.ToString());
-            return null;
-        }
     }
 
     private static ExpressionAst? Resolve(ExpressionAst access, ExpressionAst receiver,

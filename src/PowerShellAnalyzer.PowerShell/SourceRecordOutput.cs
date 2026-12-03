@@ -12,7 +12,11 @@ internal static partial class SourceRecordOutput
     internal sealed record Fields(IReadOnlyDictionary<string, Value> Members, bool IsDictionary = false, bool CaseSensitive = false) : Value;
     internal sealed record Items(IReadOnlyList<Value> Elements) : Value;
     internal sealed record GroupMembers(Fields Element, int MaxRecords) : Value;
-    internal sealed record Output(Fields Record, int MaxRecords);
+    internal sealed record LiteralText(string Text) : Value;
+    internal sealed record Output(Fields Record, int MaxRecords)
+    {
+        internal IReadOnlyList<Fields>? ExactRows { get; init; }
+    }
     private sealed record Opaque : Value;
     internal static readonly Value Unknown = new Opaque();
 
@@ -36,16 +40,19 @@ internal static partial class SourceRecordOutput
     internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token)
     {
         var value = new RecordValueReader(token, literalsOnly: true).ReadValue(expression, 0);
-        if (value is Fields { IsDictionary: false, Members.Count: > 0 } record) return new(record, 1);
+        if (value is Fields { IsDictionary: false, Members.Count: > 0 } record)
+            return new(record, 1) { ExactRows = [record] };
         if (value is not Items { Elements.Count: > 0 } rows) return null;
         Fields? common = null;
+        var exact = new List<Fields>(rows.Elements.Count);
         foreach (var row in rows.Elements)
         {
             if (row is not Fields { IsDictionary: false } fields) return null;
+            exact.Add(fields);
             common = common is null ? fields : Common(common, fields) as Fields;
             if (common is not { Members.Count: > 0 }) return null;
         }
-        return common is null ? null : new(common, rows.Elements.Count);
+        return common is null ? null : new(common, exact.Count) { ExactRows = exact };
     }
 
     internal static Value? ReadMember(Value? value, string name, bool isIndex = false) =>
@@ -79,7 +86,24 @@ internal static partial class SourceRecordOutput
             if (block.Traps is { Count: > 0 } || ReadStatements(block.Statements, 0) is not { } flow) return null;
             maxRecords += Math.Max(flow.Continuing, flow.Returned);
         }
-        return fields is null ? null : new Output(fields, maxRecords);
+        return fields is null ? null : new Output(fields, maxRecords) { ExactRows = ReadExactEmissions() };
+
+        IReadOnlyList<Fields>? ReadExactEmissions()
+        {
+            if (body is not { Attributes.Count: 0, ParamBlock: null, BeginBlock: null, ProcessBlock: null,
+                    EndBlock: { Unnamed: true, Statements.Count: > 0 } end } ||
+                body.Parent is FunctionDefinitionAst { IsFilter: true } or FunctionDefinitionAst { Parameters.Count: > 0 })
+                return null;
+            var literals = new RecordValueReader(token, literalsOnly: true);
+            var result = new List<Fields>(end.Statements.Count);
+            foreach (var statement in end.Statements)
+            {
+                if (Expression(statement) is not { } expression ||
+                    literals.ReadValue(expression, 0) is not Fields { IsDictionary: false } row) return null;
+                result.Add(row);
+            }
+            return result;
+        }
 
         Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth)
         {
@@ -173,6 +197,8 @@ internal static partial class SourceRecordOutput
             if (!TrySpend(depth)) return null;
             switch (value)
             {
+                case StringConstantExpressionAst text when literalsOnly:
+                    return new LiteralText(text.Value);
                 case ConstantExpressionAst:
                     return Unknown;
                 case VariableExpressionAst variable when mapInput is not null && IsPipelineItem(variable):
@@ -231,7 +257,7 @@ internal static partial class SourceRecordOutput
                     case Items sequence:
                         items.AddRange(sequence.Elements);
                         break;
-                    case Fields:
+                    case Fields or LiteralText:
                     case Opaque when child is ConstantExpressionAst or ExpandableStringExpressionAst:
                         items.Add(value);
                         break;

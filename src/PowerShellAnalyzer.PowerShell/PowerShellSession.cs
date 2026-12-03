@@ -1752,9 +1752,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 {
                     return usingPreamble;
                 }
-                if (IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken) is { } keys)
+                var conditionalKeys = IndexKeyCompletion.CompleteEmptyConditionalSlot(scriptText, cursorIndex, Complete, cancellationToken);
+                if (conditionalKeys is { Length: > 0 })
                 {
-                    return keys.Length != 0 ? keys : DraftIndex() ?? keys;
+                    return conditionalKeys;
                 }
                 if (SplatVariableCompletion.Complete(scriptText, cursorIndex, Complete, cancellationToken) is { } splats)
                 {
@@ -1784,6 +1785,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                         FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding,
                         new(ReadRequirementDirectory, CanUseWorkspaceCsvPath), cancellationToken) is { } outputMembers)
                     return outputMembers;
+                if (conditionalKeys is not null)
+                    return DraftIndex() ?? conditionalKeys;
 
                 var baseline = editor ? ReadNativeEditor() : Complete(scriptText, cursorIndex);
                 if (baseline.Length == 0 && DraftIndex() is { Length: > 0 } draftKeys)

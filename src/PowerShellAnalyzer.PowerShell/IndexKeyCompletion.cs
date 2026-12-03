@@ -120,6 +120,31 @@ internal static class IndexKeyCompletion
 
     internal static string QuoteKey(string key) => $"'{CodeGeneration.EscapeSingleQuotedStringContent(key)}'";
 
+    internal static (int Start, int Length, string Prefix)? ReadLiteralSlot(
+        string source, IndexExpressionAst index, int caret, ParseError[] errors)
+    {
+        if (!TryGetBracket(source, index, out var bracket)) return null;
+        var start = bracket + 1;
+        if (caret == start && IsEmptyIndex(source, index, bracket) &&
+            errors is [{ ErrorId: "MissingArrayIndexExpression", Extent: { } missing }] &&
+            missing.StartOffset == caret && missing.EndOffset == caret)
+            return (start, 0, "");
+        if (errors.Length != 0 || index.Index is not StringConstantExpressionAst literal ||
+            literal.Extent.StartOffset != start || caret <= start || caret >= literal.Extent.EndOffset)
+            return null;
+        var prefix = source.AsSpan(start + 1, caret - start - 1);
+        var end = literal.Extent.EndOffset;
+        if (literal.StringConstantType == StringConstantType.SingleQuoted && source[start] == '\'' && source[end - 1] == '\'')
+        {
+            var decoded = prefix.ToString().Replace("''", "'", StringComparison.Ordinal);
+            return literal.Value.StartsWith(decoded, StringComparison.Ordinal) ? (start, end - start, decoded) : null;
+        }
+        if (literal.StringConstantType == StringConstantType.DoubleQuoted && source[start] == '"' && source[end - 1] == '"' &&
+            prefix.IndexOfAny('`', '"', '$') < 0 && literal.Value.AsSpan().StartsWith(prefix, StringComparison.Ordinal))
+            return (start, end - start, prefix.ToString());
+        return null;
+    }
+
     internal static bool IsEmptyIndex(string source, IndexExpressionAst index, int bracket)
     {
         if (index.Index is not ErrorExpressionAst error || error.Extent.StartOffset != index.Target.Extent.EndOffset ||

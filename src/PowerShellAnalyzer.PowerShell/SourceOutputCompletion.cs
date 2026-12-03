@@ -31,7 +31,7 @@ internal static partial class SourceOutputCompletion
             original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase));
         if (original.Length > 65_536 || caret <= 0 || caret > original.Length ||
             !mightBeLocal && !mightBeExternal && !mightBeJson && !mightBeCsv ||
-            !original.AsSpan(0, caret).ContainsAny('.', '|'))
+            !original.AsSpan(0, caret).ContainsAny('.', '|', '['))
             return null;
 
         var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(original);
@@ -47,8 +47,10 @@ internal static partial class SourceOutputCompletion
             original = original.Insert(caret, EmptyMember);
             script = ParseOutputSource(text, mightBeJson || mightBeCsv, out tokens, out errors);
         }
-        if (script is null || errors.Length != 0 ||
-            (FindMember(script, text, caret, inserted, hasLiveVariable) ?? FindProperty(script, text, caret, hasLiveVariable)) is not { } slot ||
+        if (script is null ||
+            ((errors.Length == 0 ? FindMember(script, text, caret, inserted, hasLiveVariable) : null) ??
+                FindIndexKey(script, text, caret, errors, hasLiveVariable) ??
+                (errors.Length == 0 ? FindProperty(script, text, caret, hasLiveVariable) : null)) is not { } slot ||
             slot.Producer is not { InvocationOperator: TokenKind.Unknown or TokenKind.Ampersand, Redirections.Count: 0,
                 CommandElements: [var name, ..] } ||
             name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(slot.Producer))
@@ -80,7 +82,7 @@ internal static partial class SourceOutputCompletion
         var mappedOutput = false;
         foreach (var stage in slot.Stages)
         {
-            if (stage.InvocationOperator != TokenKind.Unknown || stage.Redirections.Count != 0 ||
+            if (shape is Shape.GroupLookup || stage.InvocationOperator != TokenKind.Unknown || stage.Redirections.Count != 0 ||
                 stage.GetCommandName() is not { } nameOfStage ||
                 findConsumer(nameOfStage, IsSourceCommand) is not CmdletInfo stock)
                 return null;
@@ -93,7 +95,7 @@ internal static partial class SourceOutputCompletion
             {
                 if (!CalculatedPipelineCompletion.TryReadSelectArguments(stage, out var arguments) ||
                     ApplyRecordSelection(input, arguments) is not { } selected) return null;
-                shape = selected;
+                shape = selected with { ExactRows = null };
                 projectedOutput |= arguments.Properties is not null || arguments.Exclude is not null ||
                     arguments.Expand is not null && !groupedOutput;
             }
@@ -102,12 +104,17 @@ internal static partial class SourceOutputCompletion
             {
                 if (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
                     SourceRecordOutput.ReadMappedRecord(map, mapInput.Fields, token) is not { } mapped) return null;
-                shape = mapInput with { Fields = mapped };
+                shape = mapInput with { Fields = mapped, ExactRows = null };
                 mappedOutput = true;
             }
             else if (!CalculatedPipelineCompletion.IsPassThrough(stock.ImplementingType, stage))
             {
                 return null;
+            }
+            else if (shape is Shape.Record passThrough)
+            {
+                // A filter or sort can change exact membership or order even if it retains the schema.
+                shape = passThrough with { ExactRows = null };
             }
             witness = watchConsumer(witness, nameOfStage, stock.ImplementingType);
         }
@@ -123,6 +130,14 @@ internal static partial class SourceOutputCompletion
             witness = watchConsumer(witness, consumerName, cmdlet.ImplementingType);
         }
 
+        if (shape is Shape.GroupLookup lookup)
+        {
+            if (slot.Consumer is not null || slot.IterationVariable is not null ||
+                (IsMaterializedArray(slot.Producer) ? slot.RootIndex != 0 : slot.RootIndex is not null))
+                return null;
+            return ReadFieldCandidates(lookup.Fields, "Grouped lookup output");
+        }
+
         if (shape is Shape.Record(var record, var maxRecords))
         {
             if (maxRecords <= 0) return null;
@@ -135,31 +150,11 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     IsMaterializedArray(slot.Producer) || maxRecords != 1))
                 return null;
-            if (ResolvePath(record, slot.Path) is not SourceRecordOutput.Fields fields) return null;
-            // Native rows remain first for a draft. Never ask native completion to load a workspace module.
-            var rows = local ? readNative().Where(row => row.Kind is CompletionKind.Property or CompletionKind.Method &&
-                row.ReplacementIndex == slot.Start && row.ReplacementLength == slot.Length).ToList() : [];
-            var changed = false;
-            foreach (var field in fields.Members.Keys.Order(Names))
-            {
-                if (!field.StartsWith(slot.Prefix, StringComparison.OrdinalIgnoreCase) ||
-                    slot.Consumer?.IsMember == false && WildcardPattern.ContainsWildcardCharacters(field)) continue;
-                var insertion = !slot.Quoted && CalculatedPipelineCompletion.IsIdentifier(field) ? field :
-                    $"'{CodeGeneration.EscapeSingleQuotedStringContent(field)}'";
-                var index = rows.FindIndex(row => row.Kind == CompletionKind.Property && Names.Equals(row.ListItemText, field));
-                if (index >= 0 && rows[index].CompletionText == insertion) continue;
-                var origin = mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
-                    projectedOutput ? "Projected record output" : "Source record output";
-                var candidate = new CompletionItem(insertion, field, $"{origin}: {declaration.Path}\n{field}",
-                    slot.Start, slot.Length, CompletionKind.Property) { SourceDiskWitness = witness };
-                // The SDK can return a matching property with an unescaped quote in its insertion.
-                if (index >= 0) rows[index] = candidate;
-                else rows.Add(candidate);
-                changed = true;
-            }
-            return changed ? rows.ToArray() : null;
+            var origin = mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
+                projectedOutput ? "Projected record output" : "Source record output";
+            return ReadFieldCandidates(record, origin);
         }
-        if (slot.Quoted || slot.Path is { Count: > 0 }) return null;
+        if (slot.IndexKey || slot.Quoted || slot.Path is { Count: > 0 }) return null;
 
         // Ask the SDK only about a typed null and an exact member prefix. Neither
         // the source producer nor an argument completer on the consumer can run here.
@@ -179,6 +174,33 @@ internal static partial class SourceOutputCompletion
 
         bool IsSourceCommand(string candidate) => declaration.PossibleShadows.Contains(Unqualified(candidate)) ||
             HasSourceFunction(script, candidate);
+
+        CompletionItem[]? ReadFieldCandidates(SourceRecordOutput.Fields record, string origin)
+        {
+            if (ResolvePath(record, slot.Path) is not SourceRecordOutput.Fields fields ||
+                slot.IndexKey && !fields.IsDictionary) return null;
+            // Native rows remain first for a draft. Never ask native completion to load a workspace module.
+            var rows = local && !slot.IndexKey ? readNative().Where(row => row.Kind is CompletionKind.Property or CompletionKind.Method &&
+                row.ReplacementIndex == slot.Start && row.ReplacementLength == slot.Length).ToList() : [];
+            var changed = false;
+            foreach (var field in fields.Members.Keys.Order(Names).ThenBy(field => field, StringComparer.Ordinal))
+            {
+                if (!field.StartsWith(slot.Prefix, StringComparison.OrdinalIgnoreCase) ||
+                    slot.Consumer?.IsMember == false && WildcardPattern.ContainsWildcardCharacters(field)) continue;
+                var insertion = !slot.IndexKey && !slot.Quoted && CalculatedPipelineCompletion.IsIdentifier(field) ?
+                    field : IndexKeyCompletion.QuoteKey(field);
+                var comparison = fields.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+                var index = rows.FindIndex(row => row.Kind == CompletionKind.Property && row.ListItemText.Equals(field, comparison));
+                if (index >= 0 && rows[index].CompletionText == insertion) continue;
+                var candidate = new CompletionItem(insertion, field, $"{origin}: {declaration.Path}\n{field}",
+                    slot.Start, slot.Length, CompletionKind.Property) { SourceDiskWitness = witness };
+                // The SDK can return a matching property with an unescaped quote in its insertion.
+                if (index >= 0) rows[index] = candidate;
+                else rows.Add(candidate);
+                changed = true;
+            }
+            return changed ? rows.ToArray() : null;
+        }
     }
 
     private static bool IsMaterializedArray(CommandAst producer) =>
@@ -223,33 +245,51 @@ internal static partial class SourceOutputCompletion
             field.Extent.StartOffset == candidate.Expression.Extent.EndOffset + (candidate.NullConditional ? 2 : 1), true) as MemberExpressionAst;
         if (member?.Member is not StringConstantExpressionAst word || ReadWord(word, text, caret) is not { } span)
             return null;
-        var length = inserted ? 0 : span.Length;
+        return FromReceiver(member, member.Expression, span.Start, inserted ? 0 : span.Length, span.Prefix, span.Quoted, hasLiveVariable);
+    }
+
+    private static Slot? FindIndexKey(ScriptBlockAst script, string text, int caret, ParseError[] errors,
+        Func<VariablePath, bool> hasLiveVariable)
+    {
+        var matches = script.FindAll(node => node is IndexExpressionAst index &&
+            IndexKeyCompletion.ReadLiteralSlot(text, index, caret, errors) is not null, true).Take(2).ToArray();
+        if (matches is not [IndexExpressionAst access] ||
+            IndexKeyCompletion.ReadLiteralSlot(text, access, caret, errors) is not { } span)
+            return null;
+        return FromReceiver(access, access.Target, span.Start, span.Length, span.Prefix, quoted: true, hasLiveVariable)
+            is { } slot ? slot with { IndexKey = true } : null;
+    }
+
+    private static Slot? FromReceiver(ExpressionAst access, ExpressionAst current, int start, int length, string prefix,
+        bool quoted, Func<VariablePath, bool> hasLiveVariable)
+    {
         var path = new List<PathStep>();
-        var current = member.Expression;
+        var scopeProbe = FollowReceiverSuffix(access);
         for (var depth = 0; depth < 12; depth++)
         {
             var receiver = CalculatedPipelineCompletion.UnwrapResultIndex(current);
             if (ReferenceEquals(receiver, current) && receiver is VariableExpressionAst iterationItem &&
-                FindForEachInput(member, iterationItem, hasLiveVariable) is { } loop)
-                return new(loop.Producer, span.Start, length, span.Prefix, null, loop.Stages, span.Quoted,
+                access is MemberExpressionAst loopMember && FindForEachInput(loopMember, iterationItem, hasLiveVariable) is { } loop)
+                return new(loop.Producer, start, length, prefix, null, loop.Stages, quoted,
                     loop.SourceVariable, RootPath(), IterationVariable: iterationItem.VariablePath);
 
             var expression = receiver is VariableExpressionAst variable
-                ? CalculatedPipelineCompletion.FindAssignedPipeline(member, variable, hasLiveVariable)
+                ? CalculatedPipelineCompletion.FindAssignedPipeline(scopeProbe, variable, hasLiveVariable)
                 : CalculatedPipelineCompletion.ResultPipeline(receiver);
             if (expression is not null && FromPipeline(expression, expression.PipelineElements.Count) is { } output)
-                return new(output.Producer, span.Start, length, span.Prefix, null, output.Stages, span.Quoted,
+                return new(output.Producer, start, length, prefix, null, output.Stages, quoted,
                     (receiver as VariableExpressionAst)?.VariablePath, RootPath(),
                     ResultIndex(current));
             if (expression is not null && receiver is not VariableExpressionAst &&
-                FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, member) is { } stored)
-                return new(stored.Producer, span.Start, length, span.Prefix, null, stored.Stages, span.Quoted,
+                FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, access) is { } stored)
+                return new(stored.Producer, start, length, prefix, null, stored.Stages, quoted,
                     stored.Source, RootPath(), ResultIndex(current));
 
             switch (current)
             {
-                case VariableExpressionAst item when CalculatedPipelineCompletion.FindPipelineItemUse(item, member) is { } consumer &&
-                    FromConsumer(consumer, span.Start, length, span.Prefix, span.Quoted, hasLiveVariable) is { } input:
+                case VariableExpressionAst item when access is MemberExpressionAst callbackMember &&
+                    CalculatedPipelineCompletion.FindPipelineItemUse(item, callbackMember) is { } consumer &&
+                    FromConsumer(consumer, start, length, prefix, quoted, hasLiveVariable) is { } input:
                     return input with { Path = RootPath() };
                 case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } field
                     when field is not InvokeMemberExpressionAst:
@@ -276,6 +316,27 @@ internal static partial class SourceOutputCompletion
             path.Reverse();
             return path;
         }
+    }
+
+    private static ExpressionAst FollowReceiverSuffix(ExpressionAst access)
+    {
+        // A member or index to the right of the caret does not run before the selected receiver.
+        for (var depth = 0; depth < 12; depth++)
+        {
+            switch (access.Parent)
+            {
+                case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst } member
+                    when member is not InvokeMemberExpressionAst && ReferenceEquals(member.Expression, access):
+                    access = member;
+                    continue;
+                case IndexExpressionAst { Index: ConstantExpressionAst } index when ReferenceEquals(index.Target, access):
+                    access = index;
+                    continue;
+                default:
+                    return access;
+            }
+        }
+        return access;
     }
 
     private static int? ResultIndex(ExpressionAst expression) =>
@@ -425,19 +486,23 @@ internal static partial class SourceOutputCompletion
     }
 
     internal static Shape? ReadShape(ScriptBlockAst body, ScriptBlockAst? typeScope, bool allowDeclaredType, CancellationToken token) =>
-        SourceRecordOutput.Read(body, token) is { } output ? new Shape.Record(output.Record, output.MaxRecords) :
+        SourceRecordOutput.Read(body, token) is { } output ? new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows } :
         allowDeclaredType && GetDeclaredType(body, typeScope) is { } type ? new Shape.Clr(type) : null;
 
     internal abstract record Shape
     {
         internal sealed record Clr(Type Type) : Shape;
-        internal sealed record Record(SourceRecordOutput.Fields Fields, int MaxRecords) : Shape;
+        internal sealed record Record(SourceRecordOutput.Fields Fields, int MaxRecords) : Shape
+        {
+            internal IReadOnlyList<SourceRecordOutput.Fields>? ExactRows { get; init; }
+        }
+        internal sealed record GroupLookup(SourceRecordOutput.Fields Fields) : Shape;
     }
     internal sealed record Declaration(Shape Shape, string Path, IReadOnlySet<string> PossibleShadows,
         IDefinitionDiskWitness Witness);
     private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
         CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null,
-        VariablePath? IterationVariable = null)
+        VariablePath? IterationVariable = null, bool IndexKey = false)
     {
         internal IReadOnlyList<VariablePath> Variables => (Receiver, IterationVariable) switch
         {
