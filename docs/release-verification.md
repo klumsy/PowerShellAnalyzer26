@@ -1,11 +1,12 @@
 # Desktop Release Verification
 
-The [Windows release check](../.github/workflows/windows-release-check.yml) has five independent checks on the Windows x64 runner:
+The [Windows release check](../.github/workflows/windows-release-check.yml) exercises the package and workbench on a Windows x64 runner:
 
 - Check the release launcher in a scratch package with no installed runtime on `PATH`. Missing .NET and PowerShell payload files produce a named error before either runtime loads. A complete package runs an embedded pipeline; a corrupt PowerShell manifest fails with repair instructions. Neither check opens a window.
 - Run the workbench integration and Avalonia Headless tests on Windows. These cover the embedded PowerShell runtime, IntelliSense, debugger, results, and workspace workflows.
 - Launch the self-contained `win-x64` executable on the Windows desktop. The smoke test uses Windows UI Automation to set the command box, invoke Run, read the evaluated result from the live transcript, and close the app normally.
 - Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, exact editor selections, debugger steps, pinned Watch refresh, same-line stop and trace rules, typed results, Properties alignment, and native HTML including a streamed `ConvertTo-Html` page. In the private debugger it completes a literal choice in the selected caller, verifies that Tab does not execute it, then edits a nested property and checks that the pinned Watch refreshes without resuming.
+- Run a non-debugger workbench replay with the packaged module directory. It checks native editor, result filtering, property navigation, Explorer, provider, and WebView workflows without OS-level key injection.
 - Replay Windows keyboard input in the published executable. [Win32 SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) sends scan codes through Windows; UI Automation only observes the owning window, focus and status. The replay checks Ctrl+Space/Tab and Save against exact file contents, then checks F6/F7, all nine regions, command/editor focus, exact selection, and the F9/F5/F10/Continue sequence with separate execution witnesses.
 
 The workflow runs on pull requests and pushes to `main` or a `codex/v*` release branch.
@@ -53,13 +54,15 @@ dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestRes
 
 The runner opens a test window, uses a temporary workbench profile, and closes the window at completion. It does not inject system keystrokes or use the clipboard. It uses Avalonia automation peers, routed keys for completion, and the workbench's debugger keybindings. Check the process exit code and `desktop-smoke.json` together. The PNGs capture the workbench's Avalonia surfaces; the HTML assertions read the native WebView DOM directly.
 
-To check editor and data exploration without running any debugger or WebView stages:
+To check editor and data exploration without running any debugger stages:
 
 ```sh
 dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/workbench-parity --workbench-parity
 ```
 
-This exercises completion, signature help and Go to Definition through a versioned nested module before import; re-ranks live groups after filtering in Results Explorer; and edits a nested dictionary in Properties without re-running the pipeline or modifying an unrelated object. It validates native window handles and records screenshots and assertions in the given directory.
+This checks completion, signature help and source navigation through a joined import and versioned nested module, captured number and date ranges, nested Properties matches, Quick Open's Reveal and Preview actions, and native HTML across runspaces. It also validates exact group ranking and typed collection edits. The report identifies the native window backend and includes screenshots. Routed replay does not prove OS keyboard delivery.
+
+For a Windows x64 replay from a published harness, copy the production publish's `Modules` directory beside `PowerShellAnalyzer.DesktopSmoke.exe` and point the process's `PSModulePath` there. This also supplies the pinned Management module at runspace startup so the import proof can confirm the real `Join-Path` without autoloading it. The hosted non-debugger step stages these files from the same x64 application publish.
 
 On Windows, the file clipboard check uses Windows Forms to publish real file and folder items outside the workbench, then reads the workbench's published items after its process exits. Run it only in an isolated signed-in desktop session. If using a VM, turn off host clipboard sharing first. This replaces and clears the test session's clipboard.
 

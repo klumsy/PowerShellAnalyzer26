@@ -14,7 +14,7 @@ internal sealed partial class SmokeRun
 {
     private async Task VerifyWorkbenchParityAsync(MainWindow window, MainWindowViewModel model, RunspaceTabViewModel runspace)
     {
-        Stage("Complete and navigate a versioned nested module before import");
+        Stage("Complete and navigate a versioned nested module through Join-Path before import");
         var parts = Directory.CreateDirectory(Path.Combine(scratch, "Parts")).FullName;
         var childPath = Path.Combine(parts, "Ridge.psm1");
         const string command = "Get-PsaNativeRidgeReading";
@@ -35,7 +35,7 @@ internal sealed partial class SmokeRun
                 FunctionsToExport = @('Get-PsaNativeRidgeReading')
             }
             """);
-        const string prefix = "Import-Module -Name \"$PSScriptRoot/Network.psd1\"\nNetwork\\Get-PsaNativeRidgeReading -Station ";
+        const string prefix = "Import-Module -Name (Join-Path $PSScriptRoot 'Network.psd1')\nNetwork\\Get-PsaNativeRidgeReading -Station ";
         const string suffix = " # keep this note";
         var callerPath = Path.Combine(scratch, "Relay.ps1");
         await File.WriteAllTextAsync(callerPath, prefix + "NoTypo" + suffix);
@@ -66,7 +66,7 @@ internal sealed partial class SmokeRun
             () => "Go to Definition did not open the exact nested source location.");
         Require(!runspace.TranscriptBlocks.Any(block => block.HasCommandText || block.Entries.Count > 0),
             "Source IntelliSense executed a command in the interactive runspace.");
-        _report["NestedModule"] = new { Completion = "'North Lab'", Parameter = "-Station", Source = "Parts/Ridge.psm1" };
+        _report["NestedModule"] = new { Import = "Join-Path", Completion = "'North Lab'", Parameter = "-Station", Source = "Parts/Ridge.psm1" };
 
         Stage("Rank filtered PowerShell objects in the native Results Explorer");
         await SubmitAsync("""
@@ -159,6 +159,7 @@ internal sealed partial class SmokeRun
         _report["NestedCollection"] = new { Path = path, Before = 12, After = 46, SeparateReference = 12 };
 
         await VerifyRecentWorkbenchAsync(window, model, runspace, SubmitAsync);
+        await VerifyRecentCaptureNavigationAsync(window, model, runspace, SubmitAsync);
 
         async Task SubmitAsync(string script, int expectedRows)
         {

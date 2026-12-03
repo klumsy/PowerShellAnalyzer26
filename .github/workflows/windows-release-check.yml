@@ -39,7 +39,7 @@ jobs:
         if: always() && !cancelled() && steps.sdk.outcome == 'success'
         env:
           PSA_WINDOWS_TEST_FILTER: >-
-            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~SourceRecordOutputCompletionTests|FullyQualifiedName~WorkspaceOutputTypeCompletionUiTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ReplHistorySearch|FullyQualifiedName~DocumentTabStripUiTests|FullyQualifiedName~WorkspaceSessionRestoresPinnedTabOrder|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~ExplorerClipboardImportTests|FullyQualifiedName~ExplorerFileClipboardTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
+            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~SourceRecordOutputCompletionTests|FullyQualifiedName~WorkspaceOutputTypeCompletionUiTests|FullyQualifiedName~WorkspaceModuleJoinedImportsTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ReplHistorySearch|FullyQualifiedName~DocumentTabStripUiTests|FullyQualifiedName~WorkspaceSessionRestoresPinnedTabOrder|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~GroupedResultFilter|FullyQualifiedName~InspectorInlineBranchesUiTests|FullyQualifiedName~WorkspaceQuickOpenUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~ExplorerClipboardImportTests|FullyQualifiedName~ExplorerFileClipboardTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
         run: >
           dotnet test tests/PowerShellAnalyzer.Tests -c Release
           --filter "$env:PSA_WINDOWS_TEST_FILTER"
@@ -78,15 +78,21 @@ jobs:
           -ReportDirectory TestResults/windows-release/keyboard
           -ReplayKeyboard
 
-      - name: Verify nested-module IntelliSense, grouped results and property editing
+      - name: Verify module IntelliSense, Results, Properties and Explorer navigation
         if: always() && !cancelled() && steps.publish.outcome == 'success'
         timeout-minutes: 5
         env:
           AVALONIA_TELEMETRY_OPTOUT: '1'
           PSExecutionPolicyPreference: RemoteSigned
         run: |
-          $env:PSModulePath = Join-Path $env:RUNNER_TEMP 'psa-win-x64/Modules'
-          dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/windows-release/workbench-parity --workbench-parity
+          $app = Join-Path $env:RUNNER_TEMP 'psa-win-x64'
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
+          dotnet publish tests/PowerShellAnalyzer.DesktopSmoke -c Release -r win-x64 --self-contained true -o $smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $modules = Join-Path $app 'Modules'
+          Copy-Item -LiteralPath $modules -Destination $smoke -Recurse -ErrorAction Stop
+          $env:PSModulePath = Join-Path $smoke 'Modules'
+          & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/workbench-parity --workbench-parity
 
       - name: Validate the native keyboard fixture and scan-code encoding
         if: always() && !cancelled()
