@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -17,6 +18,148 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ExplorerActivationUiTests
 {
+    [AvaloniaFact]
+    public async Task ExplorerSelectionOpensFilesTogetherAndCopiesPathsWithoutReplacingDirtyTabs()
+    {
+        using var workspace = new Workspace();
+        var binary = Path.Combine(workspace.First, "raw.bin");
+        await File.WriteAllBytesAsync(binary, [1, 0, 2], TestContext.Current.CancellationToken);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 960;
+        window.Height = 640;
+        window.SetSidebarPaneWidth(260);
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(workspace.First);
+        await vm.OpenDocumentFromPathAsync(workspace.Alpha, TestContext.Current.CancellationToken);
+        var alpha = vm.SelectedDocument!;
+        alpha.Text = "'unsaved alpha'";
+        vm.FollowActiveFileInExplorer = true;
+        var first = FindItem(vm, workspace.Alpha);
+        var second = FindItem(vm, workspace.Beta);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        await FocusRowAsync(window, first);
+        var betaRow = FindRow(tree, second);
+        ClickExplorerRow(betaRow, MouseButton.Left, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 2);
+        Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == workspace.Beta);
+        Assert.Same(alpha, vm.SelectedDocument);
+
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(string.Join(Environment.NewLine, workspace.Alpha, workspace.Beta), await window.Clipboard!.TryGetTextAsync());
+        Press(window, Key.X, PhysicalKey.X, RawInputModifiers.Control);
+        Assert.False(vm.HasExplorerTransfer);
+        Press(window, Key.F2, PhysicalKey.F2);
+        Assert.Empty(window.OwnedWindows);
+        ClickExplorerRow(betaRow, MouseButton.Right);
+        ContextMenu? menu = null;
+        await UiTestHost.WaitForAsync(() => (menu = betaRow.ContextMenu) is { IsOpen: true });
+        var menuItems = menu!.ItemsSource!.OfType<MenuItem>().ToArray();
+        Assert.Equal(["Open Selected Files (2)", "Copy Paths", "Copy Relative Paths", "Clear Multi-Selection"],
+            menuItems.Select(action => (string?)action.Header));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-multi-selection.png", shell.ContentRoot)));
+        ClickExplorerMenuItem(menuItems[2]);
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen);
+        Assert.Equal(string.Join(Environment.NewLine, "alpha.ps1", "beta.ps1"), await window.Clipboard.TryGetTextAsync());
+
+        ClickExplorerRow(betaRow, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => betaRow.ContextMenu?.IsOpen == true);
+        ClickExplorerMenuItem(betaRow.ContextMenu!.ItemsSource!.OfType<MenuItem>().First());
+        await UiTestHost.WaitForAsync(() => vm.StatusText == "Opened 2 selected files.");
+        Assert.Equal(workspace.Beta, vm.SelectedDocument?.SourcePath);
+        Assert.Same(alpha, Assert.Single(vm.Documents, tab => tab.SourcePath == workspace.Alpha));
+        Assert.Equal("'unsaved alpha'", alpha.Text);
+        Assert.Equal("'alpha on disk'", await File.ReadAllTextAsync(workspace.Alpha, TestContext.Current.CancellationToken));
+        Assert.Equal(2, tree.SelectedItems.Count);
+
+        Assert.True(betaRow.Focus(NavigationMethod.Tab));
+        Press(window, Key.A, PhysicalKey.A, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 3);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => vm.StatusText.StartsWith("Opened 2 selected files. Skipped 1.", StringComparison.Ordinal));
+        Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == binary);
+        Assert.Equal(3, vm.Documents.Count);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Same(second, Assert.Single(tree.SelectedItems));
+    }
+
+    [AvaloniaFact]
+    public async Task ExplorerKeyboardRangeDropsHiddenChildrenAndDoesNotOpenFoldersOrFiles()
+    {
+        using var workspace = new Workspace();
+        var branch = Directory.CreateDirectory(Path.Combine(workspace.First, "branch"));
+        var child = Path.Combine(branch.FullName, "child.ps1");
+        File.WriteAllText(child, "'child'");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        await vm.OpenFolderAsync(workspace.First);
+        var folder = FindItem(vm, branch.FullName);
+        var alpha = FindItem(vm, workspace.Alpha);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        folder.IsExpanded = true;
+        await UiTestHost.WaitForAsync(() => folder.ChildrenLoaded && tree.TreeContainerFromItem(folder.Children[0]) is { IsEffectivelyVisible: true });
+        var member = Assert.Single(folder.Children);
+        await FocusRowAsync(window, folder);
+        ClickExplorerRow(FindRow(tree, member), MouseButton.Left, RawInputModifiers.Shift);
+        Assert.Equal([folder, member], tree.SelectedItems.OfType<FileExplorerItemViewModel>());
+        Press(window, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+        Assert.Equal([folder, member, alpha], tree.SelectedItems.OfType<FileExplorerItemViewModel>());
+        Assert.Single(vm.Documents);
+        folder.IsExpanded = false;
+        await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 2 && !tree.SelectedItems.Contains(member));
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(string.Join(Environment.NewLine, branch.FullName, workspace.Alpha), await window.Clipboard!.TryGetTextAsync());
+        Assert.Single(vm.Documents);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HeldExplorerBatchDoesNotPublishAfterSelectionOrWorkspaceChanges(bool switchWorkspace)
+    {
+        using var workspace = new Workspace();
+        using var files = new GatedRead(workspace.Alpha);
+        await using var shell = await LaunchAsync(files);
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        var original = vm.SelectedDocument;
+        await vm.OpenFolderAsync(workspace.First);
+        await FocusRowAsync(window, FindItem(vm, workspace.Alpha));
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        Press(window, Key.A, PhysicalKey.A, RawInputModifiers.Control);
+        Assert.Equal(2, tree.SelectedItems.Count);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await files.WaitUntilReadingAsync();
+        if (switchWorkspace)
+            await vm.OpenFolderAsync(workspace.Second);
+        else
+            Press(window, Key.Escape, PhysicalKey.Escape);
+        files.Release(fail: true);
+        await UiTestHost.WaitForAsync(() => !vm.IsOpeningExplorerSelection);
+        Assert.Same(original, Assert.Single(vm.Documents));
+        Assert.DoesNotContain("Retired read failed", vm.StatusText);
+    }
+
+    private static TreeViewItem FindRow(TreeView tree, FileExplorerItemViewModel item) =>
+        Assert.IsType<TreeViewItem>(tree.TreeContainerFromItem(item));
+
+    private static void ClickExplorerRow(TreeViewItem row, MouseButton button, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        var target = TopLevel.GetTopLevel(row)!;
+        var point = row.TranslatePoint(new Point(40, 10), target)!.Value;
+        target.MouseDown(point, button, modifiers);
+        target.MouseUp(point, button, modifiers);
+    }
+
+    private static void ClickExplorerMenuItem(MenuItem item)
+    {
+        var target = TopLevel.GetTopLevel(item)!;
+        var point = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), target)!.Value;
+        target.MouseDown(point, MouseButton.Left);
+        target.MouseUp(point, MouseButton.Left);
+    }
+
     [AvaloniaFact]
     public async Task PreviewFileReusesOneTabAndCanBeKeptByMenuOpenAndEditing()
     {
@@ -569,6 +712,13 @@ public sealed class ExplorerActivationUiTests
             }
 
             return _inner.ReadAllTextAsync(filePath, cancellationToken);
+        }
+
+        public async Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters,
+            CancellationToken cancellationToken = default)
+        {
+            var text = await ReadAllTextAsync(filePath, cancellationToken);
+            return text.Length <= maxCharacters ? text : null;
         }
 
         public async Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)

@@ -109,10 +109,11 @@
     <Grid RowDefinitions="Auto,*" IsVisible="{Binding !ShowDocumentMap}">
       <Border BorderBrush="#273342" BorderThickness="0,0,0,1" Padding="5,3,3,4">
         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
-          <TextBlock Text="Explorer"
+          <TextBlock x:Name="ExplorerHeading" Text="Explorer"
                      Foreground="#DBE5EF"
                      FontWeight="SemiBold"
                      FontSize="12"
+                     TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center"/>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
             <Button x:Name="ShowDocumentMapButton" Classes="workbench icon" Click="OnShowDocumentMapClick"
@@ -206,8 +207,9 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Drag an item onto a folder or the workspace path to move it. Ctrl/Cmd+X stages a move, Ctrl/Cmd+C stages a saved-file copy, and Ctrl/Cmd+V pastes into the selected folder. Use Delete or Cmd+Backspace on macOS to review a move to Trash. Escape cancels a drag or staged item."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Ctrl/Cmd+click toggles selection and Shift+click or Shift+Up/Down selects a range. Enter opens selected files. Ctrl/Cmd+Shift+C copies paths. Use single selection to drag, rename, transfer or move to Trash."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                SelectionMode="Multiple"
                 ItemsSource="{Binding FileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">
         <TreeView.Resources>

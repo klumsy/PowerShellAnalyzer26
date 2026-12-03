@@ -30,7 +30,7 @@ public sealed partial class MainWindowViewModel
 
     private void QueueExplorerFollow()
     {
-        if (!CanFollowActiveFile || SelectedDocument?.SourcePath is not { } source ||
+        if (_publishingExplorerBatch || !CanFollowActiveFile || SelectedDocument?.SourcePath is not { } source ||
             !Path.IsPathFullyQualified(WorkspaceFolderPath) || GetWorkspaceFileSegments(WorkspaceFolderPath, source) is null)
         {
             return;

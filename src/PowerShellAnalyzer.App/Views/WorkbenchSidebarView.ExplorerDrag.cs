@@ -27,7 +27,7 @@ public partial class WorkbenchSidebarView
 
     private void OnExplorerDragPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.Pointer.Type != PointerType.Mouse || e.KeyModifiers != KeyModifiers.None ||
+        if (_explorerMultipleAtPress || e.Pointer.Type != PointerType.Mouse || e.KeyModifiers != KeyModifiers.None ||
             e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
             e.Pointer.Captured is not Control initialCapture ||
             FindExplorerDragRow(e.Source) is not { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row ||

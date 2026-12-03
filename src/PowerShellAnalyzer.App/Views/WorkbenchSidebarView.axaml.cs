@@ -29,6 +29,7 @@ public partial class WorkbenchSidebarView : UserControl
         InitializeComponent();
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
         SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerKeyUp, RoutingStrategies.Tunnel);
+        ConfigureExplorerSelection();
         ConfigureExplorerTypeNavigation();
         ConfigureExplorerDrag();
         SidebarExplorerTree.ContextRequested += OnExplorerContextRequested;
@@ -165,7 +166,7 @@ public partial class WorkbenchSidebarView : UserControl
 
     private async void OnExplorerRowTapped(object? sender, TappedEventArgs e)
     {
-        if (_explorerDrag is { IsDragging: true }) return;
+        if (_explorerDrag is { IsDragging: true } || e.KeyModifiers != KeyModifiers.None) return;
         if (sender is Control { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } &&
             DataContext is MainWindowViewModel viewModel)
         {
@@ -177,6 +178,7 @@ public partial class WorkbenchSidebarView : UserControl
     private async void OnExplorerKeyDown(object? sender, KeyEventArgs e)
     {
         TrackExplorerTypeNavigationKey(e);
+        if (DataContext is MainWindowViewModel selectionOwner && await HandleExplorerSelectionKeyAsync(e, selectionOwner)) return;
         if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _explorerRowMenu?.IsOpen != true &&
             DataContext is MainWindowViewModel { HasExplorerTransfer: true } stagedOwner)
         {
@@ -352,14 +354,14 @@ public partial class WorkbenchSidebarView : UserControl
         {
             return true;
         }
-
-        var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom };
-        if (!fromPointer && FindExplorerHeader(row) is { Bounds.Height: > 0 } header &&
-            header.TranslatePoint(default, row) is { } origin)
+        if (SidebarExplorerTree.SelectedItems.Count > 1)
         {
-            // An expanded TreeViewItem's bounds also include its children.
-            menu.PlacementRect = new Rect(origin, header.Bounds.Size);
+            if (SidebarExplorerTree.SelectedItems.Contains(item))
+                return OpenExplorerSelectionMenu(row, item, viewModel, topLevel, fromPointer);
+            SidebarExplorerTree.SelectedItem = item;
         }
+
+        var menu = CreateExplorerRowMenu(row, fromPointer);
 
         var open = new MenuItem
         {
@@ -531,21 +533,7 @@ public partial class WorkbenchSidebarView : UserControl
         };
         actions.Add(refresh);
 
-        _explorerRowMenu = menu;
-        menu.ItemsSource = actions;
-        menu.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_explorerRowMenu, menu))
-            {
-                _explorerRowMenu = null;
-            }
-            if (ReferenceEquals(row.ContextMenu, menu))
-            {
-                row.ClearValue(ContextMenuProperty);
-            }
-        };
-        row.ContextMenu = menu;
-        menu.Open(row);
+        ShowExplorerRowMenu(row, menu, actions);
         return true;
 
         bool IsCurrent() => ReferenceEquals(DataContext, viewModel) && ReferenceEquals(_explorerRowMenu, menu) &&

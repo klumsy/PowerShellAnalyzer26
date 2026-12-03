@@ -576,6 +576,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         void StopWorkspaceWork()
         {
+            CancelExplorerBatchOpen();
             ClearExplorerTransfer();
             StopWorkspaceRecovery();
             StopWatchWorkspaceTracking();
@@ -3375,6 +3376,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var request = new ExplorerFileOpen(item, preview, () => row.IsCurrent() &&
             (!preview || !_documentFileOperationInProgress && _fileExplorerSelectionRevision == selection &&
                 Interlocked.Read(ref _sourceRunIntent) == intent && origin?.TextRevision == textRevision));
+        CancelExplorerBatchOpen();
         _pendingExplorerFileOpen = request;
         return request.Completion = OpenExplorerFileAsync(request);
     }
