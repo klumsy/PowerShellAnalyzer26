@@ -74,9 +74,10 @@ internal static partial class SplatKeyCompletion
                 return [];
             if (!parameters.Signature.LiteralChoices.TryGetValue(selected.Name, out var choices))
                 return null;
+            var description = parameters.Signature.LiteralHintParameters.Contains(selected.Name) ? "Suggested" : "Declared";
             return choices.Where(choice => choice.StartsWith(site.Prefix, StringComparison.OrdinalIgnoreCase)).Order(Names)
                 .Select(choice => Row(DotSourcedLiteralValues.Quote(choice, site.Quote), choice,
-                    $"Declared value for {selected.Name} in {parameters.Source}", CompletionKind.ParameterValue)).ToArray();
+                    $"{description} value for {selected.Name} in {parameters.Source}", CompletionKind.ParameterValue)).ToArray();
 
             CompletionItem Row(string text, string label, string detail, CompletionKind kind) =>
                 new CompletionItem(text, label, detail, site.Start, site.Length, kind) { SourceDiskWitness = parameters.Witness };

@@ -12,7 +12,7 @@ internal static class DotSourcedLiteralValues
     {
         var name = site.Name.Value;
         if (EditorDraftScope.HasUncertainParameters(site.Command) || site.LocalNames.Contains(name) ||
-            !site.CanReadLiteralValidateSet ||
+            !site.CanReadLiteralChoices ||
             FindValueSite(request.Caller.Text, request.CaretOffset, site.Script, site.Tokens, site.Command, site.Name, baseline) is not { } target ||
             hasLiveCommand(name) ||
             DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph ||
@@ -22,12 +22,14 @@ internal static class DotSourcedLiteralValues
         }
 
         var additions = ProjectValues(site.Command, target, declaration.Definition, declaration.Source.RelativePath, baseline, cancellationToken);
-        return additions.Length != 0 && graph.IsCurrent(cancellationToken) ? [.. baseline, .. additions] : baseline;
+        if (additions.Length == 0 || !graph.IsCurrent(cancellationToken)) return baseline;
+        var witness = DotSourcedDefinitionResolver.CreateWitness(graph);
+        return [.. baseline, .. additions.Select(item => item with { SourceDiskWitness = witness })];
     }
 
     internal static CompletionItem[] ProjectValues(CommandAst command, ValueSite target, FunctionDefinitionAst declaration,
         string path, CompletionItem[] baseline, CancellationToken cancellationToken) =>
-        DraftFunctionSignature.Read(declaration, cancellationToken, allowLiteralValidateSet: true) is { } signature
+        DraftFunctionSignature.Read(declaration, cancellationToken, allowLiteralValidateSet: true, allowLiteralHints: true) is { } signature
             ? ProjectValues(command, target, signature, declaration.Parameters ?? declaration.Body.ParamBlock?.Parameters, path, baseline) : [];
 
     internal static CompletionItem[] ProjectValues(CommandAst command, ValueSite target, DraftFunctionSignature signature,
@@ -36,12 +38,13 @@ internal static class DotSourcedLiteralValues
         if (DraftArgumentBinding.FindBoundParameter(command, target.Argument, target.EmptyParameter, signature, allowNamedWithPositionals)
                 is not { } parameter ||
             !signature.LiteralChoices.TryGetValue(parameter, out var choices) ||
-            !IsSupportedArray(target, parameters, parameter, choices))
+            !IsSupportedArray(target, parameters, parameter, choices, allowOtherLiterals: signature.LiteralHintParameters.Contains(parameter)))
         {
             return [];
         }
 
-        return ProjectRows(target, choices, $"Declared value of -{parameter} in {path}", baseline);
+        var description = signature.LiteralHintParameters.Contains(parameter) ? "Suggested" : "Declared";
+        return ProjectRows(target, choices, $"{description} value of -{parameter} in {path}", baseline);
     }
 
     internal static CompletionItem[] ProjectRows(ValueSite target, string[] choices, string description, CompletionItem[] baseline)
@@ -59,23 +62,23 @@ internal static class DotSourcedLiteralValues
             baseline.All(row => row.ReplacementIndex == target.Start && row.ReplacementLength == target.Length &&
             row.Kind is CompletionKind.ProviderItem or CompletionKind.ProviderContainer) ? target : null;
 
-    private static ValueSite? ReadValueSite(string text, int caret, ScriptBlockAst script, Token[] tokens, CommandAst command,
-        CommandElementAst name)
+    internal static ValueSite? ReadValueSite(string text, int caret, ScriptBlockAst script, Token[] tokens, CommandAst command,
+        CommandElementAst name, ParseError[]? errors = null)
     {
         if (caret == 0)
         {
             return null;
         }
-        if (text[caret - 1] is ' ' or '\t' &&
+        if (text[caret - 1] is ' ' or '\t' or ':' &&
             (caret == text.Length || text[caret] != '`') &&
             !tokens.Any(token => token.Kind == TokenKind.Comment && token.Extent.StartOffset == caret) &&
-            DraftArgumentBinding.FindEmptyNamedArgument(text, caret, script, tokens, []) is { } empty &&
+            DraftArgumentBinding.FindEmptyNamedArgument(text, caret, script, tokens, errors ?? []) is { } empty &&
             ReferenceEquals(empty.Parent, command))
         {
             return new(caret, 0, string.Empty, '\0', null, null, empty);
         }
 
-        return command.Find(node => node is StringConstantExpressionAst literal && literal.Extent.StartOffset < caret &&
+        return errors is not { Length: > 0 } && command.Find(node => node is StringConstantExpressionAst literal && literal.Extent.StartOffset < caret &&
                 caret <= literal.Extent.EndOffset && LiteralQuote(literal) is not null,
                 searchNestedScriptBlocks: false) is StringConstantExpressionAst value && !ReferenceEquals(name, value)
             ? ReadLiteralSite(text, caret, command, value) : null;
@@ -102,7 +105,8 @@ internal static class DotSourcedLiteralValues
         return new(start, end - start, text[(start + quoteWidth)..Math.Min(caret, end - quoteWidth)], quote, value, argument, null);
     }
 
-    private static bool IsSupportedArray(ValueSite target, IEnumerable<ParameterAst>? parameters, string parameter, string[] choices)
+    internal static bool IsSupportedArray(ValueSite target, IEnumerable<ParameterAst>? parameters, string parameter, string[] choices,
+        bool allowOtherLiterals = false)
     {
         if (target.Argument is not ArrayLiteralAst)
         {
@@ -110,14 +114,14 @@ internal static class DotSourcedLiteralValues
         }
 
         return IsSupportedArray(target, parameters?.Single(item => Names.Equals(item.Name.VariablePath.UserPath, parameter))
-            .Attributes.OfType<TypeConstraintAst>().SingleOrDefault()?.TypeName is ArrayTypeName { Rank: 1 }, choices);
+            .Attributes.OfType<TypeConstraintAst>().SingleOrDefault()?.TypeName is ArrayTypeName { Rank: 1 }, choices, allowOtherLiterals);
     }
 
-    internal static bool IsSupportedArray(ValueSite target, bool isVector, string[] choices) =>
+    internal static bool IsSupportedArray(ValueSite target, bool isVector, string[] choices, bool allowOtherLiterals = false) =>
         target.Argument is not ArrayLiteralAst array || isVector &&
         array.Elements.All(item => ReferenceEquals(item, target.Value) ||
                 item is StringConstantExpressionAst sibling && LiteralQuote(sibling) is not null &&
-                choices.Contains(sibling.Value, Names));
+                (allowOtherLiterals || choices.Contains(sibling.Value, Names)));
 
     private static char? LiteralQuote(StringConstantExpressionAst value)
     {

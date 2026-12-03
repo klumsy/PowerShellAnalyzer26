@@ -32,7 +32,7 @@ internal static class WorkspaceScriptInvocation
             call.Command, call.Command.CommandElements[0], []) : null;
         if (slot is null && valueSite is null || hasOverride(call.InvocationPath) ||
             ReadTarget(call, request.OpenScripts, token) is not { } target ||
-            DraftFunctionSignature.Read(target.Script, null, token, allowLiteralValidateSet: true) is not { } signature)
+            ReadSignature(target.Script, token) is not { } signature)
             return null;
 
         var rows = slot is not null
@@ -61,7 +61,7 @@ internal static class WorkspaceScriptInvocation
     {
         if (Find(new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts), onName: false, token, relative) is not { } call ||
             EditorDraftScope.HasUncertainParameters(call.Command) || ReadTarget(call, request.OpenScripts, token) is not { } target ||
-            DraftFunctionSignature.Read(target.Script, null, token, allowLiteralValidateSet: true) is not { } signature)
+            ReadSignature(target.Script, token) is not { } signature)
             return null;
 
         var context = new CommandSignatureContext(call.Command.CommandElements[0].Extent.Text, call.Command, request.CaretOffset, null, null);
@@ -86,14 +86,17 @@ internal static class WorkspaceScriptInvocation
     {
         if (Find(request, onName: true, token, relative) is not { } call || hasOverride(call.InvocationPath) ||
             ReadTarget(call, request.OpenScripts, token) is not { } target ||
-            DraftFunctionSignature.Read(target.Script, null, token, allowLiteralValidateSet: !MayShadowValidateSet(target.Script)) is not { } signature ||
+            ReadSignature(target.Script, token) is not { } signature ||
             !target.Witness.IsCurrent(token))
             return null;
         return new(signature, call.RelativePath, target.Witness);
 
-        static bool MayShadowValidateSet(ScriptBlockAst script) => script.Find(node => node is TypeDefinitionAst type &&
-            (type.Name.Equals("ValidateSet", StringComparison.OrdinalIgnoreCase) ||
-             type.Name.Equals("ValidateSetAttribute", StringComparison.OrdinalIgnoreCase)), true) is not null;
+    }
+
+    private static DraftFunctionSignature? ReadSignature(ScriptBlockAst script, CancellationToken token)
+    {
+        var canReadChoices = !DraftFunctionSignature.ShadowsLiteralChoices(script);
+        return DraftFunctionSignature.Read(script, null, token, allowLiteralValidateSet: canReadChoices, allowLiteralHints: canReadChoices);
     }
 
     internal static OutputProjection? ReadOutput(WorkspaceCompletionRequest request, Func<string, bool> hasOverride,
@@ -190,7 +193,7 @@ internal static class WorkspaceScriptInvocation
             (resultProducer ? SourceOutputCompletion.FindProducerStatement(pipeline, root)
                 : ReferenceEquals(pipeline.Parent, root) ? pipeline : null) is not { } use ||
             script.ParamBlock?.Parameters.Any(parameter => IsScriptRoot(parameter.Name)) == true ||
-            DraftFunctionSignature.Read(script, null, token, allowLiteralValidateSet: true) is null)
+            ReadSignature(script, token) is null)
             return false;
 
         foreach (var statement in root.Statements)

@@ -6,6 +6,13 @@ namespace PowerShellAnalyzer.PowerShell;
 internal static class DraftArgumentBinding
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    private static readonly Dictionary<string, string[]> CommonAliases = new(Names)
+    {
+        ["Verbose"] = ["vb"], ["Debug"] = ["db"], ["ErrorAction"] = ["ea"], ["ErrorVariable"] = ["ev"],
+        ["WarningAction"] = ["wa"], ["WarningVariable"] = ["wv"], ["InformationAction"] = ["infa"],
+        ["InformationVariable"] = ["iv"], ["ProgressAction"] = ["proga"], ["OutBuffer"] = ["ob"],
+        ["OutVariable"] = ["ov"], ["PipelineVariable"] = ["pv"]
+    };
 
     public static CommandParameterAst? FindEmptyNamedArgument(string source, int caret, ScriptBlockAst script,
         Token[] tokens, ParseError[] errors)
@@ -43,17 +50,27 @@ internal static class DraftArgumentBinding
     }
 
     public static string? FindBoundParameter(CommandAst command, ExpressionAst? target, CommandParameterAst? emptyParameter,
-        DraftFunctionSignature signature, bool allowNamedWithPositionals = false) =>
-        FindBoundParameter(command, target, emptyParameter, signature.Sets.Select(set => set.Parameters).ToArray(),
-            signature.Aliases, signature.IsSwitchParameter, signature.CanProvePositionalBindings, allowNamedWithPositionals);
+        DraftFunctionSignature signature, bool allowNamedWithPositionals = false)
+    {
+        if (!signature.IsAdvanced || signature.LiteralHintParameters.Count == 0)
+            return FindBoundParameter(command, target, emptyParameter, signature.Sets.Select(set => set.Parameters).ToArray(),
+                signature.Aliases, signature.IsSwitchParameter, signature.CanProvePositionalBindings, allowNamedWithPositionals,
+                allowAbbreviations: signature.LiteralHintParameters.Count != 0);
+
+        var aliases = signature.Aliases.Concat(CommonAliases).ToDictionary(entry => entry.Key, entry => entry.Value, Names);
+        var common = CommonAliases.Keys.Select(name => new CommandSignatureParameter(name, nameof(Object), false, null, false)).ToArray();
+        var sets = signature.Sets.Select(set => (IReadOnlyList<CommandSignatureParameter>)[.. set.Parameters, .. common]).ToArray();
+        return FindBoundParameter(command, target, emptyParameter, sets, aliases,
+            name => signature.IsSwitchParameter(name) || Names.Equals(name, "Verbose") || Names.Equals(name, "Debug"),
+            signature.CanProvePositionalBindings, allowNamedWithPositionals, allowAbbreviations: true);
+    }
 
     internal static string? FindBoundParameter(CommandAst command, ExpressionAst? target, CommandParameterAst? emptyParameter,
         IReadOnlyList<IReadOnlyList<CommandSignatureParameter>> sets,
         IReadOnlyDictionary<string, string[]> aliases, Func<string, bool> isSwitch, bool canProvePositions,
-        bool allowNamedWithPositionals = false)
+        bool allowNamedWithPositionals = false, bool allowAbbreviations = false)
     {
-        // PowerShell binds named arguments first, even those written after a
-        // positional one. An alias must be declared and exact.
+        // PowerShell binds named arguments first, even those written after a positional one.
         var bound = new HashSet<string>(Names);
         var positional = new List<ExpressionAst>();
         var namedValuesAreLiteral = true;
@@ -71,9 +88,7 @@ internal static class DraftArgumentBinding
                 continue;
             }
 
-            if (aliases.FirstOrDefault(pair => Names.Equals(pair.Key, named.ParameterName) ||
-                    pair.Value.Contains(named.ParameterName, Names)).Key is not { } canonical ||
-                !bound.Add(canonical))
+            if (ResolveName(named.ParameterName) is not { } canonical || !bound.Add(canonical))
             {
                 return null;
             }
@@ -147,6 +162,15 @@ internal static class DraftArgumentBinding
             agreed = mapping;
         }
         return agreed is null ? null : selected ?? agreed[ordinal].Name;
+
+        string? ResolveName(string spelling)
+        {
+            var exact = aliases.FirstOrDefault(pair => Names.Equals(pair.Key, spelling) || pair.Value.Contains(spelling, Names)).Key;
+            if (exact is not null || !allowAbbreviations) return exact;
+            return aliases.Where(pair => pair.Key.StartsWith(spelling, StringComparison.OrdinalIgnoreCase) ||
+                    pair.Value.Any(alias => alias.StartsWith(spelling, StringComparison.OrdinalIgnoreCase)))
+                .Take(2).ToArray() is [var match] ? match.Key : null;
+        }
     }
 
     private static bool IsLiteralArgument(ExpressionAst expression) => expression is ArrayLiteralAst array

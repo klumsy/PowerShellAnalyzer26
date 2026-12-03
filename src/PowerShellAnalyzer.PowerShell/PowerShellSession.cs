@@ -1784,6 +1784,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 CompletionItem[]? nativeEditor = null;
                 CompletionItem[] ReadNativeEditor() => nativeEditor ??=
                     EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
+                if (LiteralArgumentHints.CompleteDraft(workspace?.Caller.Text ?? scriptText, cursorIndex, _runspace,
+                        editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex), HasLiveCommand,
+                        name => HasNoModuleInvocationDefaults() ? WitnessDraftOutputBinding(name, []) : null, cancellationToken) is { } literalHints)
+                    return literalHints;
                 if (HasNoModuleInvocationDefaults() && SourceOutputCompletion.TryComplete(scriptText, cursorIndex, workspace, editor,
                         (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
                         HasLiveDraftVariable, WitnessDraftOutputBinding, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
@@ -1824,6 +1828,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             });
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
+            LiteralArgumentHints.QuoteLive(workspace?.Caller.Text ?? scriptText, cursorIndex, _runspace, items,
+                name => ResolveLoadedCommand(_runspace.SessionStateProxy.InvokeCommand, name, cancellationToken, out _, preferLive: true) as FunctionInfo,
+                HasNoModuleInvocationDefaults, WitnessLiveArgumentHints, cancellationToken);
             LiteralParameterValueCompletion.MarkVerifiedValues(scriptText, items, FindLiveFunction, cancellationToken);
             IndexKeyCompletion.EscapeLiteralKeys(scriptText, cursorIndex, items, cancellationToken);
             MarkArgumentCompletionBoundaries(scriptText, cursorIndex, items, cancellationToken);
@@ -1864,6 +1871,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(_ =>
                     resolve() == expected ? expected : null, token).ConfigureAwait(false) is not null);
+
+            IDefinitionDiskWitness WitnessLiveArgumentHints(string name, ScriptBlock expected) =>
+                new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
+                    HasNoModuleInvocationDefaults() && ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is FunctionInfo function &&
+                    ReferenceEquals(function.ScriptBlock, expected) ? name : null, token).ConfigureAwait(false) is not null);
 
             IDefinitionDiskWitness WitnessObjectEventSource(string name, Func<string, bool> isDraftName, Func<bool> hasSameSource) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>

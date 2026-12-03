@@ -300,8 +300,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not { EndBlock.Statements.Count: <= 512 } script)
                 return false;
 
-            literalValues &= script.Find(node => node is TypeDefinitionAst type &&
-                (Names.Equals(type.Name, "ValidateSet") || Names.Equals(type.Name, "ValidateSetAttribute")), true) is null;
+            literalValues &= !DraftFunctionSignature.ShadowsLiteralChoices(script);
             foreach (var statement in script.EndBlock!.Statements)
             {
                 token.ThrowIfCancellationRequested();

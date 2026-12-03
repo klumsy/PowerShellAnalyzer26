@@ -87,7 +87,8 @@ public sealed partial class PowerShellSession
             WorkspaceModuleCompletion.Resolve(proof, preamble?.Text ?? source, preamble, context: null, token,
                 ReadWorkspaceRequirementContext(preamble, source)) is { } module)
             return !hasLiveCommand(module.InvocationName) && confirm(module.NativeBindings) &&
-                DraftFunctionSignature.Read(module.Export.Function, token, allowLiteralValidateSet: module.Export.LiteralValues) is { } signature
+                DraftFunctionSignature.Read(module.Export.Function, token, allowLiteralValidateSet: module.Export.LiteralValues,
+                    allowLiteralHints: module.Export.LiteralValues) is { } signature
                     ? new(signature, module.Export.RelativePath, module.Witness) : null;
 
         if (preamble is null && DotSourcedDefinitionResolver.FindCallSite(proof.WorkspaceRoot, proof.Caller, proof.CaretOffset,
@@ -95,7 +96,8 @@ public sealed partial class PowerShellSession
             !site.LocalNames.Contains(site.Name.Value) && !hasLiveCommand(site.Name.Value) &&
             DotSourcedDefinitionResolver.ReadGraph(site, proof.OpenScripts, token) is { } graph &&
             graph.Find(site.Name.Value) is { } declaration && graph.IsCurrent(token) &&
-            DraftFunctionSignature.Read(declaration.Definition, token, allowLiteralValidateSet: site.CanReadLiteralValidateSet) is { } helper)
+            DraftFunctionSignature.Read(declaration.Definition, token, allowLiteralValidateSet: site.CanReadLiteralChoices,
+                allowLiteralHints: site.CanReadLiteralChoices) is { } helper)
             return new(helper, declaration.Source.RelativePath, DotSourcedDefinitionResolver.CreateWitness(graph));
         return null;
     }
@@ -285,7 +287,8 @@ public sealed partial class PowerShellSession
     {
         if (WorkspaceModuleCompletion.Resolve(new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts),
                 source, preamble, context, token, requirements) is not { } bound ||
-            DraftFunctionSignature.Read(bound.Export.Function, token, allowLiteralValidateSet: bound.Export.LiteralValues) is not { } signature)
+            DraftFunctionSignature.Read(bound.Export.Function, token, allowLiteralValidateSet: bound.Export.LiteralValues,
+                allowLiteralHints: bound.Export.LiteralValues) is not { } signature)
             return null;
         var origin = bound.Export.FromDraft ? CommandSignatureSource.LocalModuleDraft : CommandSignatureSource.LocalModuleDisk;
         return StaticCommandSignatures.ProjectDeclaration(bound.Export.Function.Name, signature, context, bound.Export.Module, origin) is { } help

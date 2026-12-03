@@ -17,6 +17,7 @@ internal sealed record DraftFunctionSignature(
     public bool CanProvePositionalBindings { get; private init; }
     public IReadOnlyDictionary<string, string[]> LiteralChoices { get; private init; } =
         new Dictionary<string, string[]>(Names);
+    public IReadOnlySet<string> LiteralHintParameters { get; private init; } = new HashSet<string>(Names);
     private IReadOnlySet<string> SwitchParameterNames { get; init; } = new HashSet<string>(Names);
 
     public bool IsSwitchParameter(string name) => SwitchParameterNames.Contains(name);
@@ -33,11 +34,12 @@ internal sealed record DraftFunctionSignature(
     };
 
     public static DraftFunctionSignature? Read(FunctionDefinitionAst definition, CancellationToken cancellationToken,
-        Func<TypeName, string?>? describeDeclaredType = null, bool allowLiteralValidateSet = false) =>
-        Read(definition.Body, definition.Parameters, cancellationToken, describeDeclaredType, allowLiteralValidateSet);
+        Func<TypeName, string?>? describeDeclaredType = null, bool allowLiteralValidateSet = false, bool allowLiteralHints = false) =>
+        Read(definition.Body, definition.Parameters, cancellationToken, describeDeclaredType, allowLiteralValidateSet, allowLiteralHints);
 
     public static DraftFunctionSignature? Read(ScriptBlockAst body, IEnumerable<ParameterAst>? inlineParameters,
-        CancellationToken cancellationToken, Func<TypeName, string?>? describeDeclaredType = null, bool allowLiteralValidateSet = false)
+        CancellationToken cancellationToken, Func<TypeName, string?>? describeDeclaredType = null, bool allowLiteralValidateSet = false,
+        bool allowLiteralHints = false)
     {
         var paramBlock = body.ParamBlock;
         if (body.DynamicParamBlock is not null || body.Attributes.Count > 0 ||
@@ -80,7 +82,7 @@ internal sealed record DraftFunctionSignature(
         foreach (var ast in (paramBlock?.Parameters ?? inlineParameters) ?? [])
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var parameter = ReadParameter(ast, describeDeclaredType, allowLiteralValidateSet);
+            var parameter = ReadParameter(ast, describeDeclaredType, allowLiteralValidateSet, allowLiteralHints);
             if (parameter is null || !spellings.Add(parameter.Name) || !parameter.Aliases.All(spellings.Add))
             {
                 return null;
@@ -157,7 +159,9 @@ internal sealed record DraftFunctionSignature(
             SwitchParameterNames = parameters.Where(static parameter => parameter.Type.IsSwitch)
                 .Select(static parameter => parameter.Name).ToHashSet(Names),
             LiteralChoices = parameters.Where(static parameter => parameter.Choices is not null).ToDictionary(
-                static parameter => parameter.Name, static parameter => parameter.Choices!, Names)
+                static parameter => parameter.Name, static parameter => parameter.Choices!, Names),
+            LiteralHintParameters = parameters.Where(static parameter => parameter.HasHints)
+                .Select(static parameter => parameter.Name).ToHashSet(Names)
         };
     }
 
@@ -166,7 +170,7 @@ internal sealed record DraftFunctionSignature(
             .Any(name => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     private static DeclaredParameter? ReadParameter(ParameterAst parameter, Func<TypeName, string?>? describeDeclaredType,
-        bool allowLiteralValidateSet)
+        bool allowLiteralValidateSet, bool allowLiteralHints)
     {
         var name = parameter.Name.VariablePath;
         if (!name.IsUnqualified || !IsLiteralDefault(parameter.DefaultValue))
@@ -178,6 +182,7 @@ internal sealed record DraftFunctionSignature(
         var bindings = new Dictionary<string, ParameterBinding>(Names);
         var aliases = new List<string>();
         string[]? choices = null;
+        var hasHints = false;
         foreach (var attribute in parameter.Attributes)
         {
             switch (attribute)
@@ -196,8 +201,13 @@ internal sealed record DraftFunctionSignature(
                     aliases.AddRange(declaration.PositionalArguments.Cast<StringConstantExpressionAst>().Select(static arg => arg.Value));
                     break;
                 case AttributeAst declaration when allowLiteralValidateSet && choices is null &&
-                    ReadLiteralValidateSet(declaration) is { } literalChoices:
+                    ReadLiteralAttribute(declaration, "ValidateSet") is { } literalChoices:
                     choices = literalChoices;
+                    break;
+                case AttributeAst declaration when allowLiteralHints && choices is null &&
+                    ReadLiteralAttribute(declaration, "ArgumentCompletions") is { } literalHints:
+                    choices = literalHints;
+                    hasHints = true;
                     break;
                 default:
                     return null;
@@ -205,13 +215,13 @@ internal sealed record DraftFunctionSignature(
         }
 
         return choices is not null && type?.IsSwitch == true ? null :
-            new(name.UserPath, type ?? new DeclaredType(nameof(Object)), bindings, aliases.ToArray(), choices);
+            new(name.UserPath, type ?? new DeclaredType(nameof(Object)), bindings, aliases.ToArray(), choices, hasHints);
     }
 
-    private static string[]? ReadLiteralValidateSet(AttributeAst attribute)
+    private static string[]? ReadLiteralAttribute(AttributeAst attribute, string name)
     {
         // No reflection attribute resolution or constructor calls for an unexecuted helper.
-        if (!(IsAttribute(attribute, "ValidateSet") || IsAttribute(attribute, "System.Management.Automation.ValidateSet")) ||
+        if (!(IsAttribute(attribute, name) || IsAttribute(attribute, "System.Management.Automation." + name)) ||
             attribute.NamedArguments.Count != 0 || attribute.PositionalArguments.Count is < 1 or > 128 ||
             attribute.PositionalArguments.Any(static argument => argument is not StringConstantExpressionAst literal ||
                 literal.Value.Length is < 1 or > 256 || literal.Value.Any(static ch => char.IsControl(ch) ||
@@ -224,6 +234,10 @@ internal sealed record DraftFunctionSignature(
             .ToArray();
         return choices.Distinct(Names).Count() == choices.Length ? choices : null;
     }
+
+    internal static bool ShadowsLiteralChoices(ScriptBlockAst script) => script.Find(static node => node is TypeDefinitionAst type &&
+        type.Name.ToUpperInvariant() is "VALIDATESET" or "VALIDATESETATTRIBUTE" or "ARGUMENTCOMPLETIONS" or "ARGUMENTCOMPLETIONSATTRIBUTE",
+        searchNestedScriptBlocks: true) is not null;
 
     private static bool ReadBinding(AttributeAst attribute, out string set, out ParameterBinding binding)
     {
@@ -306,7 +320,7 @@ internal sealed record DraftFunctionSignature(
     public sealed record ParameterSet(string Name, bool IsDefault, CommandSignatureParameter[] Parameters);
 
     private sealed record DeclaredParameter(string Name, DeclaredType Type, Dictionary<string, ParameterBinding> Bindings,
-        string[] Aliases, string[]? Choices);
+        string[] Aliases, string[]? Choices, bool HasHints);
 
     private readonly record struct DeclaredType(string DisplayName, bool IsSwitch = false);
 

@@ -41,7 +41,7 @@ internal static class DotSourcedCompletion
         }
 
         var usingCommandName = slot.Kind == EditorDraftCompletion.SlotKind.CommandName;
-        var allowLiteralValidateSet = !usingCommandName && site.CanReadLiteralValidateSet;
+        var allowLiteralValidateSet = !usingCommandName && site.CanReadLiteralChoices;
         var seen = baseline.Select(item => item.CompletionText).ToHashSet(Names);
         var additions = new List<CompletionItem>();
         foreach (var declaration in graph.Declarations.Where(item => slot.Matches(item.Definition.Name)))
