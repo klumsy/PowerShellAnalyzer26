@@ -64,7 +64,8 @@ public sealed partial class MainWindowViewModel
     }
 
     private ExplorerTransferSource? CaptureExplorerTransferSource(FileExplorerItemViewModel item) =>
-        CaptureExplorerRow(item) is not null && CaptureExplorerRow(item, requireExpandedAncestors: false) is { } source &&
+        CaptureExplorerRow(item) is not null &&
+        CaptureExplorerRow(item, requireExpandedAncestors: false, requireShown: false) is { } source &&
         GetMoveSegments(WorkspaceFolderPath, item.FullPath) is { Length: > 0 } parts
             ? new(item, parts, source.IsCurrent) : null;
 

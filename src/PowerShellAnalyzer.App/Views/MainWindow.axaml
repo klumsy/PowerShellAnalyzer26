@@ -128,6 +128,8 @@
                           ToggleType="CheckBox" IsChecked="{Binding FollowActiveFileInExplorer, Mode=TwoWay}"/>
                 <MenuItem x:Name="FocusExplorerMenuItem" Header="Focus Explorer" Click="OnFocusExplorerClick"
                           InputGesture="{x:Static views:MainWindow.FocusExplorerGesture}"/>
+                <MenuItem x:Name="ExplorerViewOptionsMenuItem" Header="Explorer View Options..." Click="OnExplorerViewOptionsClick"
+                          IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"/>
                 <MenuItem x:Name="RefreshExplorerMenuItem" Header="Refresh Explorer"
                           Command="{Binding RefreshFileExplorerCommand}" InputGesture="Ctrl+R"/>
                 <MenuItem x:Name="AutoRefreshExplorerMenuItem" Header="Auto-Refresh Explorer"

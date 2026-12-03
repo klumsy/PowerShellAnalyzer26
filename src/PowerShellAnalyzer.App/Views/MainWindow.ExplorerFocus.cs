@@ -16,6 +16,8 @@ public partial class MainWindow
     private void OnFocusExplorerClick(object? sender, RoutedEventArgs e) =>
         RequestExplorerFocus(fromMenu: sender is MenuItem);
 
+    private void OnExplorerViewOptionsClick(object? sender, RoutedEventArgs e) => RequestExplorerFocus(fromMenu: true, viewOptions: true);
+
     private void OnDocumentMapClick(object? sender, RoutedEventArgs e) => WorkbenchSidebar.FocusDocumentMap();
 
     private void OnToggleExplorerToolbarClick(object? sender, RoutedEventArgs e)
@@ -35,7 +37,7 @@ public partial class MainWindow
         }
     }
 
-    private void RequestExplorerFocus(bool fromMenu = false)
+    private void RequestExplorerFocus(bool fromMenu = false, bool viewOptions = false)
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
@@ -62,7 +64,8 @@ public partial class MainWindow
                 return;
             }
 
-            WorkbenchSidebar.FocusExplorer(viewModel);
+            if (viewOptions) WorkbenchSidebar.OpenExplorerViewOptions(viewModel);
+            else WorkbenchSidebar.FocusExplorer(viewModel);
         }, DispatcherPriority.Loaded);
     }
 }

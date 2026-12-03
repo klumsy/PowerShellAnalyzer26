@@ -4,4 +4,7 @@ public sealed record WorkspaceFileEntry(
     string Name,
     string FullPath,
     bool IsDirectory,
-    bool HasChildren);
+    bool HasChildren)
+{
+    public bool HiddenAttribute { get; init; }
+}

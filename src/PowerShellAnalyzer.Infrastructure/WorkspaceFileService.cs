@@ -48,7 +48,10 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
             if (WorkspaceEntryMutation.IsTransferStagingName(child.Name)) continue;
             if (entries.Count == maximumEntries) return null;
             entries.Add(new WorkspaceFileEntry(child.Name, child.FullName, child is DirectoryInfo,
-                child is DirectoryInfo directory && MightContainChildren(directory)));
+                child is DirectoryInfo directory && MightContainChildren(directory))
+            {
+                HiddenAttribute = HasHiddenAttribute(child)
+            });
         }
 
         return entries.OrderByDescending(entry => entry.IsDirectory)
@@ -66,6 +69,22 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         {
             // Keep the parent usable, and let expanding this row surface its own error.
             return true;
+        }
+    }
+
+    private static bool HasHiddenAttribute(FileSystemInfo entry)
+    {
+        // Unix reports dot names as hidden; track that separately so a rename
+        // to a visible name does not carry the old dot-name classification.
+        if (!OperatingSystem.IsWindows() && entry.Name.StartsWith('.')) return false;
+        try
+        {
+            var attributes = entry.Attributes;
+            return attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.Hidden);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

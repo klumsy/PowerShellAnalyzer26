@@ -221,9 +221,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ObservableCollection<DocumentTabViewModel> Documents { get; } = [];
 
-    public ObservableCollection<FileExplorerItemViewModel> FileExplorerItems { get; } = [];
-
-
     public IAsyncRelayCommand RunCommandCommand { get; }
 
     public IAsyncRelayCommand RunDocumentCommand { get; }
@@ -3228,7 +3225,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private FileExplorerItemViewModel CreateFileExplorerItem(WorkspaceFileEntry entry)
     {
-        var item = new FileExplorerItemViewModel(entry.Name, entry.FullPath, entry.IsDirectory, entry.HasChildren);
+        var item = new FileExplorerItemViewModel(entry.Name, entry.FullPath, entry.IsDirectory, entry.HasChildren)
+        {
+            HiddenAttribute = entry.HiddenAttribute
+        };
+        if (item.IsDirectory) item.DirectoryItems.SetFilter(_explorerVisibility);
         item.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(FileExplorerItemViewModel.IsExpanded) && !_applyingExplorerSession)
@@ -3331,7 +3332,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task ActivateExplorerItemOnUiThread(FileExplorerItemViewModel item, bool preview = false)
     {
-        if (item.IsPlaceholder)
+        if (item.IsPlaceholder || IsExplorerFiltered && CaptureExplorerRow(item) is null)
         {
             return Task.CompletedTask;
         }
@@ -3472,6 +3473,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             yield return item;
 
+            if (!item.IsDirectory) continue;
             foreach (var child in EnumerateFileExplorerItems(item.Children))
             {
                 yield return child;

@@ -707,7 +707,15 @@ public sealed class ExplorerTransferUiTests
         Press(window, Key.V, PhysicalKey.V, PasteModifier());
         var movedFile = cutFolder ? Path.Combine(files.Archive, "Plans", "Deploy.ps1") : files.ArchivedFile;
         var selected = cutFolder ? Path.GetDirectoryName(movedFile)! : movedFile;
-        await UiTestHost.WaitForAsync(() => !bar.IsEffectivelyVisible && vm.SelectedFileExplorerItem?.FullPath == selected);
+        try
+        {
+            await UiTestHost.WaitForAsync(() => !bar.IsEffectivelyVisible && vm.SelectedFileExplorerItem?.FullPath == selected);
+        }
+        catch (TimeoutException error)
+        {
+            throw new InvalidOperationException($"Cut and paste did not reveal the destination. " +
+                $"Status: {vm.StatusText}; selected: {vm.SelectedFileExplorerItem?.FullPath}; moved: {File.Exists(movedFile)}.", error);
+        }
 
         Assert.False(File.Exists(files.SourceFile));
         Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(movedFile, Token));

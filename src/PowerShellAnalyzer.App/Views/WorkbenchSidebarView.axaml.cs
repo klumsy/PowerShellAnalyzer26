@@ -21,6 +21,10 @@ public partial class WorkbenchSidebarView : UserControl
 
     public static IValueConverter PathOrNull { get; } = new FuncValueConverter<string, string?>(GetPathOrNull);
 
+    public static IValueConverter WorkspaceFolderName { get; } = new FuncValueConverter<string, string?>(path =>
+        GetPathOrNull(path) is not { } folder ? null :
+            Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)) is { Length: > 0 } name ? name : folder);
+
     public static IValueConverter EmptyTitle { get; } = new FuncValueConverter<string, string>(path =>
         GetPathOrNull(path) is null ? "No folder open" : "This folder is empty");
 
@@ -42,6 +46,24 @@ public partial class WorkbenchSidebarView : UserControl
     private void OnOpenFolderClick(object? sender, RoutedEventArgs e) => OpenFolderRequested?.Invoke(this, e);
 
     private void OnQuickOpenClick(object? sender, RoutedEventArgs e) => QuickOpenRequested?.Invoke(this, e);
+
+    internal void OpenExplorerViewOptions(MainWindowViewModel owner)
+    {
+        if (!ReferenceEquals(DataContext, owner) || !ExplorerViewOptionsButton.IsEffectivelyVisible ||
+            !ExplorerViewOptionsButton.IsEffectivelyEnabled) return;
+        ExplorerViewOptionsButton.Focus(NavigationMethod.Tab);
+        ExplorerViewOptionsButton.Flyout?.ShowAt(ExplorerViewOptionsButton);
+    }
+
+    private void OnShowAllExplorerItemsClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel owner) return;
+        var restoreTreeFocus = ReferenceEquals(sender, ExplorerEmptyShowAllButton) && ExplorerEmptyShowAllButton.IsFocused;
+        owner.ShowAllExplorerItems();
+        if (ReferenceEquals(sender, ExplorerShowAllButton)) ExplorerViewOptionsButton.Flyout?.Hide();
+        if (restoreTreeFocus)
+            Dispatcher.UIThread.Post(() => FocusExplorer(owner), DispatcherPriority.Loaded);
+    }
 
     private async void OnPasteExplorerRootClick(object? sender, RoutedEventArgs e)
     {

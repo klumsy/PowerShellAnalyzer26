@@ -21,6 +21,7 @@
     <StreamGeometry x:Key="ExplorerCollapseAllFoldersIcon">M1,4 H12 V14 H1 Z M2.5,5.5 V12.5 H10.5 V5.5 Z M4,8.25 H9 V9.75 H4 Z M5,1 H15 V11 H13.5 V2.5 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerRefreshIcon">M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerQuickOpenIcon">M7,1 A6,6 0 1 0 10.5,11.9 L14,15 L15,14 L11.8,10.6 A6,6 0 0 0 7,1 Z M7,2.5 A4.5,4.5 0 1 1 7,11.5 A4.5,4.5 0 1 1 7,2.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerVisibilityIcon">M1,2 H15 V3.5 L10,8.5 V13 L6,15 V8.5 L1,3.5 Z M3.5,3.5 L7.5,7.8 V12.5 L8.5,12 V7.8 L12.5,3.5 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerPasteIcon">M4,2 H6 V1 H10 V2 H12 V14 H4 Z M5.5,4 V12.5 H10.5 V4 Z M6.5,2 V3 H9.5 V2 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerClearIcon">M4,3 L8,7 L12,3 L13,4 L9,8 L13,12 L12,13 L8,9 L4,13 L3,12 L7,8 L3,4 Z</StreamGeometry>
     <StreamGeometry x:Key="OutlineIcon">M2,2 H5 V5 H2 Z M7,2 H14 V3.5 H7 Z M4,7 H7 V10 H4 Z M9,7 H14 V8.5 H9 Z M4,12 H7 V15 H4 Z M9,12 H14 V13.5 H9 Z</StreamGeometry>
@@ -93,6 +94,12 @@
     </Style>
     <Style Selector="PathIcon.explorer-git-icon.active">
       <Setter Property="Foreground" Value="#91CABC"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-visibility-icon">
+      <Setter Property="Foreground" Value="#9AA9BA"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-visibility-icon.active">
+      <Setter Property="Foreground" Value="#80C7FF"/>
     </Style>
     <Style Selector="Grid.explorer-row">
       <Setter Property="Background" Value="Transparent"/>
@@ -172,9 +179,9 @@
                        Classes="explorer-root-path"
                        Margin="0,1,3,1" VerticalAlignment="Center"
                        FontSize="11"
-                       Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.PathOrNull}}"
-                       TextTrimming="LeadingCharacterEllipsis"
-                       ToolTip.Tip="{Binding $self.Text}"
+                       Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.WorkspaceFolderName}}"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding WorkspaceFolderPath}"
                        ToolTip.ShowDelay="550"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
               <Button x:Name="ExplorerNewRootScriptButton" Classes="workbench icon"
@@ -195,6 +202,27 @@
                       Background="Transparent" BorderBrush="Transparent"
                       AutomationProperties.Name="Document Outline" ToolTip.Tip="Document Outline (Ctrl/Cmd+Shift+U)">
                 <PathIcon Data="{StaticResource OutlineIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+              </Button>
+              <Button x:Name="ExplorerViewOptionsButton" Classes="workbench icon"
+                      Background="Transparent" BorderBrush="Transparent" GettingFocus="OnExplorerActionGettingFocus"
+                      AutomationProperties.Name="Explorer View Options" ToolTip.Tip="Explorer View Options">
+                <PathIcon Data="{StaticResource ExplorerVisibilityIcon}" Classes="explorer-visibility-icon"
+                          Classes.active="{Binding IsExplorerFiltered}" Width="12" Height="12"/>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedRight">
+                    <StackPanel x:Name="ExplorerViewOptionsPanel" Width="230" Spacing="6">
+                      <TextBlock Text="Explorer View Options" FontWeight="SemiBold" FontSize="13"/>
+                      <CheckBox x:Name="ExplorerHideHiddenCheckBox" Content="Hide hidden items"
+                                IsChecked="{Binding HideExplorerHiddenItems, Mode=TwoWay}"/>
+                      <CheckBox x:Name="ExplorerHideBuildCheckBox" Content="Hide build folders"
+                                IsChecked="{Binding HideExplorerBuildFolders, Mode=TwoWay}"/>
+                      <TextBlock Text="Build folders: bin, obj, and TestResults. Filters only affect the Explorer tree."
+                                 Foreground="#ADBBCD" FontSize="11" TextWrapping="Wrap"/>
+                      <Button x:Name="ExplorerShowAllButton" Classes="workbench toolbar" Content="Show All Entries"
+                              IsEnabled="{Binding IsExplorerFiltered}" Click="OnShowAllExplorerItemsClick"/>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
               </Button>
               <Button x:Name="ExplorerGitButton" Classes="workbench icon" IsVisible="{Binding ExplorerGitAvailable}"
                       Background="Transparent" BorderBrush="Transparent" GettingFocus="OnExplorerActionGettingFocus"
@@ -268,7 +296,7 @@
                 AutomationProperties.HelpText="Type a name to select a visible file or folder. Ctrl/Cmd+click toggles selection and Shift+click or Shift+Up/Down selects a range. Enter opens selected files. Ctrl/Cmd+C copies and Ctrl/Cmd+X cuts items; select one destination and press Ctrl/Cmd+V. Ctrl/Cmd+Shift+C copies paths. Use single selection to drag, rename or move to Trash."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 SelectionMode="Multiple"
-                ItemsSource="{Binding FileExplorerItems}"
+                ItemsSource="{Binding VisibleFileExplorerItems}"
                 SelectedItem="{Binding SelectedFileExplorerItem}">
         <TreeView.Resources>
           <x:Double x:Key="TreeViewItemIndent">12</x:Double>
@@ -280,7 +308,7 @@
           <SolidColorBrush x:Key="TreeViewItemBackgroundSelectedPressed">#263F58</SolidColorBrush>
         </TreeView.Resources>
         <TreeView.ItemTemplate>
-          <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
+          <TreeDataTemplate ItemsSource="{Binding VisibleChildren}" x:DataType="vm:FileExplorerItemViewModel">
             <Grid ColumnDefinitions="18,*,Auto,Auto,Auto"
                   Classes="explorer-row"
                   Classes.placeholder="{Binding IsPlaceholder}"
@@ -331,6 +359,16 @@
         </TreeView.ItemTemplate>
       </TreeView>
 
+      <Border x:Name="ExplorerFilteredEmptyState" Grid.Row="1" IsVisible="{Binding !VisibleFileExplorerItems.Count}">
+        <StackPanel IsVisible="{Binding !!FileExplorerItems.Count}" Margin="8,13,8,0"
+                    VerticalAlignment="Top" Spacing="6">
+          <TextBlock Text="No visible entries" FontSize="11.5" FontWeight="SemiBold" Foreground="#DBE5EF"/>
+          <TextBlock Text="Explorer View Options hid the entries in this folder."
+                     FontSize="11" Foreground="#9AA9BA" TextWrapping="Wrap"/>
+          <Button x:Name="ExplorerEmptyShowAllButton" Classes="workbench toolbar" Content="Show All Entries"
+                  Click="OnShowAllExplorerItemsClick"/>
+        </StackPanel>
+      </Border>
       <StackPanel x:Name="ExplorerEmptyState"
                   Grid.Row="1"
                   Margin="8,13,8,0"

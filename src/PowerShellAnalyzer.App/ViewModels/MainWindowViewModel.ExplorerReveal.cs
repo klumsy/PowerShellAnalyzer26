@@ -55,6 +55,7 @@ public sealed partial class MainWindowViewModel
 
     private long SetFileExplorerSelection(FileExplorerItemViewModel? item)
     {
+        if (item is not null) item = GetShownExplorerSelection(item);
         if (ReferenceEquals(_selectedFileExplorerItem, item))
         {
             return _fileExplorerSelectionRevision;
@@ -114,6 +115,7 @@ public sealed partial class MainWindowViewModel
             {
                 return Fail($"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.");
             }
+            if (!ExplorerFilterShows(item)) return Fail(ExplorerEntryHiddenMessage);
 
             if (!isDirectory)
             {
@@ -197,11 +199,12 @@ public sealed partial class MainWindowViewModel
             : null;
 
     internal (string RelativePath, Func<bool> IsCurrent)? CaptureExplorerRow(FileExplorerItemViewModel item,
-        bool requireExpandedAncestors = true)
+        bool requireExpandedAncestors = true, bool requireShown = true)
     {
         var root = WorkspaceFolderPath;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var treeRevision = _workspaceTreeRevision;
+        var visibilityRevision = _explorerVisibilityRevision;
         if (item.IsPlaceholder || GetWorkspaceFileSegments(root, item.FullPath) is not { } segments || !IsCurrent())
         {
             return null;
@@ -212,7 +215,8 @@ public sealed partial class MainWindowViewModel
         bool IsCurrent()
         {
             if (_isDisposing || !IsFileExplorerVisible || root != WorkspaceFolderPath || treeRevision != _workspaceTreeRevision ||
-                workspaceRequest != Volatile.Read(ref _workspaceOpenRequest))
+                workspaceRequest != Volatile.Read(ref _workspaceOpenRequest) ||
+                requireShown && (visibilityRevision != _explorerVisibilityRevision || !ExplorerFilterShows(item)))
             {
                 return false;
             }
@@ -224,7 +228,7 @@ public sealed partial class MainWindowViewModel
                 path = Path.Combine(path, segments[i]);
                 var folder = siblings.FirstOrDefault(candidate => candidate.IsDirectory && !candidate.IsPlaceholder &&
                     PathsEqual(candidate.FullPath, path));
-                if (folder is null || requireExpandedAncestors && !folder.IsExpanded)
+                if (folder is null || requireExpandedAncestors && !folder.IsExpanded || requireShown && !ExplorerFilterShows(folder))
                 {
                     return false;
                 }

@@ -85,6 +85,7 @@ public partial class MainWindow
         Add(WorkspaceQuickOpenMenuItem, "Workspace", "go to file goto");
         Add(RevealActiveFileMenuItem, "Workspace", "locate script sidebar");
         Add(FocusExplorerMenuItem, "Workspace", "tree sidebar");
+        Add(ExplorerViewOptionsMenuItem, "Workspace", "filter hidden dotfiles bin obj build");
         Add(RefreshExplorerMenuItem, "Workspace", "reload files tree");
         Add(CloseFileMenuItem, "File", "close tab");
         Add(ReopenClosedEditorMenuItem, "File", "undo close tab");

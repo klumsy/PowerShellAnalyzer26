@@ -139,7 +139,10 @@ public sealed partial class MainWindowViewModel
 
         FileExplorerItemViewModel Clone(FileExplorerItemViewModel old, string path)
         {
-            var clone = CreateFileExplorerItem(new WorkspaceFileEntry(Path.GetFileName(path), path, old.IsDirectory, old.HasChildren));
+            var clone = CreateFileExplorerItem(new WorkspaceFileEntry(Path.GetFileName(path), path, old.IsDirectory, old.HasChildren)
+            {
+                HiddenAttribute = old.HiddenAttribute
+            });
             if (ReferenceEquals(old, selection))
             {
                 movedSelection = clone;

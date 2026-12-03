@@ -45,7 +45,7 @@ public sealed partial class MainWindowViewModel
         _applyingExplorerSession = true;
         try
         {
-            ReconcileExplorerDirectory(FileExplorerItems, snapshot.Listings[root], snapshot.Listings);
+            ReconcileExplorerDirectory(_explorerRootItems, snapshot.Listings[root], snapshot.Listings);
             var selectedPath = state.Selected is { } route ? ExplorerSessionPath(root, route) : null;
             FileExplorerItemViewModel? selection = null;
             foreach (var item in EnumerateFileExplorerItems(FileExplorerItems))

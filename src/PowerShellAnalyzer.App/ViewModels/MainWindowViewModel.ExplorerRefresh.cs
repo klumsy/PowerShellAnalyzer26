@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -68,7 +67,7 @@ public sealed partial class MainWindowViewModel
                     .Select(item => Map(item.FullPath)).ToHashSet(ExplorerPathComparer);
                 // A reveal still resolving old row references must not select a removed row.
                 var revealRevision = ++_fileExplorerRevealRevision;
-                ReconcileExplorerDirectory(FileExplorerItems, snapshot.Listings[root], snapshot.Listings);
+                ReconcileExplorerDirectory(_explorerRootItems, snapshot.Listings[root], snapshot.Listings);
                 if (expanded is not null)
                 {
                     foreach (var item in EnumerateFileExplorerItems(FileExplorerItems).Where(item => item.IsDirectory && expanded.Contains(item.FullPath)))
@@ -187,7 +186,7 @@ public sealed partial class MainWindowViewModel
         return new ExplorerSnapshot(listings, errors);
     }
 
-    private void ReconcileExplorerDirectory(ObservableCollection<FileExplorerItemViewModel> siblings,
+    private void ReconcileExplorerDirectory(ExplorerDirectoryItems siblings,
         IReadOnlyList<WorkspaceFileEntry> entries, Dictionary<string, IReadOnlyList<WorkspaceFileEntry>> listings)
     {
         var byPath = siblings.Where(item => !item.IsPlaceholder)
@@ -217,6 +216,7 @@ public sealed partial class MainWindowViewModel
             {
                 siblings.Move(siblings.IndexOf(item), index);
             }
+            if (!isNew) siblings.UpdateHiddenAttribute(item, entry.HiddenAttribute);
 
             if (!item.IsDirectory)
             {
@@ -227,7 +227,7 @@ public sealed partial class MainWindowViewModel
             {
                 item.ChildrenLoadRevision++;
                 item.ChildrenLoadTask = null;
-                ReconcileExplorerDirectory(item.Children, children, listings);
+                ReconcileExplorerDirectory(item.DirectoryItems, children, listings);
                 item.ChildrenLoaded = true;
                 item.HasChildren = children.Count > 0;
                 item.LoadState = item.HasChildren ? FileExplorerLoadState.Loaded : FileExplorerLoadState.Empty;

@@ -14,7 +14,7 @@ public sealed partial class MainWindowViewModel
         var revealRevision = _fileExplorerRevealRevision;
         var selectionRevision = _fileExplorerSelectionRevision;
         var source = item.FullPath;
-        if (CaptureExplorerRow(item, requireExpandedAncestors: !staged) is not { } row ||
+        if (CaptureExplorerRow(item, requireExpandedAncestors: !staged, requireShown: !staged) is not { } row ||
             GetMoveSegments(root, source) is not { Length: > 0 } segments)
         {
             return null;
