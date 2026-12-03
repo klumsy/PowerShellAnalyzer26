@@ -55,6 +55,12 @@
             <Setter Property="Padding" Value="6,0"/>
             <Setter Property="MinHeight" Value="22"/>
           </Style>
+          <Style Selector="TabItem.clipped-document-header">
+            <Setter Property="Clip">
+              <RectangleGeometry Rect="0,0,0,0"/>
+            </Setter>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+          </Style>
           <!-- Keep Fluent's selection underline, but remove its extra inset below document titles. -->
           <Style Selector="TabControl[TabStripPlacement=Top] /template/ ItemsPresenter#PART_ItemsPresenter">
             <Setter Property="Margin" Value="0"/>

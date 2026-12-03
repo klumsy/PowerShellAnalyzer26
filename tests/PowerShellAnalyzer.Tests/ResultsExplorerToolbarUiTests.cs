@@ -70,6 +70,16 @@ public sealed class ResultsExplorerToolbarUiTests
         Assert.True(grid.IsEffectivelyVisible);
         Assert.Equal(RunspaceTabViewModel.TypeResultGrouping, group.SelectedItem);
         AssertToolbarFits(toolbar, controls);
+        if (minimumWindow)
+        {
+            foreach (var action in controls.Append(filter).Append(columnChooser))
+            {
+                var hit = shell.Window.InputHitTest(action.TranslatePoint(new Point(action.Bounds.Width / 2, action.Bounds.Height / 2),
+                    shell.Window)!.Value);
+                Assert.True(ReferenceEquals(hit, action) || hit is Visual visual && visual.GetVisualAncestors().Contains(action),
+                    $"The center of {action.Name} hits {(hit as Control)?.Name ?? hit?.GetType().Name}.");
+            }
+        }
         if (compact)
         {
             Assert.Contains("compact-actions", toolbar.Classes);

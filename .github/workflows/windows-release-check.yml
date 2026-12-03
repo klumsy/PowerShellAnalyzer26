@@ -143,6 +143,17 @@ jobs:
           $env:PSModulePath = Join-Path $smoke 'Modules'
           & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/runspace-tools --runspace-tools
 
+      - name: Verify native compact Explorer, Results and Properties resizing
+        if: always() && !cancelled() && steps.workbench.outcome == 'success'
+        timeout-minutes: 5
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+          PSExecutionPolicyPreference: RemoteSigned
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
+          $env:PSModulePath = Join-Path $smoke 'Modules'
+          & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/compact-workbench --compact-workbench
+
       - name: Validate the native keyboard fixture and scan-code encoding
         if: always() && !cancelled()
         run: ./eng/windows/Test-NativeKeyboardContract.ps1

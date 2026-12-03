@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -14,11 +15,13 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class DocumentAreaView : UserControl
 {
+    private const double DocumentTabEdgeTolerance = 0.5;
     private Grid? _tabStrip;
     private ScrollViewer? _tabViewport;
     private Button? _tabOverflow;
     private Button? _splitButton;
     private bool _tabRevealQueued;
+    private bool _revealDocumentTab;
 
     internal event Func<DocumentTabViewModel, Task>? CompareWithDiskRequested;
     internal event Action? RevealEditorRequested;
@@ -66,14 +69,16 @@ public partial class DocumentAreaView : UserControl
     private void OnDocumentTabScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
         if (_tabDrag is { Active: true } && e.OffsetDelta.X != 0) UpdateDocumentTabDropHint();
-        if (e.ExtentDelta.X != 0 || e.ViewportDelta.X != 0)
+        var resized = e.ExtentDelta.X != 0 || e.ViewportDelta.X != 0;
+        if (resized || e.OffsetDelta.X != 0)
         {
-            QueueDocumentTabReveal();
+            QueueDocumentTabReveal(revealActive: resized);
         }
     }
 
-    private void QueueDocumentTabReveal()
+    private void QueueDocumentTabReveal(bool revealActive = true)
     {
+        _revealDocumentTab |= revealActive;
         if (_tabRevealQueued)
         {
             return;
@@ -83,6 +88,8 @@ public partial class DocumentAreaView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _tabRevealQueued = false;
+            var reveal = _revealDocumentTab;
+            _revealDocumentTab = false;
             if (_tabDrag is { Active: true } || _tabStrip is null || _tabViewport is null || _tabOverflow is null ||
                 _tabViewport.Viewport.Width <= 0)
             {
@@ -90,15 +97,39 @@ public partial class DocumentAreaView : UserControl
             }
 
             // Compare with the whole strip so the overflow button cannot keep itself visible.
-            var needsOverflow = _tabViewport.Extent.Width > _tabStrip.Bounds.Width - (_splitButton?.Bounds.Width ?? 0) + 0.01;
+            var needsOverflow = _tabViewport.Extent.Width > _tabStrip.Bounds.Width - (_splitButton?.Bounds.Width ?? 0) + DocumentTabEdgeTolerance;
+            var active = DocumentTabs.ContainerFromIndex(DocumentTabs.SelectedIndex);
             if (_tabOverflow.IsVisible != needsOverflow)
             {
+                if (!needsOverflow)
+                {
+                    var recoverFocus = _tabOverflow.IsFocused || _tabOverflow.Flyout?.IsOpen == true;
+                    _tabOverflow.Flyout?.Hide();
+                    if (recoverFocus) active?.Focus();
+                }
                 _tabOverflow.IsVisible = needsOverflow;
                 return; // The resulting viewport change will reveal the tab after layout.
             }
 
-            DocumentTabs.ContainerFromIndex(DocumentTabs.SelectedIndex)?.BringIntoView();
+            if (reveal) active?.BringIntoView();
+            MaskPartialDocumentHeaders(_tabViewport);
         }, DispatcherPriority.Loaded);
+    }
+
+    private static void MaskPartialDocumentHeaders(ScrollViewer viewport)
+    {
+        var width = viewport.Viewport.Width;
+        foreach (var tab in viewport.GetVisualDescendants().OfType<TabItem>())
+        {
+            var partial = false;
+            if (!tab.IsSelected && tab.TranslatePoint(default, viewport) is { X: var left })
+            {
+                var right = left + tab.Bounds.Width;
+                partial = left < width && right > 0 && (left < -DocumentTabEdgeTolerance || right > width + DocumentTabEdgeTolerance);
+            }
+            // Leave the tab in the strip's keyboard order, but never expose a fragment of its title or close button.
+            tab.Classes.Set("clipped-document-header", partial);
+        }
     }
 
     private void PopulateDocumentOverflow(AvaloniaList<MenuItem> items)

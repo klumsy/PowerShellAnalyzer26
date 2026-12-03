@@ -32,9 +32,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and not [_, "--runspace-tools"])
+        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and
+            not [_, "--runspace-tools"] and not [_, "--compact-workbench"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench]");
             return 2;
         }
 
@@ -127,6 +128,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--file-clipboard" => "Native file clipboard",
                 "--workspace-files" => "Workspace file lifecycle",
                 "--runspace-tools" => "Runspace and editor authoring tools",
+                "--compact-workbench" => "Compact Explorer, Results and Properties workbench",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -141,6 +143,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 if (scenario == "--file-clipboard") await VerifyFileClipboardAsync(window, vm, runspace);
                 else if (scenario == "--workspace-files") await VerifyWorkspaceFilesAsync(window, vm, runspace);
                 else if (scenario == "--runspace-tools") await VerifyRunspaceToolsAsync(window, vm, runspace);
+                else if (scenario == "--compact-workbench") await VerifyCompactWorkbenchAsync(window, vm, runspace);
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");

@@ -15,6 +15,54 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DocumentTabStripUiTests
 {
     [AvaloniaFact]
+    public async Task PartialTabsCannotExposeAnUnidentifiedCloseButton()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        var tabs = new TabStrip(window);
+        var neighbor = vm.SelectedDocument!;
+        vm.NewDocumentCommand.Execute(null);
+        var active = vm.SelectedDocument!;
+        active.Title = "01 Coastal relay survey [station readings].ps1";
+        await UiTestHost.WaitForAsync(() => tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(active) &&
+            tabs.Headers.Length == 2 && Partial(tabs.Header(neighbor)));
+        var clipped = tabs.Header(neighbor);
+        var close = Find<Button>(clipped, "DocumentCloseButton");
+        var closeInViewport = RelativeTo(close, tabs.Viewport);
+        Assert.InRange(closeInViewport.Center.X, 0, tabs.Viewport.Viewport.Width);
+        Assert.False(clipped.IsHitTestVisible);
+        Click(window, close);
+        Assert.Contains(neighbor, vm.Documents);
+        Assert.Same(active, vm.SelectedDocument);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "document-tabs-clean-minimum.png", shell.ContentRoot)));
+
+        Assert.True(tabs.Header(active).Focus());
+        KeyPress(window, Key.Left, PhysicalKey.ArrowLeft);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(neighbor) && clipped.IsHitTestVisible);
+        Assert.Same(neighbor, vm.SelectedDocument);
+
+        Click(window, tabs.Overflow);
+        var flyout = Assert.IsType<MenuFlyout>(tabs.Overflow.Flyout);
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen && flyout.Items.OfType<MenuItem>().Last().Bounds.Width > 0);
+        var entry = flyout.Items.OfType<MenuItem>().Last();
+        Click(TopLevel.GetTopLevel(entry)!, entry);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && tabs.IsRevealed(active) && !clipped.IsHitTestVisible);
+        Assert.True(tabs.Overflow.Focus());
+        window.Width = 1040;
+        await UiTestHost.WaitForAsync(() => !tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(active) && clipped.IsHitTestVisible);
+        Assert.False(Partial(clipped));
+        Assert.True(tabs.Header(active).IsFocused);
+
+        bool Partial(TabItem item)
+        {
+            var bounds = RelativeTo(item, tabs.Viewport);
+            return bounds.Left < -1 && bounds.Right > 18 && bounds.Right < tabs.Viewport.Viewport.Width;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ManyTabsStayOnOneRowAndResizeRevealsSelectionWithoutTakingFocus()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
