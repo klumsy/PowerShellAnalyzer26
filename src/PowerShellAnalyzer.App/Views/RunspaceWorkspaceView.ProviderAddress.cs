@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -107,8 +108,10 @@ public partial class RunspaceWorkspaceView
         Dispatcher.UIThread.Post(() =>
         {
             if (IsCurrent() && source.RowSelection is { SelectedItem: { } item } selection && ReferenceEquals(item, target) &&
-                source.Rows.ModelIndexToRowIndex(selection.SelectedIndex) is >= 0 and var row)
-                ProviderTreeGrid.RowsPresenter?.BringIntoView(row, new Rect(0, 0, 1, 1));
+                source.Rows.ModelIndexToRowIndex(selection.SelectedIndex) is >= 0 and var index &&
+                ProviderTreeGrid.RowsPresenter?.BringIntoView(index, new Rect(0, 0, 1, 1)) is TreeDataGridRow row &&
+                IsCurrent() && ReferenceEquals(row.Model, target) && row.Bounds.Height > 0)
+                row.BringIntoView(new Rect(0, 0, 1, row.Bounds.Height));
         }, DispatcherPriority.Loaded);
 
         bool IsCurrent() => ReferenceEquals(DataContext, owner) && ReferenceEquals(_trackedRunspace, runspace) &&

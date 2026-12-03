@@ -156,6 +156,7 @@ public sealed class ProviderItemViewModel : ViewModelBase
     }
 
     internal int LoadRequestVersion { get; set; }
+    internal Task? ChildrenLoad { get; set; }
 
     private void OnChildrenChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {

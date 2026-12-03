@@ -1,9 +1,11 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -15,6 +17,126 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ProviderAddressUiTests
 {
+    [AvaloniaFact]
+    public async Task ReplacingTheAddressDuringAnAncestorReadReusesTheReadButNeverExpandsTheOldBranch()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("psa-provider-pending-");
+        var sessions = new DelayedMountSessions();
+        try
+        {
+            var abandoned = folder.CreateSubdirectory("Abandoned");
+            var winner = folder.CreateSubdirectory("Current");
+            var oldFile = Path.Combine(abandoned.FullName, "old.ps1");
+            var newFile = Path.Combine(winner.FullName, "new.ps1");
+            await File.WriteAllTextAsync(oldFile, "# old draft", token);
+            await File.WriteAllTextAsync(newFile, "# new draft", token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+                services.AddSingleton<IPowerShellSessionManager>(sessions));
+            var owner = shell.ViewModel;
+            var runspace = owner.SelectedRunspace!;
+            await UiTestHost.WaitForAsync(() => runspace.TranscriptBlocks.Count > 0);
+            runspace.CommandText = $"New-PSDrive -Name PsaDelayed -PSProvider FileSystem -Root '{folder.FullName.Replace("'", "''")}' -Scope Global | Out-Null";
+            await owner.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            await owner.RefreshProvidersCommand.ExecuteAsync(null);
+            var source = runspace.ProviderTreeSource!;
+            var root = Assert.Single(source.Items, item => item.Name == "PsaDelayed");
+
+            const string oldAddress = "PsaDelayed:/Abandoned/old.ps1";
+            const string newAddress = "PsaDelayed:/Current/new.ps1";
+            runspace.ProviderAddress = oldAddress;
+            var pending = owner.BrowseProviderAddressAsync(runspace, oldAddress, null);
+            try
+            {
+                await sessions.Entered.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
+                Assert.True(root.IsLoading);
+                Assert.False(root.IsExpanded);
+                runspace.ProviderAddress = newAddress;
+                Assert.Null(await pending.WaitAsync(TimeSpan.FromSeconds(6), token));
+                var latest = owner.BrowseProviderAddressAsync(runspace, newAddress, null);
+                await sessions.ReplacementResolved.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
+                Assert.Null(runspace.SelectedProvider);
+                Assert.False(root.IsExpanded);
+                sessions.Release.TrySetResult();
+                Assert.Equal(newFile, (await latest.WaitAsync(TimeSpan.FromSeconds(6), token))?.DisplayPath);
+                Assert.Equal(1, sessions.RootQueries);
+                var skipped = Assert.Single(root.Children, child => child.Name == abandoned.Name);
+                Assert.False(skipped.IsExpanded);
+                Assert.False(skipped.HasLoadedChildren);
+                Assert.Same(runspace.SelectedProvider, source.RowSelection!.SelectedItem);
+                Assert.Equal(3, source.RowSelection.SelectedIndex.Count);
+                Assert.Null(runspace.ProviderAddressRoot);
+            }
+            finally { sessions.Release.TrySetResult(); }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task DeepMountedDriveAddressRevealsItsRealTreePathOnTheFirstVisit()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-provider-deep-");
+        try
+        {
+            var reports = folder.CreateSubdirectory("Relay [north]'").CreateSubdirectory("Field reports");
+            var unopened = folder.CreateSubdirectory("Spare");
+            unopened.CreateSubdirectory("Hidden below");
+            var file = Path.Combine(reports.FullName, "relay [1].ps1");
+            await File.WriteAllTextAsync(file, "# named drive address", TestContext.Current.CancellationToken);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var (owner, window) = (shell.ViewModel, shell.Window);
+            window.Width = 1120;
+            window.Height = 790;
+            var runspace = owner.SelectedRunspace!;
+            await UiTestHost.WaitForAsync(() => !string.IsNullOrEmpty(runspace.CurrentLocationPath));
+            runspace.CommandText = $"New-PSDrive -Name PsaSurvey -PSProvider FileSystem -Root '{folder.FullName.Replace("'", "''")}' -Scope Global | Out-Null";
+            await owner.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy &&
+                runspace.TranscriptBlocks.Any(block => block.HasCompletionPrompt && block.CommandText.Contains("New-PSDrive", StringComparison.Ordinal)));
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            await owner.RefreshProvidersCommand.ExecuteAsync(null);
+            var source = runspace.ProviderTreeSource!;
+            var mount = Assert.Single(source.Items, entry => entry.Name == "PsaSurvey");
+            Assert.False(mount.HasLoadedChildren);
+            var count = source.Items.Count();
+            var location = runspace.CurrentLocationPath;
+            var transcript = runspace.ConsoleTranscript;
+            var execution = runspace.LatestExecutionRequestId;
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var address = workspace.FindControl<TextBox>("ProviderAddressBox")!;
+            await UiTestHost.WaitForAsync(() => address.IsEffectivelyVisible && runspace.CanBrowseProviderAddress);
+            Assert.True(address.Focus());
+            address.Text = "PsaSurvey:/Relay [north]'/Field reports/relay [1].ps1";
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await UiTestHost.WaitForAsync(() => runspace.CanBrowseProviderAddress && runspace.SelectedProvider?.DisplayPath == file);
+
+            var selection = source.RowSelection!;
+            Assert.Equal(4, selection.SelectedIndex.Count);
+            Assert.True(source.TryGetModelAt(selection.SelectedIndex.Slice(0, 1), out var selectionRoot));
+            Assert.Same(mount, selectionRoot);
+            Assert.Same(runspace.SelectedProvider, selection.SelectedItem);
+            Assert.Null(runspace.ProviderAddressRoot);
+            Assert.Equal(count, source.Items.Count());
+            Assert.True(mount.IsExpanded);
+            var unused = Assert.Single(mount.Children, child => child.Name == unopened.Name);
+            Assert.False(unused.IsExpanded);
+            Assert.False(unused.HasLoadedChildren);
+            Assert.Equal(location, runspace.CurrentLocationPath);
+            Assert.Equal(transcript, runspace.ConsoleTranscript);
+            Assert.Equal(execution, runspace.LatestExecutionRequestId);
+            var grid = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+            await UiTestHost.WaitForAsync(() => grid.TryGetRow(source.Rows.ModelIndexToRowIndex(selection.SelectedIndex)) is { } row &&
+                row.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
+                row.TranslatePoint(default, viewport) is { Y: >= -1 } position &&
+                position.Y + row.Bounds.Height <= viewport.Bounds.Height + 1);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-mounted-deep-address.png", shell.ContentRoot)));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [AvaloniaFact]
     public async Task AddressAndHistoryBrowseLiteralFilesAndProvidersWithoutChangingThePrompt()
     {
@@ -286,6 +408,62 @@ public sealed class ProviderAddressUiTests
             return Task.FromResult(session);
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class DelayedMountSessions : IPowerShellSessionManager
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource ReplacementResolved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int RootQueries;
+
+        public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken)
+        {
+            var session = DispatchProxy.Create<IPowerShellSession, DelayedMount>();
+            var proxy = (DelayedMount)(object)session;
+            proxy.Session = new PowerShellSession(name);
+            proxy.BeforeRead = async token =>
+            {
+                Interlocked.Increment(ref RootQueries);
+                Entered.TrySetResult();
+                await Release.Task.WaitAsync(token);
+            };
+            proxy.ReplacementResolved = ReplacementResolved;
+            return Task.FromResult(session);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    public class DelayedMount : DispatchProxy
+    {
+        internal PowerShellSession Session = null!;
+        internal Func<CancellationToken, Task> BeforeRead = null!;
+        internal TaskCompletionSource ReplacementResolved = null!;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? arguments)
+        {
+            if (method?.Name == nameof(IPowerShellSession.GetChildrenAsync) && arguments is [string path, CancellationToken token] &&
+                path.TrimEnd('/', '\\') == "PsaDelayed:")
+                return ReadRootAsync(path, token);
+            if (method?.Name == nameof(IPowerShellSession.TryResolveProviderPathAsync) &&
+                arguments is [ProviderLocationContext context, "PsaDelayed:/Current/new.ps1", CancellationToken navigation])
+                return ResolveReplacementAsync(context, navigation);
+            return method?.Invoke(Session, arguments);
+        }
+
+        private async Task<IReadOnlyList<ProviderEntry>> ReadRootAsync(string path, CancellationToken token)
+        {
+            await BeforeRead(token);
+            return await Session.GetChildrenAsync(path, token);
+        }
+
+        private async Task<ProviderPathResolution> ResolveReplacementAsync(ProviderLocationContext context, CancellationToken token)
+        {
+            var result = await Session.TryResolveProviderPathAsync(context, "PsaDelayed:/Current/new.ps1", token);
+            ReplacementResolved.TrySetResult();
+            return result;
+        }
     }
 
     public class DelayedPath : DispatchProxy

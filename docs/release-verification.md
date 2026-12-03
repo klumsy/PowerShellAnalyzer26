@@ -68,7 +68,7 @@ To check editor and data exploration without running any debugger stages:
 dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/workbench-parity --workbench-parity
 ```
 
-This checks completion, signature help and source navigation through a joined import and versioned nested module, captured number and date ranges, nested Properties matches, Quick Open's Reveal and Preview actions, and native HTML across runspaces. It also validates exact group ranking, typed collection edits, and keyboard paging from a 3,600-row grouped table to the exact Properties target. The report identifies the native window backend and includes screenshots and large-results timings. Routed replay does not prove OS keyboard delivery.
+This checks completion, signature help and source navigation through a joined import and versioned nested module, captured number and date ranges, nested Properties matches, Quick Open's Reveal and Preview actions, and native HTML across runspaces. It also validates exact group ranking, typed collection edits, keyboard paging from a 3,600-row grouped table to the exact Properties target, and a literal address choosing the correct one of two named drives with the same physical root. The report identifies the native window backend and includes screenshots and large-results timings. Routed replay does not prove OS keyboard delivery.
 
 To replay the editor and runspace tools in an isolated native window:
 

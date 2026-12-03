@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -114,6 +115,7 @@ internal sealed partial class SmokeRun
         await VerifyRecentEditingToolsAsync(window, model, runspace);
         if (OperatingSystem.IsWindows()) await VerifyWindowsFolderSearchAsync(window, model);
         await VerifyWorkbenchProvidersAsync(model, runspace);
+        await VerifyMountedProviderAddressAsync(window, model, runspace, submit);
         await VerifyWorkbenchHtmlAsync(window, model, runspace, submit);
     }
 
@@ -156,6 +158,52 @@ internal sealed partial class SmokeRun
         finally { Environment.SetEnvironmentVariable(variable, previous); }
 
         static bool IsSoftware(ProviderItemViewModel node) => node.IsContainer && node.Name.Equals("Software", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task VerifyMountedProviderAddressAsync(MainWindow window, MainWindowViewModel owner,
+        RunspaceTabViewModel runspace, Func<string, int, Task> submit)
+    {
+        Stage("Reveal a literal file inside the named provider drive");
+        owner.SelectedRunspace = runspace;
+        var mountPath = Directory.CreateDirectory(Path.Combine(scratch, "Survey mount")).FullName;
+        var remote = Directory.CreateDirectory(Path.Combine(mountPath, "Ridge [North]'", "Calibration")).FullName;
+        var file = Path.Combine(remote, "Beacon [1].ps1");
+        await File.WriteAllTextAsync(file, "# named provider drive fixture");
+        Directory.CreateDirectory(Path.Combine(mountPath, "Unopened sibling", "Archive"));
+        var quotedRoot = "'" + mountPath.Replace("'", "''", StringComparison.Ordinal) + "'";
+        await submit($"New-PSDrive -Name PsaNativeSurvey -PSProvider FileSystem -Root {quotedRoot} -Scope Global | Out-Null; " +
+            $"New-PSDrive -Name PsaNativeAlternate -PSProvider FileSystem -Root {quotedRoot} -Scope Global | Out-Null; 'mounted'", 1);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+        await owner.RefreshProvidersCommand.ExecuteAsync(null);
+        var source = runspace.ProviderTreeSource!;
+        var mount = source.Items.Single(item => item.Name == "PsaNativeSurvey");
+        var alternate = source.Items.Single(item => item.Name == "PsaNativeAlternate");
+        var rootCount = source.Items.Count();
+        var location = runspace.CurrentLocationPath;
+        var execution = runspace.LatestExecutionRequestId;
+        var input = FindByName<TextBox>(window, "ProviderAddressBox");
+        await WaitUntilAsync(() => runspace.CanBrowseProviderAddress && input.IsEffectivelyVisible);
+        Require(input.Focus(), "The provider address could not be focused.");
+        Peer<IValueProvider>(input).SetValue("PsaNativeSurvey:/Ridge [North]'/Calibration/Beacon [1].ps1");
+        Press(input, Key.Enter, PhysicalKey.Enter);
+        await WaitUntilAsync(() => runspace.SelectedProvider?.DisplayPath == file, () =>
+            $"The drive did not select the exact file: {runspace.ProviderAddressError ?? runspace.ProviderAddress}");
+        var selected = source.RowSelection!.SelectedIndex;
+        Require(selected.Count == 4 && source.TryGetModelAt(selected.Slice(0, 1), out var owningMount) && ReferenceEquals(owningMount, mount) &&
+            source.Items.Count() == rootCount && runspace.ProviderAddressRoot is null && !alternate.IsExpanded &&
+            !mount.Children.Single(child => child.Name == "Unopened sibling").HasLoadedChildren &&
+            runspace.CurrentLocationPath == location && runspace.LatestExecutionRequestId == execution,
+            "The address did not keep its exact owning mount, disclosure or runspace state.");
+        var grid = FindByName<TreeDataGrid>(window, "ProviderTreeGrid");
+        var rowIndex = source.Rows.ModelIndexToRowIndex(selected);
+        await WaitUntilAsync(() => grid.TryGetRow(rowIndex) is { } row &&
+            row.FindAncestorOfType<ScrollContentPresenter>() is { } viewport &&
+            row.TranslatePoint(default, viewport) is { Y: >= -1 } position &&
+            position.Y + row.Bounds.Height <= viewport.Bounds.Height + 1,
+            () => "The revealed provider row was not fully visible.");
+        await CaptureAsync(window, "native-mounted-provider-address.png");
+        _report["MountedProviderAddress"] = new { Mount = mount.Name, PathDepth = selected.Count, File = Path.GetFileName(file),
+            OpenedOnlyAncestors = true, CurrentLocationRetained = true };
     }
 
     private async Task VerifyWorkbenchHtmlAsync(MainWindow window, MainWindowViewModel model, RunspaceTabViewModel first,

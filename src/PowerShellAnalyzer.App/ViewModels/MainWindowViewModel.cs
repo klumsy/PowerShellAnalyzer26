@@ -3676,6 +3676,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
         {
+            provider.LoadRequestVersion++;
+            provider.ChildrenLoad = null;
             provider.Children.Clear();
             if (provider.IsContainer)
             {
@@ -3693,21 +3695,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await LoadProviderChildrenAsync(runspace, provider).ConfigureAwait(false);
     }
 
-    private async Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace, ProviderItemViewModel? provider)
+    private Task LoadProviderChildrenAsync(RunspaceTabViewModel runspace, ProviderItemViewModel? provider) =>
+        _uiDispatcher.CheckAccess() ? GetProviderChildrenLoad(runspace, provider) :
+            _uiDispatcher.InvokeAsync(() => GetProviderChildrenLoad(runspace, provider));
+
+    private Task GetProviderChildrenLoad(RunspaceTabViewModel runspace, ProviderItemViewModel? provider)
     {
-        if (_isDisposing || runspace.IsRetired || provider is not { IsContainer: true } || string.IsNullOrWhiteSpace(provider.DisplayPath) || provider.IsLoading)
+        if (_isDisposing || runspace.IsRetired || provider is not { IsContainer: true } || string.IsNullOrWhiteSpace(provider.DisplayPath))
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        if (provider.ChildrenLoad is { IsCompleted: false } pending) return pending;
+        return provider.ChildrenLoad = LoadProviderChildrenCoreAsync(runspace, provider);
+    }
+
+    private async Task LoadProviderChildrenCoreAsync(RunspaceTabViewModel runspace, ProviderItemViewModel provider)
+    {
         if (provider.HasLoadedChildren && provider.LoadState is not ProviderLoadState.Error)
         {
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            if (ReferenceEquals(runspace.SelectedProvider, provider))
             {
-                if (_isDisposing || runspace.IsRetired || !ReferenceEquals(runspace.SelectedProvider, provider))
-                {
-                    return;
-                }
                 SyncProviderChildrenForSelection(runspace, provider);
                 provider.LoadErrorText = string.Empty;
                 runspace.ProviderChildrenStatusText = provider.LoadStateText;
@@ -3719,28 +3727,21 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                         ? "Use Reload to refresh this container."
                         : "This provider item is not file-backed.";
                 runspace.DetailsText = $"{provider.DisplayPath} contains {provider.Children.Count(static child => !child.IsPlaceholder)} items.";
-            });
+            }
             return;
         }
 
-        var requestVersion = await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+        var requestVersion = ++provider.LoadRequestVersion;
+        provider.LoadErrorText = string.Empty;
+        provider.LoadState = ProviderLoadState.Loading;
+        if (ReferenceEquals(runspace.SelectedProvider, provider))
         {
-            if (_isDisposing || runspace.IsRetired) return -1;
-            provider.LoadRequestVersion++;
-            provider.LoadErrorText = string.Empty;
-            provider.LoadState = ProviderLoadState.Loading;
-            if (ReferenceEquals(runspace.SelectedProvider, provider))
-            {
-                runspace.ProviderChildrenStatusText = provider.LoadStateText;
-                runspace.ProviderSummaryText = BuildProviderSummary(provider);
-                runspace.ProviderSelectionDetailText = BuildProviderSelectionDetail(provider);
-                runspace.ProviderActionSummaryText = "Loading provider children...";
-                runspace.ProviderChildren.Clear();
-            }
-
-            return provider.LoadRequestVersion;
-        });
-        if (requestVersion < 0) return;
+            runspace.ProviderChildrenStatusText = provider.LoadStateText;
+            runspace.ProviderSummaryText = BuildProviderSummary(provider);
+            runspace.ProviderSelectionDetailText = BuildProviderSelectionDetail(provider);
+            runspace.ProviderActionSummaryText = "Loading provider children...";
+            runspace.ProviderChildren.Clear();
+        }
 
         try
         {

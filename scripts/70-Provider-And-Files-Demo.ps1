@@ -22,3 +22,12 @@ function global:Get-PSADemoRelaySummary {
 }
 Set-Alias -Scope Global -Name psarelaydemo -Value Get-PSADemoRelaySummary
 #endregion
+
+#region @4 Named drive address
+# Refresh Providers, press Ctrl/Cmd+L, and enter the address below.
+# The Provider tree opens the named drive and just the folders that lead to this file.
+if (-not (Get-PSDrive -Name PsaProviderAddressDemo -ErrorAction SilentlyContinue)) {
+    New-PSDrive -Name PsaProviderAddressDemo -PSProvider FileSystem -Root $PSScriptRoot -Scope Global | Out-Null
+}
+'PsaProviderAddressDemo:/RouteSurvey/Core/RouteSurveyCore.psm1'
+#endregion
