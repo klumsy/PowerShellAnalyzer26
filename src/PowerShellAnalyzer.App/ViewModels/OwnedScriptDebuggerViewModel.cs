@@ -617,7 +617,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             return new Local(item.Name, (item.IsTypeOnly ? structure?.Summary : null) ?? item.DisplayValue, item.TypeName)
             {
                 Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null,
-                Structure = structure
+                Structure = structure,
+                EditableValue = verified && item.CanSetValue ? item : null
             };
         }).ToArray();
 
@@ -650,14 +651,14 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         RefreshWatchFrame();
     }
 
-    private void DisplayFrame(Frame? selection)
+    private void DisplayFrame(Frame? selection, Local? preferredLocal = null)
     {
         var previousLocals = Locals;
         _selectedFrame = selection;
         var frame = selection ?? ActiveFrame;
         BindCapturedSource(frame);
         Locals = frame?.Locals ?? _activeLocals;
-        ProjectVisibleLocals(preserveSelection: ReferenceEquals(previousLocals, Locals));
+        ProjectVisibleLocals(preserveSelection: ReferenceEquals(previousLocals, Locals), preferredLocal);
     }
 
     private void Finish(ExecutionSummary summary)
@@ -798,6 +799,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     {
         public DebugVariableChange? Change { get; init; }
         public DebugCapturedLocalStructure? Structure { get; init; }
+        internal DebugVariableInfo? EditableValue { get; init; }
         public bool HasCapturedMembers => Structure is { Members.Count: > 0 };
         public bool HasChange => Change is not null;
         public bool HasPreviousValue => Change is { IsNew: false };

@@ -11,6 +11,102 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Fact]
+    public async Task OwnedScalarEditChecksExactStopRowAndStoredValueAndRefreshesOnlyDetachedLocals()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            function Read-Station {
+                $reading = 41
+                [int] $typed = 7
+                $samples = @(1, 2, 3)
+                "$reading/$typed"
+            }
+            $reading = 90
+            Read-Station
+            $reading
+            """);
+        await using var session = new PowerShellSession("owned-local-edit");
+        var invocation = Prepare(session, script, new(5));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stopped = await ReadStopAsync(events, token);
+        var reading = Assert.Single(stopped.Locals, row => row.Name == "reading");
+        var typed = Assert.Single(stopped.Locals, row => row.Name == "typed");
+        var samples = Assert.Single(stopped.Locals, row => row.Name == "samples");
+        var caller = Assert.Single(stopped.CallStack, frame => frame.Index != stopped.ActiveFrameIndex && frame.ScriptPath == script.Path);
+        var callerReading = Assert.Single(caller.Locals, row => row.Name == "reading");
+        Assert.True(reading.CanSetValue);
+        Assert.False(typed.CanSetValue);
+        Assert.False(samples.CanSetValue);
+        Assert.Null(samples.RawValue);
+        Assert.False(callerReading.CanSetValue);
+        Assert.False((await Set(entry.StopId, 0, reading, "42")).WasApplied);
+        Assert.False((await Set(stopped.StopId, caller.Index, callerReading, "42")).WasApplied);
+        Assert.False((await Set(stopped.StopId, 0, reading with { }, "42")).WasApplied);
+        var invalid = await Set(stopped.StopId, 0, reading, "41 + 1");
+        Assert.False(invalid.WasApplied);
+        Assert.Contains("Int32 literal", invalid.Error);
+        Assert.Equal("41", (await Watch())?.Text);
+
+        var applied = await Set(stopped.StopId, 0, reading, "42");
+        Assert.True(applied.WasApplied, applied.Error);
+        var refresh = Assert.IsType<DebugStopInfo>(applied.RefreshedStop);
+        Assert.Equal((stopped.StopId, stopped.ScriptPath, stopped.Line, stopped.Column, true),
+            (refresh.StopId, refresh.ScriptPath, refresh.Line, refresh.Column, refresh.WasOwnedScriptBreakpoint));
+        Assert.Null(Assert.Single(refresh.Locals, row => row.Name == "samples").RawValue);
+        Assert.Equal("42", Assert.Single(refresh.Locals, row => row.Name == "reading").DisplayValue);
+        Assert.Equal("42", (await Watch())?.Text);
+        Assert.False((await Set(stopped.StopId, 0, reading, "43")).WasApplied);
+        Assert.True(lease.TryResume(stopped.StopId, DebugResumeActionKind.StepOut));
+        var callerStop = await ReadStopAsync(events, token);
+        var refreshedReading = Assert.Single(refresh.Locals, row => row.Name == "reading");
+        Assert.False((await Set(callerStop.StopId, 0, refreshedReading, "43")).WasApplied);
+        Assert.False((await Set(stopped.StopId, 0, refreshedReading, "43")).WasApplied);
+        Assert.True(lease.TryResume(callerStop.StopId, DebugResumeActionKind.Continue));
+        var completed = await FinishAsync(events, token);
+        Assert.Empty(completed.Errors);
+        Assert.Equal(new object[] { "42/7", 90 }, completed.OutputObjects);
+
+        Task<DebuggerLocalEditResult> Set(long stopId, int frameIndex, DebugVariableInfo local, string text) =>
+            session.SetOwnedLocalValueAsync(lease, stopId, frameIndex, local, text, token);
+
+        Task<OwnedDebuggerWatchValue?> Watch() =>
+            lease.TryReadWatchAsync(stopped.StopId, 0, "$reading", DebuggerWatchEvaluationMode.Automatic, token, default);
+    }
+
+    [Fact]
+    public async Task OwnedScalarEditRejectsAValueChangedByImmediateSinceCapture()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("$reading = 41\n$reading\n");
+        await using var session = new PowerShellSession("owned-local-edit-drift");
+        var invocation = Prepare(session, script, new(2));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        var row = Assert.Single(stop.Locals, local => local.Name == "reading");
+        Assert.True(row.CanSetValue);
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, stop.ActiveFrameIndex,
+            "Microsoft.PowerShell.Utility\\Set-Variable -Name reading -Value 53 -Scope 2");
+        Assert.True(await lease.TryEvaluateConsoleAsync(request, token));
+        Assert.Equal(OwnedDebuggerConsoleEventKind.Completed, (await ReadImmediateAsync(events, request, token))[^1].Kind);
+        var current = await lease.TryReadWatchAsync(stop.StopId, stop.ActiveFrameIndex, "$reading",
+            DebuggerWatchEvaluationMode.Automatic, token, default);
+        Assert.Equal("53", current?.Text);
+        var stale = await session.SetOwnedLocalValueAsync(lease, stop.StopId, stop.ActiveFrameIndex, row, "42", token);
+        Assert.False(stale.WasApplied);
+        Assert.Contains("changed after this capture", stale.Error);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal(53, Assert.Single((await FinishAsync(events, token)).OutputObjects));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -1,0 +1,73 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed partial class OwnedScriptDebuggerUiTests
+{
+    [AvaloniaFact]
+    public async Task OwnedLocalEditKeepsTheSamePausedStatementAndRefreshesPinnedWatchAtMinimumSize()
+    {
+        using var files = new ScriptFile("$reading = 41\n\"Reading: $reading\"\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var token = TestContext.Current.CancellationToken;
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, token);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.WatchExpression = "$reading";
+        debugger.AddWatch();
+        debugger.ToggleWatchPin();
+        var watch = Assert.Single(debugger.Watches);
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SelectedFrame?.Line == 1);
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SelectedFrame?.Line == 2 && watch.Value == "41");
+        var stopId = debugger.StopId;
+        var location = debugger.Location;
+        var recorded = debugger.CaptureStopHistory().ToArray();
+        var editButton = Button(window, "OwnedDebugSetLocalButton");
+        Assert.False(editButton.IsEffectivelyEnabled);
+        var filter = window.FindControl<TextBox>("OwnedDebugLocalsFilter")!;
+        filter.Text = "reading";
+        var grid = window.FindControl<DataGrid>("OwnedDebugLocals")!;
+        DataGridRow? row = null;
+        await UiTestHost.WaitForAsync(() => (row = grid.GetVisualDescendants().OfType<DataGridRow>().SingleOrDefault(candidate =>
+            candidate.DataContext is OwnedScriptDebuggerViewModel.Local { Name: "reading" })) is { Bounds.Height: > 0 });
+        Click(window, row!);
+        await UiTestHost.WaitForAsync(() => editButton.IsEffectivelyEnabled);
+        Assert.Equal(new Size(640, 480), window.ClientSize);
+        Assert.True(filter.Bounds.Width >= 60);
+        Assert.True(editButton.TranslatePoint(new Point(editButton.Bounds.Width, 0), window)!.Value.X <= window.ClientSize.Width);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-edit-local-640.png", shell.ContentRoot)));
+        Click(window, editButton);
+        DebuggerLocalValueWindow? editor = null;
+        await UiTestHost.WaitForAsync(() => (editor = window.OwnedWindows.OfType<DebuggerLocalValueWindow>().SingleOrDefault())?
+            .FindControl<TextBox>("VariableInput")?.IsFocused == true);
+        var dialog = editor!;
+        var input = dialog.FindControl<TextBox>("VariableInput")!;
+        Assert.Equal("41", input.SelectedText);
+        dialog.KeyTextInput("41 + 1");
+        Click(dialog, Button(dialog, "ApplyLocalValueButton"));
+        await UiTestHost.WaitForAsync(() => dialog.FindControl<TextBlock>("VariableError")!.IsVisible);
+        Assert.Equal("41", watch.Value);
+        input.SelectAll();
+        dialog.KeyTextInput("42");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "owned-debugger-set-literal.png", shell.ContentRoot)));
+        Click(dialog, Button(dialog, "ApplyLocalValueButton"));
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && watch.Value == "42");
+        Assert.Equal(("reading", "42"), (debugger.SelectedLocal?.Name, debugger.SelectedLocal?.Value));
+        Assert.Same(debugger.SelectedLocal, grid.SelectedItem);
+        Assert.Equal((stopId, location), (debugger.StopId, debugger.Location));
+        Assert.Equal(recorded, debugger.CaptureStopHistory());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-debugger-local-refreshed-640.png", shell.ContentRoot)));
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("Reading: 42", debugger.Output);
+    }
+}

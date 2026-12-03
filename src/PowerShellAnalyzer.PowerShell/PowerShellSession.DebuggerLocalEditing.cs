@@ -56,6 +56,22 @@ public sealed partial class PowerShellSession
         }).ToArray();
     }
 
+    private static IReadOnlyList<DebugVariableInfo> CaptureOwnedEditableLocals(PSVariable[] scope,
+        IReadOnlyList<DebugVariableInfo> locals, IReadOnlyList<DebugVariableInfo> snapshots,
+        Dictionary<DebugVariableInfo, DebuggerLocalEditSlot> slots)
+    {
+        var variables = scope.ToDictionary(variable => variable.Name, StringComparer.OrdinalIgnoreCase);
+        return snapshots.Select((snapshot, index) =>
+        {
+            if (!variables.TryGetValue(snapshot.Name, out var variable) || !CanEditDebuggerLocal(variable, locals[index]))
+                return snapshot;
+
+            var editable = snapshot with { CanSetValue = true };
+            slots.Add(editable, new(variable, null));
+            return editable;
+        }).ToArray();
+    }
+
     private static bool CanEditDebuggerLocal(PSVariable variable, DebugVariableInfo local) =>
         IsUnrestrictedLocal(variable) && HasEditableLocalIdentity(variable) &&
         local.RawValue is { } raw && IsDebuggerEditableScalar(raw.GetType()) &&

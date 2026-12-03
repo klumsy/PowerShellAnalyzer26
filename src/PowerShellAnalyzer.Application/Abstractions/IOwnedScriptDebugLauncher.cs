@@ -39,6 +39,10 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) => Task.FromResult(false);
 
+    Task<DebuggerLocalEditResult> SetLocalValueAsync(long stopId, int frameIndex, DebugVariableInfo local,
+        string literal, CancellationToken cancellationToken) =>
+        Task.FromResult(new DebuggerLocalEditResult(false, "This debugger does not support editing locals."));
+
     // A started evaluation reports its transcript and terminal boundary on Events.
     Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(false);

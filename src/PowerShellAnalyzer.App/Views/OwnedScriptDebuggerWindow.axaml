@@ -22,6 +22,7 @@
     <StreamGeometry x:Key="OwnedDebugExcerptIcon">M1,3 H4 V1 H5.5 V5 H1 Z M11,1 H12.5 V3 H15 V5 H11 Z M1,11 H5.5 V15 H4 V13 H1 Z M11,11 H15 V13 H12.5 V15 H11 Z M5,7 H11 V9 H5 Z</StreamGeometry>
     <StreamGeometry x:Key="OwnedDebugWatchFilterIcon">M7,1 A6,6 0 1 0 10.5,11.9 L14,15 L15,14 L11.8,10.6 A6,6 0 0 0 7,1 Z M7,2.5 A4.5,4.5 0 1 1 7,11.5 A4.5,4.5 0 0 1 7,2.5 Z</StreamGeometry>
     <StreamGeometry x:Key="OwnedDebugWatchPinIcon">M3,1 H9 V2.5 H8 V5 L10,7 V8 H6.75 V11 L6,12 L5.25,11 V8 H2 V7 L4,5 V2.5 H3 Z</StreamGeometry>
+    <StreamGeometry x:Key="OwnedDebugEditValueIcon">M2,8 L8.5,1.5 Q9,1 9.5,1.5 L11,3 Q11.5,3.5 11,4 L4.5,10.5 L1,11.5 Z M7.5,2.5 L10,5 L9.2,5.8 L6.7,3.3 Z</StreamGeometry>
     <Flyout x:Key="OwnedDebugLocalValueFlyout" Placement="TopEdgeAlignedRight">
       <StackPanel x:DataType="vm:OwnedScriptDebuggerViewModel+Local" Width="320" Spacing="4">
         <TextBlock Text="Captured Local Value" FontSize="14" FontWeight="SemiBold"/>
@@ -608,7 +609,7 @@
               </StackPanel>
             </Grid>
             <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*" IsVisible="{Binding !IsWatchPaneOpen}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4" Margin="6,2,4,2">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4" Margin="6,2,4,2">
               <TextBlock x:Name="OwnedDebugLocalsCount" Text="{Binding LocalsCountLabel}"
                          IsVisible="{Binding HasCapturedStop}" Foreground="#A2B5CC" FontSize="10" VerticalAlignment="Center"/>
               <TextBox Grid.Column="1" x:Name="OwnedDebugLocalsFilter" Classes="workbench-input"
@@ -618,6 +619,11 @@
               <Button Grid.Column="2" x:Name="OwnedDebugViewLocalButton" Classes="workbench toolbar" Content="View Value" Padding="4,2"
                       IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanViewLocalValue}" Click="OnViewLocalValueClick"
                       AutomationProperties.Name="View selected local value" ToolTip.Tip="Read the selected local's captured value."/>
+              <Button Grid.Column="3" x:Name="OwnedDebugSetLocalButton" Classes="workbench toolbar" Padding="5,2"
+                      IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanSetLocalValue}" Click="OnSetOwnedLocalValueClick"
+                      AutomationProperties.Name="Set selected local value" ToolTip.Tip="Set a literal value in the active frame.">
+                <PathIcon Data="{StaticResource OwnedDebugEditValueIcon}" Width="12" Height="12"/>
+              </Button>
             </Grid>
             <TextBlock Grid.Row="1" x:Name="OwnedDebugLocalsAvailability" Text="{Binding LocalsAvailability}"
                        IsVisible="{Binding LocalsAvailability, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"

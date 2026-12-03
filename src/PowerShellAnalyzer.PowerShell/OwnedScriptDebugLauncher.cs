@@ -66,6 +66,10 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
 
         public Task<bool> TryInterruptWatchAsync(long stopId, Guid evaluationId) => lease.TryInterruptWatchAsync(stopId, evaluationId);
 
+        public Task<DebuggerLocalEditResult> SetLocalValueAsync(long stopId, int frameIndex, DebugVariableInfo local,
+            string literal, CancellationToken cancellationToken) =>
+            session.SetOwnedLocalValueAsync(lease, stopId, frameIndex, local, literal, cancellationToken);
+
         public Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
             lease.TryEvaluateConsoleAsync(request, cancellationToken);
 

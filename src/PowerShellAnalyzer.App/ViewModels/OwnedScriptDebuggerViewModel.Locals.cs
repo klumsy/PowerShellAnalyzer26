@@ -27,7 +27,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         VisibleLocals.Count == 0 ? "No captured locals match this filter." :
         (SelectedFrame ?? ActiveFrame) is { HasVerifiedLocalScope: false } ? "Stored values from this frame." : null;
 
-    private void ProjectVisibleLocals(bool preserveSelection)
+    private void ProjectVisibleLocals(bool preserveSelection, Local? preferred = null)
     {
         var term = LocalsFilter.Trim().TrimStart('$');
         var rows = term.Length == 0 ? Locals : Locals.Where(local => local.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -35,10 +35,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
         var rowsChanged = term.Length == 0 ? !ReferenceEquals(VisibleLocals, rows) :
             !rows.SequenceEqual(VisibleLocals, ReferenceEqualityComparer.Instance);
         var previousSelection = _selectedLocal;
-        if (!preserveSelection || !rows.Any(row => ReferenceEquals(row, previousSelection)))
-        {
-            _selectedLocal = null;
-        }
+        var selection = preferred ?? (preserveSelection ? previousSelection : null);
+        _selectedLocal = rows.Any(row => ReferenceEquals(row, selection)) ? selection : null;
 
         _projectingLocals = true;
         try
@@ -52,6 +50,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
             {
                 OnPropertyChanged(nameof(SelectedLocal));
                 OnPropertyChanged(nameof(CanViewLocalValue));
+                OnPropertyChanged(nameof(CanSetLocalValue));
             }
             OnPropertyChanged(nameof(LocalsCountLabel));
             OnPropertyChanged(nameof(LocalsAvailability));
@@ -74,6 +73,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         _selectedLocal = local;
         OnPropertyChanged(nameof(SelectedLocal));
         OnPropertyChanged(nameof(CanViewLocalValue));
+        OnPropertyChanged(nameof(CanSetLocalValue));
     }
 
     internal bool OwnsCapturedFrame(Frame frame) => CanResume && PendingHostPrompt is null &&

@@ -16,6 +16,7 @@ public partial class OwnedScriptDebuggerWindow
     private LocalValuePresentation? _ownedLocalValue;
     private int _ownedLocalValueRevision;
     private bool _restoreLocalValueFocus;
+    private DebuggerLocalValueWindow? _ownedLocalEditor;
 
     private void ConfigureOwnedLocalValue()
     {
@@ -35,6 +36,33 @@ public partial class OwnedScriptDebuggerWindow
     }
 
     private void OnViewLocalValueClick(object? sender, RoutedEventArgs e) => ShowOwnedLocalValue(OwnedDebugViewLocalButton);
+
+    private async void OnSetOwnedLocalValueClick(object? sender, RoutedEventArgs e)
+    {
+        if (_ownedLocalEditor is not null || !IsVisible || _debuggerOwner is not { } owner || owner.CaptureLocalEdit() is not { } edit ||
+            !ReferenceEquals(OwnedDebugLocals.SelectedItem, edit.Capture.Local)) return;
+
+        _ownedLocalValueFlyout.Hide();
+        var editor = _ownedLocalEditor = new DebuggerLocalValueWindow(edit, (text, token) => owner.ApplyLocalEditAsync(edit, text, token));
+        owner.PropertyChanged += OnContextChanged;
+        try
+        {
+            await editor.ShowDialog(this);
+        }
+        finally
+        {
+            owner.PropertyChanged -= OnContextChanged;
+            _ownedLocalEditor = null;
+            if (IsVisible && ReferenceEquals(_debuggerOwner, owner) && owner.StopId == edit.Capture.Frame.StopId &&
+                OwnedDebugSetLocalButton.IsEffectivelyEnabled)
+                OwnedDebugSetLocalButton.Focus();
+        }
+
+        void OnContextChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (!edit.IsPublishing && editor.IsVisible && (!IsVisible || !owner.OwnsLocalEdit(edit))) editor.Close();
+        }
+    }
 
     private void OnViewLocalValueKeyDown(object? sender, KeyEventArgs e)
     {
@@ -76,6 +104,7 @@ public partial class OwnedScriptDebuggerWindow
 
     private void SyncOwnedLocalValue()
     {
+        if (!IsVisible && _ownedLocalEditor is { IsVisible: true } editor) editor.Close();
         if (_ownedLocalValue is { } presentation && !IsCurrent(presentation))
         {
             _ownedLocalValueFlyout.Hide();

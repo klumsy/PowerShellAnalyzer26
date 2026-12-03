@@ -323,8 +323,9 @@ public sealed partial class PowerShellSession
         internal NativePausedWatchEvaluation? ImmediateEvaluation { get; set; } // _debugSync
         internal NativePausedWatchEvaluation? ImmediateCompletion { get; set; } // _debugSync
         internal object? ImmediateSignature { get; set; } // _debugSync
+        internal bool EditingLocal { get; set; } // _debugSync
         internal bool HasPausedEvaluation => EvaluatingWatch || ImmediateEvaluation is not null ||
-            ImmediateCompletion is not null || ImmediateSignature is not null; // _debugSync
+            ImmediateCompletion is not null || ImmediateSignature is not null || EditingLocal; // _debugSync
         internal string? SourceVerificationError { get; set; }
         internal IReadOnlyList<OwnedScriptBreakpoint> Breakpoints { get; } = Array.AsReadOnly(breakpoints?.Select(point =>
             point.Tracepoint is { Variables: { } names } trace

@@ -57,6 +57,16 @@ public partial class DebuggerLocalValueWindow : Window
         VariableFormat.Text += " Other references to this same object will see the change.";
     }
 
+    internal DebuggerLocalValueWindow(OwnedScriptDebuggerViewModel.LocalEdit edit,
+        Func<string, CancellationToken, Task<string?>> apply) : this()
+    {
+        _apply = apply;
+        VariableName.Text = "$" + edit.Value.Name;
+        VariableContext.Text = $"{edit.Value.TypeName}  /  {edit.Capture.Frame.SourceLabel}";
+        ToolTip.SetTip(VariableContext, edit.Capture.Frame.SourceTip);
+        ConfigureInput(edit.Value.RawValue, edit.Value.DisplayValue);
+    }
+
     private void ConfigureInput(object? original, string value)
     {
         VariableInput.AcceptsReturn = original is string;
