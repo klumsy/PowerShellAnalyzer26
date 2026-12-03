@@ -812,7 +812,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             if (HelpContent?.HasOnlineEnrichment == true)
             {
-                return HasConceptSections ? "Online concept reference from Microsoft Learn." : "Examples and prose were enriched from online docs.";
+                return HelpContent.CommandType == "Provider" ? "Provider reference from Microsoft Learn. Drive names reflect this runspace."
+                    : HasConceptSections ? "Online concept reference from Microsoft Learn." : "Examples and prose were enriched from online docs.";
             }
 
             if (HelpContent?.IsPartialLocalHelp == true)

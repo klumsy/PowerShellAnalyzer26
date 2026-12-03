@@ -87,7 +87,7 @@ public sealed class HelpBrowserViewModel : ViewModelBase
 
     internal void UpdateSummary() => Status = _matchCount switch
     {
-        0 => "No matching topics. Try a command, module, alias, or concept name.",
+        0 => "No matching topics. Try a command, module, alias, concept, or provider name.",
         > VisibleLimit => $"Showing {VisibleLimit} of {_matchCount} topics. Filter to narrow the list.",
         1 => "1 matching topic",
         _ => $"{_matchCount} matching topics"

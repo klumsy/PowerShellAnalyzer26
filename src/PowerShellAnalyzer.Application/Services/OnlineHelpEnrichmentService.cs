@@ -35,6 +35,9 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         {
             return localHelp;
         }
+        if (localHelp.CommandType == "Provider" &&
+            PowerShellProviderTopics.Reference(localHelp.CommandName, localHelp.ModuleName)?.Uri != localHelp.OnlineHelpUri)
+            return localHelp;
 
         try
         {
@@ -62,8 +65,12 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         var document = new HtmlDocument();
         document.LoadHtml(html);
 
+        if (localHelp.CommandType == "Provider")
+            return localHelp.IsPartialLocalHelp && PowerShellProviderTopics.Reference(localHelp.CommandName, localHelp.ModuleName) is { } reference &&
+                localHelp.OnlineHelpUri == reference.Uri ? EnrichReference(localHelp, document, reference.Topic) : localHelp;
+
         if (PowerShellConceptTopics.GetReferenceUri(localHelp.CommandName) is not null && localHelp.IsPartialLocalHelp)
-            return EnrichConcept(localHelp, document);
+            return EnrichReference(localHelp, document, localHelp.CommandName);
 
         var parsed = ParseDocument(document);
         var mergedDescription = localHelp.DescriptionParagraphs.Count > 0
@@ -97,10 +104,10 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         };
     }
 
-    private static HelpContent EnrichConcept(HelpContent localHelp, HtmlDocument document)
+    private static HelpContent EnrichReference(HelpContent localHelp, HtmlDocument document, string topic)
     {
         var heading = document.DocumentNode.Descendants("h1").FirstOrDefault(node =>
-            NormalizeText(node.InnerText).Equals(localHelp.CommandName, StringComparison.OrdinalIgnoreCase));
+            NormalizeText(node.InnerText).Equals(topic, StringComparison.OrdinalIgnoreCase));
         if (heading is null) return localHelp;
         var scope = heading.Ancestors("main").FirstOrDefault() ?? heading.ParentNode;
         var bodyStart = scope?.Descendants("h2").FirstOrDefault(node => node.Id == "short-description") ?? heading.NextSibling;
@@ -140,7 +147,10 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         }
         FinishSection();
         if (sections.Count == 0) return localHelp;
-        return localHelp with { ConceptSections = sections.AsReadOnly(), Synopsis = synopsis, HasOnlineEnrichment = true };
+        return localHelp with
+        {
+            ConceptSections = [.. localHelp.ConceptSections, .. sections], Synopsis = synopsis, HasOnlineEnrichment = true
+        };
 
         void Add(string text, bool code = false)
         {

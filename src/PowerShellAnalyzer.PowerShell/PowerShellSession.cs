@@ -988,6 +988,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (commandName.StartsWith(PowerShellProviderTopics.Prefix, StringComparison.OrdinalIgnoreCase))
+            return await ReadProviderHelpAsync(commandName, cancellationToken).ConfigureAwait(false);
+
         var conceptUri = PowerShellConceptTopics.GetReferenceUri(commandName);
         var values = await InvokeObjectsAsync(BuildStructuredHelpScript(commandName, conceptUri is not null), cancellationToken,
             gateTimeout: TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);

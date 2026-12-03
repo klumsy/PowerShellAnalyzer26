@@ -8,6 +8,7 @@ public sealed partial class PowerShellSession
     public async Task<IReadOnlyList<HelpTopic>> ListHelpTopicsAsync(CancellationToken cancellationToken = default)
     {
         const string discover = """
+            $ExecutionContext.SessionState.Provider.GetAll()
             Microsoft.PowerShell.Core\Get-Command -Name '*' -All -CommandType Alias,Cmdlet,Function,Filter -TotalCount 2048
             Microsoft.PowerShell.Core\Get-Help -Name 'about_*' -Category HelpFile -ErrorAction Ignore
             """;
@@ -16,7 +17,13 @@ public sealed partial class PowerShellSession
         foreach (var row in rows.Take(4096))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (row.BaseObject is CommandInfo command)
+            if (row.BaseObject is ProviderInfo provider &&
+                PowerShellProviderTopics.CreateQuery(provider.Name, provider.ModuleName) is { } providerQuery)
+            {
+                topics.TryAdd(providerQuery, new(provider.Name, "Provider",
+                    string.IsNullOrEmpty(provider.ModuleName) ? "Runspace" : provider.ModuleName, providerQuery));
+            }
+            else if (row.BaseObject is CommandInfo command)
             {
                 var module = command.ModuleName;
                 var lookupName = string.IsNullOrEmpty(module) ? command.Name : $"{module}\\{command.Name}";

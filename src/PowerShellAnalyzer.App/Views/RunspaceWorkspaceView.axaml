@@ -1576,7 +1576,7 @@
                        PlaceholderText="Command or topic, e.g. Get-Process or about_Profiles"/>
               <TextBox x:Name="HelpTopicsFilterBox" Grid.Column="4" Classes="workbench-input"
                        IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"
-                       Text="{Binding SelectedRunspace.HelpBrowser.Filter}" PlaceholderText="Filter by command, concept, or module"/>
+                       Text="{Binding SelectedRunspace.HelpBrowser.Filter}" PlaceholderText="Filter by name, kind, or module"/>
               <Button x:Name="HelpLoadButton" Grid.Column="5" Classes="workbench compact" Content="Load Help" Command="{Binding LoadHelpCommand}"
                       IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"/>
               <Button Grid.Column="6" Classes="workbench compact" Content="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"

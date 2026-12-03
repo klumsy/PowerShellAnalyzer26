@@ -969,6 +969,10 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             await viewModel.LoadHelpAtCaretAsync(source);
         }
+        else if (RunspaceWorkspace.GetFocusedProviderHelpQuery() is { } providerQuery)
+        {
+            await viewModel.LoadHelpForQueryAsync(providerQuery);
+        }
         else if (viewModel.SelectedRunspace is { } runspace)
         {
             await viewModel.LoadHelpForQueryAsync(runspace.HelpQuery);

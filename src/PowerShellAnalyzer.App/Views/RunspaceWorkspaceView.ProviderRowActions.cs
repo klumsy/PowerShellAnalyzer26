@@ -147,6 +147,35 @@ public partial class RunspaceWorkspaceView
         ? target.Item.LiteralProviderPath
         : CapturedRowClipboardText.Format(target.Item);
 
+    internal string? GetFocusedProviderHelpQuery()
+    {
+        if (_trackedRunspace is not { SelectedWorkspaceTab: RunspaceWorkspaceTab.ProviderExplorer } runspace ||
+            !ReferenceEquals(_viewModel?.SelectedRunspace, runspace) ||
+            TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Control origin)
+            return null;
+
+        var grid = ProviderTreeGrid.IsKeyboardFocusWithin ? (Control)ProviderTreeGrid :
+            ProviderChildGrid.IsKeyboardFocusWithin ? ProviderChildGrid : null;
+        if (grid is not null)
+            return FindProviderRowTarget(grid, origin, fromKeyboard: true) is { } target && IsCurrentProviderRow(target)
+                ? ProviderHelpQuery(target.Item) : null;
+        return ProviderDetailsPane.IsKeyboardFocusWithin && runspace.SelectedProvider is { IsPlaceholder: false } item
+            ? ProviderHelpQuery(item) : null;
+    }
+
+    private static string? ProviderHelpQuery(ProviderItemViewModel item)
+    {
+        // Use the captured qualifier when available, never the item path or its value.
+        if (item.LiteralProviderPath is { } path && path.IndexOf("::", StringComparison.Ordinal) is > 0 and var end)
+        {
+            var provider = path[..end];
+            var slash = provider.IndexOf('\\');
+            if (slash > 0 && provider.AsSpan(slash + 1).Equals(item.ProviderName, StringComparison.OrdinalIgnoreCase))
+                return PowerShellProviderTopics.CreateQuery(item.ProviderName, provider[..slash]);
+        }
+        return PowerShellProviderTopics.CreateQuery(item.ProviderName);
+    }
+
     private void OpenProviderRowMenu(ProviderRowTarget target, bool fromPointer)
     {
         if (!IsCurrentProviderRow(target) || _providerRowMenu?.IsOpen == true)
@@ -167,6 +196,18 @@ public partial class RunspaceWorkspaceView
         }
 
         _providerRowMenu = menu;
+        if (ProviderHelpQuery(target.Item) is { } providerQuery)
+        {
+            var help = new MenuItem { Header = "Provider Help", IsEnabled = CanUseProviderSession(target.Runspace), StaysOpenOnClick = true };
+            help.Click += async (_, _) =>
+            {
+                if (!ReferenceEquals(_providerRowMenu, menu) || !menu.IsOpen) return;
+                var owner = IsCurrentProviderRow(target) ? _viewModel : null;
+                menu.Close();
+                if (owner is not null && CanUseProviderSession(target.Runspace)) await owner.LoadHelpForQueryAsync(providerQuery);
+            };
+            menu.Items.Add(help);
+        }
         if (target.Runspace.SelectedProvider is { IsContainer: true } container &&
             (target.TreePath is null || ReferenceEquals(target.Item, container)))
         {
