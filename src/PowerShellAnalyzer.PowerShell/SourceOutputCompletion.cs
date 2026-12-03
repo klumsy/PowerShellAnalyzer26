@@ -323,8 +323,8 @@ internal static partial class SourceOutputCompletion
 
             switch (current)
             {
-                case VariableExpressionAst item when access is MemberExpressionAst callbackMember &&
-                    CalculatedPipelineCompletion.FindPipelineItemUse(item, callbackMember) is { } consumer &&
+                case VariableExpressionAst item when
+                    CalculatedPipelineCompletion.FindPipelineItemUse(item, access) is { } consumer &&
                     FromConsumer(consumer, start, length, prefix, quoted, hasLiveVariable) is { } input:
                     return input with { Path = RootPath() };
                 case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } field
@@ -409,7 +409,8 @@ internal static partial class SourceOutputCompletion
         {
             if (command.CommandElements[^1] is CommandParameterAst { Argument: null } parameter && parameter.Extent.EndOffset < caret &&
                 text.AsSpan(parameter.Extent.EndOffset, caret - parameter.Extent.EndOffset).IndexOfAnyExcept(' ', '\t') < 0 &&
-                FromConsumer(new(command, parameter.ParameterName, IsMember: false), caret, 0, "", false, hasLiveVariable) is { } empty)
+                FromConsumer(new(command, parameter.ParameterName, IsMember: false, EmptySelector: parameter),
+                    caret, 0, "", false, hasLiveVariable) is { } empty)
                 return empty;
         }
         return null;

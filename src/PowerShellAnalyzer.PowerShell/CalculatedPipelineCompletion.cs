@@ -5,7 +5,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class CalculatedPipelineCompletion
+internal static partial class CalculatedPipelineCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
@@ -124,7 +124,8 @@ internal static class CalculatedPipelineCompletion
                 return false;
             var mapped = ReadRecordMap(command);
             var fields = mapped ?? ReadProjection(command);
-            if (fields is null && !CanPassThroughSyntax(command)) return false;
+            if (fields is null && !CanPassThroughSyntax(command) &&
+                !TryReadPropertySelectors(command, SortProperties, target: null)) return false;
             stages.Add(new(name, command, fields, fromAssignment, mapped is not null));
         }
         return true;
@@ -222,7 +223,9 @@ internal static class CalculatedPipelineCompletion
 
     internal static Consumer? FindShapeConsumer(StringConstantExpressionAst target)
     {
-        if (FindConsumer(target) is { } simple) return simple;
+        if (FindConsumer(target) is { } simple)
+            return simple.IsMember ? simple : simple with { SelectorExpression = FindCalculatedPropertyUse(target, false)?.SelectorExpression };
+        var calculated = FindCalculatedPropertyUse(target, false);
         var argument = target.Parent is ArrayLiteralAst array ? (ExpressionAst)array : target;
         var command = argument.Parent switch
         {
@@ -230,13 +233,13 @@ internal static class CalculatedPipelineCompletion
             CommandParameterAst { Parent: CommandAst attached } => attached,
             _ => null
         };
-        if (command is null || command.CommandElements.OfType<VariableExpressionAst>().Any(variable => variable.Splatted)) return null;
+        if (command is null || command.CommandElements.OfType<VariableExpressionAst>().Any(variable => variable.Splatted)) return calculated;
         if (argument.Parent is CommandParameterAst parameter)
-            return new(command, parameter.ParameterName, false);
+            return new(command, parameter.ParameterName, false, SelectorExpression: calculated?.SelectorExpression);
         var index = command.CommandElements.IndexOf(argument);
-        if (index == 1) return new(command, null, false);
+        if (index == 1) return new(command, null, false, SelectorExpression: calculated?.SelectorExpression);
         return index > 1 && command.CommandElements[index - 1] is CommandParameterAst { Argument: null } named
-            ? new(command, named.ParameterName, false) : null;
+            ? new(command, named.ParameterName, false, SelectorExpression: calculated?.SelectorExpression) : calculated;
     }
 
     internal static Consumer? FindConsumer(StringConstantExpressionAst target)
@@ -250,7 +253,7 @@ internal static class CalculatedPipelineCompletion
         return FindArgumentUse(target, isMember: false);
     }
 
-    internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, MemberExpressionAst access)
+    internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, ExpressionAst access)
     {
         if (!IsPipelineItem(variable)) return null;
 
@@ -262,7 +265,11 @@ internal static class CalculatedPipelineCompletion
             if (parent is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
                 { Background: false, PipelineElements.Count: 1 } pipeline }) continue;
             if (FindSingleBodyArgument(pipeline) is { } callback && child is ExpressionAst body && IsPassiveExpression(body, 0))
-                return FindArgumentUse(callback, isMember: true) ?? FindSortKeyUse(callback);
+            {
+                var calculated = FindCalculatedPropertyUse(callback, true);
+                var known = FindArgumentUse(callback, isMember: true) ?? FindSortKeyUse(callback);
+                return known is null ? calculated : known with { SelectorExpression = calculated?.SelectorExpression };
+            }
         }
 
         // Map initializers need a separate check of all preceding keys and values.
@@ -378,10 +385,11 @@ internal static class CalculatedPipelineCompletion
             (Names.Equals(use.Parameter, "MemberName") && type == typeof(ForEachObjectCommand));
     }
 
-    internal static bool SupportsShapeConsumer(Type type, Consumer use) => SupportsConsumer(type, use) || !use.IsMember &&
-        ((use.Parameter is null || Names.Equals(use.Parameter, "Property")) && (type == typeof(SelectObjectCommand) ||
-            type == typeof(SortObjectCommand) || type == typeof(GroupObjectCommand) || type == typeof(WhereObjectCommand) ||
-            type == typeof(MeasureObjectCommand)) || use.Parameter is null && type == typeof(ForEachObjectCommand));
+    internal static bool SupportsShapeConsumer(Type type, Consumer use) => SupportsCalculatedProperty(type, use) ||
+        !use.IsSelectorOnly && (SupportsConsumer(type, use) || !use.IsMember &&
+            ((use.Parameter is null || Names.Equals(use.Parameter, "Property")) && (type == typeof(SelectObjectCommand) ||
+                type == typeof(SortObjectCommand) || type == typeof(GroupObjectCommand) || type == typeof(WhereObjectCommand) ||
+                type == typeof(MeasureObjectCommand)) || use.Parameter is null && type == typeof(ForEachObjectCommand)));
 
     private static ProjectedField[]? ReadProjection(CommandAst command)
     {
@@ -495,7 +503,9 @@ internal static class CalculatedPipelineCompletion
 
     internal static bool IsPassThrough(Type type, CommandAst command) => type == typeof(SelectObjectCommand)
         ? TryReadSelectArguments(command, out var arguments) && arguments is { Properties: null, Exclude: null, Expand: null }
-        : (type == typeof(WhereObjectCommand) || type == typeof(SortObjectCommand)) && CanPassThroughSyntax(command);
+        : type == typeof(WhereObjectCommand) && CanPassThroughSyntax(command) ||
+            type == typeof(SortObjectCommand) && (CanPassThroughSyntax(command) ||
+                TryReadPropertySelectors(command, SortProperties, target: null));
 
     private static bool CanPassThroughSyntax(CommandAst command) => !HasExplicitInput(command) && command.CommandElements.Skip(1).All(element => element switch
     {
@@ -582,7 +592,9 @@ internal static class CalculatedPipelineCompletion
         value.Length > 0 && (char.IsLetter(value[0]) || value[0] == '_') &&
         value.All(static ch => char.IsLetterOrDigit(ch) || ch == '_');
 
-    internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember, bool IsRecordMap = false, bool IsSortKey = false);
+    internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember, bool IsRecordMap = false,
+        bool IsSortKey = false, ExpressionAst? SelectorExpression = null, CommandParameterAst? EmptySelector = null,
+        bool IsSelectorOnly = false);
     internal sealed record StageBinding(string Name, Type ImplementingType);
     internal readonly record struct SelectArguments(ExpressionAst? Properties, ExpressionAst? Exclude, ExpressionAst? Expand, int? RowLimit);
     private sealed record ShapeSlot(ScriptBlockAst Script, StringConstantExpressionAst Target, string Prefix, int Start, int Length, bool IsQuoted);
