@@ -500,6 +500,16 @@ public partial class WorkbenchSidebarView : UserControl
         actions.Add(CopyAction("Copy Path", item.FullPath, copyGesture));
         actions.Add(CopyAction("Copy Relative Path", target.RelativePath));
 
+        if (topLevel is MainWindow referencesOwner && viewModel.CanFindExplorerFileReferences(item))
+        {
+            var references = new MenuItem { Name = "ExplorerFindFileReferencesAction", Header = "Find File References..." };
+            references.Click += async (_, _) =>
+            {
+                if (IsCurrent()) await referencesOwner.ShowExplorerFileReferencesAsync(item);
+            };
+            actions.Add(references);
+        }
+
         if (topLevel is Window renameOwner && viewModel.CaptureExplorerRename(item) is { } rename)
         {
             var action = new MenuItem { Header = "Rename...", InputGesture = new KeyGesture(Key.F2) };

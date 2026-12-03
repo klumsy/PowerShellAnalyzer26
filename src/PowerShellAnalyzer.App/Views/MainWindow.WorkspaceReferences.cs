@@ -29,8 +29,25 @@ public partial class MainWindow
             return;
         }
 
+        await ShowReferenceLookupAsync(owner, new(search.Build, search.Open));
+    }
+
+    internal async Task ShowExplorerFileReferencesAsync(FileExplorerItemViewModel item)
+    {
+        if (!IsVisible || _isWorkspacePickerOpen || DataContext is not MainWindowViewModel owner) return;
+        if (_workspaceReferencesWindow is { } active)
+        {
+            active.Activate();
+            return;
+        }
+        if (owner.CreateExplorerFileReferenceLookup(item) is { } lookup)
+            await ShowReferenceLookupAsync(owner, lookup);
+    }
+
+    private async Task ShowReferenceLookupAsync(MainWindowViewModel owner, MainWindowViewModel.ReferenceLookup lookup)
+    {
         var focusOrigin = FocusManager?.GetFocusedElement();
-        var window = new WorkspaceReferencesWindow { Search = search };
+        var window = new WorkspaceReferencesWindow { Search = lookup };
         _workspaceReferencesWindow = window;
         var jump = await window.ShowDialog<WorkspaceReferencesWindow.ReferenceJump?>(this);
         if (!ReferenceEquals(_workspaceReferencesWindow, window))

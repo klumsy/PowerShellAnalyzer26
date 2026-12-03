@@ -12,7 +12,7 @@ internal static class SyntaxOnlyDependencyPreamble
 
     internal sealed record UsingScan(string Text, UsingDependency[] Dependencies, int End);
 
-    internal sealed record UsingDependency(int Start, int End, ExpressionAst? Module);
+    internal sealed record UsingDependency(int Start, int End, ExpressionAst? Module, ExpressionAst? Assembly = null);
 
     internal sealed record SyntaxScan(string Text, ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
 
@@ -59,7 +59,8 @@ internal static class SyntaxOnlyDependencyPreamble
                 masked ??= source.ToCharArray();
                 for (var i = offset; i < scope.End; i++)
                     if (masked[i] is not ('\r' or '\n')) masked[i] = ' ';
-                dependencies.Add(new(offset, scope.End, scope.Kind == "module" ? scope.Argument : null));
+                dependencies.Add(new(offset, scope.End, scope.Kind == "module" ? scope.Argument : null,
+                    scope.Kind == "assembly" ? scope.Argument : null));
             }
             end = scope.End;
             offset = scope.Next;

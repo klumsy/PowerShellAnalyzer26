@@ -106,17 +106,19 @@ internal static class DiskSiblingSource
         }
     }
 
-    public static bool IsOrdinaryFile(string path, CancellationToken cancellationToken)
+    public static bool IsOrdinaryFile(string path, CancellationToken cancellationToken) => ReadFileStamp(path, cancellationToken) is not null;
+
+    internal static Stamp? ReadFileStamp(string path, CancellationToken cancellationToken)
     {
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var handle = OpenWithoutFollowingLinks(path, cancellationToken);
-            return handle is not null && GetStamp(handle) is not null;
+            return handle is null ? null : GetStamp(handle);
         }
         catch (Exception error) when (IsUnavailable(error))
         {
-            return false;
+            return null;
         }
     }
 

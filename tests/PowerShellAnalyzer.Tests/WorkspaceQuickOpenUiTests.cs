@@ -538,6 +538,8 @@ public sealed class WorkspaceQuickOpenUiTests
     private static void KeyInput(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
     {
         window.KeyPress(key, modifiers, physical, null);
+        // Headless key-up pumps pending UI work; the dialog may close before it delivers the event.
+        if (window is WorkspaceQuickOpenWindow && key is Key.Enter or Key.Escape) return;
         if (window.IsVisible)
         {
             window.KeyRelease(key, modifiers, physical, null);

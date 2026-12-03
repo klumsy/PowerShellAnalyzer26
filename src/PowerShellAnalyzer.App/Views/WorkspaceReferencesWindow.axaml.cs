@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -14,7 +15,7 @@ public partial class WorkspaceReferencesWindow : Window
     private WorkspaceReferences? _result;
     private bool _navigating;
 
-    internal MainWindowViewModel.ReferenceSearch? Search { get; init; }
+    internal MainWindowViewModel.ReferenceLookup? Search { get; init; }
 
     public WorkspaceReferencesWindow()
     {
@@ -33,6 +34,13 @@ public partial class WorkspaceReferencesWindow : Window
         CloseReferenceButton.Focus();
         if (Search is not { } search)
             return;
+        if (search.IsFileLookup)
+        {
+            Title = "Find File References";
+            ReferenceHeading.Text = "Finding literal file references...";
+            ReferenceScope.Text = "Supported literal PowerShell paths only. Module names, computed paths, and calls relative to the working location are not resolved.";
+            AutomationProperties.SetName(ReferenceList, "Literal PowerShell file references");
+        }
         var token = _lifetime.Token;
         try
         {
@@ -41,12 +49,21 @@ public partial class WorkspaceReferencesWindow : Window
                 return;
             if (_result is not { } result)
             {
-                ReferenceHeading.Text = "No verified declaration";
-                ReferenceStatus.Text = "Try a source-local variable, a function or filter name, or a named argument or splat key in an idle runspace.";
+                ReferenceHeading.Text = search.IsFileLookup ? "File references unavailable" : "No verified declaration";
+                ReferenceStatus.Text = search.IsFileLookup ? "The file, workspace, or a draft changed. Reopen Find File References."
+                    : "Try a source-local variable, a function or filter name, or a named argument or splat key in an idle runspace.";
                 return;
             }
             var calls = result.Entries.Count - 1;
-            if (result.IsSourceVariable)
+            if (search.IsFileLookup)
+            {
+                var count = result.Entries.Count;
+                ReferenceHeading.Text = $"{result.Name}  |  {count:N0} literal {(count == 1 ? "reference" : "references")}";
+                ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
+                    ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
+                    : "Searched open drafts and workspace files without running or loading PowerShell source.";
+            }
+            else if (result.IsSourceVariable)
             {
                 ReferenceHeading.Text = $"{result.Name}  |  {result.Entries.Count} local {(result.Entries.Count == 1 ? "site" : "sites")}";
                 ReferenceScope.Text = "Source-local parameters, assignments, reads and splats. The definition target is first.";
@@ -73,8 +90,11 @@ public partial class WorkspaceReferencesWindow : Window
                     : "Searched open PowerShell drafts and available workspace scripts.";
             }
             ReferenceList.ItemsSource = result.Entries;
-            ReferenceList.SelectedIndex = calls > 0 ? 1 : 0;
-            ReferenceList.Focus();
+            if (result.Entries.Count > 0)
+            {
+                ReferenceList.SelectedIndex = !search.IsFileLookup && calls > 0 ? 1 : 0;
+                ReferenceList.Focus();
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
@@ -123,7 +143,8 @@ public partial class WorkspaceReferencesWindow : Window
             if (target is not null)
                 Close(new ReferenceJump(target, row.Length));
             else
-                ReferenceStatus.Text = "The source or runspace changed. Close and run Find References again.";
+                ReferenceStatus.Text = search.IsFileLookup ? "The source or target file changed. Close and run Find File References again."
+                    : "The source or runspace changed. Close and run Find References again.";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally

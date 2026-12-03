@@ -2,6 +2,8 @@
 
 These scripts are meant to show off the main PowerShell Analyzer surfaces from the file explorer.
 
+- Open `FileReferencesDemo` as the workspace folder. Right-click `RelaySurvey/RelaySurvey.psm1` and choose **Find File References** to find its `using module` declaration, `Import-Module` call, and manifest entry. **Enter** jumps to the exact path without loading the module. `RunSurvey.ps1` can be run separately to inspect a relay reading.
+
 - `87-Search-Stored-Results-Demo.ps1`: run **Ctrl+1**, open **Results Explorer > Hierarchy**, and type `relay-west-042` into **Ctrl+F**. With the branch unopened, use **Search Stored Results** beside the Find arrows. In the capture, press **Enter** and **Copy Path** to get `Output[0].Survey['O''Brien'][42].State`.
 
 Import [Survey.code-snippets](Survey.code-snippets) through **Edit > Snippet Library**. Select PowerShell lines, then insert **Survey region** to wrap them in a named hotkey section. Choose a number and label with **Up/Down**, **Enter**, or **Tab**. The template uses the current document name and never runs the selection.

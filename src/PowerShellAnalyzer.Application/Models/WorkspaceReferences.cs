@@ -16,7 +16,7 @@ public enum WorkspaceModuleImportKind { Direct, Alias, Prefixed, PrefixedAlias }
 public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int Length, int Line, int Column,
     string Preview, bool IsDeclaration, IDefinitionDiskWitness? Witness)
 {
-    public string Kind => ParameterAccess ?? VariableAccess ?? (IsDeclaration ? "Declaration" : ModuleImport switch
+    public string Kind => FileAccess ?? ParameterAccess ?? VariableAccess ?? (IsDeclaration ? "Declaration" : ModuleImport switch
     {
         WorkspaceModuleImportKind.Alias => "Module alias",
         WorkspaceModuleImportKind.Prefixed => "Prefixed call",
@@ -26,6 +26,7 @@ public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int 
     public WorkspaceModuleImportKind? ModuleImport { get; init; }
     public string? VariableAccess { get; init; }
     public string? ParameterAccess { get; init; }
+    public string? FileAccess { get; init; }
     public WorkspaceRenameSpelling? RenameSpelling { get; init; }
     public string Location => $"{Source.DisplayPath}:{Line}:{Column}";
     public bool IsSourceCandidate { get; init; }
