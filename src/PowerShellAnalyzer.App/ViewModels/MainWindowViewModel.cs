@@ -2530,20 +2530,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var previousEntry = runspace.SelectedInspectorEntry;
         var origin = selection?.Origin ?? runspace.InspectorSelectionSource;
         var treePath = selection is null ? runspace.SelectedPropertyNode?.CapturedPath : selection.TreePath;
-        var matching = runspace.CapturedInspectorEntries.Where(entry =>
-            RunspaceTabViewModel.MatchesInspectorFilter(filter, entry.Name, entry.DisplayValue, entry.TypeName));
-        var sorted = (runspace.InspectorNameOrder switch
-        {
-            InspectorNameOrder.Ascending => matching.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
-            InspectorNameOrder.Descending => matching.OrderByDescending(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
-            _ => matching
-        }).ToArray();
-        var (visible, categories) = runspace.ProjectInspectorCategories(sorted, filter.Length != 0);
 
         // A filter never chooses a new target for Read Selected or changes where Copy Path points.
         runspace.IsUpdatingInspectorSelection = true;
         try
         {
+            if (reprojectTree) runspace.ProjectInspectorTree(filter);
+            var matching = runspace.FilterInspectorSheetEntries(filter);
+            var sorted = (runspace.InspectorNameOrder switch
+            {
+                InspectorNameOrder.Ascending => matching.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
+                InspectorNameOrder.Descending => matching.OrderByDescending(entry => entry.Name, StringComparer.OrdinalIgnoreCase),
+                _ => matching
+            }).ToArray();
+            var (visible, categories) = runspace.ProjectInspectorCategories(sorted, filter.Length != 0);
             var matches = visible.ToHashSet();
             foreach (var entry in runspace.InspectorEntries)
             {
@@ -2555,10 +2555,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             // Replace the view in one update. Inserting ahead of a retained row can
             // leave stale native ListBox containers after clearing a filter.
-            if (reprojectTree)
-            {
-                runspace.ProjectInspectorTree(filter);
-            }
             runspace.PublishInspectorSheet(visible, categories);
             if (runspace.InlineSelectionPath is { } inline && runspace.FindInlineSheetRow(inline) is null)
             {
@@ -2601,7 +2597,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             CancelSelectedInspectorRead(runspace);
         }
         runspace.InspectorStatsText = runspace.CurrentInspectorSnapshot is null ? string.Empty :
-            $"{visible.Length} summary entries • {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
+            $"{runspace.InspectorEntries.Count} summary entries • {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
         runspace.NotifyInspectorFilterProjection();
     }
 

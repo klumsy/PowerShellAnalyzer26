@@ -186,7 +186,7 @@ public sealed class InspectorDetailsSizingUiTests
         window.SetInspectorPaneWidth(220);
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         runspace.PreferredOutputPropertiesWidth = 220;
-        runspace.CommandText = "[pscustomobject]@{ Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north'; Backup = 'edge-north-backup' } } }";
+        runspace.CommandText = "[ordered]@{ Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north'; Backup = 'edge-north-backup' } } }";
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
         var snapshot = runspace.CurrentInspectorSnapshot;
@@ -222,7 +222,7 @@ public sealed class InspectorDetailsSizingUiTests
         await PressAsync(window, Key.Enter, PhysicalKey.Enter);
         var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
         await UiTestHost.WaitForAsync(() => tabs.SelectedIndex == 0 && MatchingNode()?.IsFocused == true &&
-            runspace.SelectedPropertyPath == "$.Network.Gateway.Address");
+            runspace.SelectedPropertyPath == "$['Network'].Gateway.Address");
         var match = MatchingNode()!;
         var header = Assert.Single(match.GetVisualDescendants().OfType<Grid>(), grid =>
             grid.Name == "PART_Header" && ReferenceEquals(grid.TemplatedParent, match));
@@ -230,18 +230,18 @@ public sealed class InspectorDetailsSizingUiTests
         await UiTestHost.WaitForAsync(() => BoundsIn(treeViewport, inspector).Contains(BoundsIn(header, inspector)));
         Assert.Equal("edge-north", runspace.SelectedPropertyValue);
         Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
-        await UiTestHost.WaitForAsync(() => inspector.FindControl<TextBlock>("InspectorSelectedPath")?.Text == "$.Network.Gateway.Address");
+        await UiTestHost.WaitForAsync(() => inspector.FindControl<TextBlock>("InspectorSelectedPath")?.Text == "$['Network'].Gateway.Address");
         window.KeyPress(Key.C, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.C, null);
         Assert.Equal("edge-north", await window.Clipboard!.TryGetTextAsync());
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-tree-match-short-dock.png", shell.ContentRoot)));
         await ClickAsync(window, inspector.FindControl<Button>("InspectorCopyPathButton")!);
-        Assert.Equal("$.Network.Gateway.Address", await window.Clipboard!.TryGetTextAsync());
+        Assert.Equal("$['Network'].Gateway.Address", await window.Clipboard!.TryGetTextAsync());
 
         window.Height = 560;
         var matchText = inspector.FindControl<TextBlock>("InspectorTreeMatchText")!;
         await UiTestHost.WaitForAsync(() => !shelf.IsEffectivelyVisible && !goToMatch.IsEffectivelyEnabled &&
             matchText.IsEffectivelyVisible && matchText.Text == "Resize for Details");
-        Assert.Equal("$.Network.Gateway.Address", runspace.SelectedPropertyPath);
+        Assert.Equal("$['Network'].Gateway.Address", runspace.SelectedPropertyPath);
         Assert.False(Assert.Single(matchText.TextLayout.TextLines).HasCollapsed);
         await ClickAsync(window, details);
         Assert.False(details.IsChecked);
@@ -263,7 +263,7 @@ public sealed class InspectorDetailsSizingUiTests
 
         TreeViewItem? MatchingNode() => tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(row =>
             row is { IsEffectivelyVisible: true, Bounds.Height: > 0,
-                DataContext: PropertyNodeViewModel { CapturedPath: "$.Network.Gateway.Address" } });
+                DataContext: PropertyNodeViewModel { CapturedPath: "$['Network'].Gateway.Address" } });
     }
 
     [AvaloniaFact]
@@ -274,7 +274,7 @@ public sealed class InspectorDetailsSizingUiTests
         window.Width = 700;
         window.Height = 560;
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
-        runspace.CommandText = "[pscustomobject]@{ Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north' } } }";
+        runspace.CommandText = "[ordered]@{ Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north' } } }";
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
         var snapshot = runspace.CurrentInspectorSnapshot;
@@ -313,7 +313,7 @@ public sealed class InspectorDetailsSizingUiTests
         window.KeyTextInput("edge-north");
         await UiTestHost.WaitForAsync(() => goToMatch.IsEffectivelyVisible && goToMatch.Bounds.Height > 0);
         await ClickAsync(window, goToMatch);
-        await UiTestHost.WaitForAsync(() => runspace.SelectedPropertyPath == "$.Network.Gateway.Address" &&
+        await UiTestHost.WaitForAsync(() => runspace.SelectedPropertyPath == "$['Network'].Gateway.Address" &&
             tree.GetVisualDescendants().OfType<TreeViewItem>().Any(row =>
                 row.IsFocused && ReferenceEquals(row.DataContext, runspace.SelectedPropertyNode)));
         Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);

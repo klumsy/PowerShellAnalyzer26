@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -13,6 +14,92 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorInlineBranchesUiTests
 {
+    [AvaloniaFact]
+    public async Task FilterShowsCapturedNestedMatchesInPlaceWithoutChangingDisclosureOrReadingGetters()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1060;
+        window.Height = 710;
+        window.SetInspectorPaneWidth(245);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
+        var count = inspector.FindControl<TextBlock>("InspectorPropertyFilterCount")!;
+        const string primary = "$.Network.Gateway.Address";
+        const string backup = "$.Network.Backup.Address";
+        runspace.CommandText = """
+            $global:psaNetworkGetterReads = 0
+            $gateway = [pscustomobject]@{ Address = 'edge-north'; Port = 443 }
+            $gateway | Add-Member ScriptProperty ProbeHealth { $global:psaNetworkGetterReads++; 'edge-north' }
+            [pscustomobject]@{
+                Caption = 'Relay 08'
+                Network = [pscustomobject]@{ Gateway = $gateway; Backup = [pscustomobject]@{ Address = 'edge-south' } }
+                Storage = [pscustomobject]@{ Tier = 'Archive' }
+            }
+            """;
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && Row("$.Storage") is not null);
+        var snapshot = runspace.CurrentInspectorSnapshot;
+        Click(UiTestHost.FindRequiredDescendant<Button>(Row("$.Storage")!, "InspectorRootDisclosure"));
+        await UiTestHost.WaitForAsync(() => Row("$.Storage.Tier") is not null);
+        Assert.Null(Row(primary));
+        Assert.False(details.IsChecked);
+
+        Assert.True(filter.Focus());
+        window.KeyTextInput("edge-");
+        await UiTestHost.WaitForAsync(() => Row(primary) is not null && Row(backup) is not null && count.Text == "2 matches");
+        Assert.Null(Row("$.Storage.Tier"));
+        Assert.Null(Row("$.Network.Gateway.Port"));
+        Assert.Null(Row("$.Network.Gateway.ProbeHealth"));
+        Assert.Null(runspace.SelectedPropertyPath);
+        Assert.False(details.IsChecked);
+        Press(Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => Row(primary)?.IsFocused == true && runspace.SelectedPropertyPath == primary);
+        Press(Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal("edge-north", await window.Clipboard!.TryGetTextAsync());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-filter-nested-paths.png", shell.ContentRoot)));
+
+        Press(Key.Left, PhysicalKey.ArrowLeft);
+        await UiTestHost.WaitForAsync(() => Row("$.Network.Gateway")?.IsFocused == true);
+        Press(Key.Left, PhysicalKey.ArrowLeft);
+        await UiTestHost.WaitForAsync(() => Row("$.Network")?.IsFocused == true);
+        Assert.NotNull(Row(primary));
+        Assert.True(filter.Focus());
+        Press(Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => Row("$.Storage.Tier") is not null && Row(primary) is null);
+        Assert.True(filter.IsFocused);
+        Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
+
+        runspace.CommandText = "$global:psaNetworkGetterReads";
+        await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 1);
+        Assert.Equal("0", runspace.HierarchicalResultRoots[0].RawValue?.ToString());
+
+        ListBoxItem? Row(string path) => list.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(item =>
+            item is { IsEffectivelyVisible: true, Bounds.Height: > 0 } && (item.DataContext switch
+            {
+                PropertyEntryViewModel root => root.CapturedPath,
+                InspectorInlineRowViewModel child => child.Node.CapturedPath,
+                _ => null
+            }) == path);
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+
+        void Click(Control control)
+        {
+            var point = new Rect(control.TranslatePoint(default, window)!.Value, control.Bounds.Size).Center;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+        }
+    }
+
     [AvaloniaFact]
     public async Task CompactSheetExpandsCapturedBranchesAndCopiesExactNestedValues()
     {

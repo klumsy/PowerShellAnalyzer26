@@ -120,21 +120,11 @@ public partial class InspectorToolView : UserControl
             e.Handled = true;
         }
         else if (e.Key == Key.Down && GetCurrentPropertySheetRunspace() is { } runspace &&
-            (runspace.SelectedInspectorEntry ?? runspace.InspectorEntries.FirstOrDefault()) is { } entry)
+            runspace.FindInspectorSheetFilterTarget() is { } match)
         {
             e.Handled = true;
-            InspectorPropertySheetList.SetCurrentValue(ListBox.SelectedItemProperty, entry);
-            MainWindowViewModel.ActivateInspectorSheetSelection(runspace);
-            InspectorPropertySheetList.ScrollIntoView(entry);
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (InspectorPropertyFilter.IsFocused &&
-                    ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) && ReferenceEquals(runspace.ActiveInspectorEntry, entry) &&
-                    ReferenceEquals(InspectorPropertySheetList.SelectedItem, entry))
-                {
-                    (InspectorPropertySheetList.ContainerFromItem(entry) ?? InspectorPropertySheetList).Focus(NavigationMethod.Tab);
-                }
-            }, DispatcherPriority.Loaded);
+            SelectInlineSheetRow(runspace, match);
+            if (ReferenceEquals(runspace.SelectedInspectorEntry, match)) MainWindowViewModel.ActivateInspectorSheetSelection(runspace);
         }
     }
 

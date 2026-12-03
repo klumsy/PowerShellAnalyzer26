@@ -35,7 +35,7 @@ public sealed class InspectorRowActionsUiTests
         runspace.CommandText = """
             $value = 'keep this'
             $plan = [pscustomobject]@{ Station = 'North relay'; Retries = 3 }
-            [pscustomobject]@{ Route = [pscustomobject]@{ 'Retry plan' = $plan } }
+            [ordered]@{ Route = [pscustomobject]@{ 'Retry plan' = $plan } }
             """;
         await vm.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
@@ -208,7 +208,7 @@ public sealed class InspectorRowActionsUiTests
         var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
         var goTo = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
         var clipboard = window.Clipboard!;
-        runspace.CommandText = "[pscustomobject]@{ Plan = [pscustomobject]@{ 'Retry status' = '" + Report + "' } }";
+        runspace.CommandText = "[ordered]@{ Plan = [pscustomobject]@{ 'Retry status' = '" + Report + "' } }";
         await vm.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
         runspace.InspectorSearchText = "Retry status";

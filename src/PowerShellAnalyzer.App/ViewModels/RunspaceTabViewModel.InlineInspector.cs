@@ -12,6 +12,30 @@ public sealed partial class RunspaceTabViewModel
     internal InspectorInlineRowViewModel? FindInlineSheetRow(string? path) => path is null ? null :
         _inlineSheetItems?.OfType<InspectorInlineRowViewModel>().FirstOrDefault(row => row.Node.CapturedPath == path);
 
+    internal IEnumerable<PropertyEntryViewModel> FilterInspectorSheetEntries(string filter)
+    {
+        if (filter.Length == 0) return CapturedInspectorEntries;
+        var containingPaths = PropertyTree.SelectMany(static root => root.Children)
+            .Where(branch => branch.Children.Any(child => child.HasInspectorFilterMatch))
+            .Select(branch => branch.CapturedPath).ToHashSet(StringComparer.Ordinal);
+        return CapturedInspectorEntries.Where(entry => MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue) ||
+            containingPaths.Contains(entry.CapturedPath));
+    }
+
+    internal object? FindInspectorSheetFilterTarget()
+    {
+        var filter = InspectorSearchText.Trim();
+        if (filter.Length == 0) return InspectorSheetSelection ?? InspectorEntries.FirstOrDefault();
+        return InspectorSheetSelection is { } selected && Matches(selected) ? selected : InspectorSheetItems.FirstOrDefault(Matches);
+
+        bool Matches(object item) => item switch
+        {
+            PropertyEntryViewModel entry => MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue),
+            InspectorInlineRowViewModel row => row.Node.MatchesInspectorFilter,
+            _ => false
+        };
+    }
+
     internal void ClearInlineInspectorState()
     {
         _expandedInlinePropertyPaths.Clear();
@@ -32,8 +56,8 @@ public sealed partial class RunspaceTabViewModel
         if (!InspectorSheetItems.Any(candidate => ReferenceEquals(item, candidate))) return false;
         var path = item switch
         {
-            PropertyEntryViewModel { CanExpandInline: true } root => root.CapturedPath,
-            InspectorInlineRowViewModel { CanExpand: true } child => child.Node.CapturedPath,
+            PropertyEntryViewModel { CanToggleInlineExpansion: true } root => root.CapturedPath,
+            InspectorInlineRowViewModel { CanToggleExpansion: true } child => child.Node.CapturedPath,
             _ => null
         };
         if (path is null || !(expanded ? _expandedInlinePropertyPaths.Add(path) : _expandedInlinePropertyPaths.Remove(path))) return false;
@@ -60,33 +84,40 @@ public sealed partial class RunspaceTabViewModel
             rows?.Add(item);
             if (item is not PropertyEntryViewModel entry) continue;
             var branch = roots[entry.CapturedPath].FirstOrDefault();
-            entry.SetInlineExpansion(branch is not null, branch is not null && _expandedInlinePropertyPaths.Contains(entry.CapturedPath));
+            var searchExpanded = branch?.Children.Any(child => child.HasInspectorFilterMatch) == true;
+            entry.SetInlineExpansion(branch is not null,
+                searchExpanded || branch is not null && _expandedInlinePropertyPaths.Contains(entry.CapturedPath), searchExpanded);
             if (!entry.IsExpandedInline || branch is null) continue;
 
             // Keep the existing root/category projection when every branch is closed.
             rows ??= [.. original.Take(index + 1)];
-            AppendChildren(branch, depth: 1, rows);
+            AppendChildren(branch, depth: 1, rows, searchExpanded);
         }
         _inlineSheetItems = rows;
 
-        void AppendChildren(PropertyNodeViewModel branch, int depth, List<object> destination)
+        void AppendChildren(PropertyNodeViewModel branch, int depth, List<object> destination, bool matchingOnly)
         {
             foreach (var child in branch.Children)
             {
-                var isExpanded = child.CapturedPath is { } path && child.Children.Count > 0 && _expandedInlinePropertyPaths.Contains(path);
-                destination.Add(new InspectorInlineRowViewModel(child, branch.CapturedPath!, depth, isExpanded));
-                if (isExpanded) AppendChildren(child, depth + 1, destination);
+                if (matchingOnly && !child.HasInspectorFilterMatch) continue;
+                var searchExpanded = matchingOnly && child.Children.Any(node => node.HasInspectorFilterMatch);
+                var isExpanded = searchExpanded || !matchingOnly && child.CapturedPath is { } path && child.Children.Count > 0 &&
+                    _expandedInlinePropertyPaths.Contains(path);
+                destination.Add(new InspectorInlineRowViewModel(child, branch.CapturedPath!, depth, isExpanded, matchingOnly, searchExpanded));
+                if (isExpanded) AppendChildren(child, depth + 1, destination, matchingOnly);
             }
         }
     }
 }
 
-public sealed class InspectorInlineRowViewModel(PropertyNodeViewModel node, string parentPath, int depth, bool expanded) : ViewModelBase
+public sealed class InspectorInlineRowViewModel(PropertyNodeViewModel node, string parentPath, int depth, bool expanded,
+    bool matchingOnly = false, bool searchExpanded = false) : ViewModelBase
 {
     public PropertyNodeViewModel Node { get; } = node;
     internal string ParentPath { get; } = parentPath;
     public double IndentWidth { get; } = Math.Min(depth, 4) * 10;
-    public bool CanExpand => Node.CapturedPath is not null && Node.Children.Count > 0;
+    public bool CanExpand => Node.CapturedPath is not null && Node.Children.Count > 0 && (!matchingOnly || searchExpanded);
+    public bool CanToggleExpansion => CanExpand && !searchExpanded;
     public bool IsExpanded { get; } = expanded;
-    public string ExpansionLabel => $"{(IsExpanded ? "Collapse" : "Expand")} {Node.Name}";
+    public string ExpansionLabel => searchExpanded ? $"Matches inside {Node.Name}" : $"{(IsExpanded ? "Collapse" : "Expand")} {Node.Name}";
 }

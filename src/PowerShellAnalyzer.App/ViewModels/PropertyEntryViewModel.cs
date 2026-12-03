@@ -20,6 +20,7 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     private bool _isPinned;
     private bool _canExpandInline;
     private bool _isExpandedInline;
+    private bool _isExpandedForInspectorFilter;
 
     public PropertyEntryViewModel(
         string name,
@@ -66,12 +67,18 @@ public sealed class PropertyEntryViewModel : ViewModelBase
     public string? Category { get; init; }
     public bool CanExpandInline => _canExpandInline;
     public bool IsExpandedInline => _isExpandedInline;
-    public string InlineExpansionLabel => $"{(IsExpandedInline ? "Collapse" : "Expand")} {Name}";
+    public bool CanToggleInlineExpansion => CanExpandInline && !_isExpandedForInspectorFilter;
+    public string InlineExpansionLabel => _isExpandedForInspectorFilter ? $"Matches inside {Name}"
+        : $"{(IsExpandedInline ? "Collapse" : "Expand")} {Name}";
 
-    internal void SetInlineExpansion(bool canExpand, bool expanded)
+    internal void SetInlineExpansion(bool canExpand, bool expanded, bool searchExpanded)
     {
-        SetProperty(ref _canExpandInline, canExpand, nameof(CanExpandInline));
-        if (SetProperty(ref _isExpandedInline, expanded, nameof(IsExpandedInline))) OnPropertyChanged(nameof(InlineExpansionLabel));
+        var toggleChanged = SetProperty(ref _canExpandInline, canExpand, nameof(CanExpandInline));
+        var expandedChanged = SetProperty(ref _isExpandedInline, expanded, nameof(IsExpandedInline));
+        toggleChanged |= _isExpandedForInspectorFilter != searchExpanded;
+        _isExpandedForInspectorFilter = searchExpanded;
+        if (toggleChanged) OnPropertyChanged(nameof(CanToggleInlineExpansion));
+        if (expandedChanged || toggleChanged) OnPropertyChanged(nameof(InlineExpansionLabel));
     }
 
     public bool HasCapturedCollectionItems { get; init; }

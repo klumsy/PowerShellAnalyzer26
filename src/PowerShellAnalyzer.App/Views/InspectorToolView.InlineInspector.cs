@@ -53,13 +53,15 @@ public partial class InspectorToolView
         if (e.Key == Key.Enter) return false;
         if (TryGetInlineBranch(item, out var expanded))
         {
-            if (expanded != (e.Key == Key.Right))
+            var canToggle = item is PropertyEntryViewModel { CanToggleInlineExpansion: true } or
+                InspectorInlineRowViewModel { CanToggleExpansion: true };
+            if (canToggle && expanded != (e.Key == Key.Right))
             {
                 e.Handled = true;
                 SetInlineBranch(runspace, item, !expanded);
                 return true;
             }
-            if (expanded && runspace.InspectorSheetItems.OfType<InspectorInlineRowViewModel>()
+            if (expanded && e.Key == Key.Right && runspace.InspectorSheetItems.OfType<InspectorInlineRowViewModel>()
                 .FirstOrDefault(row => row.ParentPath == SheetPath(item)) is { } child)
             {
                 e.Handled = true;

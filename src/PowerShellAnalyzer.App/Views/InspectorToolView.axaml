@@ -47,6 +47,9 @@
       <Setter Property="FontSize" Value="{DynamicResource WorkbenchFontSize}"/>
       <Setter Property="Opacity" Value="0.82"/>
     </Style>
+    <Style Selector="TextBlock.inspector-filter-match">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
     <Style Selector="Border.inspector-target-ordinal">
       <Setter Property="Background" Value="{StaticResource InspectorGridHeaderBrush}"/>
       <Setter Property="BorderBrush" Value="{StaticResource InspectorGridRuleBrush}"/>
@@ -230,7 +233,7 @@
               <TextBlock x:Name="InspectorPropertyFilterCount" Classes="inspector-line secondary"
                          Text="{Binding SelectedRunspace.InspectorFilterCount}"
                          IsVisible="{Binding SelectedRunspace.InspectorFilterCount, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
-                         ToolTip.Tip="Matching properties / captured properties" AutomationProperties.LiveSetting="Polite"/>
+                         ToolTip.Tip="Matches in captured properties and their expanded paths" AutomationProperties.LiveSetting="Polite"/>
               <Button x:Name="InspectorClearPropertyFilter" Classes="workbench-filter-clear"
                       AutomationProperties.Name="Clear property filter" ToolTip.Tip="Clear property filter (Esc)"
                       Click="OnInspectorClearPropertyFilterClick">
@@ -424,7 +427,8 @@
                           Padding="7,0">
                     <Grid ColumnDefinitions="Auto,*,Auto">
                       <Button x:Name="InspectorRootDisclosure" Classes="inspector-sort inspector-disclosure"
-                              IsVisible="{Binding CanExpandInline}" AutomationProperties.Name="{Binding InlineExpansionLabel}"
+                              IsVisible="{Binding CanExpandInline}" IsEnabled="{Binding CanToggleInlineExpansion}"
+                              AutomationProperties.Name="{Binding InlineExpansionLabel}"
                               ToolTip.Tip="{Binding InlineExpansionLabel}" Click="OnInspectorInlineExpansionClick">
                         <Grid Width="8" Height="8" IsHitTestVisible="False">
                           <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding IsExpandedInline}" Data="M0,2 L4,6 8,2"/>
@@ -543,19 +547,22 @@
                         <Border BorderBrush="#45617E" BorderThickness="1,0,0,0"/>
                       </Border>
                       <Button Grid.Column="1" x:Name="InspectorNestedDisclosure" Classes="inspector-sort inspector-disclosure"
-                              IsVisible="{Binding CanExpand}" AutomationProperties.Name="{Binding ExpansionLabel}"
+                              IsVisible="{Binding CanExpand}" IsEnabled="{Binding CanToggleExpansion}"
+                              AutomationProperties.Name="{Binding ExpansionLabel}"
                               ToolTip.Tip="{Binding ExpansionLabel}" Click="OnInspectorInlineExpansionClick">
                         <Grid Width="8" Height="8" IsHitTestVisible="False">
                           <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding IsExpanded}" Data="M0,2 L4,6 8,2"/>
                           <Path Stroke="#9CBDE4" StrokeThickness="1.4" IsVisible="{Binding !IsExpanded}" Data="M2,0 L6,4 2,8"/>
                         </Grid>
                       </Button>
-                      <TextBlock Grid.Column="2" Classes="inspector-line" Text="{Binding Node.Name}" ToolTip.Tip="{Binding Node.Name}"
+                      <TextBlock Grid.Column="2" Classes="inspector-line" Classes.inspector-filter-match="{Binding Node.MatchesInspectorFilter}"
+                                 Text="{Binding Node.Name}" ToolTip.Tip="{Binding Node.Name}"
                                  IsVisible="{Binding !Node.IsCollectionPage}"/>
                     </Grid>
                   </Border>
                   <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="7,0,6,0" ClipToBounds="True">
-                    <TextBlock x:Name="InspectorNestedValue" Classes="inspector-line" Text="{Binding Node.DisplayValue}"
+                    <TextBlock x:Name="InspectorNestedValue" Classes="inspector-line" Classes.inspector-filter-match="{Binding Node.MatchesInspectorFilter}"
+                               Text="{Binding Node.DisplayValue}"
                                IsVisible="{Binding !Node.IsCollectionPage}" ToolTip.Tip="{Binding Node.TreePreviewTip}"/>
                     <Button x:Name="InspectorInlineLoadMore" Classes="inspector-sort" Focusable="False" MinHeight="20" Padding="0"
                             Content="{Binding Node.CollectionPageLabel}" IsVisible="{Binding Node.IsCollectionPage}"

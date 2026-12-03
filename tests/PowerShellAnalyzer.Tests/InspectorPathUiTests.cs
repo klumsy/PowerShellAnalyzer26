@@ -36,11 +36,11 @@ public sealed class InspectorPathUiTests
         var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
 
         runspace.CommandText = """
-            [pscustomobject]@{
+            [ordered]@{
                 Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-north' } }
                 Storage = [pscustomobject]@{ Tier = 'Archive' }
             }
-            [pscustomobject]@{
+            [ordered]@{
                 Network = [pscustomobject]@{ Gateway = [pscustomobject]@{ Address = 'edge-south' } }
                 Storage = [pscustomobject]@{ Tier = 'Active' }
             }
@@ -51,20 +51,20 @@ public sealed class InspectorPathUiTests
         var snapshot = runspace.CurrentInspectorSnapshot;
         Click(window, details);
         await ExpandAsync("$");
-        await ExpandAsync("$.Storage");
-        Assert.False(Row("$.Network")!.IsExpanded);
+        await ExpandAsync("$['Storage']");
+        Assert.False(Row("$['Network']")!.IsExpanded);
         Click(window, details);
         await UiTestHost.WaitForAsync(() => !tree.IsEffectivelyVisible);
 
         Assert.True(filter.Focus());
         window.KeyTextInput("edge-north");
-        const string address = "$.Network.Gateway.Address";
+        const string address = "$['Network'].Gateway.Address";
         await UiTestHost.WaitForAsync(() => goToMatch.IsEffectivelyVisible && goToMatch.Bounds.Width > 0);
         Assert.Null(runspace.SelectedPropertyPath);
         Click(window, goToMatch);
         await UiTestHost.WaitForAsync(() => Row(address) is { Bounds.Height: > 0, IsFocused: true } &&
-            Row("$.Storage") is null && path.Text == address);
-        Assert.True(Row("$")!.IsExpanded && Row("$.Network")!.IsExpanded && Row("$.Network.Gateway")!.IsExpanded);
+            Row("$['Storage']") is null && path.Text == address);
+        Assert.True(Row("$")!.IsExpanded && Row("$['Network']")!.IsExpanded && Row("$['Network'].Gateway")!.IsExpanded);
         Assert.Equal("edge-north", runspace.SelectedPropertyValue);
         var preview = Assert.Single(Row(address)!.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "edge-north");
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-search-matching-path-220.png", shell.ContentRoot)));
@@ -82,9 +82,9 @@ public sealed class InspectorPathUiTests
         await UiTestHost.WaitForAsync(() => !root.IsExpanded);
         Assert.True(filter.Focus());
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-        await UiTestHost.WaitForAsync(() => Row("$.Storage") is { IsExpanded: true } && Row("$.Storage.Tier") is not null);
+        await UiTestHost.WaitForAsync(() => Row("$['Storage']") is { IsExpanded: true } && Row("$['Storage'].Tier") is not null);
         Assert.True(Row("$")!.IsExpanded);
-        Assert.False(Row("$.Network")!.IsExpanded);
+        Assert.False(Row("$['Network']")!.IsExpanded);
         Assert.Null(Row(address));
         Assert.True(filter.IsFocused);
         Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
@@ -93,12 +93,12 @@ public sealed class InspectorPathUiTests
         await UiTestHost.WaitForAsync(() => noMatches.IsEffectivelyVisible && runspace.PropertyTree.Count == 0);
         Assert.Null(runspace.SelectedPropertyPath);
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-        await UiTestHost.WaitForAsync(() => Row("$.Storage") is { IsExpanded: true });
+        await UiTestHost.WaitForAsync(() => Row("$['Storage']") is { IsExpanded: true });
 
         runspace.SelectedInspectorTarget = runspace.InspectorTargets[1];
         await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { } replacement &&
             !ReferenceEquals(snapshot, replacement) && Row("$") is { Bounds.Height: > 0, IsExpanded: false });
-        Assert.Null(Row("$.Storage"));
+        Assert.Null(Row("$['Storage']"));
 
         TreeViewItem? Row(string capturedPath) => tree.GetVisualDescendants().OfType<TreeViewItem>()
             .SingleOrDefault(row => row.IsEffectivelyVisible && row.DataContext is PropertyNodeViewModel node && node.CapturedPath == capturedPath);

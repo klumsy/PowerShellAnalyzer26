@@ -63,7 +63,8 @@ public sealed partial class RunspaceTabViewModel
         var keepChildren = keep || node.CapturedPath is { } collectionPath && matchingCollections?.Contains(collectionPath) == true;
         var children = node.Children.Select(child => ProjectInspectorNode(child, filter, matchingCollections, version, keepChildren))
             .OfType<PropertyNodeViewModel>().ToList();
-        if (!keep && children.Count == 0 && !MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue))
+        var matches = MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue);
+        if (!keep && children.Count == 0 && !matches)
         {
             return null;
         }
@@ -96,7 +97,9 @@ public sealed partial class RunspaceTabViewModel
             {
                 CapturedValue = node.CapturedValue,
                 CanEditNestedNote = node.CanEditNestedNote,
-                CanEditNestedCollection = node.CanEditNestedCollection
+                CanEditNestedCollection = node.CanEditNestedCollection,
+                MatchesInspectorFilter = searching && matches && path is not null,
+                HasInspectorFilterMatch = searching && (matches && path is not null || children.Any(child => child.HasInspectorFilterMatch))
             };
     }
 

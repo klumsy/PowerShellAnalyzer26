@@ -74,9 +74,10 @@ public sealed class InspectorSinglePropertyUiTests
                 filter.Text = selection == "tree" ? "edge-north" : "no matching property";
                 if (selection == "tree")
                 {
-                    var match = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
-                    await UiTestHost.WaitForAsync(() => match.IsEffectivelyVisible && match.Bounds.Width > 0);
-                    Click(window, match);
+                    Assert.True(filter.Focus());
+                    await UiTestHost.WaitForAsync(() => SelectedRow() is not null);
+                    window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+                    window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
                 }
             }
             await UiTestHost.WaitForAsync(() => runspace.SelectedPropertyPath == expectedPath);
@@ -115,8 +116,8 @@ public sealed class InspectorSinglePropertyUiTests
             .SingleOrDefault(item => item.DataContext is PropertyEntryViewModel entry && entry.Name == name && item.Bounds.Height > 0);
 
         Control? SelectedRow() => selection == "row" ? PropertyRow("Temperature")
-            : inspector.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(item =>
-                item.IsEffectivelyVisible && ReferenceEquals(item.DataContext, runspace.SelectedPropertyNode));
+            : list.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(item => item.IsEffectivelyVisible &&
+                item.DataContext is InspectorInlineRowViewModel row && row.Node.CapturedPath == expectedPath);
     }
 
     [AvaloniaFact]

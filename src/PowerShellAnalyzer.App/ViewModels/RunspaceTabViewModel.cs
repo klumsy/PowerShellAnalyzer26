@@ -1425,9 +1425,18 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal IReadOnlyList<PropertyEntryViewModel> CapturedInspectorEntries { get; set; } = [];
     internal bool IsUpdatingInspectorSelection { get; set; }
 
-    public string InspectorFilterCount => !string.IsNullOrWhiteSpace(InspectorSearchText) && CurrentInspectorSnapshot is not null
-        ? $"{InspectorEntries.Count}/{CapturedInspectorEntries.Count}"
-        : string.Empty;
+    public string InspectorFilterCount
+    {
+        get
+        {
+            var filter = InspectorSearchText.Trim();
+            if (filter.Length == 0 || CurrentInspectorSnapshot is null) return string.Empty;
+            var nested = InspectorSheetItems.OfType<InspectorInlineRowViewModel>().Count(row => row.Node.MatchesInspectorFilter);
+            if (nested == 0) return $"{InspectorEntries.Count}/{CapturedInspectorEntries.Count}";
+            var count = nested + InspectorEntries.Count(entry => MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue));
+            return count == 1 ? "1 match" : $"{count} matches";
+        }
+    }
 
     public bool HasNoMatchingInspectorEntries =>
         CurrentInspectorSnapshot is not null && !string.IsNullOrWhiteSpace(InspectorSearchText) && InspectorEntries.Count == 0;
