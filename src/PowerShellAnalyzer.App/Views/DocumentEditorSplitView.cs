@@ -14,6 +14,9 @@ namespace PowerShellAnalyzer.App.Views;
 
 public sealed class DocumentEditorSplitView : Grid
 {
+    public static readonly StyledProperty<EditorAppearance> AppearanceProperty =
+        AvaloniaProperty.Register<DocumentEditorSplitView, EditorAppearance>(nameof(Appearance), EditorAppearance.Default);
+
     private const double MinimumUsableSplitSpan = 424;
     private const double MinimumEditorPaneWidth = 160;
     private static readonly IBrush GripBrush = new SolidColorBrush(Color.Parse("#2A3446"));
@@ -53,6 +56,20 @@ public sealed class DocumentEditorSplitView : Grid
     internal bool IsSyncingBuffer => _primary.IsSyncingBuffer;
     internal void ResetSecondaryOutline() => _secondary?.ResetOutline();
 
+    public EditorAppearance Appearance
+    {
+        get => GetValue(AppearanceProperty);
+        set => SetValue(AppearanceProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property != AppearanceProperty) return;
+        _primary.ApplyAppearance(Appearance);
+        _secondary?.ApplyAppearance(Appearance);
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -84,6 +101,7 @@ public sealed class DocumentEditorSplitView : Grid
         {
             var secondary = new DocumentEditorView { DataContext = null, SplitHost = this, IsSecondaryPane = true };
             secondary.BindSplitBuffer(_primary);
+            secondary.ApplyAppearance(Appearance);
             AutomationProperties.SetName(secondary, "Second editor pane");
             SetColumn(secondary, 2);
             _secondary = secondary;

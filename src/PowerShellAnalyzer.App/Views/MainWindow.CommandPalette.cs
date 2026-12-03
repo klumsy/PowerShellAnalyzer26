@@ -118,6 +118,7 @@ public partial class MainWindow
         Add(OpenResultsSnapshotMenuItem, "Results", "import captured objects json");
         Add(ToggleSidebarMenuItem, "View", "show hide file explorer");
         Add(ToggleInspectorMenuItem, "View", "show hide properties grid");
+        Add(EditorAppearanceMenuItem, "View", "editor settings font size syntax highlighting colors word wrap line numbers");
         Add(CenterShowBothMenuItem, "View", "restore split layout");
         Add(CenterMaximizeRunspaceMenuItem, "View", "focus output console");
         Add(CenterMaximizeEditorMenuItem, "View", "focus source script");

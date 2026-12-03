@@ -154,6 +154,16 @@ public partial class DocumentEditorView : UserControl
         Editor.TextArea.KeyDown += OnEditorKeyDown;
     }
 
+    internal void ApplyAppearance(EditorAppearance appearance) => ConfigureAppearance(Editor, appearance);
+
+    internal static void ConfigureAppearance(TextEditor editor, EditorAppearance appearance)
+    {
+        editor.FontSize = appearance.FontSize;
+        editor.WordWrap = appearance.WordWrap;
+        editor.ShowLineNumbers = appearance.ShowLineNumbers;
+        editor.SyntaxHighlighting = PowerShellSyntaxHighlighting.GetDefinition(appearance);
+    }
+
     private void SyncFromViewModel(bool restoreCaret = true)
     {
         if (DataContext is not DocumentTabViewModel document)

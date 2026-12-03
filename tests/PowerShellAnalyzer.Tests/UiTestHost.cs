@@ -38,6 +38,7 @@ internal static class UiTestHost
                 {
                     // Ordinary UI fixtures share the artifact directory, not user preferences.
                     services.AddSingleton<IEditorAliasPreferenceStore>(new TransientEditorAliasPreferenceStore());
+                    services.AddSingleton<IEditorAppearanceStore>(new TransientEditorAppearanceStore());
                 }
                 configureServices?.Invoke(services);
             })
@@ -117,6 +118,14 @@ internal static class UiTestHost
     {
         public Task<bool> LoadAsync(string profileRoot, CancellationToken cancellationToken) => Task.FromResult(false);
         public Task SaveAsync(string profileRoot, bool autoExpandAliases, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class TransientEditorAppearanceStore : IEditorAppearanceStore
+    {
+        public Task<EditorAppearance> LoadAsync(string profileRoot, CancellationToken cancellationToken) =>
+            Task.FromResult(EditorAppearance.Default);
+        public Task SaveAsync(string profileRoot, EditorAppearance appearance, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
     }
 }
 

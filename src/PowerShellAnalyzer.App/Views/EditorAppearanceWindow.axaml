@@ -1,0 +1,67 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:edit="using:AvaloniaEdit"
+        x:Class="PowerShellAnalyzer.App.Views.EditorAppearanceWindow"
+        Title="Editor Appearance" Width="778" Height="484" MinWidth="620" MinHeight="402"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="18,15" RowDefinitions="Auto,*,Auto" RowSpacing="13">
+    <StackPanel Spacing="3">
+      <TextBlock Text="WORKBENCH / EDITOR" FontSize="10" FontWeight="Bold" Foreground="#9CBDE4"/>
+      <TextBlock Text="Editor Appearance" FontSize="20" FontWeight="SemiBold"/>
+      <TextBlock Text="Preview changes before applying them to all script tabs and split panes."
+                 Foreground="#AEBBCD" TextWrapping="Wrap"/>
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="236,*" ColumnSpacing="15">
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="8" Margin="0,0,8,0">
+          <Grid ColumnDefinitions="*,100" ColumnSpacing="8">
+            <Label Content="Font size" VerticalAlignment="Center" Target="{Binding #AppearanceFontSize}"/>
+            <NumericUpDown x:Name="AppearanceFontSize" Grid.Column="1" Minimum="10" Maximum="28" Increment="1"
+                           ClipValueToMinMax="True" FormatString="0" AutomationProperties.Name="Editor font size"/>
+          </Grid>
+          <CheckBox x:Name="AppearanceLineNumbers" Content="Show line numbers"/>
+          <CheckBox x:Name="AppearanceWordWrap" Content="Wrap long lines"/>
+          <Border Height="1" Background="#2A3446" Margin="0,3"/>
+          <TextBlock Text="Syntax foreground" FontWeight="SemiBold"/>
+          <ComboBox x:Name="AppearanceElement" AutomationProperties.Name="Syntax category" HorizontalAlignment="Stretch"/>
+          <Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="8">
+            <Border x:Name="AppearanceSwatch" Height="20" BorderBrush="#8290A4" BorderThickness="1" CornerRadius="4"/>
+            <TextBox x:Name="AppearanceColor" Grid.Column="1" MaxLength="7" PlaceholderText="#RRGGBB"
+                     FontFamily="Cascadia Code, Menlo, Consolas, monospace" AutomationProperties.Name="Syntax color in hexadecimal"/>
+            <Button x:Name="ResetSyntaxColor" Grid.Column="2" Content="Reset" Click="OnResetColor"
+                    ToolTip.Tip="Restore the default color for this category"/>
+          </Grid>
+          <TextBlock x:Name="AppearanceColorFeedback" Foreground="#F3CB8B" TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite" FontSize="11" IsVisible="False"/>
+          <Button x:Name="ContrastSyntaxColors" Content="Use High Contrast Colors" Click="OnContrastColors"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Border Grid.Column="1" Background="#0B1020" BorderBrush="#32445B" BorderThickness="1" CornerRadius="5" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+          <Border Padding="10,7" Background="#182236" BorderBrush="#32445B" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Text="Preview.ps1" Foreground="#E2E8F0" FontWeight="SemiBold"/>
+              <TextBlock Grid.Column="1" Text="READ ONLY" Foreground="#A5BCD7" FontSize="10" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <edit:TextEditor x:Name="AppearancePreview" Grid.Row="1" IsReadOnly="True" BorderThickness="0"
+                           Margin="8,5,4,5"
+                           FontFamily="Cascadia Code, Menlo, Consolas, monospace"
+                           Background="#0B1020" Foreground="#E2E8F0" LineNumbersForeground="#94A3B8"
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                           AutomationProperties.Name="Read-only PowerShell style preview"/>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+      <Button x:Name="ResetEditorAppearance" Content="Restore Defaults" Click="OnRestoreDefaults"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button x:Name="CancelEditorAppearance" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+        <Button x:Name="ApplyEditorAppearance" Content="Apply" Classes="accent" IsDefault="True" Click="OnApplyClick"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

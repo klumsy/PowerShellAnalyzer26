@@ -127,7 +127,8 @@
                           AutomationProperties.Name="Check open files again"/>
                 </Grid>
               </Border>
-              <views:DocumentEditorSplitView Grid.Row="1"/>
+              <views:DocumentEditorSplitView Grid.Row="1"
+                  Appearance="{Binding $parent[views:DocumentAreaView].((vm:MainWindowViewModel)DataContext).EditorAppearance}"/>
             </Grid>
           </DataTemplate>
         </TabControl.ContentTemplate>

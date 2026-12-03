@@ -73,6 +73,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
+        IEditorAppearanceStore editorAppearanceStore,
         IUserSnippetStore userSnippetStore,
         ISnippetExchange snippetExchange,
         IRunspaceProfileStore runspaceProfileStore,
@@ -117,6 +118,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _artifactRoot = artifactRoot;
         _breakpointWorkspaceStore = breakpointWorkspaceStore;
         _editorAliasPreferenceStore = editorAliasPreferenceStore;
+        _editorAppearanceStore = editorAppearanceStore;
         _ownedScriptDebugLauncher = ownedScriptDebugLauncher;
         _persistBreakpoints = persistBreakpoints;
 
@@ -492,7 +494,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         _initialized = true;
 
-        await LoadEditorPreferencesAsync().ConfigureAwait(false);
+        await Task.WhenAll(LoadEditorPreferencesAsync(), LoadEditorAppearanceAsync()).ConfigureAwait(false);
         if (_isDisposing)
         {
             return;
@@ -542,7 +544,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
 
-    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted ||
+    internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted || !_editorAppearanceWrite.IsCompleted ||
         !_recentWorkspaceWrite.IsCompleted || !_watchWorkspaceWrite.IsCompleted || !_watchWorkspacePreferenceWrite.IsCompleted ||
         !_savedHistoryWrite.IsCompleted || !_savedHistorySettingsWrite.IsCompleted || _changingSavedHistory;
 
@@ -550,7 +552,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         do
         {
-            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite, _recentWorkspaceWrite,
+            await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite, _editorAppearanceWrite, _recentWorkspaceWrite,
                 _watchWorkspaceWrite, _watchWorkspacePreferenceWrite, _savedHistoryWrite, _savedHistorySettingsWrite);
         } while (IsProfileWritePending);
     }
@@ -569,7 +571,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         try
         {
-            await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite,
+            await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite, _editorAppearanceWrite,
                 _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite, _recentWorkspaceWrite,
                 _watchWorkspaceWrite, _watchWorkspacePreferenceWrite, _savedHistoryWrite, _savedHistorySettingsWrite).ConfigureAwait(false);
         }

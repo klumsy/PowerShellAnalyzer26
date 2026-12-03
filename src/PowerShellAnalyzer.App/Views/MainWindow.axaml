@@ -192,6 +192,8 @@
             <MenuItem Header="_View">
                 <MenuItem x:Name="CommandPaletteMenuItem" Header="Command Palette..." Click="OnCommandPaletteClick"
                           InputGesture="{x:Static views:MainWindow.CommandPaletteGesture}"/>
+                <MenuItem x:Name="EditorAppearanceMenuItem" Header="Editor Appearance..." Click="OnEditorAppearanceClick"
+                          IsEnabled="{Binding EditorAppearanceLoaded}"/>
                 <Separator/>
                 <MenuItem x:Name="CenterShowBothMenuItem" Header="Show Editor and Runspace" ToggleType="Radio" IsChecked="True"
                           Click="OnShowBothCenterPanes"/>
