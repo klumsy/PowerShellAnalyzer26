@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
+             xmlns:psedit="using:PowerShellAnalyzer.App.Editor"
              xmlns:models="using:PowerShellAnalyzer.Application.Models"
              xmlns:services="using:PowerShellAnalyzer.Application.Services"
              xmlns:converters="using:Avalonia.Data.Converters"
@@ -2183,13 +2184,48 @@
         </Border>
         <TextBox x:Name="CommandBox" Grid.Row="1"
                  Classes="workbench-input"
+                 FontFamily="Consolas, Menlo, Monaco, monospace" VerticalContentAlignment="Center"
+                 Height="{DynamicResource WorkbenchControlHeight}" Padding="8,2"
                  IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                  AutomationProperties.AutomationId="PsaConsoleInput"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
                  ToolTip.Tip="Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Ctrl+R quick history when idle. Cmd/Ctrl+Alt+R full history."
-                 Text="{Binding SelectedRunspace.CommandText}"/>
+                 Text="{Binding SelectedRunspace.CommandText}">
+          <TextBox.Template>
+            <ControlTemplate TargetType="TextBox">
+              <Border Name="PART_BorderElement" Background="{TemplateBinding Background}"
+                      BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                      CornerRadius="{TemplateBinding CornerRadius}">
+                <ScrollViewer Name="PART_ScrollViewer" Margin="{TemplateBinding Padding}"
+                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden">
+                  <Panel Cursor="IBeam">
+                    <TextBlock Text="{TemplateBinding PlaceholderText}" Foreground="{TemplateBinding PlaceholderForeground}"
+                               Opacity="{DynamicResource TextControlPlaceholderOpacity}" IsHitTestVisible="False"
+                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                      <TextBlock.IsVisible>
+                        <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                          <Binding ElementName="PART_TextPresenter" Path="PreeditText" Converter="{x:Static converters:StringConverters.IsNullOrEmpty}"/>
+                          <Binding RelativeSource="{RelativeSource TemplatedParent}" Path="Text" Converter="{x:Static converters:StringConverters.IsNullOrEmpty}"/>
+                        </MultiBinding>
+                      </TextBlock.IsVisible>
+                    </TextBlock>
+                    <psedit:CommandSyntaxPresenter Name="PART_TextPresenter" Text="{TemplateBinding Text, Mode=TwoWay}"
+                              TextElement.FontFamily="{TemplateBinding FontFamily}" TextElement.FontSize="{TemplateBinding FontSize}"
+                              TextAlignment="Left" TextWrapping="NoWrap"
+                              CaretIndex="{TemplateBinding CaretIndex}" CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                              SelectionStart="{TemplateBinding SelectionStart}" SelectionEnd="{TemplateBinding SelectionEnd}"
+                              CaretBrush="{TemplateBinding CaretBrush}" SelectionBrush="{TemplateBinding SelectionBrush}"
+                              SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                              LineHeight="{TemplateBinding LineHeight}" LetterSpacing="{TemplateBinding LetterSpacing}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                  </Panel>
+                </ScrollViewer>
+              </Border>
+            </ControlTemplate>
+          </TextBox.Template>
+        </TextBox>
         <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
                 IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 AutomationProperties.AutomationId="PsaConsoleRun" Command="{Binding RunCommandCommand}"/>
