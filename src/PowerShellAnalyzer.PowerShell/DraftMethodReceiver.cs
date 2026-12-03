@@ -6,8 +6,12 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
 {
     internal static DraftMethodReceiver? Find(MemberExpressionAst call, ParseError[] errors)
     {
-        if (call.Static || errors.Length > 64 || FindVariable(call.Expression) is not { } name ||
-            FindBody(call) is not { } body)
+        return call.Static ? null : FindAt(call, call.Expression, errors);
+    }
+
+    internal static DraftMethodReceiver? FindAt(Ast use, ExpressionAst receiver, ParseError[] errors)
+    {
+        if (errors.Length > 64 || FindVariable(receiver) is not { } name || FindBody(use) is not { } body)
         {
             return null;
         }

@@ -1776,6 +1776,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 if (editor && WorkspaceModuleCompletion.BlocksQualifiedNativeFallback(modulePreamble, cursorIndex))
                     return [];
 
+                if (ObjectEventNameCompletion.TryComplete(workspace?.Caller.Text ?? scriptText, cursorIndex, _runspace,
+                        ReadLiveMethodReceiver, HasLiveDraftVariable, FindContextCommand, WitnessObjectEventSource,
+                        HasNoModuleInvocationDefaults, cancellationToken) is { } eventNames)
+                    return eventNames;
+
                 CompletionItem[]? nativeEditor = null;
                 CompletionItem[] ReadNativeEditor() => nativeEditor ??=
                     EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
@@ -1859,6 +1864,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(_ =>
                     resolve() == expected ? expected : null, token).ConfigureAwait(false) is not null);
+
+            IDefinitionDiskWitness WitnessObjectEventSource(string name, Func<string, bool> isDraftName, Func<bool> hasSameSource) =>
+                new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
+                    HasNoModuleInvocationDefaults() &&
+                    ResolveLoadedCommand(commands, name, token, out _, preferLive: true, isDraftName: isDraftName) is CmdletInfo cmdlet &&
+                    cmdlet.ImplementingType == typeof(Microsoft.PowerShell.Commands.RegisterObjectEventCommand) &&
+                    hasSameSource() ? name : null, token).ConfigureAwait(false) is not null);
 
             IDefinitionDiskWitness WitnessPipelineShape(IReadOnlyList<CalculatedPipelineCompletion.StageBinding> bindings,
                 Func<string, bool> isDraftName, VariablePath? receiver) => new OutputTypeWitness(null, async token =>
