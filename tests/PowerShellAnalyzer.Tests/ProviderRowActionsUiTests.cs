@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -10,6 +11,7 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -368,6 +370,145 @@ public sealed class ProviderRowActionsUiTests
         var result = powershell.AddScript("function Get-Item { throw 'shadow' }; " + command).Invoke();
         Assert.False(powershell.HadErrors, string.Join(Environment.NewLine, powershell.Streams.Error));
         Assert.Equal(path, Assert.IsType<FileInfo>(Assert.Single(result).BaseObject).FullName);
+    }
+
+    [AvaloniaFact]
+    public async Task ProviderMenuShowsTypedStoredDataWithoutChangingTheSelectionDraftOrTranscript()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.CommandText = """
+            $record = [pscustomobject]@{
+                Station = 'North Ridge'
+                Status = 'Scheduled'
+                Survey = [ordered]@{
+                    Route = 'Coastal Relay'
+                    Readings = @(18, 24, 37)
+                }
+                Ready = $true
+            }
+            $record | Add-Member ScriptProperty LiveStatus { throw 'not evaluated' }
+            New-Variable -Scope Global -Name 'Aardvark Survey' -Value $record
+            New-Variable -Scope Global -Name 'Aardvark Selection' -Value 'an unrelated row'
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.TranscriptBlocks.Count > 0);
+        await vm.RefreshProvidersCommand.ExecuteAsync(null);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+        var grid = workspace.FindControl<DataGrid>("ProviderChildGrid")!;
+        var tabs = workspace.FindControl<TabControl>("ProviderDetailsTabs")!;
+        var variableDrive = Assert.Single(runspace.ProviderItems, row => row.Name == "Variable");
+        Click(await TreeLabelAsync(tree, variableDrive));
+        await UiTestHost.WaitForAsync(() => runspace.ProviderChildren.Any(row => row.Name == "Aardvark Survey"));
+        tabs.SelectedIndex = 1;
+        var selection = Assert.Single(runspace.ProviderChildren, row => row.Name == "Aardvark Selection");
+        var survey = Assert.Single(runspace.ProviderChildren, row => row.Name == "Aardvark Survey");
+        Assert.DoesNotContain(runspace.ProviderProperties, row => row.Name == "Value");
+        Click(await ChildLabelAsync(grid, selection));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedProviderChild, selection));
+        var inspector = runspace.SelectedInspectorTarget;
+        var execution = runspace.LatestExecutionRequestId;
+        var transcript = runspace.TranscriptBlocks.ToArray();
+        var results = runspace.ResultRows.ToArray();
+        runspace.CommandText = "Get-ChildItem";
+
+        RightClick(await ChildLabelAsync(grid, survey));
+        var menu = await OpenMenuAsync(grid);
+        var action = FindAction(menu, "Inspect Stored Value");
+        await UiTestHost.WaitForAsync(() => action.IsEffectivelyEnabled && action.Bounds.Width > 0);
+        Click(action);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultsSnapshotWindow>().Any());
+        var viewer = Assert.Single(window.OwnedWindows.OfType<ResultsSnapshotWindow>());
+        Assert.Equal("Aardvark Survey", viewer.FindControl<TextBlock>("SnapshotTitle")!.Text);
+        Assert.False(viewer.FindControl<Button>("SnapshotCompare")!.IsVisible);
+        var snapshotTree = viewer.FindControl<TreeDataGrid>("SnapshotGrid")!;
+        var source = Assert.IsType<HierarchicalTreeDataGridSource<ResultSnapshotNode>>(snapshotTree.Source);
+        var root = Assert.Single(source.Items);
+        Assert.Equal("Value", root.Name);
+        Assert.Equal(ResultSnapshotKind.Deferred, Assert.Single(root.Children, node => node.Name == "LiveStatus").Kind);
+        source.Expand(new IndexPath(0, 2));
+        source.Expand(new IndexPath(0, 2, 1));
+        source.RowSelection!.SelectedIndex = new IndexPath(0, 2, 1, 2);
+        var value = viewer.FindControl<TextBox>("SnapshotValue")!;
+        Assert.Equal("37", value.Text);
+        Assert.True(value.IsReadOnly);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(viewer, "provider-stored-variable-inspection.png", shell.ContentRoot)));
+
+        viewer.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !viewer.IsVisible);
+        Assert.Same(selection, runspace.SelectedProviderChild);
+        Assert.Same(inspector, runspace.SelectedInspectorTarget);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Equal(transcript, runspace.TranscriptBlocks);
+        Assert.Equal(results, runspace.ResultRows);
+        Assert.Equal("Get-ChildItem", runspace.CommandText);
+    }
+
+    [AvaloniaFact]
+    public async Task EnvironmentValuesRequireExplicitRevealAndDefinitionsUseAReadOnlyTextSurface()
+    {
+        var name = "PSA_PROVIDER_FIXTURE_" + Guid.NewGuid().ToString("N");
+        const string fixture = "private demo value";
+        Environment.SetEnvironmentVariable(name, fixture);
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            var runspace = Assert.Single(vm.Runspaces);
+            runspace.CommandText = """
+                function global:Get-RelayStatus {
+                    $relay = 'North Ridge'
+                    [pscustomobject]@{ Relay = $relay; State = 'Ready'; Readings = @(18, 24, 37) }
+                }
+                """;
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ProviderExplorer;
+            var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var tree = workspace.FindControl<TreeDataGrid>("ProviderTreeGrid")!;
+            await UiTestHost.WaitForAsync(() => runspace.CanBrowseProviderAddress);
+            var env = Assert.IsType<ProviderItemViewModel>(await vm.BrowseProviderAddressAsync(runspace, "Env:" + name, null));
+            await UiTestHost.WaitForAsync(() => runspace.ProviderProperties.Count > 0);
+            Assert.DoesNotContain(runspace.ProviderProperties, row => row.Name == "Value");
+            Assert.DoesNotContain(fixture, runspace.ConsoleTranscript, StringComparison.Ordinal);
+            Assert.Empty(window.OwnedWindows);
+            var viewer = await OpenCaptureAsync(env, "Reveal Environment Value");
+            Assert.Equal(fixture, viewer.FindControl<TextBox>("SnapshotValue")!.Text);
+            Assert.False(viewer.FindControl<TreeDataGrid>("SnapshotGrid")!.IsEffectivelyVisible);
+            viewer.Close();
+            await UiTestHost.WaitForAsync(() => !viewer.IsVisible);
+
+            var function = Assert.IsType<ProviderItemViewModel>(
+                await vm.BrowseProviderAddressAsync(runspace, "Function:Get-RelayStatus", null));
+            var execution = runspace.LatestExecutionRequestId;
+            viewer = await OpenCaptureAsync(function, "Inspect Definition");
+            var value = viewer.FindControl<TextBox>("SnapshotValue")!;
+            Assert.Contains("State = 'Ready'", value.Text, StringComparison.Ordinal);
+            Assert.True(value.IsReadOnly);
+            await UiTestHost.WaitForAsync(() => value.Bounds.Height > 250);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(viewer, "provider-function-definition.png", shell.ContentRoot)));
+            viewer.Close();
+            Assert.Equal(execution, runspace.LatestExecutionRequestId);
+            Assert.Empty(runspace.ResultRows);
+            Assert.DoesNotContain(fixture, runspace.ConsoleTranscript, StringComparison.Ordinal);
+
+            async Task<ResultsSnapshotWindow> OpenCaptureAsync(ProviderItemViewModel row, string label)
+            {
+                RightClick(await TreeLabelAsync(tree, row));
+                var menu = await OpenMenuAsync(tree);
+                var action = FindAction(menu, label);
+                await UiTestHost.WaitForAsync(() => action.IsEffectivelyEnabled && action.Bounds.Width > 0);
+                Click(action);
+                await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultsSnapshotWindow>().Any());
+                return Assert.Single(window.OwnedWindows.OfType<ResultsSnapshotWindow>());
+            }
+        }
+        finally { Environment.SetEnvironmentVariable(name, null); }
     }
 
     private static async Task<(RunspaceTabViewModel Runspace, ProviderItemViewModel Drive, RunspaceWorkspaceView Workspace)>

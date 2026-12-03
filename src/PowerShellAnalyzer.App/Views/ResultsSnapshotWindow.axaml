@@ -3,7 +3,7 @@
         x:Class="PowerShellAnalyzer.App.Views.ResultsSnapshotWindow"
         Title="Results Snapshot" Width="800" Height="465" MinWidth="485" MinHeight="330"
         WindowStartupLocation="CenterOwner">
-  <Grid Margin="12" RowDefinitions="Auto,*,100" RowSpacing="8">
+  <Grid x:Name="SnapshotLayout" Margin="12" RowDefinitions="Auto,*,100" RowSpacing="8">
     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <StackPanel Spacing="3">
         <TextBlock x:Name="SnapshotTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -16,11 +16,11 @@
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
         <Button x:Name="SnapshotCompare" Content="Compare With..." Classes="workbench toolbar"
                 AutomationProperties.Name="Compare with another results snapshot"
-                IsEnabled="False" Click="OnCompareClick"/>
+                IsVisible="False" IsEnabled="False" Click="OnCompareClick"/>
         <Button Content="Close" Classes="workbench toolbar" Click="OnCloseClick"/>
       </StackPanel>
     </Grid>
-    <Border Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+    <Border x:Name="SnapshotGridFrame" Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <TreeDataGrid x:Name="SnapshotGrid" CanUserResizeColumns="True" CanUserSortColumns="False"
                     AutomationProperties.Name="Captured result hierarchy"/>
     </Border>

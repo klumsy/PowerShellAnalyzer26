@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -16,6 +17,7 @@ public partial class RunspaceWorkspaceView
 {
     private ProviderRowTarget? _providerRightPress;
     private ContextMenu? _providerRowMenu;
+    private CancellationTokenSource? _providerValueRequest;
 
     private void ConfigureProviderRowActions(Control grid)
     {
@@ -165,6 +167,28 @@ public partial class RunspaceWorkspaceView
         }
 
         _providerRowMenu = menu;
+        if (!target.Item.IsContainer && target.Item.LiteralProviderPath is { } valuePath &&
+            ProviderValueCapture.KindOf(valuePath) is { } kind)
+        {
+            var inspect = new MenuItem
+            {
+                Header = kind switch
+                {
+                    ProviderValueKind.Environment => "Reveal Environment Value",
+                    ProviderValueKind.Alias or ProviderValueKind.Function => "Inspect Definition",
+                    _ => "Inspect Stored Value"
+                },
+                IsEnabled = _providerValueRequest is null && CanUseProviderSession(target.Runspace),
+                StaysOpenOnClick = true
+            };
+            inspect.Click += async (_, _) =>
+            {
+                if (!ReferenceEquals(_providerRowMenu, menu) || !menu.IsOpen) return;
+                menu.Close();
+                await InspectProviderValueAsync(target, valuePath, kind);
+            };
+            menu.Items.Add(inspect);
+        }
         if (target.Item is { IsContainer: true, LocationPath: { Length: > 0 } })
         {
             var location = new MenuItem
@@ -248,8 +272,43 @@ public partial class RunspaceWorkspaceView
     }
 
     private static bool CanDraftProviderCommand(RunspaceTabViewModel runspace) =>
+        CanUseProviderSession(runspace) && string.IsNullOrEmpty(runspace.CommandText);
+
+    private static bool CanUseProviderSession(RunspaceTabViewModel runspace) =>
         !runspace.IsRetired && !runspace.IsStartingProfile && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
-        !runspace.HasPendingHostPrompt && string.IsNullOrEmpty(runspace.CommandText);
+        !runspace.HasPendingHostPrompt;
+
+    private async Task InspectProviderValueAsync(ProviderRowTarget target, string path, ProviderValueKind kind)
+    {
+        var runspace = target.Runspace;
+        if (_providerValueRequest is not null || !IsCurrentProviderRow(target) ||
+            !CanUseProviderSession(runspace) || TopLevel.GetTopLevel(this) is not Window owner ||
+            runspace.Session.CaptureProviderLocationContext() is not { } context)
+            return;
+
+        using var request = new CancellationTokenSource();
+        _providerValueRequest = request;
+        var execution = runspace.LatestExecutionRequestId;
+        try
+        {
+            var result = await runspace.Session.TryCaptureProviderValueAsync(context, path, request.Token);
+            if (request.IsCancellationRequested || runspace.LatestExecutionRequestId != execution ||
+                !CanUseProviderSession(runspace) || !IsCurrentProviderRow(target) || !owner.IsVisible)
+                return;
+            if (result.Snapshot is not { } snapshot)
+            {
+                if (result.Error is { } error && _viewModel is { } vm) vm.StatusText = error;
+                return;
+            }
+
+            await new ResultsSnapshotWindow(target.Item.Name, runspace.Name, kind, snapshot).ShowDialog(owner);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally
+        {
+            _providerValueRequest = null;
+        }
+    }
 
     internal static string FormatProviderGetItem(string path)
     {
@@ -264,6 +323,7 @@ public partial class RunspaceWorkspaceView
 
     private void InvalidateProviderRowActions()
     {
+        _providerValueRequest?.Cancel();
         _providerRightPress = null;
         var menu = _providerRowMenu;
         _providerRowMenu = null;

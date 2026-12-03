@@ -1,7 +1,10 @@
 using System.Text.Json;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 
@@ -27,9 +30,43 @@ public partial class ResultsSnapshotWindow : Window
         Closed += (_, _) => _comparisonRequest?.Cancel();
         SnapshotTitle.Text = Path.GetFileName(path);
         SnapshotSummary.Text = $"Read-only  |  {snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} outputs  |  {snapshot.CapturedAt.ToLocalTime():g}";
-        SnapshotNotice.IsVisible = snapshot.HasOmissions;
+        SnapshotCompare.IsVisible = true;
         SnapshotCompare.IsEnabled = true;
+        BindSnapshot(snapshot);
+    }
 
+    internal ResultsSnapshotWindow(string itemName, string runspaceName, ProviderValueKind kind, ResultSnapshot snapshot) : this()
+    {
+        Title = kind is ProviderValueKind.Alias or ProviderValueKind.Function ? "Provider Definition" : "Provider Value";
+        SnapshotTitle.Text = itemName;
+        ToolTip.SetTip(SnapshotTitle, itemName);
+        SnapshotSummary.Text = $"{kind}  |  {runspaceName}  |  Read-only capture";
+        AutomationProperties.SetName(SnapshotGrid, "Captured provider value");
+        if (snapshot.Roots is [{ Kind: not (ResultSnapshotKind.Record or ResultSnapshotKind.Sequence or ResultSnapshotKind.Dictionary) } root])
+        {
+            SnapshotGridFrame.IsVisible = false;
+            SnapshotLayout.RowDefinitions[1].Height = new GridLength(0);
+            SnapshotLayout.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
+            SnapshotNotice.IsVisible = snapshot.HasOmissions;
+            SnapshotSelection.Text = $"{root.Name}  |  {root.TypeName}";
+            SnapshotValue.Text = root.Text;
+            if (kind == ProviderValueKind.Function)
+                SnapshotValue.TextWrapping = TextWrapping.NoWrap;
+            else
+            {
+                Width = 640;
+                Height = 330;
+            }
+            return;
+        }
+
+        Height = 505;
+        BindSnapshot(snapshot);
+    }
+
+    private void BindSnapshot(ResultSnapshot snapshot)
+    {
+        SnapshotNotice.IsVisible = snapshot.HasOmissions;
         var source = new HierarchicalTreeDataGridSource<ResultSnapshotNode>(snapshot.Roots);
         source.Columns.Add(new HierarchicalExpanderColumn<ResultSnapshotNode>(
             Column("Index / key / property", row => row.Name, 1.15, 135), row => row.Children));
@@ -95,6 +132,16 @@ public partial class ResultsSnapshotWindow : Window
         }
 
         bool IsCurrent() => IsVisible && !request.IsCancellationRequested;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            Close();
+        }
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();

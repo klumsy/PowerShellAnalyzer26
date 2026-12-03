@@ -134,6 +134,75 @@ public sealed class ProviderLocationIntegrationTests
         Assert.Equal(initial, (await owner.GetPromptInfoAsync(Token)).Location);
     }
 
+    [Fact]
+    public async Task ProviderValueCapturesExactStoredDataWithoutEvaluatingAnything()
+    {
+        await using var owner = new PowerShellSession("provider-value-owner");
+        await using var peer = new PowerShellSession("provider-value-peer");
+        var environmentName = "PSA_PROVIDER_TEST_" + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(environmentName, "synthetic environment value");
+        try
+        {
+            await ExecuteAsync(owner, """
+                $global:providerGetterCalls = 0
+                $record = [pscustomobject]@{
+                    Station = 'North Ridge'
+                    Survey = [ordered]@{ Route = 'Coastal'; Readings = @(18, 24, 37) }
+                    Credential = [pscredential]::new('demo', (ConvertTo-SecureString 'only-a-test' -AsPlainText -Force))
+                }
+                $record | Add-Member ScriptProperty RuntimeStatus { $global:providerGetterCalls++; throw 'getter invoked' }
+                New-Variable -Scope Global -Name "Psa [data]'" -Value $record
+                New-Variable -Scope Global -Name 'Psa ddata' -Value 'not the requested row'
+                $global:psaProviderNull = $null
+                New-Alias -Scope Global psaProviderAlias Get-Date
+                function global:Get-PsaProviderFixture { $global:providerGetterCalls++; throw 'body invoked' }
+                function Get-Item { throw 'shadow invoked' }
+                $null = Set-PSBreakpoint -Variable "Psa [data]'" -Mode Read -Action { $global:providerGetterCalls++ }
+                """);
+            var location = (await owner.GetPromptInfoAsync(Token)).Location;
+            var variable = Assert.Single(await owner.GetChildrenAsync("Variable:", Token), item => item.Name == "Psa [data]'");
+            var metadata = Assert.IsType<PSObject>(variable.RawValue);
+            Assert.Null(metadata.Properties["Value"]);
+            Assert.Null(metadata.Properties["Credential"]);
+            var permit = Assert.IsAssignableFrom<ProviderLocationContext>(owner.CaptureProviderLocationContext());
+            var exactPath = variable.LiteralProviderPath!;
+            Assert.Equal(ProviderValueCapture.Unavailable, await peer.TryCaptureProviderValueAsync(permit, exactPath, Token));
+            Assert.Equal(ProviderValueCapture.Unsupported, await owner.TryCaptureProviderValueAsync(permit, "Variable:", Token));
+            Assert.Equal(ProviderValueCapture.Unsupported, await owner.TryCaptureProviderValueAsync(permit,
+                @"Microsoft.PowerShell.Core\Variable::Environment::" + environmentName, Token));
+
+            var root = await ReadAsync(exactPath);
+            Assert.Equal(ResultSnapshotKind.Record, root.Kind);
+            Assert.Equal("North Ridge", Assert.Single(root.Children, item => item.Name == "Station").Text);
+            var survey = Assert.Single(root.Children, item => item.Name == "Survey");
+            var readings = Assert.Single(survey.Children, item => item.Name == "Readings");
+            Assert.Equal(new[] { "18", "24", "37" }, readings.Children.Select(item => item.Text));
+            Assert.Equal(ResultSnapshotKind.Deferred, Assert.Single(root.Children, item => item.Name == "RuntimeStatus").Kind);
+            Assert.Equal(ResultSnapshotKind.Redacted, Assert.Single(root.Children, item => item.Name == "Credential").Kind);
+            Assert.Equal(ResultSnapshotKind.Null, (await ReadAsync(@"Microsoft.PowerShell.Core\Variable::psaProviderNull")).Kind);
+            Assert.Equal("Get-Date", (await ReadAsync(@"Microsoft.PowerShell.Core\Alias::psaProviderAlias")).Text);
+            Assert.Contains("throw 'body invoked'", (await ReadAsync(
+                @"Microsoft.PowerShell.Core\Function::Get-PsaProviderFixture")).Text, StringComparison.Ordinal);
+            var envPath = @"Microsoft.PowerShell.Core\Environment::" + environmentName;
+            Assert.Equal("synthetic environment value", (await ReadAsync(envPath)).Text);
+            if (!OperatingSystem.IsWindows())
+                Assert.Null((await owner.TryCaptureProviderValueAsync(permit, envPath.ToLowerInvariant(), Token)).Snapshot);
+            Assert.Null((await owner.TryCaptureProviderValueAsync(permit,
+                @"Microsoft.PowerShell.Core\Variable::psaProviderMissing", Token)).Snapshot);
+            Assert.Equal(location, (await owner.GetPromptInfoAsync(Token)).Location);
+            Assert.Equal(new object?[] { 0, 0 }, (await ExecuteAsync(owner, "$global:providerGetterCalls; @(Get-History).Count")).OutputObjects);
+            Assert.Equal(ProviderValueCapture.Unavailable, await owner.TryCaptureProviderValueAsync(permit, exactPath, Token));
+
+            async Task<ResultSnapshotNode> ReadAsync(string path)
+            {
+                var capture = await owner.TryCaptureProviderValueAsync(permit, path, Token);
+                Assert.Null(capture.Error);
+                return Assert.Single(Assert.IsType<ResultSnapshot>(capture.Snapshot).Roots);
+            }
+        }
+        finally { Environment.SetEnvironmentVariable(environmentName, null); }
+    }
+
     private static async Task<ExecutionSummary> ExecuteAsync(PowerShellSession session, string text)
     {
         var reader = await session.ExecuteAsync(new(text, AddToHistory: false), Token);

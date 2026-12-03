@@ -166,6 +166,9 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<ProviderLocationChange> TrySetProviderLocationAsync(ProviderLocationContext context, string literalPath,
         CancellationToken cancellationToken = default) => Task.FromResult(ProviderLocationChange.Unavailable);
 
+    Task<ProviderValueCapture> TryCaptureProviderValueAsync(ProviderLocationContext context, string literalPath,
+        CancellationToken cancellationToken = default) => Task.FromResult(ProviderValueCapture.Unsupported);
+
     Task<string> GetPromptTextAsync(CancellationToken cancellationToken = default);
 
     Task<BreakpointInfo?> ToggleLineBreakpointAsync(
