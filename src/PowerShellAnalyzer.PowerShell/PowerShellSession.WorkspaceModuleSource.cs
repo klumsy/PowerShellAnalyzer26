@@ -12,7 +12,7 @@ public sealed partial class PowerShellSession
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindWorkspaceModuleDefinitionAsync(request, cancellationToken), cancellationToken);
 
-    private SourceOutputCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request, VariablePath? receiver,
+    private SourceOutputCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request, IReadOnlyList<VariablePath> receivers,
         Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm, CancellationToken token)
     {
         var source = request.Caller.Text;
@@ -25,7 +25,7 @@ public sealed partial class PowerShellSession
             {
                 Witness = new OutputTypeWitness(script.Declaration.Witness, async cancellation =>
                     await ConfirmDefinitionAsync(commands => CanUseWorkspaceScript(commands, script.InvocationPath, script.Directory) &&
-                        HasNoModuleInvocationDefaults() && ReceiverUnbound() ? script.InvocationPath : null,
+                        HasNoModuleInvocationDefaults() && ReceiversUnbound() ? script.InvocationPath : null,
                         cancellation).ConfigureAwait(false) is not null)
             };
         if (PowerShellScriptParseService.MightImportWorkspaceModule(source) &&
@@ -44,14 +44,14 @@ public sealed partial class PowerShellSession
                 DotSourcedDefinitionResolver.CreateWitness(graph), site.Name.Value);
         return null;
 
-        bool ReceiverUnbound() => receiver is null || !HasLiveDraftVariable(receiver);
+        bool ReceiversUnbound() => !receivers.Any(HasLiveDraftVariable);
 
         SourceOutputCompletion.Declaration? Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
             IDefinitionDiskWitness witness, string invocation, WorkspaceModuleCompletion.ModuleBindings? bindings = null) =>
             SourceOutputCompletion.ReadShape(function.Body, null, allowDeclaredType: true, token) is { } shape
             ? new(shape, path, shadows, new OutputTypeWitness(witness, async cancellation =>
                 await ConfirmDefinitionAsync(commands => HasNoModuleInvocationDefaults() &&
-                        !HasEditorCompletionCommand(commands, invocation) && ReceiverUnbound() &&
+                        !HasEditorCompletionCommand(commands, invocation) && ReceiversUnbound() &&
                         (bindings is null || ConfirmNativeWorkspaceModuleCommands(commands, bindings, cancellation))
                         ? invocation : null, cancellation).ConfigureAwait(false) is not null)) : null;
     }

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using Microsoft.PowerShell.Commands;
@@ -5,14 +6,14 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class SourceOutputCompletion
+internal static partial class SourceOutputCompletion
 {
     private const string EmptyMember = "PsaSourceOutputMember";
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     internal static CompletionItem[]? TryComplete(string source, int caret, WorkspaceCompletionRequest? request, bool editor,
-        Func<WorkspaceCompletionRequest, VariablePath?, Declaration?> resolve, Func<VariablePath, bool> hasLiveVariable,
-        Func<string, VariablePath?, IDefinitionDiskWitness?> witnessDraftBinding,
+        Func<WorkspaceCompletionRequest, IReadOnlyList<VariablePath>, Declaration?> resolve, Func<VariablePath, bool> hasLiveVariable,
+        Func<string, IReadOnlyList<VariablePath>, IDefinitionDiskWitness?> witnessDraftBinding,
         Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
@@ -56,7 +57,7 @@ internal static class SourceOutputCompletion
         var local = declaration is not null;
         if (declaration?.Shape is Shape.Clr && readNative().Length > 0) return null;
         if (declaration is null && mightBeExternal && request is not null)
-            declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Receiver);
+            declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Variables);
         if (declaration is null) return null;
         var witness = declaration.Witness;
         var singleResultStage = false;
@@ -84,7 +85,7 @@ internal static class SourceOutputCompletion
         if (declaration.Shape is Shape.Record(var record, var maxRecords))
         {
             // Member enumeration can change the meaning of later map/array indexes.
-            if (slot.Path is { Count: > 0 } && slot.Consumer?.IsMember != true &&
+            if (slot.Path is { Count: > 0 } && slot.Consumer?.IsMember != true && slot.IterationVariable is null &&
                 (slot.RootIndex is { } rootIndex ? rootIndex >= (singleResultStage ? 1 : maxRecords) :
                     IsMaterializedArray(slot.Producer) || maxRecords != 1 && !singleResultStage))
                 return null;
@@ -114,8 +115,9 @@ internal static class SourceOutputCompletion
 
         // Ask the SDK only about a typed null and an exact member prefix. Neither
         // the source producer nor an argument completer on the consumer can run here.
-        if (declaration.Shape is not Shape.Clr(var typeName)) return null;
-        var probe = $"([{typeName}]$null).";
+        if (declaration.Shape is not Shape.Clr(var type) ||
+            slot.IterationVariable is not null && type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type)) return null;
+        var probe = $"([{type.FullName}]$null).";
         var typedRows = complete(probe + slot.Prefix, probe.Length + slot.Prefix.Length);
         return typedRows.Where(row => row.ReplacementIndex == probe.Length && row.ReplacementLength == slot.Prefix.Length &&
                 (row.Kind == CompletionKind.Property || slot.Consumer?.IsMember != false && row.Kind == CompletionKind.Method))
@@ -147,7 +149,7 @@ internal static class SourceOutputCompletion
         producer.Parent is PipelineAst { Parent: StatementBlockAst { Parent: ArrayExpressionAst } };
 
     private static Declaration? ReadDraftDeclaration(ScriptBlockAst script, Slot slot, StringConstantExpressionAst name,
-        Token[] tokens, ParseError[] errors, Func<string, VariablePath?, IDefinitionDiskWitness?> witnessBinding,
+        Token[] tokens, ParseError[] errors, Func<string, IReadOnlyList<VariablePath>, IDefinitionDiskWitness?> witnessBinding,
         bool allowDeclaredType, CancellationToken token)
     {
         if (name.Value != name.Extent.Text || !CommandSignatureContext.IsBareName(name.Value) ||
@@ -173,7 +175,7 @@ internal static class SourceOutputCompletion
 
         if (CommandSignatureContext.FindDraftFunction(script, slot.Producer, name.Value, tokens, errors) is not { } function ||
             ReadShape(function.Body, script, allowDeclaredType, token) is not { } shape ||
-            witnessBinding(name.Value, slot.Receiver) is not { } witness)
+            witnessBinding(name.Value, slot.Variables) is not { } witness)
             return null;
         return new(shape, $"{function.Name} in this draft", new HashSet<string>(Names), witness);
     }
@@ -191,6 +193,11 @@ internal static class SourceOutputCompletion
         for (var depth = 0; depth < 12; depth++)
         {
             var receiver = CalculatedPipelineCompletion.UnwrapResultIndex(current);
+            if (ReferenceEquals(receiver, current) && receiver is VariableExpressionAst iterationItem &&
+                FindForEachInput(member, iterationItem, hasLiveVariable) is { } loop)
+                return new(loop.Producer, span.Start, length, span.Prefix, null, loop.Stages, span.Quoted,
+                    loop.SourceVariable, RootPath(), IterationVariable: iterationItem.VariablePath);
+
             var expression = receiver is VariableExpressionAst variable
                 ? CalculatedPipelineCompletion.FindAssignedPipeline(member, variable, hasLiveVariable)
                 : CalculatedPipelineCompletion.ResultPipeline(receiver);
@@ -313,6 +320,7 @@ internal static class SourceOutputCompletion
     {
         if (ReferenceEquals(pipeline.Parent, block)) return pipeline;
         if (pipeline.PipelineElements[0] is not CommandAst) return null;
+        if (FindDirectForEachProducer(pipeline, block) is { } loop) return loop;
         if (pipeline.Parent is AssignmentStatementAst
             {
                 Operator: TokenKind.Equals, Left: VariableExpressionAst { VariablePath.IsUnqualified: true }
@@ -345,7 +353,7 @@ internal static class SourceOutputCompletion
         return null;
     }
 
-    private static string? GetDeclaredType(ScriptBlockAst body, ScriptBlockAst? typeScope)
+    private static Type? GetDeclaredType(ScriptBlockAst body, ScriptBlockAst? typeScope)
     {
         var attributes = body.ParamBlock?.Attributes.Where(attribute => attribute.TypeName.FullName is var name &&
             (Names.Equals(name, "OutputType") || Names.Equals(name, "OutputTypeAttribute") ||
@@ -358,21 +366,31 @@ internal static class SourceOutputCompletion
             !MethodSignatureContext.SupportsDraftReceiver(type) || type.IsArray || !type.IsVisible ||
             !name.Split('.').All(part => CommandSignatureContext.IsBareName(part)))
             return null;
-        return name;
+        return type;
     }
 
     internal static Shape? ReadShape(ScriptBlockAst body, ScriptBlockAst? typeScope, bool allowDeclaredType, CancellationToken token) =>
         SourceRecordOutput.Read(body, token) is { } output ? new Shape.Record(output.Record, output.MaxRecords) :
-        allowDeclaredType && GetDeclaredType(body, typeScope) is { } name ? new Shape.Clr(name) : null;
+        allowDeclaredType && GetDeclaredType(body, typeScope) is { } type ? new Shape.Clr(type) : null;
 
     internal abstract record Shape
     {
-        internal sealed record Clr(string TypeName) : Shape;
+        internal sealed record Clr(Type Type) : Shape;
         internal sealed record Record(SourceRecordOutput.Fields Fields, int MaxRecords) : Shape;
     }
     internal sealed record Declaration(Shape Shape, string Path, IReadOnlySet<string> PossibleShadows,
         IDefinitionDiskWitness Witness);
     private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
-        CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null);
+        CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null,
+        VariablePath? IterationVariable = null)
+    {
+        internal IReadOnlyList<VariablePath> Variables => (Receiver, IterationVariable) switch
+        {
+            ({ } source, { } item) => [source, item],
+            ({ } source, null) => [source],
+            (null, { } item) => [item],
+            _ => []
+        };
+    }
     private readonly record struct PathStep(string? Name, bool IsIndex, int Index = 0);
 }

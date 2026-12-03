@@ -146,7 +146,7 @@ internal static class CalculatedPipelineCompletion
         _ => null
     };
 
-    internal static PipelineAst? FindAssignedPipeline(ExpressionAst access, VariableExpressionAst receiver, Func<VariablePath, bool>? hasLiveVariable)
+    internal static PipelineAst? FindAssignedPipeline(Ast access, VariableExpressionAst receiver, Func<VariablePath, bool>? hasLiveVariable)
     {
         if (!receiver.VariablePath.IsUnqualified || receiver.Splatted || hasLiveVariable is null || hasLiveVariable(receiver.VariablePath) ||
             DraftMethodReceiver.FindBody(access) is not { } scope || scope.Scope.DynamicParamBlock is not null ||

@@ -61,7 +61,7 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
     }
 
     internal static (ScriptBlockAst Scope, NamedBlockAst Block, FunctionDefinitionAst? Function, int Index)? FindBody(
-        ExpressionAst call)
+        Ast call)
     {
         Ast current = call;
         for (var depth = 0; depth < 16; depth++)

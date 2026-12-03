@@ -92,6 +92,125 @@ public sealed class SourceRecordOutputCompletionTests
     }
 
     [Theory]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { $item.Survey.Readings[0].Sig^Typo }", "SigTypo", "SignalDb")]
+    [InlineData("foreach ($item in (Get-PsaRelaySurvey)) { $found = $item.Survey.'Relay''s status'.Firm^Typo }", "FirmTypo", "FirmwareVersion")]
+    [InlineData("$surveys = @(Get-PsaRelaySurvey)\nforeach ($item in $surveys) { $metric = 2; $item.Survey.Readings[1].'No^Typo' }", "'NoTypo'", "'Noise floor'")]
+    [InlineData("foreach ($item in @(Get-PsaRelaySurvey)) { if ($item.Survey.Readings[0].Sig^Typo -gt 30) { $true } }", "SigTypo", "SignalDb")]
+    [InlineData("foreach ($item in @(Get-PsaRelaySurvey)) { $item.Survey.'Relay''s status'.^ }", "", "Ready")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey | Sort-Object -Property Zone) { Write-Output -InputObject:$item.Survey.Readings[0].Sig^Typo }", "SigTypo", "SignalDb")]
+    public async Task ForEachLoopItemCompletesTheVerifiedSourceShapeWithoutRunningIt(string query, string replaced, string expected)
+    {
+        var (text, caret) = RemoveMarker(NestedProducer + "\n\n" + query);
+        await using var session = new PowerShellSession("draft-foreach-record-output");
+        foreach (var rows in new[] { await session.CompleteEditorAsync(text, caret, Token), await session.CompleteAsync(text, caret, Token) })
+        {
+            var row = Assert.Single(rows, candidate => IsRecord(candidate) && candidate.CompletionText == expected);
+            Assert.Equal(replaced, text.Substring(row.ReplacementIndex, row.ReplacementLength));
+            Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+        }
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaRelaySurvey", CommandTypes.Function, false));
+    }
+
+    [Theory]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { $item = $null; $item.Survey.Readings[0].Sig^Typo }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { $script:item = 2; $item.Survey.Readings[0].Sig^Typo }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { Set-Variable item 2; $item.Survey.Readings[0].Sig^Typo }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { $item.Survey.Readings[0].Sig^Typo; [string]$item = 'changed' }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { & { $item.Survey.Readings[0].Sig^Typo } }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { Write-Output $(Set-Variable item 2) $item.Survey.Readings[0].Sig^Typo }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { foreach ($item in 1..3) { $item.Survey.Readings[0].Sig^Typo } }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey) { }\n$item.Survey.Readings[0].Sig^Typo")]
+    [InlineData("$surveys = Get-PsaRelaySurvey\nSet-Variable surveys 2\nforeach ($item in $surveys) { $item.Survey.Readings[0].Sig^Typo }")]
+    [InlineData("foreach ($item in Get-PsaRelaySurvey | Select-Object Zone) { $item.Survey.Readings[0].Sig^Typo }")]
+    public async Task ForEachDoesNotUseTheOldShapeAfterWritesOrThroughUnverifiedScopes(string query)
+    {
+        var (text, caret) = RemoveMarker(NestedProducer + "\n\n" + query);
+        await using var session = new PowerShellSession("unverified-foreach-record-output");
+        Assert.DoesNotContain(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+    }
+
+    [Theory]
+    [InlineData("$surveys = @()")]
+    [InlineData("[string]$item = ''")]
+    public async Task ForEachWitnessRetiresWhenEitherDraftVariableGetsALiveBinding(string command)
+    {
+        const string query = "$surveys = @(Get-PsaRelaySurvey)\nforeach ($item in $surveys) { $item.Survey.Readings[0].Sig^Typo }";
+        var (text, caret) = RemoveMarker(NestedProducer + "\n\n" + query);
+        await using var session = new PowerShellSession("foreach-record-live-binding");
+        var suggestion = Assert.Single(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+        Assert.True(await suggestion.SourceDiskWitness!.IsCurrentAsync(Token));
+        await ReadOutputAsync(session, command);
+        Assert.False(await suggestion.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+    }
+
+    [Theory]
+    [InlineData("module")]
+    [InlineData("dot-source")]
+    [InlineData("script")]
+    public async Task ForEachReadsEachWorkspaceProducerWithoutLoadingItAndMatchesNativeOutput(string origin)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var path = origin == "module" ? files.ModulePath : Path.Combine(files.Root, "Readings.ps1");
+        var producer = origin == "script" ? """
+            [pscustomobject]@{ Survey = @{ Readings = @([pscustomobject]@{ SignalDb = 42 }) } }
+            [pscustomobject]@{ Survey = @{ Readings = @([pscustomobject]@{ SignalDb = 43 }) } }
+            """ : NestedProducer;
+        await File.WriteAllTextAsync(path, producer, Token);
+        var use = origin switch
+        {
+            "module" => Import + "foreach ($item in Get-PsaRelaySurvey) { $item.Survey.Readings[0].Sig^Typo }",
+            "dot-source" => ". \"$PSScriptRoot/Readings.ps1\"\nforeach ($item in (Get-PsaRelaySurvey)) { $item.Survey.Readings[0].Sig^Typo }",
+            _ => "foreach ($item in @(& \"$PSScriptRoot/Readings.ps1\")) { $item.Survey.Readings[0].Sig^Typo }"
+        };
+        var request = files.Request(use);
+        await using var editor = new PowerShellSession("passive-foreach-workspace-record");
+        var candidate = Assert.Single(await editor.CompleteEditorAsync(request, Token), IsRecord);
+        Assert.Equal("SignalDb", candidate.CompletionText);
+        Assert.Equal("SigTypo", request.Caller.Text.Substring(candidate.ReplacementIndex, candidate.ReplacementLength));
+        Assert.Empty(editor.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaRelaySurvey", CommandTypes.Function, false));
+
+        var nativePath = Path.Combine(files.Root, "RunVerified.ps1");
+        await File.WriteAllTextAsync(nativePath, use.Replace("Sig^Typo", candidate.CompletionText, StringComparison.Ordinal), Token);
+        await using var native = new PowerShellSession("native-foreach-workspace-record");
+        var quotedPath = nativePath.Replace("'", "''", StringComparison.Ordinal);
+        Assert.Equal(new object?[] { 42, 43 }, await ReadOutputAsync(native, $"& '{quotedPath}'"));
+        Assert.True(await candidate.SourceDiskWitness!.IsCurrentAsync(Token));
+        await File.AppendAllTextAsync(path, "\n# producer changed", Token);
+        Assert.False(await candidate.SourceDiskWitness!.IsCurrentAsync(Token));
+    }
+
+    [Fact]
+    public async Task ForEachUsesNonEnumerableDeclaredClrOutputWithoutRunningTheModule()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await File.WriteAllTextAsync(files.ModulePath, """
+            function Get-PsaLogFile {
+                [OutputType([System.IO.FileInfo])]
+                param()
+                [System.IO.FileInfo]::new('fixture.log')
+            }
+            function Get-PsaLogBag {
+                [OutputType([System.Collections.ArrayList])]
+                param()
+                Write-Output -NoEnumerate ([System.Collections.ArrayList]@(1, 2))
+            }
+            """, Token);
+        await using var editor = new PowerShellSession("passive-foreach-clr-output");
+        var request = files.Request(Import + "foreach ($file in Get-PsaLogFile) { $file.Ext^Typo }");
+        var rows = await editor.CompleteEditorAsync(request, Token);
+        var extension = Assert.Single(rows, row => row.CompletionText == "Extension");
+        Assert.StartsWith("Declared output: Route.psm1", extension.ToolTip);
+        Assert.Equal("ExtTypo", request.Caller.Text.Substring(extension.ReplacementIndex, extension.ReplacementLength));
+        Assert.True(await extension.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.Empty(editor.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaLogFile", CommandTypes.Function, false));
+
+        var collection = files.Request(Import + "foreach ($item in Get-PsaLogBag) { $item.Cap^Typo }");
+        Assert.DoesNotContain(await editor.CompleteEditorAsync(collection, Token),
+            row => row.ToolTip.StartsWith("Declared output: Route.psm1", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("(Get-PsaRelaySurvey)[0].Survey.Readings[0].Sig^Typo", "SigTypo", "SignalDb")]
     [InlineData("(Get-PsaRelaySurvey | Select-Object -First 1).Survey.Readings[0].Sig^Typo", "SigTypo", "SignalDb")]
     [InlineData("$report = Get-PsaRelaySurvey | Select-Object -First 1\n$report.Survey.Readings[1].'No^Typo'", "'NoTypo'", "'Noise floor'")]
@@ -176,6 +295,21 @@ public sealed class SourceRecordOutputCompletionTests
         Assert.DoesNotContain(await completion.CompleteEditorAsync(request, Token), IsRecord);
         var root = files.Request(Import + "Get-PsaBranchReading -Band Ridge | Select-Object -Property ^");
         Assert.Equal(["Band", "Survey"], (await completion.CompleteEditorAsync(root, Token)).Where(IsRecord).Select(item => item.ListItemText));
+    }
+
+    [Fact]
+    public async Task CheckedInForEachDemoCompletesTheFilterAndProducesTheMatchingStation()
+    {
+        var demo = await File.ReadAllTextAsync(Path.Combine(TestPaths.FindRepoRoot(),
+            "scripts", "66u-Foreach-Record-Completion-Demo.ps1"), Token);
+        var (text, caret) = RemoveMarker(demo.Replace("$relay.Survey.Readings[0].SignalDb", "$relay.Survey.Readings[0].Sig^Typo",
+            StringComparison.Ordinal));
+        await using var session = new PowerShellSession("foreach-record-demo");
+        var row = Assert.Single(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+        Assert.Equal("SignalDb", row.CompletionText);
+        Assert.Equal("SigTypo", text.Substring(row.ReplacementIndex, row.ReplacementLength));
+        var filtered = Assert.IsType<PSObject>(Assert.Single(await ReadOutputAsync(session, demo)));
+        Assert.Equal("Alder Bay", filtered.Properties["Station"].Value);
     }
 
     [Fact]

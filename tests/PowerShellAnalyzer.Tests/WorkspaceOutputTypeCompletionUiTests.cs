@@ -11,13 +11,14 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceOutputTypeCompletionUiTests
 {
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting(bool conditional)
+    [InlineData("nested")]
+    [InlineData("conditional")]
+    [InlineData("foreach")]
+    public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting(string scenario)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
-        var producer = conditional ? SourceRecordOutputCompletionTests.ConditionalProducer : SourceRecordOutputCompletionTests.NestedProducer;
+        var producer = scenario == "conditional" ? SourceRecordOutputCompletionTests.ConditionalProducer : SourceRecordOutputCompletionTests.NestedProducer;
         await File.WriteAllTextAsync(files.ModulePath, producer, token);
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
@@ -27,18 +28,29 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var document = vm.SelectedDocument!;
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
-        var prefix = conditional ? """
+        var prefix = scenario switch
+        {
+            "conditional" => """
             Import-Module -Name "$PSScriptRoot/Route.psm1"
             $report = Get-PsaBranchReading -Band Harbor
-            """ + "\n\n$report.Survey.Metrics[0]." : """
+            """ + "\n\n$report.Survey.Metrics[0].",
+            "foreach" => """
+            Import-Module -Name "$PSScriptRoot/Route.psm1"
+
+            $readings = @(Get-PsaRelaySurvey | Sort-Object -Property Zone)
+            foreach ($reading in $readings) {
+                if ($reading.Survey.Readings[0].
+            """,
+            _ => """
             Import-Module -Name "$PSScriptRoot/Route.psm1"
             $report = Get-PsaRelaySurvey | Sort-Object -Property Zone
-            """ + "\n\n$report[0].Survey.Readings[1].";
-        const string suffix = " # preserve this comment";
+            """ + "\n\n$report[0].Survey.Readings[1]."
+        };
+        var suffix = scenario == "foreach" ? " -ge 30) { $reading.Zone } # keep the filter\n}" : " # preserve this comment";
         var draft = prefix + "SigTypo" + suffix;
         SetDraft();
         await CompleteAsync("SignalDb");
-        var screenshot = conditional ? "conditional-record-source-intellisense.png" : "nested-record-source-intellisense.png";
+        var screenshot = $"{scenario}-record-source-intellisense.png";
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshot, shell.ContentRoot)));
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => document.Text == prefix + "SignalDb" + suffix);

@@ -1838,10 +1838,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
 
-            IDefinitionDiskWitness? WitnessDraftOutputBinding(string name, VariablePath? receiver) => HasLiveCommand(name) ? null :
+            IDefinitionDiskWitness? WitnessDraftOutputBinding(string name, IReadOnlyList<VariablePath> receivers) => HasLiveCommand(name) ? null :
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
                     HasNoModuleInvocationDefaults() && !HasEditorCompletionCommand(commands, name) &&
-                    (receiver is null || !HasLiveDraftVariable(receiver)) ? name : null,
+                    !receivers.Any(HasLiveDraftVariable) ? name : null,
                     token).ConfigureAwait(false) is not null);
 
             IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>
