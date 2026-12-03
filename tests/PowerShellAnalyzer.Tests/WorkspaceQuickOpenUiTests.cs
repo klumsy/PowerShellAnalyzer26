@@ -19,6 +19,142 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceQuickOpenUiTests
 {
+    [AvaloniaFact]
+    public async Task AbbreviatedPathsRevealExactRowAndReuseOnePreviewWithoutTouchingDirtyTabs()
+    {
+        using var fixture = new Workspaces();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1060;
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var dirty = vm.SelectedDocument!;
+        dirty.Text = "# Keep this unsaved draft";
+        vm.IsFileExplorerVisible = false;
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+
+        var reveal = await SearchAsync("rls bld", fixture.Release);
+        await UiTestHost.WaitForAsync(() => reveal.FindControl<Button>("QuickOpenRevealButton")!.Bounds.Width > 0 &&
+            reveal.FindControl<Button>("QuickOpenPreviewButton")!.Bounds.Width > 0);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(reveal, "workspace-quick-open-actions.png", shell.ContentRoot)));
+        KeyInput(reveal, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Alt);
+        await UiTestHost.WaitForAsync(() => !reveal.IsVisible && vm.IsFileExplorerVisible &&
+            vm.SelectedFileExplorerItem?.FullPath == fixture.Release && tree.GetVisualDescendants().OfType<TreeViewItem>()
+                .Any(row => row.IsFocused && ReferenceEquals(row.DataContext, vm.SelectedFileExplorerItem)));
+        var scripts = Assert.Single(vm.FileExplorerItems, item => item.Name == "scripts");
+        Assert.True(scripts.IsExpanded && scripts.Children.Single(item => item.Name == "release").IsExpanded);
+        Assert.False(scripts.Children.Single(item => item.Name == "dev").IsExpanded);
+        Assert.Same(dirty, vm.SelectedDocument);
+        Assert.Single(vm.Documents);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-quick-open-revealed.png", shell.ContentRoot)));
+
+        var first = await SearchAsync("rls bld", fixture.Release);
+        KeyInput(first, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => !first.IsVisible && vm.SelectedDocument is { IsPreview: true } tab && tab.SourcePath == fixture.Release);
+        var releasePreview = vm.SelectedDocument!;
+        var second = await SearchAsync("dv bld", fixture.Dev);
+        Click(second, second.FindControl<Button>("QuickOpenPreviewButton")!);
+        await UiTestHost.WaitForAsync(() => !second.IsVisible && vm.SelectedDocument is { IsPreview: true } tab && tab.SourcePath == fixture.Dev);
+        var devPreview = vm.SelectedDocument!;
+        Assert.DoesNotContain(releasePreview, vm.Documents);
+        Assert.Equal(2, vm.Documents.Count);
+
+        var open = await SearchAsync("dv bld", fixture.Dev);
+        KeyInput(open, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !open.IsVisible && !devPreview.IsPreview);
+        Assert.Same(devPreview, vm.SelectedDocument);
+        Assert.Equal("# Keep this unsaved draft", dirty.Text);
+        Assert.True(dirty.IsDirty);
+        Assert.Equal(fixture.Release, vm.SelectedFileExplorerItem?.FullPath);
+
+        async Task<WorkspaceQuickOpenWindow> SearchAsync(string query, string path)
+        {
+            KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+            var dialog = await GetDialogAsync(window);
+            var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+            dialog.KeyTextInput(query);
+            await UiTestHost.WaitForAsync(() => model.CanOpen && model.Matches is [var only] && only.FullPath == path);
+            return dialog;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ChangingTheQueryWhilePreviewReadsCannotPublishEvenAfterReturningToTheSameMatch()
+    {
+        using var fixture = new Workspaces();
+        var service = new GatedRead(fixture.Verify);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(service));
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var initial = vm.SelectedDocument;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        model.Query = "vfy";
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+        await service.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        try
+        {
+            Assert.False(model.CanOpen);
+            model.Query = "dv bld";
+            model.Query = "vfy";
+            service.Release.TrySetResult("# stale content");
+            await UiTestHost.WaitForAsync(() => model.CanOpen);
+            Assert.True(dialog.IsVisible);
+            Assert.Same(initial, vm.SelectedDocument);
+            Assert.Single(vm.Documents);
+            KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument?.SourcePath == fixture.Verify);
+            Assert.Equal("# verify build", vm.SelectedDocument!.Text);
+            Assert.True(vm.SelectedDocument.IsPreview);
+        }
+        finally { service.Release.TrySetCanceled(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateRevealCannotExpandOrSelectAfterCancellationOrRemoval(bool removed)
+    {
+        using var fixture = new Workspaces();
+        var service = new GatedRead(fixture.Release, Path.GetDirectoryName(fixture.Release));
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(service));
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var scripts = vm.FileExplorerItems.Single(item => item.Name == "scripts");
+        var selected = vm.FileExplorerItems.Single(item => item.FullPath == fixture.Verify);
+        vm.SelectedFileExplorerItem = selected;
+        vm.IsFileExplorerVisible = false;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        model.Query = "rls bld";
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Alt);
+        await service.DirectoryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        try
+        {
+            if (removed) File.Delete(fixture.Release);
+            else KeyInput(dialog, Key.Escape, PhysicalKey.Escape);
+            service.DirectoryRelease.TrySetResult();
+            await UiTestHost.WaitForAsync(() => model.CanOpen && removed == dialog.IsVisible);
+            if (removed)
+                Assert.Contains("no longer available", model.Status, StringComparison.Ordinal);
+            Assert.False(scripts.IsExpanded);
+            Assert.False(vm.IsFileExplorerVisible);
+            Assert.Same(selected, vm.SelectedFileExplorerItem);
+            Assert.Single(vm.Documents);
+            if (removed) KeyInput(dialog, Key.Escape, PhysicalKey.Escape);
+        }
+        finally { service.DirectoryRelease.TrySetCanceled(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(800, false)]
     [InlineData(1440, true)]
@@ -453,14 +589,20 @@ public sealed class WorkspaceQuickOpenUiTests
             _inner.CanOpenAsync(root, path, cancellationToken);
     }
 
-    private sealed class GatedRead(string target) : IWorkspaceFileService
+    private sealed class GatedRead(string target, string? directory = null) : IWorkspaceFileService
     {
         private readonly WorkspaceFileService _inner = new();
         public TaskCompletionSource<CancellationToken> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource DirectoryStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource DirectoryRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default) =>
-            _inner.GetEntriesAsync(directoryPath, cancellationToken);
+        public async Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)
+        {
+            var entries = await _inner.GetEntriesAsync(directoryPath, cancellationToken);
+            if (directoryPath == directory && DirectoryStarted.TrySetResult()) await DirectoryRelease.Task;
+            return entries;
+        }
 
         public Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default) =>
             filePath == target && Started.TrySetResult(cancellationToken) ? Release.Task : _inner.ReadAllTextAsync(filePath, cancellationToken);

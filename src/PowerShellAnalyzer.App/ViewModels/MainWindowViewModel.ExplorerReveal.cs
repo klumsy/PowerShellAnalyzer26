@@ -67,36 +67,38 @@ public sealed partial class MainWindowViewModel
 
     private Task RevealActiveFileInExplorerAsync() => RevealExplorerDocumentAsync(automatic: false);
 
-    private async Task RevealExplorerDocumentAsync(bool automatic)
+    private Task RevealExplorerDocumentAsync(bool automatic) =>
+        RevealExplorerPathAsync(SelectedDocument?.SourcePath, automatic);
+
+    private async Task<bool> RevealExplorerPathAsync(string? sourcePath, bool automatic,
+        Func<bool>? stillRequested = null, Action<string>? reportFailure = null,
+        CancellationToken cancellationToken = default, Func<Task<bool>>? validateFile = null)
     {
         var revision = ++_fileExplorerRevealRevision;
         var followRevision = _explorerFollowRevision;
         var selectionRevision = _fileExplorerSelectionRevision;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
+        var treeRevision = _workspaceTreeRevision;
         var workspacePath = WorkspaceFolderPath;
-        var sourcePath = SelectedDocument?.SourcePath;
         if (!IsCurrent())
         {
-            return;
+            return false;
         }
 
         if (string.IsNullOrWhiteSpace(sourcePath))
         {
-            Report("Save the untitled document before revealing it in Explorer.");
-            return;
+            return Fail("Save the untitled document before revealing it in Explorer.");
         }
 
         if (!Path.IsPathFullyQualified(workspacePath))
         {
-            Report("Open a workspace folder before revealing the active file in Explorer.");
-            return;
+            return Fail("Open a workspace folder before revealing the active file in Explorer.");
         }
 
         var segments = GetWorkspaceFileSegments(workspacePath, sourcePath);
         if (segments is null)
         {
-            Report("The active file is outside the current workspace.");
-            return;
+            return Fail("The file is outside the current workspace.");
         }
 
         var ancestors = new List<FileExplorerItemViewModel>();
@@ -110,15 +112,18 @@ public sealed partial class MainWindowViewModel
                 !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, path));
             if (item is null)
             {
-                Report($"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.");
-                return;
+                return Fail($"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.");
             }
 
             if (!isDirectory)
             {
+                if (validateFile is not null && !await validateFile())
+                {
+                    return Fail("The file is no longer available in the workspace. Reopen Quick Open to rescan.");
+                }
                 if (!IsCurrent())
                 {
-                    return;
+                    return false;
                 }
 
                 // Resolve the whole path before changing disclosure, selection, or pane visibility.
@@ -127,7 +132,7 @@ public sealed partial class MainWindowViewModel
                     ancestor.IsExpanded = true;
                     if (!IsCurrent())
                     {
-                        return;
+                        return false;
                     }
                 }
 
@@ -138,46 +143,51 @@ public sealed partial class MainWindowViewModel
                 }
                 if (!IsCurrent())
                 {
-                    return;
+                    return false;
                 }
 
                 // Accept only this reveal's own selection change, not any later change during notification or layout.
                 selectionRevision = SetFileExplorerSelection(item);
                 if (!IsCurrent())
                 {
-                    return;
+                    return false;
                 }
-                Report($"Revealed {item.Name} in Explorer.");
-                FileExplorerRevealRequested?.Invoke(item, IsCurrent);
-                return;
+                if (!automatic) StatusText = $"Revealed {item.Name} in Explorer.";
+                // A Quick Open dialog can close now; the view still needs its layout-time scroll.
+                FileExplorerRevealRequested?.Invoke(item, IsPublished);
+                return true;
             }
 
             await EnsureFileExplorerChildrenLoadedAsync(item);
             if (!IsCurrent())
             {
-                return;
+                return false;
             }
 
             if (item.LoadState == FileExplorerLoadState.Error)
             {
-                Report($"Could not reveal the active file: {item.Name}: {item.LoadErrorText}");
-                return;
+                return Fail($"Could not reveal the file: {item.Name}: {item.LoadErrorText}");
             }
 
             ancestors.Add(item);
             siblings = item.Children;
         }
+        return false;
 
-        bool IsCurrent() => !_isDisposing && revision == _fileExplorerRevealRevision && selectionRevision == _fileExplorerSelectionRevision &&
-            workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath &&
+        bool IsPublished() => !_isDisposing && revision == _fileExplorerRevealRevision && selectionRevision == _fileExplorerSelectionRevision &&
+            workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath && treeRevision == _workspaceTreeRevision &&
             (!automatic || CanFollowActiveFile && followRevision == _explorerFollowRevision);
 
-        void Report(string message)
+        bool IsCurrent() => IsPublished() && !cancellationToken.IsCancellationRequested && stillRequested?.Invoke() != false;
+
+        bool Fail(string message)
         {
-            if (!automatic)
+            if (IsCurrent() && !automatic)
             {
-                StatusText = message;
+                if (reportFailure is null) StatusText = message;
+                else reportFailure(message);
             }
+            return false;
         }
     }
 

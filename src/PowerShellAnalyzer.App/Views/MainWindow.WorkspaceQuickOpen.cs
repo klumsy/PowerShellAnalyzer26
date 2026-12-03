@@ -48,6 +48,16 @@ public partial class MainWindow
                 return;
             }
 
+            if (opened && quickOpen.CompletedAction == WorkspaceQuickOpenAction.Reveal)
+            {
+                if (viewModel.SelectedFileExplorerItem is { } item && string.Equals(item.FullPath, quickOpen.CompletedPath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                {
+                    WorkbenchSidebar.FocusRevealedExplorerRow(viewModel, item);
+                }
+                return;
+            }
+
             if (opened || origin is not Control { IsEffectivelyVisible: true } control || GetTopLevel(control) != this || !control.Focus())
             {
                 DocumentArea.FocusActiveEditor();

@@ -3,34 +3,39 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
+internal enum WorkspaceQuickOpenAction { Open, Preview, Reveal }
+
 public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
 {
     private const int MaxMatches = 80;
     private const int MaxFuzzyQueryLength = 160;
     private readonly IWorkspaceFileDiscovery _discovery;
     private readonly Func<bool> _isCurrent;
-    private readonly Func<string, CancellationToken, Task<bool>> _open;
+    private readonly Func<WorkspaceQuickOpenAction, string, Func<bool>, CancellationToken, Task<bool>> _apply;
     private WorkspaceFileSnapshot? _snapshot;
     private string _query = string.Empty;
     private IReadOnlyList<WorkspaceFileMatch> _matches = [];
     private WorkspaceFileMatch? _selectedFile;
     private string _status = "Scanning workspace files...";
     private bool _isOpening;
+    private long _selectionRevision;
 
     internal WorkspaceQuickOpenViewModel(string root, IWorkspaceFileDiscovery discovery, Func<bool> isCurrent,
-        Func<string, CancellationToken, Task<bool>> open)
+        Func<WorkspaceQuickOpenAction, string, Func<bool>, CancellationToken, Task<bool>> apply)
     {
         Root = root;
         var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
         WorkspaceName = string.IsNullOrEmpty(folderName) ? root : folderName;
         _discovery = discovery;
         _isCurrent = isCurrent;
-        _open = open;
+        _apply = apply;
     }
 
     public string Root { get; }
     public string WorkspaceName { get; }
     internal bool IsCurrent => _isCurrent();
+    internal WorkspaceQuickOpenAction? CompletedAction { get; private set; }
+    internal string? CompletedPath { get; private set; }
 
     public string Query
     {
@@ -39,6 +44,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         {
             if (SetProperty(ref _query, value ?? string.Empty))
             {
+                _selectionRevision++;
                 UpdateMatches();
             }
         }
@@ -57,6 +63,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedFile, value))
             {
+                _selectionRevision++;
                 OnPropertyChanged(nameof(CanOpen));
             }
         }
@@ -93,9 +100,9 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         }
     }
 
-    internal async Task<bool> OpenSelectedAsync(CancellationToken cancellationToken)
+    internal async Task<bool> ApplySelectedAsync(WorkspaceQuickOpenAction action, CancellationToken cancellationToken)
     {
-        if (!CanApply(cancellationToken) || !CanOpen || SelectedFile is not { } file || !Matches.Contains(file))
+        if (!CanApply(cancellationToken) || !CanOpen || SelectedFile is not { } file || !Matches.Any(row => ReferenceEquals(row, file)))
         {
             return false;
         }
@@ -103,11 +110,25 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         _isOpening = true;
         OnPropertyChanged(nameof(CanOpen));
         var submittedQuery = Query;
+        var revision = _selectionRevision;
         var exactPath = Path.IsPathFullyQualified(submittedQuery);
-        Status = $"Opening {file.RelativePath}...";
+        var (verb, progress) = action switch
+        {
+            WorkspaceQuickOpenAction.Preview => ("preview", "Previewing"),
+            WorkspaceQuickOpenAction.Reveal => ("reveal", "Revealing"),
+            _ => ("open", "Opening")
+        };
+        Status = $"{progress} {file.RelativePath}...";
         try
         {
-            return await _open(file.FullPath, cancellationToken);
+            if (await _apply(action, file.FullPath, StillRequested, cancellationToken))
+            {
+                CompletedAction = action;
+                CompletedPath = file.FullPath;
+                return true;
+            }
+            if (StillRequested()) Status = $"Could not {verb} {file.Name}. The request is no longer current.";
+            return false;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -115,7 +136,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (CanApply(cancellationToken))
+            if (StillRequested())
             {
                 if (exactPath && error is IOException && _snapshot is { } snapshot)
                 {
@@ -125,7 +146,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
                 }
                 if (Query == submittedQuery)
                 {
-                    Status = $"Could not open {file.Name}. {error.Message}";
+                    Status = $"Could not {verb} {file.Name}. {error.Message}";
                 }
             }
             return false;
@@ -135,6 +156,8 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             _isOpening = false;
             OnPropertyChanged(nameof(CanOpen));
         }
+
+        bool StillRequested() => CanApply(cancellationToken) && revision == _selectionRevision && ReferenceEquals(SelectedFile, file);
     }
 
     private bool CanApply(CancellationToken cancellationToken) => !cancellationToken.IsCancellationRequested && IsCurrent;
@@ -164,11 +187,11 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         {
             var query = Query.Trim().Replace('\\', '/');
             var tokens = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var ordered = snapshot.Files
-                .Where(file => tokens.All(part => file.RelativePath.Contains(part, StringComparison.OrdinalIgnoreCase)))
-                .OrderBy(file => Score(file, query))
-                .ThenBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(file => file.RelativePath, StringComparer.Ordinal).ToArray();
+            var ordered = snapshot.Files.Select(file => (File: file, Rank: Score(file, query, tokens)))
+                .Where(match => match.Rank is not null)
+                .OrderBy(match => match.Rank)
+                .ThenBy(match => match.File.RelativePath, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(match => match.File.RelativePath, StringComparer.Ordinal).Select(match => match.File).ToArray();
             matches = ordered.Take(MaxMatches).ToArray();
             status = ordered.Length switch
             {
@@ -193,10 +216,60 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         Status = status;
     }
 
-    private static int Score(WorkspaceFileMatch file, string query) =>
-        file.Name.Equals(query, StringComparison.OrdinalIgnoreCase) ? 0 :
-        file.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase) ? 1 :
-        file.RelativePath.StartsWith(query, StringComparison.OrdinalIgnoreCase) ? 2 :
-        file.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ? 3 :
-        file.RelativePath.Contains(query, StringComparison.OrdinalIgnoreCase) ? 4 : 5;
+    private static (int Tier, int Distance)? Score(WorkspaceFileMatch file, string query, string[] tokens)
+    {
+        if (tokens.All(part => file.RelativePath.Contains(part, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (file.RelativePath.Equals(query, StringComparison.OrdinalIgnoreCase) || file.Name.Equals(query, StringComparison.OrdinalIgnoreCase)) return (0, 0);
+            if (file.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return (1, 0);
+            if (file.RelativePath.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return (2, 0);
+            if (file.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) return (3, 0);
+            return (4, 0);
+        }
+
+        var distance = 0;
+        foreach (var token in tokens)
+        {
+            if (file.RelativePath.Contains(token, StringComparison.OrdinalIgnoreCase)) continue;
+            if (SubsequenceDistance(file.Name, token) is { } nameDistance) distance += nameDistance;
+            else if ((token.Contains('/') ? SubsequenceDistance(file.RelativePath, token) : FolderDistance(file.Folder, token))
+                is { } pathDistance) distance += pathDistance + 40;
+            else return null;
+        }
+        return (5, distance);
+    }
+
+    private static int? FolderDistance(string folder, string pattern)
+    {
+        // A word may abbreviate one folder, but it cannot borrow letters across unrelated path segments.
+        int? best = null;
+        var remaining = folder.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            var separator = remaining.IndexOf('/');
+            var segment = separator < 0 ? remaining : remaining[..separator];
+            if (SubsequenceDistance(segment, pattern) is { } distance && (best is null || distance < best)) best = distance;
+            if (separator < 0) break;
+            remaining = remaining[(separator + 1)..];
+        }
+        return best;
+    }
+
+    private static int? SubsequenceDistance(ReadOnlySpan<char> text, string pattern)
+    {
+        var matched = 0;
+        var previous = -1;
+        var distance = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (char.ToUpperInvariant(text[index]) != char.ToUpperInvariant(pattern[matched])) continue;
+            var boundary = index == 0 || !char.IsLetterOrDigit(text[index - 1]) ||
+                char.IsLower(text[index - 1]) && char.IsUpper(text[index]);
+            distance += previous < 0 ? index : (index - previous - 1) * 3;
+            if (!boundary && previous != index - 1) distance += 2;
+            previous = index;
+            if (++matched == pattern.Length) return distance;
+        }
+        return null;
+    }
 }

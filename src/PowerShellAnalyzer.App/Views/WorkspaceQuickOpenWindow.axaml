@@ -14,9 +14,9 @@
                  TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
     </Grid>
     <TextBox x:Name="QuickOpenQuery" Grid.Row="1" Classes="workbench-input"
-             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Search files or paste an absolute path"
+             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="File name, abbreviation, or full path"
              AutomationProperties.Name="Search workspace files"
-             AutomationProperties.HelpText="Use Up and Down to select a file, Enter to open, or Escape to cancel."/>
+             AutomationProperties.HelpText="Use Up and Down to select a file. Enter opens, Shift+Enter previews, Alt+Enter reveals in Explorer, and Escape cancels."/>
     <ListBox x:Name="QuickOpenResults" Grid.Row="2" ItemsSource="{Binding Matches}"
              SelectedItem="{Binding SelectedFile, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
              Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"
@@ -40,12 +40,18 @@
     <TextBlock x:Name="QuickOpenStatus" Grid.Row="3" Text="{Binding Status}" Opacity="0.8" FontSize="11"
                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
-    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-      <TextBlock Text="Up/Down select   Enter open   Esc cancel" FontSize="10.5" Opacity="0.72"
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+      <TextBlock Text="Up/Down select   Esc cancel" FontSize="10.5" Opacity="0.72"
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      <Button x:Name="QuickOpenButton" Grid.Column="1" Classes="workbench toolbar" Content="Open"
+      <Button x:Name="QuickOpenRevealButton" Grid.Column="1" Classes="workbench toolbar" Content="Reveal"
+              AutomationProperties.Name="Reveal in Explorer" ToolTip.Tip="Reveal in Explorer without opening (Alt+Enter)"
+              IsEnabled="{Binding CanOpen}" Click="OnRevealClick"/>
+      <Button x:Name="QuickOpenPreviewButton" Grid.Column="2" Classes="workbench toolbar" Content="Preview"
+              ToolTip.Tip="Open a reusable preview tab (Shift+Enter)" IsEnabled="{Binding CanOpen}" Click="OnPreviewClick"/>
+      <Button x:Name="QuickOpenButton" Grid.Column="3" Classes="workbench toolbar" Content="Open"
+              ToolTip.Tip="Open in the editor (Enter)"
               IsEnabled="{Binding CanOpen}" Click="OnOpenClick"/>
-      <Button Grid.Column="2" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
+      <Button Grid.Column="4" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
     </Grid>
   </Grid>
 </Window>

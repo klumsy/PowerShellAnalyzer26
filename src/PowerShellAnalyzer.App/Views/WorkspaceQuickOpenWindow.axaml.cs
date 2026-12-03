@@ -38,7 +38,7 @@ public partial class WorkspaceQuickOpenWindow : Window
 
     private async void OnQuickOpenKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers != KeyModifiers.None)
+        if (e.KeyModifiers != KeyModifiers.None && e.Key != Key.Enter)
         {
             return;
         }
@@ -66,10 +66,15 @@ public partial class WorkspaceQuickOpenWindow : Window
                 QuickOpenResults.ScrollIntoView(index);
             }
         }
-        else if (e.Key == Key.Enter)
+        else if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift or KeyModifiers.Alt)
         {
             e.Handled = true;
-            await OpenSelectionAsync();
+            await ApplySelectionAsync(e.KeyModifiers switch
+            {
+                KeyModifiers.Shift => WorkspaceQuickOpenAction.Preview,
+                KeyModifiers.Alt => WorkspaceQuickOpenAction.Reveal,
+                _ => WorkspaceQuickOpenAction.Open
+            });
         }
     }
 
@@ -77,20 +82,22 @@ public partial class WorkspaceQuickOpenWindow : Window
     {
         if (e.Source is Control control && (control is ListBoxItem || control.FindAncestorOfType<ListBoxItem>() is not null))
         {
-            await OpenSelectionAsync();
+            await ApplySelectionAsync(WorkspaceQuickOpenAction.Open);
         }
     }
 
-    private async void OnOpenClick(object? sender, RoutedEventArgs e) => await OpenSelectionAsync();
+    private async void OnOpenClick(object? sender, RoutedEventArgs e) => await ApplySelectionAsync(WorkspaceQuickOpenAction.Open);
+    private async void OnPreviewClick(object? sender, RoutedEventArgs e) => await ApplySelectionAsync(WorkspaceQuickOpenAction.Preview);
+    private async void OnRevealClick(object? sender, RoutedEventArgs e) => await ApplySelectionAsync(WorkspaceQuickOpenAction.Reveal);
 
     private void OnCancelClick(object? sender, RoutedEventArgs e) => Close(false);
 
-    private async Task OpenSelectionAsync()
+    private async Task ApplySelectionAsync(WorkspaceQuickOpenAction action)
     {
         if (DataContext is WorkspaceQuickOpenViewModel viewModel)
         {
             var token = _lifetime.Token;
-            var opened = await viewModel.OpenSelectedAsync(token);
+            var opened = await viewModel.ApplySelectedAsync(action, token);
             if (!token.IsCancellationRequested && (opened || !viewModel.IsCurrent))
             {
                 Close(opened);

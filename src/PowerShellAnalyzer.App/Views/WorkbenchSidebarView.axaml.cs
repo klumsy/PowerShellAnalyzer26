@@ -627,6 +627,15 @@ public partial class WorkbenchSidebarView : UserControl
         row.GetVisualDescendants().OfType<Grid>().FirstOrDefault(grid =>
             grid.Name == "PART_Header" && ReferenceEquals(grid.TemplatedParent, row));
 
+    internal void FocusRevealedExplorerRow(MainWindowViewModel viewModel, FileExplorerItemViewModel item)
+    {
+        if (!ReferenceEquals(DataContext, viewModel) || !SidebarExplorerTree.IsEffectivelyVisible ||
+            !ReferenceEquals(viewModel.SelectedFileExplorerItem, item) || !ReferenceEquals(SidebarExplorerTree.SelectedItem, item)) return;
+
+        var row = GetExplorerNavigationRows().FirstOrDefault(candidate => ReferenceEquals(candidate.DataContext, item));
+        if (row?.Focus(NavigationMethod.Tab) == true) ((Control?)FindExplorerHeader(row) ?? row).BringIntoView();
+    }
+
     internal void BringRevealedFileIntoView(FileExplorerItemViewModel item, Func<bool> isCurrent)
     {
         // Let the newly shown sidebar and expanded ancestors realize and arrange their rows.
