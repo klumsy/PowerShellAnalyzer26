@@ -23,6 +23,29 @@ internal static partial class SourceOutputCompletion
         IsQuotedDataLiteral(literal) && (IsJsonConverterName(converter.GetCommandName()) ||
             IsCsvCommandName(converter.GetCommandName(), CsvConverterName)) ? converter : null;
 
+    private static (ExpressionAst Literal, CommandAst FirstStage)? LiteralRecordPipelineInput(PipelineAst pipeline) =>
+        pipeline.PipelineElements is [CommandExpressionAst { Redirections.Count: 0,
+            Expression: ConvertExpressionAst or ArrayExpressionAst or ArrayLiteralAst } expression, CommandAst first, ..]
+            ? (expression.Expression, first)
+            : null;
+
+    private static Declaration? ReadLiteralRecordDeclaration(ScriptBlockAst script, Slot slot, CommandElementAst commandName,
+        Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand,
+        StockProducerWitness watchBinding, CancellationToken token)
+    {
+        if (slot.Producer.Parent is not PipelineAst pipe || LiteralRecordPipelineInput(pipe) is not { } source ||
+            !ReferenceEquals(slot.Producer, source.FirstStage) ||
+            commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
+            name.Value != name.Extent.Text ||
+            findCommand(name.Value, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo first ||
+            VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, first.ImplementingType) is null ||
+            !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
+            SourceRecordOutput.ReadLiteralInput(source.Literal, token) is not { } output)
+            return null;
+        return new(new Shape.Record(output.Record, output.MaxRecords), "literal PowerShell records", new HashSet<string>(Names),
+            watchBinding(name.Value, first.ImplementingType, slot.Variables, null));
+    }
+
     private static bool IsQuotedDataLiteral(StringConstantExpressionAst literal) =>
         literal.StringConstantType is StringConstantType.SingleQuoted or StringConstantType.SingleQuotedHereString
             or StringConstantType.DoubleQuoted or StringConstantType.DoubleQuotedHereString;

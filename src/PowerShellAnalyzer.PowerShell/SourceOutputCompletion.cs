@@ -54,7 +54,8 @@ internal static partial class SourceOutputCompletion
             name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(slot.Producer))
             return null;
 
-        var literalPipe = slot.Producer.Parent is PipelineAst p && ReferenceEquals(LiteralDataPipelineProducer(p), slot.Producer);
+        var literalPipe = slot.Producer.Parent is PipelineAst p &&
+            (ReferenceEquals(LiteralDataPipelineProducer(p), slot.Producer) || LiteralRecordPipelineInput(p) is not null);
         var declaration = mightBeLocal && preamble is null && !literalPipe
             && slot.Producer.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } bare
             ? ReadDraftDeclaration(script, slot, bare, tokens, errors, witnessDraftBinding, editor, token) : null;
@@ -67,6 +68,8 @@ internal static partial class SourceOutputCompletion
         var csv = declaration is null && mightBeCsv && preamble is null
             ? ReadCsvDeclaration(script, slot, name, tokens, errors, request, findConsumer, watchStockProducer, csvWorkspace, token) : null;
         declaration ??= csv;
+        if (declaration is null && mightBeLocal && preamble is null && literalPipe)
+            declaration = ReadLiteralRecordDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token);
         if (declaration is null && mightBeExternal && !literalPipe && request is not null)
             declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Variables);
         if (declaration is null) return null;
@@ -74,6 +77,7 @@ internal static partial class SourceOutputCompletion
         var shape = declaration.Shape;
         var groupedOutput = false;
         var projectedOutput = false;
+        var mappedOutput = false;
         foreach (var stage in slot.Stages)
         {
             if (stage.InvocationOperator != TokenKind.Unknown || stage.Redirections.Count != 0 ||
@@ -93,6 +97,14 @@ internal static partial class SourceOutputCompletion
                 projectedOutput |= arguments.Properties is not null || arguments.Exclude is not null ||
                     arguments.Expand is not null && !groupedOutput;
             }
+            else if (shape is Shape.Record mapInput && stock.ImplementingType == typeof(ForEachObjectCommand) &&
+                     CalculatedPipelineCompletion.ReadRecordMapTable(stage) is { } map)
+            {
+                if (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
+                    SourceRecordOutput.ReadMappedRecord(map, mapInput.Fields, token) is not { } mapped) return null;
+                shape = mapInput with { Fields = mapped };
+                mappedOutput = true;
+            }
             else if (!CalculatedPipelineCompletion.IsPassThrough(stock.ImplementingType, stage))
             {
                 return null;
@@ -103,6 +115,7 @@ internal static partial class SourceOutputCompletion
         {
             if (consumer.Command.InvocationOperator != TokenKind.Unknown || consumer.Command.Redirections.Count != 0 ||
                 CalculatedPipelineCompletion.HasExplicitInput(consumer.Command) ||
+                consumer.IsRecordMap && (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script)) ||
                 consumer.Command.GetCommandName() is not { } consumerName ||
                 findConsumer(consumerName, IsSourceCommand) is not CmdletInfo cmdlet ||
                 !CalculatedPipelineCompletion.SupportsShapeConsumer(cmdlet.ImplementingType, consumer))
@@ -113,7 +126,7 @@ internal static partial class SourceOutputCompletion
         if (shape is Shape.Record(var record, var maxRecords))
         {
             if (maxRecords <= 0) return null;
-            if ((groupedOutput || projectedOutput || json is not null || csv is not null) && slot.RootIndex is { } recordIndex &&
+            if ((groupedOutput || projectedOutput || mappedOutput || json is not null || csv is not null) && slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || record.CaseSensitive &&
                     !IsMaterializedArray(slot.Producer) && (maxRecords == 1 || slot.Stages.Length != 0)))
                 return null;
@@ -135,8 +148,9 @@ internal static partial class SourceOutputCompletion
                     $"'{CodeGeneration.EscapeSingleQuotedStringContent(field)}'";
                 var index = rows.FindIndex(row => row.Kind == CompletionKind.Property && Names.Equals(row.ListItemText, field));
                 if (index >= 0 && rows[index].CompletionText == insertion) continue;
-                var candidate = new CompletionItem(insertion, field,
-                    $"{(groupedOutput ? "Grouped record output" : projectedOutput ? "Projected record output" : "Source record output")}: {declaration.Path}\n{field}",
+                var origin = mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
+                    projectedOutput ? "Projected record output" : "Source record output";
+                var candidate = new CompletionItem(insertion, field, $"{origin}: {declaration.Path}\n{field}",
                     slot.Start, slot.Length, CompletionKind.Property) { SourceDiskWitness = witness };
                 // The SDK can return a matching property with an unescaped quote in its insertion.
                 if (index >= 0) rows[index] = candidate;
@@ -279,16 +293,8 @@ internal static partial class SourceOutputCompletion
         return value;
     }
 
-    private static SourceRecordOutput.Value? ResolvePathStep(SourceRecordOutput.Value? value, PathStep step) => (value, step) switch
-    {
-        (SourceRecordOutput.Fields fields, { Name: { } name }) when !step.IsIndex || fields.IsDictionary
-            => fields.Members.GetValueOrDefault(name),
-        (SourceRecordOutput.Items sequence, { Name: null, Index: var index }) when index < sequence.Elements.Count
-            => sequence.Elements[index],
-        (SourceRecordOutput.GroupMembers sequence, { Name: null, Index: var index }) when index < sequence.MaxRecords
-            => sequence.Element,
-        _ => null
-    };
+    private static SourceRecordOutput.Value? ResolvePathStep(SourceRecordOutput.Value? value, PathStep step) =>
+        step.Name is { } name ? SourceRecordOutput.ReadMember(value, name, step.IsIndex) : SourceRecordOutput.ReadIndex(value, step.Index);
 
     private static Slot? FindProperty(ScriptBlockAst script, string text, int caret, Func<VariablePath, bool> hasLiveVariable)
     {
@@ -352,6 +358,8 @@ internal static partial class SourceOutputCompletion
 
     private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end)
     {
+        if (LiteralRecordPipelineInput(pipeline) is { } records && ReadStages(pipeline, end) is { } projection)
+            return (records.FirstStage, projection);
         var start = LiteralDataPipelineProducer(pipeline) is null ? 0 : 1;
         return end > start && pipeline.PipelineElements[start] is CommandAst producer &&
             ReadStages(pipeline, end, start) is { } stages ? (producer, stages) : null;
@@ -366,7 +374,7 @@ internal static partial class SourceOutputCompletion
     {
         if (ReferenceEquals(pipeline.Parent, block)) return pipeline;
         if (pipeline.PipelineElements[0] is not CommandAst &&
-            (!allowLiteralDataInput || LiteralDataPipelineProducer(pipeline) is null)) return null;
+            (!allowLiteralDataInput || LiteralDataPipelineProducer(pipeline) is null && LiteralRecordPipelineInput(pipeline) is null)) return null;
         if (FindDirectForEachProducer(pipeline, block) is { } loop) return loop;
         if (pipeline.Parent is AssignmentStatementAst
             {

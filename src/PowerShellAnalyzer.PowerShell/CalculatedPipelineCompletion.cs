@@ -8,8 +8,6 @@ namespace PowerShellAnalyzer.PowerShell;
 internal static class CalculatedPipelineCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
-    private static readonly HashSet<string> ReservedRecordFields = new(
-        ["PSBase", "PSAdapted", "PSExtended", "PSObject", "PSTypeNames", "PSTypeName"], Names);
 
     public static CompletionItem[] CompleteIfMissing(string source, int caret, CompletionItem[] baseline,
         Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken,
@@ -61,8 +59,9 @@ internal static class CalculatedPipelineCompletion
         }
         if (!stages.Any(item => item.Fields is not null)) return baseline;
 
-        var canUseRecordMaps = !stages.Any(stage => stage.IsRecordMap) || slot.Script.Find(node =>
-            node is TypeDefinitionAst type && Names.Equals(type.Name, "pscustomobject"), searchNestedScriptBlocks: true) is null;
+        var canUseRecordMaps = !stages.Any(stage => stage.IsRecordMap) && use?.IsRecordMap != true ||
+            SourceRecordOutput.UsesBuiltinRecordCasts(slot.Script);
+        if (use?.IsRecordMap == true && !canUseRecordMaps) return baseline;
 
         var declarations = slot.Script.FindAll(static node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
             .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(Names);
@@ -124,7 +123,7 @@ internal static class CalculatedPipelineCompletion
             if (stages.Count >= 16 || pipeline.PipelineElements[index] is not CommandAst command || GetCommandName(command) is not { } name)
                 return false;
             var mapped = ReadRecordMap(command);
-            var fields = mapped?.Fields ?? ReadProjection(command);
+            var fields = mapped ?? ReadProjection(command);
             if (fields is null && !CanPassThroughSyntax(command)) return false;
             stages.Add(new(name, command, fields, fromAssignment, mapped is not null));
         }
@@ -261,13 +260,22 @@ internal static class CalculatedPipelineCompletion
         if (FindSingleBodyArgument(bodyPipeline) is { } argument)
             return FindArgumentUse(argument, isMember: true);
 
-        if (bodyPipeline.Parent is HashtableAst { Parent: ConvertExpressionAst
-            { Parent: CommandExpressionAst { Parent: PipelineAst recordPipeline } } } table &&
-            FindSingleBodyArgument(recordPipeline) is { } mapArgument &&
-            FindArgumentUse(mapArgument, isMember: true) is { } use &&
-            ReadRecordMap(use.Command) is { } map && ReferenceEquals(map.Table, table) &&
-            IsVerifiedMapInput(table, bodyPipeline))
-            return use with { IsRecordMap = true };
+        var value = bodyPipeline;
+        for (var depth = 0; depth < 8; depth++)
+        {
+            if (value.Parent is not HashtableAst table || !IsVerifiedMapInput(table, value)) break;
+            var record = table.Parent is ConvertExpressionAst cast ? cast : (ExpressionAst)table;
+            if (record is ConvertExpressionAst conversion &&
+                !Names.Equals(conversion.Type.TypeName.FullName, "pscustomobject") &&
+                !Names.Equals(conversion.Type.TypeName.FullName, "ordered")) break;
+            if (record.Parent is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
+                { Background: false, PipelineElements: [CommandExpressionAst] } recordPipeline }) break;
+            if (FindSingleBodyArgument(recordPipeline) is { } mapArgument &&
+                FindArgumentUse(mapArgument, isMember: true) is { } use &&
+                ReferenceEquals(ReadRecordMapTable(use.Command), table))
+                return use with { IsRecordMap = true };
+            value = recordPipeline;
+        }
 
         return null;
     }
@@ -352,7 +360,7 @@ internal static class CalculatedPipelineCompletion
         return fields.ToArray();
     }
 
-    private static RecordMap? ReadRecordMap(CommandAst command)
+    internal static HashtableAst? ReadRecordMapTable(CommandAst command)
     {
         if (ReadSingleArgument(command) is not { Value: ScriptBlockExpressionAst argument } binding ||
             binding.Parameter is not null && !Names.Equals(binding.Parameter, "Process") ||
@@ -362,27 +370,26 @@ internal static class CalculatedPipelineCompletion
                     { Child: HashtableAst { KeyValuePairs.Count: > 0 and <= 128 } table } record }]
             } body] || !ReferenceEquals(FindSingleBodyArgument(body), argument) ||
             !Names.Equals(record.Type.TypeName.FullName, "pscustomobject")) return null;
-
         var names = new HashSet<string>(Names);
-        var fields = new List<ProjectedField>();
         foreach (var (key, _) in table.KeyValuePairs)
-        {
-            if (key is not StringConstantExpressionAst literal || string.IsNullOrWhiteSpace(literal.Value) ||
-                literal.Value.Length > 256 || literal.Value.Any(char.IsControl) || ReservedRecordFields.Contains(literal.Value) ||
+            if (key is not StringConstantExpressionAst literal || !SourceRecordOutput.IsStoredFieldName(literal.Value) ||
                 !names.Add(literal.Value)) return null;
-            fields.Add(new(literal.Value, false));
-        }
-        return new(table, fields.ToArray());
+        return table;
     }
+
+    private static ProjectedField[]? ReadRecordMap(CommandAst command) =>
+        ReadRecordMapTable(command)?.KeyValuePairs.Select(pair => new ProjectedField(((StringConstantExpressionAst)pair.Item1).Value, false)).ToArray();
 
     private static bool IsVerifiedMapInput(HashtableAst table, PipelineAst value)
     {
         // An earlier initializer can reassign the current pipeline item before this value is read.
-        foreach (var (_, field) in table.KeyValuePairs)
+        foreach (var (key, field) in table.KeyValuePairs)
         {
+            if (key is not StringConstantExpressionAst literal || !SourceRecordOutput.IsStoredFieldName(literal.Value)) return false;
             if (ReferenceEquals(field, value)) return true;
             if (field is not PipelineAst { Background: false, PipelineElements:
-                [CommandExpressionAst { Redirections.Count: 0, Expression: var expression }] } || !IsPassiveExpression(expression, 0))
+                [CommandExpressionAst { Redirections.Count: 0, Expression: var expression }] } ||
+                !IsPassiveExpression(expression, 0) && !SourceRecordOutput.IsInertLiteral(expression))
                 return false;
         }
         return false;
@@ -519,5 +526,4 @@ internal static class CalculatedPipelineCompletion
     private sealed record ProjectedField(string Name, bool IsCalculated);
     private sealed record ShapeStage(string Name, CommandAst Command, ProjectedField[]? Fields, bool FromAssignment, bool IsRecordMap);
     private sealed record Argument(string? Parameter, ExpressionAst Value);
-    private sealed record RecordMap(HashtableAst Table, ProjectedField[] Fields);
 }

@@ -19,6 +19,45 @@ internal static partial class SourceRecordOutput
     internal static bool IsStoredFieldName(string name) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= 256 && !name.Any(char.IsControl) && !Reserved.Contains(name);
 
+    internal static bool IsPipelineItem(VariableExpressionAst variable) =>
+        !variable.Splatted && variable.VariablePath.IsUnqualified &&
+        (variable.VariablePath.UserPath == "_" || Names.Equals(variable.VariablePath.UserPath, "PSItem"));
+
+    internal static bool UsesBuiltinRecordCasts(Ast source) =>
+        source.Find(node => node is TypeDefinitionAst type &&
+            (Names.Equals(type.Name, "pscustomobject") || Names.Equals(type.Name, "ordered")), true) is null;
+
+    internal static Fields? ReadMappedRecord(HashtableAst table, Fields input, CancellationToken token) =>
+        new RecordValueReader(token, input).ReadFields(table, 0, dictionary: false);
+
+    internal static bool IsInertLiteral(ExpressionAst value) =>
+        new RecordValueReader(CancellationToken.None, literalsOnly: true).ReadValue(value, 0) is not null;
+
+    internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token)
+    {
+        var value = new RecordValueReader(token, literalsOnly: true).ReadValue(expression, 0);
+        if (value is Fields { IsDictionary: false, Members.Count: > 0 } record) return new(record, 1);
+        if (value is not Items { Elements.Count: > 0 } rows) return null;
+        Fields? common = null;
+        foreach (var row in rows.Elements)
+        {
+            if (row is not Fields { IsDictionary: false } fields) return null;
+            common = common is null ? fields : Common(common, fields) as Fields;
+            if (common is not { Members.Count: > 0 }) return null;
+        }
+        return common is null ? null : new(common, rows.Elements.Count);
+    }
+
+    internal static Value? ReadMember(Value? value, string name, bool isIndex = false) =>
+        value is Fields fields && (!isIndex || fields.IsDictionary) ? fields.Members.GetValueOrDefault(name) : null;
+
+    internal static Value? ReadIndex(Value? value, int index) => value switch
+    {
+        Items sequence when index >= 0 && index < sequence.Elements.Count => sequence.Elements[index],
+        GroupMembers sequence when index >= 0 && index < sequence.MaxRecords => sequence.Element,
+        _ => null
+    };
+
     internal static Output? Read(ScriptBlockAst body, CancellationToken token)
     {
         if (!body.Extent.Text.Contains("pscustomobject", StringComparison.OrdinalIgnoreCase) ||
@@ -28,13 +67,11 @@ internal static partial class SourceRecordOutput
 
         Ast source = body;
         while (source.Parent is { } parent) source = parent;
-        if (source.Find(node => node is TypeDefinitionAst type &&
-            (Names.Equals(type.Name, "pscustomobject") || Names.Equals(type.Name, "ordered")), true) is not null)
-            return null;
+        if (!UsesBuiltinRecordCasts(source)) return null;
 
         Fields? fields = null;
         var remaining = 32;
-        var valueBudget = 1024;
+        var reader = new RecordValueReader(token);
         var maxRecords = 0;
         foreach (var block in new[] { body.BeginBlock, body.ProcessBlock, body.EndBlock })
         {
@@ -63,7 +100,7 @@ internal static partial class SourceRecordOutput
                     {
                         Left: VariableExpressionAst { VariablePath.IsUnqualified: true },
                         Operator: TokenKind.Equals
-                    } assignment && Expression(assignment.Right) is { } value && ReadValue(value, 0) is not null)
+                    } assignment && Expression(assignment.Right) is { } value && reader.ReadValue(value, 0) is not null)
                     continue;
 
                 var isReturn = statement is ReturnStatementAst;
@@ -74,7 +111,7 @@ internal static partial class SourceRecordOutput
                 }
                 var expression = statement is ReturnStatementAst { Pipeline: { } result } ? Expression(result) : Expression(statement);
                 if (expression is not ConvertExpressionAst cast || !Names.Equals(cast.Type.TypeName.FullName, "pscustomobject") ||
-                    ReadValue(cast, 0) is not Fields { IsDictionary: false, Members.Count: > 0 } record)
+                    reader.ReadValue(cast, 0) is not Fields { IsDictionary: false, Members.Count: > 0 } record)
                     return null;
                 fields = fields is null ? record : Common(fields, record) as Fields;
                 if (fields is not { Members.Count: > 0 }) return null;
@@ -103,8 +140,7 @@ internal static partial class SourceRecordOutput
 
         bool IsPredicate(ExpressionAst expression, int depth)
         {
-            token.ThrowIfCancellationRequested();
-            if (depth >= 12 || --valueBudget < 0) return false;
+            if (!reader.TrySpend(depth)) return false;
             return expression switch
             {
                 ConstantExpressionAst or VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } => true,
@@ -119,22 +155,47 @@ internal static partial class SourceRecordOutput
                 _ => false
             };
         }
+    }
 
-        Value? ReadValue(ExpressionAst value, int depth)
+    private sealed class RecordValueReader(CancellationToken token, Fields? mapInput = null, bool literalsOnly = false)
+    {
+        private int _remaining = 1024;
+        private bool AllowsOpaqueExpressions => mapInput is null && !literalsOnly;
+
+        internal bool TrySpend(int depth)
         {
             token.ThrowIfCancellationRequested();
-            if (depth >= 12 || --valueBudget < 0) return null;
+            return depth < 12 && --_remaining >= 0;
+        }
+
+        internal Value? ReadValue(ExpressionAst value, int depth)
+        {
+            if (!TrySpend(depth)) return null;
             switch (value)
             {
-                case ConstantExpressionAst or VariableExpressionAst { Splatted: false }:
+                case ConstantExpressionAst:
                     return Unknown;
-                case ExpandableStringExpressionAst text when text.NestedExpressions.All(item => item is VariableExpressionAst { Splatted: false }):
+                case VariableExpressionAst variable when mapInput is not null && IsPipelineItem(variable):
+                    return mapInput;
+                case VariableExpressionAst { Splatted: false } variable when AllowsOpaqueExpressions ||
+                    variable.VariablePath.IsUnqualified && variable.VariablePath.UserPath is var name &&
+                    (Names.Equals(name, "null") || Names.Equals(name, "true") || Names.Equals(name, "false")):
+                    return Unknown;
+                case ExpandableStringExpressionAst text when AllowsOpaqueExpressions &&
+                    text.NestedExpressions.All(item => item is VariableExpressionAst { Splatted: false }):
                     return Unknown;
                 case ParenExpressionAst paren when Expression(paren.Pipeline) is { } item:
                     return ReadValue(item, depth + 1);
-                case BinaryExpressionAst binary when ReadValue(binary.Left, depth + 1) is not null &&
+                case BinaryExpressionAst binary when AllowsOpaqueExpressions && ReadValue(binary.Left, depth + 1) is not null &&
                                                      ReadValue(binary.Right, depth + 1) is not null:
                     return Unknown;
+                case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } member
+                    when mapInput is not null && member is not InvokeMemberExpressionAst:
+                    return ReadMember(ReadValue(member.Expression, depth + 1), property.Value);
+                case IndexExpressionAst { Index: StringConstantExpressionAst key } index when mapInput is not null:
+                    return ReadMember(ReadValue(index.Target, depth + 1), key.Value, isIndex: true);
+                case IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 and var offset } } index when mapInput is not null:
+                    return ReadIndex(ReadValue(index.Target, depth + 1), offset);
                 case ConvertExpressionAst { Child: HashtableAst table } cast when Names.Equals(cast.Type.TypeName.FullName, "pscustomobject"):
                     return ReadFields(table, depth, dictionary: false);
                 case ConvertExpressionAst { Child: HashtableAst table } cast when Names.Equals(cast.Type.TypeName.FullName, "ordered"):
@@ -184,7 +245,7 @@ internal static partial class SourceRecordOutput
             return hasUnknownCardinality ? Unknown : new Items(items);
         }
 
-        Fields? ReadFields(HashtableAst table, int depth, bool dictionary)
+        internal Fields? ReadFields(HashtableAst table, int depth, bool dictionary)
         {
             if (table.KeyValuePairs.Count > 128) return null;
             var members = new Dictionary<string, Value>(Names);

@@ -136,8 +136,7 @@ internal static partial class SourceOutputCompletion
             return node switch
             {
                 ConstantExpressionAst => SourceRecordOutput.Unknown,
-                VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable
-                    when Names.Equals(variable.VariablePath.UserPath, "PSItem") || variable.VariablePath.UserPath == "_" => input,
+                VariableExpressionAst variable when SourceRecordOutput.IsPipelineItem(variable) => input,
                 MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } member
                     when member is not InvokeMemberExpressionAst && Read(member.Expression, depth + 1) is SourceRecordOutput.Fields fields
                     => fields.Members.GetValueOrDefault(property.Value),
