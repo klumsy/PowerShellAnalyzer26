@@ -13,6 +13,7 @@ public partial class DebuggerStopHistoryWindow : Window
 {
     private DebuggerStopHistoryViewModel? _history;
     private bool _syncingFramePicker;
+    private bool _syncingStopList;
     private CancellationTokenSource? _navigation;
 
     public DebuggerStopHistoryWindow()
@@ -20,6 +21,12 @@ public partial class DebuggerStopHistoryWindow : Window
         InitializeComponent();
         DataContextChanged += (_, _) => BindHistory(DataContext as DebuggerStopHistoryViewModel);
         Closed += (_, _) => BindHistory(null);
+        StopHistoryList.SelectionChanged += (_, _) =>
+        {
+            if (!_syncingStopList && _history is { } history &&
+                StopHistoryList.SelectedItem is DebuggerStopArchive.RecordedStop stop)
+                history.SelectedStop = stop;
+        };
         StopHistoryFramePicker.SelectionChanged += (_, _) =>
         {
             if (!_syncingFramePicker && _history is { } history &&
@@ -45,6 +52,8 @@ public partial class DebuggerStopHistoryWindow : Window
                 e.Handled = true;
                 if (StopHistoryFramePicker.IsDropDownOpen)
                     StopHistoryFramePicker.IsDropDownOpen = false;
+                else if (StopHistoryRuns.IsDropDownOpen)
+                    StopHistoryRuns.IsDropDownOpen = false;
                 else if (!TryCloseRecordedMembers())
                     Close();
             }
@@ -101,6 +110,7 @@ public partial class DebuggerStopHistoryWindow : Window
         if (_history is not null) _history.PropertyChanged -= OnHistoryChanged;
         _history = history;
         if (_history is not null) _history.PropertyChanged += OnHistoryChanged;
+        SyncStopList();
         SyncFramePicker();
     }
 
@@ -108,6 +118,8 @@ public partial class DebuggerStopHistoryWindow : Window
     {
         if (args.PropertyName is nameof(DebuggerStopHistoryViewModel.SelectedFrame) or nameof(DebuggerStopHistoryViewModel.SelectedStop))
             _navigation?.Cancel();
+        if (args.PropertyName is nameof(DebuggerStopHistoryViewModel.VisibleStops) or nameof(DebuggerStopHistoryViewModel.SelectedStop))
+            SyncStopList();
         if (args.PropertyName is nameof(DebuggerStopHistoryViewModel.Frames) or nameof(DebuggerStopHistoryViewModel.SelectedFrame))
             SyncFramePicker();
     }
@@ -154,6 +166,18 @@ public partial class DebuggerStopHistoryWindow : Window
             StopHistoryFramePicker.SelectedItem = _history?.SelectedFrame;
         }
         finally { _syncingFramePicker = false; }
+    }
+
+    private void SyncStopList()
+    {
+        _syncingStopList = true;
+        try
+        {
+            if (!ReferenceEquals(StopHistoryList.ItemsSource, _history?.VisibleStops))
+                StopHistoryList.ItemsSource = _history?.VisibleStops;
+            StopHistoryList.SelectedItem = _history?.SelectedStop;
+        }
+        finally { _syncingStopList = false; }
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();

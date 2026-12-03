@@ -76,9 +76,19 @@
     <Grid Grid.Row="1" ColumnDefinitions="180,*" ColumnSpacing="8">
       <Border Classes="history-panel">
         <Grid RowDefinitions="Auto,*,Auto">
-          <TextBlock Text="Recorded stops" Margin="8,6" FontWeight="SemiBold" Foreground="#B9CCDE"/>
-          <ListBox Grid.Row="1" x:Name="StopHistoryList" ItemsSource="{Binding Stops}"
-                   SelectedItem="{Binding SelectedStop, Mode=TwoWay}" SelectionMode="Single"
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" Margin="8,4">
+            <TextBlock Text="Stops" FontWeight="SemiBold" Foreground="#B9CCDE" VerticalAlignment="Center"/>
+            <ComboBox Grid.Column="1" x:Name="StopHistoryRuns" IsVisible="{Binding HasMultipleRuns}"
+                      ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun, Mode=TwoWay}"
+                      FontSize="11" MinHeight="23" Padding="6,1,20,1" AutomationProperties.Name="Filter stops by run">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DebuggerStopHistoryViewModel+RunFilter">
+                  <TextBlock Text="{Binding Label}"/>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </Grid>
+          <ListBox Grid.Row="1" x:Name="StopHistoryList" SelectionMode="Single"
                    Background="#0E1722" Padding="2" AutoScrollToSelectedItem="True"
                    AutomationProperties.Name="Recorded stops">
             <ListBox.ItemTemplate>
@@ -86,8 +96,9 @@
                 <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="3">
                   <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
                   <TextBlock Grid.Column="1" Text="{Binding TimestampLabel}" Classes="history-meta"/>
-                  <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Location}" Classes="history-meta"
+                  <TextBlock Grid.Row="1" Text="{Binding Location}" Classes="history-meta"
                              ToolTip.Tip="{Binding Location}" TextTrimming="LeadingCharacterEllipsis"/>
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding RunLabel}" Classes="history-meta" HorizontalAlignment="Right"/>
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>

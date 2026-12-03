@@ -17,21 +17,32 @@ public sealed class DebuggerStopArchive
     private readonly Queue<RecordedStop> _stops = new();
     private long _number;
     private long _lastStopId;
+    private long _lastRunId;
+    private long _runNumber;
 
     internal int Count => _stops.Count;
-    internal RecordedStop? Latest => _stops.LastOrDefault();
+    internal bool LatestHasBreakpointHits(long runId, long stopId) => runId == _lastRunId &&
+        _stops.LastOrDefault() is { BreakpointHits.Count: > 0 } latest && latest.StopId == stopId;
     internal IReadOnlyList<RecordedStop> Capture() => _stops.Reverse().ToArray();
 
-    internal bool Record(StopCapture capture, string reason, DateTimeOffset timestamp)
+    internal bool Record(StopCapture capture, string reason, DateTimeOffset timestamp, long runId)
     {
-        if (capture.StopId <= _lastStopId) return false;
+        if (capture.StopId <= 0 || runId <= 0 || runId < _lastRunId ||
+            runId == _lastRunId && capture.StopId <= _lastStopId) return false;
+
+        if (runId != _lastRunId)
+        {
+            _lastRunId = runId;
+            _runNumber++;
+        }
 
         _lastStopId = capture.StopId;
         if (_stops.Count == StopLimit) _stops.Dequeue();
         _stops.Enqueue(new(++_number, capture.StopId, Bound(reason), timestamp, capture.Execution, capture.Frames, capture.OmittedFrames)
         {
             BreakpointHits = capture.BreakpointHits,
-            OmittedBreakpointHits = capture.OmittedBreakpointHits
+            OmittedBreakpointHits = capture.OmittedBreakpointHits,
+            RunNumber = _runNumber
         });
         return true;
     }
@@ -180,7 +191,7 @@ public sealed class DebuggerStopArchive
     internal void Clear()
     {
         _stops.Clear();
-        _number = _lastStopId = 0;
+        _number = _lastStopId = _lastRunId = _runNumber = 0;
     }
 
     private static string Bound(string value)
@@ -202,6 +213,8 @@ public sealed class DebuggerStopArchive
     {
         public IReadOnlyList<RecordedBreakpointHit> BreakpointHits { get; init; } = [];
         public int OmittedBreakpointHits { get; init; }
+        public long RunNumber { get; init; } = 1;
+        public string RunLabel => $"Run {RunNumber}";
         public string Label => $"Stop {Number}";
         public string TimestampLabel => Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         public string Location => ExecutionFrame.Location;

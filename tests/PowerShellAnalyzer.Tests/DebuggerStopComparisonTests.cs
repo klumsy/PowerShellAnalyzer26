@@ -72,7 +72,7 @@ public sealed class DebuggerStopComparisonTests
         int? count = null, bool verified = true)
     {
         var frame = DebuggerStopArchive.ProjectFrame(0, true, "test", "test.ps1:1", null, locals, count ?? locals.Length, verified);
-        Assert.True(archive.Record(new(id, frame, [frame], 0), "Step", DateTimeOffset.UtcNow));
+        Assert.True(archive.Record(new(id, frame, [frame], 0), "Step", DateTimeOffset.UtcNow, runId: 1));
     }
 
     private static (DebuggerStopArchive.RecordedFrame Selected, DebuggerStopArchive.RecordedFrame Baseline) Pair(DebuggerStopArchive archive)

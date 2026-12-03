@@ -139,7 +139,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
     }
 
     [AvaloniaFact]
-    public async Task OwnedStopHistoryShowsEarlierNativeValuesWithoutChangingExecutionAndRestartsFresh()
+    public async Task OwnedStopHistoryShowsEarlierNativeValuesWithoutChangingExecutionAndSurvivesRestart()
     {
         using var files = new ScriptFile("$reading = 12\n$reading = 34\n'after the stops'\n");
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -224,11 +224,22 @@ public sealed partial class OwnedScriptDebuggerUiTests
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
 
         await debugger.RestartAsync();
-        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.CaptureStopHistory().Count == 1);
-        var restarted = Assert.Single(debugger.CaptureStopHistory());
-        Assert.Equal(1, restarted.Number);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.CaptureStopHistory().Count == 4);
+        var restarted = debugger.CaptureStopHistory()[0];
+        Assert.Equal((2L, 4L), (restarted.RunNumber, restarted.Number));
         Assert.Equal(1, restarted.Source?.MarkedLine);
         Assert.DoesNotContain(restarted.Locals, local => local.Name == "reading");
+        var newLiveStop = debugger.StopId;
+        dialog = await OpenHistoryAsync(window);
+        recording = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+        Assert.Equal(new long[] { 2, 1, 1, 1 }, recording.Stops.Select(stop => stop.RunNumber));
+        list = dialog.FindControl<ListBox>("StopHistoryList")!;
+        await UiTestHost.WaitForAsync(() => list.IsKeyboardFocusWithin);
+        Press(dialog, Key.Down, PhysicalKey.ArrowDown);
+        await UiTestHost.WaitForAsync(() => recording.SelectedStop is { RunNumber: 1, Number: 3 });
+        Assert.Equal("34", Assert.Single(recording.SelectedStop!.Locals, local => local.Name == "reading").Value);
+        Assert.Equal(newLiveStop, debugger.StopId);
+        dialog.Close();
 
         async Task StepAsync(int line)
         {

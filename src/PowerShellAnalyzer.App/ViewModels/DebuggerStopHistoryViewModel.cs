@@ -5,6 +5,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 {
     private DebuggerStopArchive.RecordedStop? _selectedStop;
+    private RunFilter _selectedRun;
+    private IReadOnlyList<DebuggerStopArchive.RecordedStop> _visibleStops;
     private DebuggerStopArchive.RecordedFrame? _selectedFrame;
     private DebuggerStopArchive.RecordedBreakpointHit? _selectedBreakpointHit;
     private DebuggerStopArchive.RecordedLocal? _selectedLocal;
@@ -21,6 +23,9 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? navigate = null)
     {
         Stops = stops;
+        _visibleStops = stops;
+        _selectedRun = new(null, "All runs");
+        Runs = [_selectedRun, .. stops.Select(stop => stop.RunNumber).Distinct().Select(number => new RunFilter(number, $"Run {number}"))];
         ContextLabel = contextLabel;
         Navigate = navigate;
         _selectedStop = initialBreakpointStopId is { } id ? stops.FirstOrDefault(stop => stop.StopId == id) : stops.FirstOrDefault();
@@ -30,9 +35,26 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     }
 
     public IReadOnlyList<DebuggerStopArchive.RecordedStop> Stops { get; }
+    public IReadOnlyList<DebuggerStopArchive.RecordedStop> VisibleStops => _visibleStops;
+    public IReadOnlyList<RunFilter> Runs { get; }
+    public bool HasMultipleRuns => Runs.Count > 2;
+    public RunFilter SelectedRun
+    {
+        get => _selectedRun;
+        set
+        {
+            if (value is null || !Runs.Any(run => ReferenceEquals(run, value)) || !SetProperty(ref _selectedRun, value)) return;
+            _visibleStops = value.RunNumber is { } number ? Stops.Where(stop => stop.RunNumber == number).ToArray() : Stops;
+            if (!_visibleStops.Any(stop => ReferenceEquals(stop, _selectedStop))) SelectedStop = _visibleStops.FirstOrDefault();
+            OnPropertyChanged(nameof(VisibleStops));
+            OnPropertyChanged(nameof(Summary));
+        }
+    }
     public string ContextLabel { get; }
     internal Func<DebuggerStopArchive.RecordedSourceTarget, Func<bool>, CancellationToken, Task<WorkspaceSymbolNavigation?>>? Navigate { get; }
-    public string Summary => Stops.FirstOrDefault() is { } latest && latest.Number > Stops.Count
+    public string Summary => SelectedRun.RunNumber is not null
+        ? $"{VisibleStops.Count} retained {(VisibleStops.Count == 1 ? "stop" : "stops")}"
+        : Stops.FirstOrDefault() is { } latest && latest.Number > Stops.Count
         ? $"{Stops.Count} latest of {latest.Number} stops"
         : $"{Stops.Count} recorded {(Stops.Count == 1 ? "stop" : "stops")}";
 
@@ -41,7 +63,7 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         get => _selectedStop;
         set
         {
-            if (ReferenceEquals(_selectedStop, value) || value is not null && !Stops.Any(stop => ReferenceEquals(stop, value))) return;
+            if (ReferenceEquals(_selectedStop, value) || value is not null && !_visibleStops.Any(stop => ReferenceEquals(stop, value))) return;
             _selectedStop = value;
             _selectedFrame = value?.ExecutionFrame;
             OnPropertyChanged(nameof(SelectedStop));
@@ -93,7 +115,7 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         OnPropertyChanged(nameof(Status));
     }
     public string FrameContext => SelectedFrame is { } frame && SelectedStop is { } stop
-        ? $"{frame.Role}  /  {frame.Function}  /  {stop.Reason}" : "";
+        ? (HasMultipleRuns ? $"{stop.RunLabel}  /  " : "") + $"{frame.Role}  /  {frame.Function}  /  {stop.Reason}" : "";
     public string LocalsTitle => SelectedFrame is { IsExecution: false } ? "Caller-frame locals" : "Execution-frame locals";
     public string LocalsHeading => _viewedLocal is { } local ? $"${local.Name}" : LocalsTitle;
     public string LocalsDetail => ViewedStructure is { } structure
@@ -180,14 +202,18 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     public bool IsComparing => _baseline is { } baseline && SelectedFrame is { HasVerifiedLocals: true } frame &&
         !ReferenceEquals(baseline.Frame, frame);
     public string BaselineLabel => _baseline is { } baseline
-        ? $"Baseline: {baseline.Stop.Label}" + (baseline.Frame.IsExecution ? "" : $" {baseline.Frame.Ordinal}") : "No baseline";
-    public string BaselineDetails => _baseline is { } baseline ? $"{baseline.Stop.Label} {baseline.Frame.Ordinal}\n{baseline.Frame.Details}"
+        ? $"Baseline: {CaptureLabel(baseline.Stop)}" + (baseline.Frame.IsExecution ? "" : $" {baseline.Frame.Ordinal}") : "No baseline";
+    public string BaselineDetails => _baseline is { } baseline ? $"{CaptureLabel(baseline.Stop)} {baseline.Frame.Ordinal}\n{baseline.Frame.Details}"
         : "Set a verified frame as the baseline, then select a different recorded frame.";
     public string ComparisonTitle => _baseline is { } baseline && SelectedStop is { } selected
         ? ReferenceEquals(baseline.Stop, selected)
-            ? $"{selected.Label}: {baseline.Frame.Ordinal} vs {SelectedFrame?.Ordinal}"
-            : $"{baseline.Stop.Label} vs {selected.Label}"
+            ? $"{CaptureLabel(selected)}: {baseline.Frame.Ordinal} vs {SelectedFrame?.Ordinal}"
+            : $"{CaptureLabel(baseline.Stop)} vs {CaptureLabel(selected)}"
         : "Compare locals";
+
+    private string CaptureLabel(DebuggerStopArchive.RecordedStop stop) => HasMultipleRuns ? $"{stop.RunLabel} / {stop.Label}" : stop.Label;
+
+    public sealed record RunFilter(long? RunNumber, string Label);
     public bool HasComparisonFrames => _baseline is { } baseline && SelectedFrame is { } selected &&
         (!baseline.Frame.IsExecution || !selected.IsExecution);
     public string ComparisonFrames => _baseline is { } baseline && SelectedFrame is { } selected

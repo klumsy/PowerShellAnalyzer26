@@ -71,7 +71,6 @@ public sealed partial class OwnedScriptDebuggerViewModel
         _immediateTranscript.Clear();
         ImmediateTranscript = string.Empty;
         ClearStop();
-        ResetStopHistory();
         Location = "No verified stop yet";
         SelectedTraceCapture = null;
         _traceCaptures.Clear();

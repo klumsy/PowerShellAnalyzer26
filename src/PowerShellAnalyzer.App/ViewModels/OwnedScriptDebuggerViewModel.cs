@@ -468,7 +468,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                 : launcher.LaunchAsync(SourcePath, sourceText, breakpoints, settings, token, breakOnErrors)).ConfigureAwait(false);
             await DispatchAsync(() =>
             {
-                if (!_closing)
+                if (!_closing && generation == _launchGeneration)
                 {
                     _invocation = invocation;
                 }
@@ -483,12 +483,13 @@ public sealed partial class OwnedScriptDebuggerViewModel(
                         ? CaptureStop(stopped.StopInfo) : null));
                 }
 
-                await DispatchAsync(() => ApplyEvents(invocation, batch), token).ConfigureAwait(false);
+                await DispatchAsync(() => ApplyEvents(invocation, generation, batch), token).ConfigureAwait(false);
                 batch.Clear();
             }
 
             await DispatchAsync(() =>
             {
+                if (generation != _launchGeneration) return;
                 _invocation = null;
                 if (!_closing && _phase != Phase.Finished)
                 {
@@ -516,9 +517,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     private static Task DispatchAsync(Action action, CancellationToken token) =>
         Dispatcher.UIThread.InvokeAsync(action, DispatcherPriority.Background, token).GetTask();
 
-    private void ApplyEvents(IOwnedScriptDebugInvocation invocation, IEnumerable<(SessionEvent Event, CapturedStop? Capture)> events)
+    private void ApplyEvents(IOwnedScriptDebugInvocation invocation, long generation, IEnumerable<(SessionEvent Event, CapturedStop? Capture)> events)
     {
-        if (_closing || !ReferenceEquals(_invocation, invocation))
+        if (_closing || generation != _launchGeneration || !ReferenceEquals(_invocation, invocation))
         {
             return;
         }
@@ -528,7 +529,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             switch (item)
             {
                 case DebuggerStoppedEvent stopped when capture is { StopId: > 0 } && _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
-                    ShowStop(capture, stopped.Timestamp);
+                    ShowStop(capture, stopped.Timestamp, generation);
                     break;
                 case DebuggerResumedEvent resumed when _phase is not (Phase.Detached or Phase.Stopping or Phase.Finished):
                     ClearStop();
@@ -619,7 +620,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         _ => null
     };
 
-    private void ShowStop(CapturedStop stop, DateTimeOffset timestamp)
+    private void ShowStop(CapturedStop stop, DateTimeOffset timestamp, long generation)
     {
         if (StopId != stop.StopId)
         {
@@ -634,7 +635,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         var reason = stop.WasRunToCursor ? "Run to Cursor target reached" : stop.WasOwnedScriptBreakpoint ? "Verified workspace breakpoint"
             : stop.WasPauseRequested ? "Pause requested" : "Verified stop";
         var rule = stop.HitDetail is { } detail ? $" ({detail})" : string.Empty;
-        RecordStop(stop, reason + rule, timestamp);
+        RecordStop(stop, reason + rule, timestamp, generation);
         var headline = stop.WasRunToCursor ? reason : $"{reason} {stop.StopId}";
         SetPhase(Phase.Paused, "Paused", $"{headline}{rule}. Locals are captured values, not live evaluations.");
         RefreshWatchFrame();

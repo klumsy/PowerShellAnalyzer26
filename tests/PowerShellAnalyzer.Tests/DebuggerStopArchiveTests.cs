@@ -6,6 +6,34 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DebuggerStopArchiveTests
 {
     [Fact]
+    public void RepeatedStopIdsAreScopedToAnExecutionAndAllRunsShareOneCapacity()
+    {
+        var archive = new DebuggerStopArchive();
+        var point = new BreakpointInfo(1, "", 1, 0, true);
+        var stop = new DebugStopInfo("", 0, 0, "", "", -1, [point], [], []) { StopId = 1, IsAttachedRunspace = true };
+        var withHit = DebuggerStopArchive.Project(stop);
+        var withoutHit = DebuggerStopArchive.Project(stop with { Breakpoints = [] });
+        var now = DateTimeOffset.UtcNow;
+        Assert.True(archive.Record(withHit, "First", now, runId: 10));
+        Assert.True(archive.LatestHasBreakpointHits(10, 1));
+        Assert.False(archive.LatestHasBreakpointHits(11, 1));
+        Assert.True(archive.Record(withoutHit, "Second", now, runId: 20));
+        Assert.False(archive.LatestHasBreakpointHits(20, 1));
+        Assert.False(archive.Record(withHit with { StopId = 99 }, "Late", now, runId: 10));
+        Assert.False(archive.Record(withHit, "Duplicate", now, runId: 20));
+        Assert.Equal(new long[] { 2, 1 }, archive.Capture().Select(item => item.RunNumber));
+
+        for (var id = 2; id <= DebuggerStopArchive.StopLimit; id++)
+            Assert.True(archive.Record(withoutHit with { StopId = id }, "Second", now, runId: 20));
+        var kept = archive.Capture();
+        Assert.Equal(DebuggerStopArchive.StopLimit, kept.Count);
+        Assert.All(kept, item => Assert.Equal(2, item.RunNumber));
+        Assert.Equal(33, kept[0].Number);
+        Assert.Equal(2, kept[^1].Number);
+        Assert.False(new DebuggerStopHistoryViewModel(kept, "Test").HasMultipleRuns);
+    }
+
+    [Fact]
     public void StoresDetachedDisplayMembersWithinPerLocalAndPerStopBudgets()
     {
         var children = Enumerable.Range(0, 80).Select(number =>
@@ -50,10 +78,10 @@ public sealed class DebuggerStopArchiveTests
         points[1] = new(42, "", 0, 0, true) { Kind = BreakpointKind.Command, Target = "Invoke-Relay", HasCustomAction = true };
         var stop = new DebugStopInfo("", 0, 0, "", "", -1, points, [], []) { StopId = 4, IsAttachedRunspace = true };
         var archive = new DebuggerStopArchive();
-        Assert.True(archive.Record(DebuggerStopArchive.Project(stop), "Attached runspace", DateTimeOffset.UtcNow));
-        Assert.True(archive.Record(DebuggerStopArchive.Project(stop with { StopId = 5 }), "Attached runspace", DateTimeOffset.UtcNow));
+        Assert.True(archive.Record(DebuggerStopArchive.Project(stop), "Attached runspace", DateTimeOffset.UtcNow, runId: 1));
+        Assert.True(archive.Record(DebuggerStopArchive.Project(stop with { StopId = 5 }), "Attached runspace", DateTimeOffset.UtcNow, runId: 1));
         points[0] = points[0] with { Condition = "$false" };
-        Assert.True(archive.Record(DebuggerStopArchive.Project(stop with { StopId = 6, Breakpoints = [] }), "Debugger stop", DateTimeOffset.UtcNow));
+        Assert.True(archive.Record(DebuggerStopArchive.Project(stop with { StopId = 6, Breakpoints = [] }), "Debugger stop", DateTimeOffset.UtcNow, runId: 1));
         var model = new DebuggerStopHistoryViewModel(archive.Capture(), "Test", initialBreakpointStopId: 4);
         Assert.True(model.ShowBreakpointHits);
         Assert.Equal("16 shown / 6 omitted", model.BreakpointHitSummary);
@@ -171,7 +199,7 @@ public sealed class DebuggerStopArchiveTests
             var frames = values.Select((value, index) => DebuggerStopArchive.ProjectFrame(index, index == 0,
                 "Invoke-Recursive", "test.ps1:5", null,
                 [new("reading", "Int32", value, null, null) { HasComparableValue = true }], 1, true)).ToArray();
-            Assert.True(archive.Record(new(id, frames[0], frames, 0), "Step", DateTimeOffset.UtcNow));
+            Assert.True(archive.Record(new(id, frames[0], frames, 0), "Step", DateTimeOffset.UtcNow, runId: 1));
         }
     }
 }

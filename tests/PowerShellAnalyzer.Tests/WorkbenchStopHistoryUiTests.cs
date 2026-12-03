@@ -160,7 +160,7 @@ public sealed class WorkbenchStopHistoryUiTests
         var frame = DebuggerStopArchive.ProjectFrame(0, true, "Test", "", null,
             [new("settings", "Hashtable", "0 entries", null, null) { Structure = new("0 entries", []) }], 1, true);
         var archive = new DebuggerStopArchive();
-        Assert.True(archive.Record(new(1, frame, [frame], 0), "Breakpoint", DateTimeOffset.UtcNow));
+        Assert.True(archive.Record(new(1, frame, [frame], 0), "Breakpoint", DateTimeOffset.UtcNow, runId: 1));
         var model = new DebuggerStopHistoryViewModel(archive.Capture(), "Test");
         var history = new DebuggerStopHistoryWindow { DataContext = model };
         var closed = history.ShowDialog(shell.Window);
@@ -580,11 +580,40 @@ public sealed class WorkbenchStopHistoryUiTests
         dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
         await vm.DebugDocumentCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => first.IsDebuggerStopped && first.CaptureDebuggerStopHistory().Count == 1);
-        var next = Assert.Single(first.CaptureDebuggerStopHistory());
-        Assert.Equal(1, next.Number);
+        await UiTestHost.WaitForAsync(() => first.IsDebuggerStopped && first.CaptureDebuggerStopHistory().Count == 3);
+        var next = first.CaptureDebuggerStopHistory()[0];
+        Assert.Equal((2L, 3L), (next.RunNumber, next.Number));
         Assert.Equal(3, next.Source?.MarkedLine);
         Assert.NotEqual(liveStop!.StopId, next.StopId);
+
+        liveStop = first.CurrentDebuggerStop;
+        frame = first.SelectedCallStackFrame;
+        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        dialog = await GetDialogAsync();
+        model = Assert.IsType<DebuggerStopHistoryViewModel>(dialog.DataContext);
+        var runs = dialog.FindControl<ComboBox>("StopHistoryRuns")!;
+        list = dialog.FindControl<ListBox>("StopHistoryList")!;
+        Assert.Equal(("All runs", 3), (model.SelectedRun.Label, list.ItemCount));
+        Assert.Equal(3, model.SelectedStop?.Number);
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        await PickRunAsync(2);
+        Assert.Equal(("Run 1", 2), (model.SelectedRun.Label, list.ItemCount));
+        Assert.Equal(2, model.SelectedStop?.Number);
+        Click(dialog, dialog.FindControl<Button>("StopHistorySetBaseline")!);
+        await PickRunAsync(1);
+        Assert.Equal(("Run 2", 1), (model.SelectedRun.Label, list.ItemCount));
+        Assert.Equal("Run 1 / Stop 2 vs Run 2 / Stop 3", model.ComparisonTitle);
+        var reading = Assert.Single(model.ComparisonRows, row => row.Name == "reading");
+        Assert.Equal(("34", "12"), (reading.BaselineValue, reading.SelectedValue));
+        Assert.Same(liveStop, first.CurrentDebuggerStop);
+        Assert.Same(frame, first.SelectedCallStackFrame);
+        Assert.Empty(second.CaptureDebuggerStopHistory());
+        await UiTestHost.WaitForAsync(() => dialog.ClientSize == new Size(600, 380));
+        Assert.True(runs.Bounds.Width + 16 < list.Bounds.Width);
+        Assert.True(list.Bounds.Height > 100);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "debugger-cross-run-comparison-600.png", shell.ContentRoot)));
+        dialog.Close();
         await vm.StopCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !first.IsBusy);
         await File.WriteAllTextAsync(path, "# file changed after the recording", token);
@@ -598,6 +627,16 @@ public sealed class WorkbenchStopHistoryUiTests
             DebuggerStopHistoryWindow? result = null;
             await UiTestHost.WaitForAsync(() => (result = window.OwnedWindows.OfType<DebuggerStopHistoryWindow>().SingleOrDefault()) is { IsVisible: true });
             return result!;
+        }
+
+        async Task PickRunAsync(int index)
+        {
+            await UiTestHost.WaitForAsync(() => runs.IsEffectivelyVisible && runs.Bounds.Width > 0);
+            Click(dialog, runs);
+            await UiTestHost.WaitForAsync(() => runs.IsDropDownOpen && runs.ContainerFromIndex(index)?.IsEffectivelyVisible == true);
+            var candidate = runs.ContainerFromIndex(index)!;
+            Click(TopLevel.GetTopLevel(candidate)!, candidate);
+            await UiTestHost.WaitForAsync(() => !runs.IsDropDownOpen && runs.SelectedIndex == index && ReferenceEquals(model.SelectedStop, list.SelectedItem));
         }
     }
 
