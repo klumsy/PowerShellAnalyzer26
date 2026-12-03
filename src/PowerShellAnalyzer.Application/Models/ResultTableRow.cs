@@ -38,6 +38,12 @@ public sealed class ResultTableRow
 
     public double? GetCapturedChartNumber(string columnName) => GetSortKey(columnName).ChartNumber;
 
+    public ResultRangeKind? GetCapturedRangeKind(string columnName)
+    {
+        var key = GetSortKey(columnName);
+        return key.FiniteNumber is not null ? ResultRangeKind.Number : key.CapturedDateTicks is not null ? ResultRangeKind.Date : null;
+    }
+
     public IEnumerable<string> CapturedNumericColumns => _typedSortKeys is null ? [] :
         _typedSortKeys.Where(pair => pair.Key != ResultTableColumn.OutputClassKey && pair.Value.FiniteNumber is not null)
             .Select(pair => pair.Key);

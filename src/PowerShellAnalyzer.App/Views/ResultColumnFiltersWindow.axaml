@@ -29,7 +29,7 @@
       <StackPanel Spacing="2">
         <TextBlock Text="RESULTS EXPLORER / GROUPED" Foreground="#8BDCD4" FontSize="10" FontWeight="SemiBold"/>
         <TextBlock Text="Filter by captured value" FontSize="19" FontWeight="SemiBold"/>
-        <TextBlock Text="Keep any checked value in each filtered column. All column filters must match."
+        <TextBlock Text="Keep checked values or a range in each column. All column filters must match."
                    Classes="facet-meta" TextWrapping="Wrap"/>
       </StackPanel>
       <Border Grid.Column="1" Background="#1C3041" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
@@ -48,8 +48,12 @@
               <DataTemplate x:DataType="vm:ResultColumnFiltersViewModel+Column">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" ToolTip.Tip="{Binding Label}">
                   <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Grid.Column="1" Text="Active" Foreground="#8BDCD4" FontSize="10"
-                             VerticalAlignment="Center" IsVisible="{Binding IsFiltered}"/>
+                  <Panel Grid.Column="1">
+                    <TextBlock Text="Active" Foreground="#8BDCD4" FontSize="10"
+                               VerticalAlignment="Center" IsVisible="{Binding IsFiltered}"/>
+                    <TextBlock Text="Fix range" Foreground="#FFC7AE" FontSize="10"
+                               VerticalAlignment="Center" IsVisible="{Binding HasRangeError}"/>
+                  </Panel>
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
@@ -57,7 +61,22 @@
         </Grid>
       </Border>
       <Border Grid.Column="1" Classes="facet-panel">
-        <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <Grid RowDefinitions="Auto,*">
+          <Border Background="#1C2836" Padding="8,5">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+              <TextBlock Text="Match by" Classes="facet-meta" VerticalAlignment="Center"/>
+              <ComboBox Grid.Column="1" x:Name="FacetMode" Classes="workbench-input" MinHeight="24" Padding="6,2"
+                        HorizontalAlignment="Stretch" ItemsSource="{Binding Modes}" SelectionChanged="OnModeChanged"
+                        IsEnabled="{Binding CanChangeMode}" AutomationProperties.Name="Result column filter mode">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ResultColumnFiltersViewModel+ModeChoice">
+                    <TextBlock Text="{Binding Label}"/>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+          </Border>
+          <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" IsVisible="{Binding IsValuesMode}">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="8,6">
             <TextBox x:Name="FacetSearch" Classes="workbench-input" Text="{Binding Search, Mode=TwoWay}"
                      PlaceholderText="Find a captured value" MaxLength="160" AutomationProperties.Name="Search captured values"
@@ -97,6 +116,37 @@
                     IsEnabled="{Binding CanBulkToggle}" Click="OnSelectShown" ToolTip.Tip="Check all values shown by the search"/>
             <Button Grid.Column="2" x:Name="FacetClearShown" Classes="workbench toolbar" Content="Clear shown"
                     IsEnabled="{Binding CanBulkToggle}" Click="OnClearShown" ToolTip.Tip="Uncheck all values shown by the search"/>
+          </Grid>
+          </Grid>
+          <Grid Grid.Row="1" RowDefinitions="*,Auto" IsVisible="{Binding IsRangeMode}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="12,10" Spacing="8">
+                <TextBlock Text="Inclusive bounds" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="Leave either bound blank to keep that end open." Classes="facet-meta" TextWrapping="Wrap"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Lower bound" Classes="facet-meta"/>
+                    <TextBox x:Name="FacetRangeLower" Classes="workbench-input" MinHeight="26" MaxLength="128"
+                             PlaceholderText="Unbounded" AutomationProperties.Name="Lower bound" IsEnabled="{Binding CanEditRange}"
+                             Text="{Binding LowerBound, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="Upper bound" Classes="facet-meta"/>
+                    <TextBox x:Name="FacetRangeUpper" Classes="workbench-input" MinHeight="26" MaxLength="128"
+                             PlaceholderText="Unbounded" AutomationProperties.Name="Upper bound" IsEnabled="{Binding CanEditRange}"
+                             Text="{Binding UpperBound, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="Use a decimal point, for example 12.5 or 1e3. Numeric text and non-finite values are excluded."
+                           Classes="facet-meta" TextWrapping="Wrap" IsVisible="{Binding !IsDateMode}"/>
+                <TextBlock Text="Use ISO dates or timestamps. An end date with no time includes the whole day. Offset timestamps are compared in UTC."
+                           Classes="facet-meta" TextWrapping="Wrap" IsVisible="{Binding IsDateMode}"/>
+                <TextBlock x:Name="FacetRangeError" Foreground="#FFC7AE" FontSize="11" TextWrapping="Wrap"
+                           IsVisible="{Binding HasRangeError}" Text="{Binding RangeError}" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </ScrollViewer>
+            <Button Grid.Row="1" x:Name="FacetResetRangeColumn" HorizontalAlignment="Left" Classes="workbench toolbar"
+                    Margin="8,5" Content="Reset column" IsEnabled="{Binding CanResetColumn}" Click="OnResetColumn"/>
           </Grid>
         </Grid>
       </Border>

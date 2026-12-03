@@ -13,6 +13,108 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class GroupedResultFilterUiTests
 {
     [AvaloniaFact]
+    public async Task RangesStageAcrossHighCardinalityAndDateColumnsInTheCompactDialog()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 880;
+        var runspace = Assert.Single(vm.Runspaces);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var (button, flyout, input, _, clear) = Controls(workspace);
+        runspace.CommandText = """
+            $start = [datetime]'2026-03-13T23:30:00'
+            foreach ($n in 1..540) {
+                [pscustomobject]@{ Relay = "Relay $n"; Sector = @('East', 'West')[$n % 2]; Latency = $n; CapturedAt = $start.AddMinutes($n) }
+            }
+            [pscustomobject]@{ Relay = 'Text reading'; Sector = 'East'; Latency = '520'; CapturedAt = $start.AddMinutes(520) }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        await UiTestHost.WaitForAsync(() => vm.CanFilterGroupedResults(runspace) && runspace.VisibleResultRows.Count == 541);
+        runspace.SelectedResultGrouping = "Sector";
+        await UiTestHost.WaitForAsync(() => vm.CanFilterGroupedResults(runspace));
+        var table = runspace.CachedResultProjection;
+        var history = runspace.ResultHistory;
+        vm.SetGroupedResultColumnVisible(runspace, "Latency", false);
+
+        await OpenFilterAsync(button, flyout, input);
+        Click(workspace.FindControl<Button>("ResultColumnFiltersButton")!);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Any());
+        var dialog = Assert.Single(window.OwnedWindows.OfType<ResultColumnFiltersWindow>());
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        var model = Assert.IsType<ResultColumnFiltersViewModel>(dialog.DataContext);
+        var mode = dialog.FindControl<ComboBox>("FacetMode")!;
+        var lower = dialog.FindControl<TextBox>("FacetRangeLower")!;
+        var upper = dialog.FindControl<TextBox>("FacetRangeUpper")!;
+        var apply = dialog.FindControl<Button>("FacetApply")!;
+        await SelectColumnAsync("Latency", "Number range");
+        Assert.False(model.CanSelectValues);
+        Assert.Empty(model.VisibleValues);
+        mode.SelectedItem = Assert.Single(model.Modes, choice => choice.Label == "Number range");
+        await UiTestHost.WaitForAsync(() => lower.IsEffectivelyVisible && lower.Bounds.Width > 0);
+        Assert.True(lower.Focus());
+        dialog.KeyTextInput("530");
+        Assert.True(upper.Focus());
+        dialog.KeyTextInput("525");
+        Assert.False(apply.IsEnabled);
+        Assert.Contains("minimum", model.RangeError, StringComparison.Ordinal);
+        Assert.Equal(541, runspace.VisibleResultRows.Count);
+
+        await SelectColumnAsync("CapturedAt", "Date range");
+        mode.SelectedItem = Assert.Single(model.Modes, choice => choice.Label == "Date range");
+        lower.Text = "2026-03-14T08:00:00Z";
+        upper.Text = "2026-03-14T08:15:00Z";
+        Assert.False(model.CanApply);
+        await SelectColumnAsync("Latency", "Number range");
+        Assert.Equal("530", lower.Text);
+        Assert.Equal("525", upper.Text);
+        lower.Text = "510";
+        upper.Text = "530";
+        await UiTestHost.WaitForAsync(() => model.CanApply && apply.IsEnabled && model.ActiveLabel == "2 columns filtered" &&
+            mode.SelectedItem is ResultColumnFiltersViewModel.ModeChoice { Label: "Number range" } &&
+            mode.GetVisualDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible && text.Text == "Number range"));
+        Assert.Equal(541, runspace.VisibleResultRows.Count);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-filter-range-compact.png", shell.ContentRoot)));
+
+        Assert.True(upper.Focus());
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && runspace.VisibleResultRows.Count == 16);
+        Assert.Equal(Enumerable.Range(510, 16), runspace.VisibleResultRows.Select(row => int.Parse(row["Latency"], System.Globalization.CultureInfo.InvariantCulture)).Order());
+        Assert.DoesNotContain(runspace.VisibleResultRows, row => row["Relay"] == "Text reading");
+        Assert.Same(history, runspace.ResultHistory);
+        Assert.Same(table, runspace.CachedResultProjection);
+        Assert.DoesNotContain("Latency", runspace.GetDisplayedGroupedResultColumns());
+        Assert.Equal("Sector", runspace.SelectedResultGrouping);
+
+        await OpenFilterAsync(button, flyout, input);
+        Click(workspace.FindControl<Button>("ResultColumnFiltersButton")!);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Any(filter => filter.IsVisible));
+        var reopened = window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Single(filter => filter.IsVisible);
+        var reopenedModel = Assert.IsType<ResultColumnFiltersViewModel>(reopened.DataContext);
+        reopenedModel.SelectedColumn = reopenedModel.Columns.Single(column => column.Label == "Latency");
+        var reset = reopened.FindControl<Button>("FacetResetRangeColumn")!;
+        await UiTestHost.WaitForAsync(() => reset.IsEffectivelyVisible && reset.IsEnabled && reset.Bounds.Width > 0);
+        Assert.Equal("510", reopened.FindControl<TextBox>("FacetRangeLower")!.Text);
+        Click(reset);
+        Assert.Equal("1 column filtered", reopenedModel.ActiveLabel);
+        Click(reopened.FindControl<Button>("FacetApply")!);
+        await UiTestHost.WaitForAsync(() => !reopened.IsVisible && runspace.VisibleResultRows.Count == 17);
+        Assert.Contains(runspace.VisibleResultRows, row => row["Relay"] == "Text reading");
+
+        await OpenFilterAsync(button, flyout, input);
+        Click(clear);
+        await UiTestHost.WaitForAsync(() => !runspace.HasGroupedResultFilter && runspace.VisibleResultRows.Count == 541);
+
+        async Task SelectColumnAsync(string name, string expectedMode)
+        {
+            model.SelectedColumn = Assert.Single(model.Columns, column => column.Label == name);
+            await UiTestHost.WaitForAsync(() => model.CanChangeMode && model.Modes.Any(choice => choice.Label == expectedMode));
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ColumnsStageTypedChoicesWithCountsAndCombineWithTheExistingTextFilter()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

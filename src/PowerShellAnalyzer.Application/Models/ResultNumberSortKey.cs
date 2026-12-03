@@ -27,6 +27,10 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
     internal bool IsFinite => _kind == Kind.Finite;
     internal (BigInteger Numerator, BigInteger Denominator, bool Floating) FiniteRatio => (_numerator, _denominator, _floating);
 
+    internal static ResultNumberSortKey DecimalBound(BigInteger significand, int exponent) => exponent >= 0
+        ? new(Kind.Finite, significand * BigInteger.Pow(10, exponent), BigInteger.One, double.NaN)
+        : new(Kind.Finite, significand, BigInteger.Pow(10, -exponent), double.NaN);
+
     public static ResultNumberSortKey? Capture(object value) => value switch
     {
         sbyte number => Integer(number),

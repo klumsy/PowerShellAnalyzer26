@@ -29,6 +29,7 @@ internal readonly struct ResultSortKey
     internal bool IsNumber => _kind == Kind.Number;
     internal double? ChartNumber => _kind == Kind.Number ? _number.ChartNumber : null;
     internal ResultNumberSortKey? FiniteNumber => _kind == Kind.Number && _number.IsFinite ? _number : null;
+    internal long? CapturedDateTicks => _kind == Kind.Date ? _ticks : null;
 
     public static ResultSortKey Display(string text) => new(Kind.Display, display: text);
     public static ResultSortKey OutputClass(string text, Type? type) =>

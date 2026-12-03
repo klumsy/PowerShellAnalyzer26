@@ -17,6 +17,7 @@ public partial class ResultColumnFiltersWindow : Window
 
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _load;
+    private bool _syncingMode;
     private Func<IReadOnlyList<ResultColumnPredicate>, CancellationToken, Task<bool>>? _apply;
     private ResultColumnFiltersViewModel? Model => DataContext as ResultColumnFiltersViewModel;
 
@@ -70,7 +71,15 @@ public partial class ResultColumnFiltersWindow : Window
                 var facet = await Task.Run(() => ResultColumnFacet.Read(table, column.Key, request.Token), request.Token);
                 if (!request.IsCancellationRequested && ReferenceEquals(_load, request) && isCurrent())
                 {
-                    model.SetFacet(column, facet);
+                    // Replacing the modes can clear ComboBox selection. Restore the exact staged choice
+                    // after installing the new list, without interpreting the reset as user input.
+                    _syncingMode = true;
+                    try
+                    {
+                        model.SetFacet(column, facet);
+                        FacetMode.SelectedItem = model.SelectedMode;
+                    }
+                    finally { _syncingMode = false; }
                     FacetValues.SelectedIndex = facet.Values.Count > 0 ? 0 : -1;
                 }
             }
@@ -80,6 +89,12 @@ public partial class ResultColumnFiltersWindow : Window
                 if (ReferenceEquals(_load, request)) _load = null;
             }
         }
+    }
+
+    private void OnModeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncingMode && ReferenceEquals(e.Source, FacetMode) && Model is { } model &&
+            FacetMode.SelectedItem is ResultColumnFiltersViewModel.ModeChoice mode) model.SelectedMode = mode;
     }
 
     private async void OnApply(object? sender, RoutedEventArgs e)
@@ -107,6 +122,11 @@ public partial class ResultColumnFiltersWindow : Window
         {
             e.Handled = true;
             Close();
+        }
+        else if (e.Key == Key.Enter && (FacetRangeLower.IsFocused || FacetRangeUpper.IsFocused))
+        {
+            e.Handled = true;
+            OnApply(sender, e);
         }
         else if (e.Key == Key.Down && FacetSearch.IsFocused && Model is { CanSelectValues: true } && FacetValues.Items.Count > 0)
         {
