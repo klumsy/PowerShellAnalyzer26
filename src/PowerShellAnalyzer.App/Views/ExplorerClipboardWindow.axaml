@@ -1,0 +1,51 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.ExplorerClipboardWindow" x:DataType="vm:ExplorerClipboardReview"
+        Title="Paste Files" Width="535" MinWidth="395" SizeToContent="Height" MaxHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="9">
+    <Grid ColumnDefinitions="25,*" ColumnSpacing="9">
+      <Border Width="25" Height="25" Background="#1A3547" CornerRadius="5" VerticalAlignment="Top">
+        <PathIcon Width="13" Height="13" Foreground="#98DAFF" Data="M3,2 H5 V0 H10 V2 H12 V14 H3 Z M4,4 V13 H11 V4 Z M6,1 V3 H9 V1 Z"/>
+      </Border>
+      <StackPanel Grid.Column="1" Spacing="3">
+        <TextBlock Text="{Binding Caption}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock Text="Copy files and folders from the system clipboard. Originals stay in place."
+                   FontSize="12" Foreground="#B6C5D8" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="1" Background="#172938" CornerRadius="4" Padding="8,6">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+        <TextBlock Text="Destination" FontSize="11" FontWeight="SemiBold" Foreground="#98DAFF"/>
+        <TextBlock Grid.Column="1" Text="{Binding Destination}" TextTrimming="LeadingCharacterEllipsis"
+                   ToolTip.Tip="{Binding Destination}" AutomationProperties.Name="Import destination"/>
+      </Grid>
+    </Border>
+    <Border Grid.Row="2" Background="#131C27" BorderBrush="#324456" BorderThickness="1" CornerRadius="4">
+      <ScrollViewer MaxHeight="210" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <ItemsControl ItemsSource="{Binding Entries}" AutomationProperties.Name="Clipboard items to copy">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ExplorerClipboardReview+Entry">
+              <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="2" Margin="8,5">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="1" Text="{Binding Kind}" Foreground="#9CAFBE" FontSize="11"/>
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Source}" Foreground="#9CAFBE" FontSize="11"
+                           TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Source}"/>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+    <TextBlock Grid.Row="3" x:Name="ClipboardImportNotice" IsVisible="False" TextWrapping="Wrap"
+               Foreground="#F4BE86" AutomationProperties.LiveSetting="Polite"/>
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock VerticalAlignment="Center" Text="Existing items are never overwritten."
+                 FontSize="11" Foreground="#9CAFBE" TextWrapping="Wrap"/>
+      <Button Grid.Column="1" x:Name="ClipboardImportCancel" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancel"/>
+      <Button Grid.Column="2" x:Name="ClipboardImportCopy" Classes="workbench toolbar" Content="{Binding Action}" Click="OnCopy"/>
+    </Grid>
+  </Grid>
+</Window>

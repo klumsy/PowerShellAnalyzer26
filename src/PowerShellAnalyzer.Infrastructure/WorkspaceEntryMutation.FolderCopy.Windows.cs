@@ -8,20 +8,15 @@ internal static partial class WorkspaceEntryMutation
     private const uint WindowsCopyDelete = 0x10000, WindowsCopyRead = 0x80000000, WindowsCopyWrite = 0x40000000;
     private const uint WindowsReadAttributes = 0x80, WindowsShareRead = 1, WindowsShareWrite = 2;
 
-    private static void CopyWindowsFolder(string workspace, string[] source, string[] destination, string temporary,
+    private static void CopyWindowsFolder(string sourceRoot, string[] source, string workspace, string[] destination, string temporary,
         string name, FolderCopyBudget budget)
     {
-        var drive = Path.GetPathRoot(workspace)!;
-        if (drive.Length != 3 || drive[1] != ':') throw new IOException("Folder copy requires a local workspace drive.");
         var pins = new List<SafeFileHandle>();
         try
         {
-            Pin(drive);
-            var rootParts = Path.GetRelativePath(drive, workspace).Split(Path.DirectorySeparatorChar);
-            var root = Descend(drive, rootParts.Where(part => part != "."));
-            var from = Descend(root, source);
+            var from = PinWindowsCopyPath(sourceRoot, source, pins, budget.Token);
             var sourceIdentity = GetWindowsCopyIdentity(pins[^1], directory: true);
-            var to = Descend(root, destination, sourceIdentity);
+            var to = PinWindowsCopyPath(workspace, destination, pins, budget.Token, sourceIdentity);
             var tempPath = Path.Combine(to, temporary);
             CreateWindowsFolderExclusive(tempPath);
             using var stage = OpenWindowsCopy(tempPath, directory: true, WindowsCopyDelete);
@@ -44,24 +39,6 @@ internal static partial class WorkspaceEntryMutation
         finally
         {
             foreach (var pin in pins) pin.Dispose();
-        }
-
-        void Pin(string path)
-        {
-            budget.Token.ThrowIfCancellationRequested();
-            pins.Add(OpenWindowsCopy(path, directory: true));
-        }
-
-        string Descend(string cursor, IEnumerable<string> parts, WindowsCopyIdentity? forbidden = null)
-        {
-            foreach (var part in parts)
-            {
-                cursor = Path.Combine(cursor, part);
-                Pin(cursor);
-                if (forbidden is { } id && GetWindowsCopyIdentity(pins[^1], directory: true) == id)
-                    throw new IOException("A folder cannot be pasted into itself or one of its children.");
-            }
-            return cursor;
         }
 
         void CopyTree(string from, string to, List<WindowsCopiedEntry> entries, int depth)
@@ -95,6 +72,31 @@ internal static partial class WorkspaceEntryMutation
                     budget.Copy(reader, writer);
                 }
             }
+        }
+    }
+
+    private static string PinWindowsCopyPath(string root, string[] segments, List<SafeFileHandle> pins, CancellationToken token,
+        WindowsCopyIdentity? forbidden = null)
+    {
+        var drive = Path.GetPathRoot(root)!;
+        if (drive.Length != 3 || drive[1] != ':') throw new IOException("Copy requires a local drive.");
+        var cursor = drive;
+        Pin(cursor);
+        var parts = Path.GetRelativePath(drive, root).Split(Path.DirectorySeparatorChar).Where(part => part != ".");
+        foreach (var part in parts.Concat(segments))
+        {
+            cursor = Path.Combine(cursor, part);
+            Pin(cursor);
+        }
+        return cursor;
+
+        void Pin(string path)
+        {
+            token.ThrowIfCancellationRequested();
+            var handle = OpenWindowsCopy(path, directory: true);
+            pins.Add(handle);
+            if (forbidden is { } id && GetWindowsCopyIdentity(handle, directory: true) == id)
+                throw new IOException("A folder cannot be pasted into itself or one of its children.");
         }
     }
 

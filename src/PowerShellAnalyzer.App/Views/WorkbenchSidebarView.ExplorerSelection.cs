@@ -254,6 +254,15 @@ public partial class WorkbenchSidebarView
         return owner.CaptureExplorerPaste(destination, () => version == _explorerSelectionVersion && ReferenceEquals(DataContext, owner));
     }
 
+    private Task PasteClipboardForViewAsync(MainWindowViewModel owner, FileExplorerItemViewModel destination)
+    {
+        var version = _explorerSelectionVersion;
+        return TopLevel.GetTopLevel(this) is MainWindow window
+            ? window.ShowExplorerClipboardImportAsync(destination, () => version == _explorerSelectionVersion &&
+                IsEffectivelyVisible && ReferenceEquals(DataContext, owner))
+            : Task.CompletedTask;
+    }
+
     private static ContextMenu CreateExplorerRowMenu(TreeViewItem row, bool fromPointer)
     {
         var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom };

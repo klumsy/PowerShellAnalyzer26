@@ -18,32 +18,43 @@ internal static partial class WorkspaceEntryMutation
     internal static void CopyDirectory(string workspace, string[] sourceParent, string[] destinationParent,
         string sourceName, string copyName, CancellationToken token)
     {
+        if (!WorkspaceEntryName.IsPortable(copyName)) throw new ArgumentException("Copy requires a single portable name.");
+        CopyDirectoryFrom(workspace, sourceParent, sourceName, workspace, destinationParent, copyName, token);
+    }
+
+    private static void CopyDirectoryFrom(string sourceRoot, string[] sourceParent, string sourceName, string workspace,
+        string[] destinationParent, string copyName, CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
-        if (!Path.IsPathFullyQualified(workspace) || !IsComponent(sourceName) || !WorkspaceEntryName.IsPortable(copyName) ||
+        if (!Path.IsPathFullyQualified(workspace) || !Path.IsPathFullyQualified(sourceRoot) ||
+            !IsComponent(sourceName) || !IsComponent(copyName) ||
             sourceParent.Any(part => !IsComponent(part)) || destinationParent.Any(part => !IsComponent(part)))
             throw new ArgumentException("Copy requires an existing workspace folder and a single portable name.");
 
         string[] source = [.. sourceParent, sourceName];
-        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        if (source.Length <= destinationParent.Length && source.SequenceEqual(destinationParent.Take(source.Length), comparer))
+        workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
+        sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
+        var sourcePath = NormalizeMacSystemPath(Path.Combine(sourceRoot, Path.Combine(source)));
+        var destination = NormalizeMacSystemPath(Path.Combine(workspace, Path.Combine(destinationParent)));
+        var relative = Path.GetRelativePath(sourcePath, destination);
+        if (!Path.IsPathFullyQualified(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new IOException("A folder cannot be pasted into itself or one of its children.");
 
-        workspace = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         var temporary = $".psa-copy-{Guid.NewGuid():N}.tmp";
         var budget = new FolderCopyBudget(token);
         if (OperatingSystem.IsWindows())
-            CopyWindowsFolder(workspace, source, destinationParent, temporary, copyName, budget);
+            CopyWindowsFolder(sourceRoot, source, workspace, destinationParent, temporary, copyName, budget);
         else
-            CopyUnixFolder(workspace, source, destinationParent, temporary, copyName, budget);
+            CopyUnixFolder(sourceRoot, source, workspace, destinationParent, temporary, copyName, budget);
     }
 
-    private static void CopyUnixFolder(string workspace, string[] source, string[] destination, string temporary,
+    private static void CopyUnixFolder(string sourceRoot, string[] source, string workspace, string[] destination, string temporary,
         string name, FolderCopyBudget budget)
     {
         var token = budget.Token;
         var flags = GetUnixDirectoryFlags();
         using var root = OpenUnixParent(workspace, [], token);
-        using var from = DescendUnixParent(OpenCopyAt(root, ".", flags), source, flags, token);
+        using var from = OpenSource(root);
         if (UnixWorkspaceSearchAnchor.GetStat(from) is not { } sourceStat) throw new IOException(UnlinkedCopyEntry);
         using var to = OpenDestination();
         var stage = CreateUnixFolder(to, temporary, flags);
@@ -71,12 +82,16 @@ internal static partial class WorkspaceEntryMutation
             using var currentRoot = OpenUnixParent(workspace, [], token);
             if (UnixWorkspaceSearchAnchor.GetStat(currentRoot)?.Identity != UnixWorkspaceSearchAnchor.GetStat(root)?.Identity)
                 throw new IOException("The workspace moved while the folder was being copied.");
-            using var currentSource = DescendUnixParent(OpenCopyAt(currentRoot, ".", flags), source, flags, token);
+            using var currentSource = OpenSource(currentRoot);
             using var currentDestination = DescendUnixParent(OpenCopyAt(currentRoot, ".", flags), destination, flags, token);
             if (UnixWorkspaceSearchAnchor.GetStat(currentSource)?.Identity != sourceStat.Identity ||
                 UnixWorkspaceSearchAnchor.GetStat(currentDestination)?.Identity != UnixWorkspaceSearchAnchor.GetStat(to)?.Identity)
                 throw new IOException("The source or destination moved while the folder was being copied.");
         }
+
+        SafeFileHandle OpenSource(SafeFileHandle workspaceAnchor) => sourceRoot == workspace
+            ? DescendUnixParent(OpenCopyAt(workspaceAnchor, ".", flags), source, flags, token)
+            : OpenUnixParent(sourceRoot, source, token);
         SafeFileHandle OpenDestination()
         {
             var parent = OpenCopyAt(root, ".", flags);

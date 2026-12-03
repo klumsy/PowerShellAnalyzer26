@@ -132,6 +132,8 @@
                 <MenuItem x:Name="AutoRefreshExplorerMenuItem" Header="Auto-Refresh Explorer"
                           ToggleType="CheckBox" IsChecked="{Binding AutoRefreshFileExplorer, Mode=TwoWay}"/>
                 <MenuItem x:Name="OpenFolderMenuItem" Header="Open Folder..." Click="OnOpenFolderMenuItemClick" InputGesture="Ctrl+Shift+O"/>
+                <MenuItem x:Name="PasteClipboardIntoWorkspaceMenuItem" Header="Paste Clipboard Files into Workspace..."
+                          Click="OnPasteClipboardIntoWorkspace" IsEnabled="{Binding IsFileExplorerVisible}"/>
                 <MenuItem x:Name="RecentWorkspaceMenuItem" Header="Open Recent..." Click="OnRecentWorkspaceClick"/>
                 <MenuItem x:Name="CloseFileMenuItem" Header="Close File" Command="{Binding CloseSelectedDocumentCommand}" InputGesture="Ctrl+W"/>
                 <MenuItem x:Name="ReopenClosedEditorMenuItem" Header="Reopen Closed Editor"

@@ -56,6 +56,10 @@ public interface IWorkspaceFileService
         string sourceName, string copyName, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Workspace folder copying is unavailable.");
 
+    Task ImportLocalEntryAsync(string sourcePath, bool isDirectory, string workspaceRoot, IReadOnlyList<string> destinationParent,
+        string name, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Clipboard file import is unavailable.");
+
     Task WriteNewResultsCsvAsync(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
         CancellationToken cancellationToken = default) => throw new NotSupportedException("Results export is unavailable.");
 }

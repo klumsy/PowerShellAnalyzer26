@@ -217,6 +217,11 @@ public partial class WorkbenchSidebarView : UserControl
             if (SidebarExplorerTree.IsKeyboardFocusWithin && SidebarExplorerTree.SelectedItems.Count <= 1)
                 FocusExplorer(viewModel);
         }
+        else if (e is { Key: Key.V, KeyModifiers: KeyModifiers.Control or KeyModifiers.Meta } && !viewModel.HasExplorerTransfer)
+        {
+            e.Handled = true;
+            await PasteClipboardForViewAsync(viewModel, item);
+        }
         // Shift can be released before F10-up, so use the modifiers on the press.
         else if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } &&
             ReferenceEquals(SidebarExplorerTree.SelectedItem, item) && TopLevel.GetTopLevel(this) is Window renameOwner &&
@@ -453,6 +458,16 @@ public partial class WorkbenchSidebarView : UserControl
                     await paste();
             };
             actions.Add(pasteAction);
+        }
+        if (topLevel is MainWindow)
+        {
+            var clipboardImport = new MenuItem { Header = "Paste Files from Clipboard..." };
+            if (!viewModel.HasExplorerTransfer) clipboardImport.InputGesture = new KeyGesture(Key.V, transferModifier);
+            clipboardImport.Click += async (_, _) =>
+            {
+                if (IsCurrent()) await PasteClipboardForViewAsync(viewModel, item);
+            };
+            actions.Add(clipboardImport);
         }
         actions.Add(new Separator());
 

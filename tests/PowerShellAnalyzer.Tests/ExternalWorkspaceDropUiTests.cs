@@ -173,7 +173,7 @@ public sealed class ExternalWorkspaceDropUiTests
 
     // Headless has no desktop storage provider, and Avalonia seals its storage interfaces.
     // Use the pinned framework's real filesystem payload implementation only in the fixture.
-    private static IStorageItem LocalItem(string path) => Assert.IsAssignableFrom<IStorageItem>(
+    internal static IStorageItem LocalItem(string path) => Assert.IsAssignableFrom<IStorageItem>(
         typeof(IStorageItem).Assembly.GetType("Avalonia.Platform.Storage.FileIO.StorageProviderHelpers", throwOnError: true)!
             .GetMethod("TryCreateBclStorageItem", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [path]));
 

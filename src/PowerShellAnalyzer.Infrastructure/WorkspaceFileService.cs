@@ -226,6 +226,14 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
             cancellationToken), cancellationToken);
     }
 
+    public Task ImportLocalEntryAsync(string sourcePath, bool isDirectory, string workspaceRoot, IReadOnlyList<string> destinationParent,
+        string name, CancellationToken cancellationToken = default)
+    {
+        var to = destinationParent.ToArray();
+        return Task.Run(() => WorkspaceEntryMutation.Import(sourcePath, isDirectory, workspaceRoot, to, name, cancellationToken),
+            cancellationToken);
+    }
+
     private static void WriteNewResultsCsv(string path, IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows,
         CancellationToken token)
     {
