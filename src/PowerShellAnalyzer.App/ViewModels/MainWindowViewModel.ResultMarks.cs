@@ -61,6 +61,21 @@ public sealed partial class MainWindowViewModel
         IsCurrentMarkedRunspace(runspace) && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
         ReferenceEquals(runspace.ResultHistory, review.History) && runspace.ResultMarkRevision == review.Revision;
 
+    internal async Task<InspectorComparisonViewModel?> CompareMarkedResultPropertiesAsync(RunspaceTabViewModel runspace,
+        MarkedResultReview review, string baselineLabel, string currentLabel, CancellationToken token)
+    {
+        if (review.Rows is not [var baseline, var current] || !IsCurrent()) return null;
+        var pair = await runspace.Session.CompareStoredOutputsAsync(baselineLabel, baseline.Source, currentLabel, current.Source, token);
+        return pair is not null && IsCurrent()
+            ? new InspectorComparisonViewModel(pair.Baseline, pair.Current, pair.Rows, isMarkedResults: true)
+            : null;
+
+        bool IsCurrent() => !token.IsCancellationRequested && IsCurrentMarkedResultReview(runspace, review) &&
+            runspace.CachedResultProjection is { } table && review.Rows.All(row => row.OutputIndex >= 0 &&
+                row.OutputIndex < table.Rows.Count && row.OutputIndex < runspace.ResultRows.Count &&
+                ReferenceEquals(row, table.Rows[row.OutputIndex]) && ReferenceEquals(row.Source, runspace.ResultRows[row.OutputIndex]));
+    }
+
     internal async Task ExportMarkedResultCsvAsync(RunspaceTabViewModel runspace, MarkedResultReview review,
         CancellationToken cancellationToken)
     {

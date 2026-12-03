@@ -5,7 +5,8 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class InspectorComparisonViewModel(
     CapturedPropertyComparison.Snapshot baseline,
     CapturedPropertyComparison.Snapshot current,
-    IReadOnlyList<CapturedPropertyComparison.Row> rows) : ViewModelBase
+    IReadOnlyList<CapturedPropertyComparison.Row> rows,
+    bool isMarkedResults = false) : ViewModelBase
 {
     private readonly IReadOnlyList<CapturedPropertyComparison.Row> _differences = rows
         .Where(static row => row.Kind != CapturedPropertyComparison.Difference.SameDisplay).ToArray();
@@ -14,12 +15,18 @@ public sealed class InspectorComparisonViewModel(
     private IReadOnlyList<CapturedPropertyComparison.Row>? _filtered;
 
     public string BaselineLabel => baseline.Label;
+    public bool IsMarkedResults => isMarkedResults;
+    public string SourceHeading => IsMarkedResults ? "RESULTS / COMPARE" : "PROPERTIES / COMPARE";
     public string BaselineType => baseline.TypeLabel;
     public string BaselineTypeCaption => TypeCaption(baseline);
     public string CurrentLabel => current.Label;
     public string CurrentType => current.TypeLabel;
     public string CurrentTypeCaption => TypeCaption(current);
     public bool HasNestedPaths { get; } = rows.Any(row => row.IsNested || row.CoverageNotice is not null);
+    public bool ShowFilter => HasNestedPaths || IsMarkedResults;
+    public string Coverage => !baseline.HasCompleteProperties || !current.HasCompleteProperties
+        ? "Some properties were not captured. Missing values on a partial side are not assumed absent."
+        : "Only captured values are compared. Array slots are matched by index.";
 
     public string Summary { get; } = $"{rows.Count(row => row.IsChanged)} changed  /  {rows.Count(row => row.IsAdded)} added  /  " +
         $"{rows.Count(row => row.IsRemoved)} removed  /  {rows.Count(row => row.Kind == CapturedPropertyComparison.Difference.Unavailable)} unavailable";

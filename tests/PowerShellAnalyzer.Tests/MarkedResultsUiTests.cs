@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Management.Automation;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -5,9 +7,11 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -19,6 +23,144 @@ public sealed class MarkedResultsUiTests
         [pscustomobject]@{ Name = 'West relay'; Area = 'West'; Score = 90; Detail = @{ State = 'queued' } }
         [pscustomobject]@{ Name = 'East relay'; Area = 'East'; Score = 15; Detail = @{ State = 'watch' } }
         """;
+
+    [AvaloniaFact]
+    public async Task MarkedPairComparesNestedValuesWithoutSelectingNewTargetsOrReadingGetters()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var token = TestContext.Current.CancellationToken;
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var owner = vm.SelectedRunspace!;
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var other = vm.SelectedRunspace!;
+        vm.SelectedRunspace = owner;
+        var getterCalls = new ConcurrentQueue<int>();
+        var session = Assert.IsType<PowerShellSession>(owner.Session);
+        await UiTestHost.WaitForAsync(() =>
+        {
+            try { session.NativeRunspace.SessionStateProxy.SetVariable("markedGetterCalls", getterCalls); return true; }
+            catch (PSInvalidOperationException) { return false; }
+        });
+        owner.SetResultGroupingKeys([]);
+        owner.CommandText = """
+            $first = [pscustomobject]@{
+                Name = 'Harbor relay / before'; Status = 'Queued'; Reading = 41
+                Calibration = [ordered]@{ 'west spare' = 'Ready'; Tolerance = 0.15; Samples = @(12, 15) }
+                Legacy = 'Manual reset'
+            }
+            $last = [pscustomobject]@{
+                Name = 'Harbor relay / after'; Status = 'Ready'; Reading = '41'
+                Calibration = [ordered]@{ 'west spare' = 'Replaced'; Tolerance = 0.07; Samples = @(12, 18, 21) }
+                Reviewed = $true
+            }
+            foreach ($relay in @($first, $last)) {
+                $relay | Add-Member ScriptProperty HealthCheck { $global:markedGetterCalls.Enqueue(1); 'live read' }
+                $relay
+            }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.CachedResultProjection?.Rows.Count == 2);
+        owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var grid = Find<TreeDataGrid>(window, "ResultsTreeGrid");
+        await FocusOutputAsync(grid, 1);
+        Press(window, Key.Space, PhysicalKey.Space);
+        await FocusOutputAsync(grid, 0);
+        Press(window, Key.Space, PhysicalKey.Space);
+        await UiTestHost.WaitForAsync(() => owner.MarkedResultCount == 2);
+        Assert.True(await vm.SetGroupedResultFilterAsync(owner, "after", static () => true, token));
+        owner.CommandText = "# retained command draft";
+        var selected = owner.SelectedResultRow;
+        var inspector = owner.SelectedInspectorTarget;
+        var inspectorBaseline = owner.InspectorBaseline;
+        var execution = owner.LatestExecutionRequestId;
+        var previousCalls = getterCalls.Count;
+
+        var review = await OpenReviewAsync(window);
+        review.Width = review.MinWidth;
+        var compare = review.FindControl<Button>("CompareMarks")!;
+        await UiTestHost.WaitForAsync(() => compare.IsEnabled && compare.Bounds.Width > 0);
+        Raise(compare);
+        await UiTestHost.WaitForAsync(() => review.OwnedWindows.OfType<InspectorComparisonWindow>().Any(window => window.IsVisible));
+        var comparison = Assert.Single(review.OwnedWindows.OfType<InspectorComparisonWindow>());
+        comparison.Width = comparison.MinWidth;
+        var model = Assert.IsType<InspectorComparisonViewModel>(comparison.DataContext);
+        Assert.Equal("#1  Harbor relay / before", model.BaselineLabel);
+        Assert.Equal("#2  Harbor relay / after", model.CurrentLabel);
+        var reading = Assert.Single(model.VisibleRows, row => row.Name == "Reading");
+        Assert.Equal(("41  [Int32]", "41  [String]"), (reading.BaselineCell, reading.CurrentCell));
+        Assert.Contains(model.VisibleRows, row => row.Name == "HealthCheck" && row.Status == "Unavailable");
+        Assert.Contains(model.VisibleRows, row => row.Name == "$.Calibration['Samples'][2]" && row.IsAdded);
+        Assert.Contains(model.VisibleRows, row => row.Name == "Legacy" && row.IsRemoved);
+
+        var filter = comparison.FindControl<TextBox>("ComparisonFilter")!;
+        Assert.True(filter.IsFocused);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(comparison, "results-marked-property-diff.png", shell.ContentRoot)));
+        var columns = comparison.FindControl<DataGrid>("ComparisonGrid")!.Columns;
+        Assert.True(columns[1].ActualWidth >= 175 && columns[1].ActualWidth > columns[2].ActualWidth);
+        Assert.Equal(columns[2].ActualWidth, columns[3].ActualWidth, precision: 1);
+        filter.Text = "west spare";
+        var changed = Assert.Single(model.VisibleRows);
+        Assert.Equal(("$.Calibration['west spare']", "Ready", "Replaced"), (changed.Name, changed.BaselineValue, changed.CurrentValue));
+        Press(comparison, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => !comparison.IsVisible && review.IsVisible && compare.IsEnabled);
+        Assert.Equal(previousCalls, getterCalls.Count);
+        Assert.Equal(execution, owner.LatestExecutionRequestId);
+        Assert.Equal([0, 1], owner.MarkedResultIndexes);
+        Assert.Equal("# retained command draft", owner.CommandText);
+        Assert.Same(selected, owner.SelectedResultRow);
+        Assert.Same(inspector, owner.SelectedInspectorTarget);
+        Assert.Same(inspectorBaseline, owner.InspectorBaseline);
+
+        Raise(compare);
+        await UiTestHost.WaitForAsync(() => review.OwnedWindows.OfType<InspectorComparisonWindow>().Any(child => child.IsVisible));
+        var next = Assert.Single(review.OwnedWindows.OfType<InspectorComparisonWindow>());
+        vm.SelectedRunspace = other;
+        await UiTestHost.WaitForAsync(() => !review.IsVisible && !next.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task DelayedComparisonCannotOpenAfterTheReviewedPairChanges()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var token = TestContext.Current.CancellationToken;
+        using var history = new CancellationTokenSource();
+        var rows = new ResultTableRow[] { new(1, new Dictionary<string, string>(), 0), new(2, new Dictionary<string, string>(), 1) };
+        var revision = 1L;
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayed = new TaskCompletionSource<InspectorComparisonViewModel?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var review = new MarkedResultsWindow(() => new(history, revision, rows, []), _ =>
+        {
+            rows = [rows[1]];
+            revision++;
+            return true;
+        }, () => { }, (_, _, _, cancellation) =>
+        {
+            started.TrySetResult(cancellation);
+            return delayed.Task;
+        });
+        var closed = review.ShowDialog(shell.Window);
+        try
+        {
+            var compare = review.FindControl<Button>("CompareMarks")!;
+            Raise(compare);
+            var comparisonToken = await started.Task.WaitAsync(token);
+            Assert.False(compare.IsEnabled);
+            Raise(review.FindControl<Button>("RemoveMark")!);
+            Assert.True(comparisonToken.IsCancellationRequested);
+            var stale = CapturedPropertyComparison.CompareStoredOutputs("#1", 1, "#2", 2, token);
+            delayed.TrySetResult(new(stale.Baseline, stale.Current, stale.Rows, isMarkedResults: true));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.Empty(review.OwnedWindows.OfType<InspectorComparisonWindow>());
+            Assert.False(compare.IsEnabled);
+            Assert.True(review.IsVisible);
+        }
+        finally
+        {
+            review.Close();
+            await closed;
+        }
+    }
 
     [AvaloniaFact]
     public async Task MarksFollowExactOutputsAcrossViewChangesAndStoreOriginalObjects()
@@ -168,10 +310,13 @@ public sealed class MarkedResultsUiTests
             Assert.True(marker.Bounds.Right <= hierarchy.Bounds.Left);
             var review = await OpenReviewAsync(window);
             var list = review.FindControl<ListBox>("MarkedResultList")!;
+            var compare = review.FindControl<Button>("CompareMarks")!;
+            Assert.False(compare.IsEnabled);
             list.SelectedIndex = 1;
             Assert.True(list.Focus());
             Press(review, Key.Delete, PhysicalKey.Delete);
             Assert.Equal([0, 2], owner.MarkedResultIndexes);
+            Assert.True(compare.IsEnabled);
             Raise(review.FindControl<Button>("ExportMarks")!);
             await UiTestHost.WaitForAsync(() => vm.StatusText.StartsWith("Exported 2 marked results", StringComparison.Ordinal));
             var csv = await File.ReadAllTextAsync(path, token);

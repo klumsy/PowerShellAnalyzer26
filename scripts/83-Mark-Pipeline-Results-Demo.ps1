@@ -11,3 +11,21 @@
     [pscustomobject]@{ Name = 'Route Planner'; Zone = 'South'; P95Ms = 121; Trace = @{ Route = '/v2/routes'; Status = 504 } }
 )
 #endregion
+
+#region @2 Compare before and after a calibration
+# Mark both outputs with Space, then choose Marked > Compare in Results Explorer.
+[pscustomobject]@{
+    Name = 'Harbor relay / before'
+    Status = 'Awaiting calibration'
+    Reading = 41
+    Calibration = [ordered]@{ 'west spare' = 'Ready'; Tolerance = 0.15; Samples = @(12, 15) }
+    Legacy = 'Manual reset'
+}
+[pscustomobject]@{
+    Name = 'Harbor relay / after'
+    Status = 'Calibrated'
+    Reading = '41'
+    Calibration = [ordered]@{ 'west spare' = 'Replaced'; Tolerance = 0.07; Samples = @(12, 18, 21) }
+    Reviewed = $true
+}
+#endregion

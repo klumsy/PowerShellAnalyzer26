@@ -162,7 +162,7 @@ public static class ResultSnapshotProjection
     }
 
     // Never enumerate a user-defined collection or ask an arbitrary value for a caption.
-    private static bool IsSafeDictionary(Type type) =>
+    internal static bool IsSafeDictionary(Type type) =>
         type == typeof(Hashtable) || type == typeof(OrderedDictionary) || type == typeof(SortedList) ||
         type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
         (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>) ||
@@ -171,7 +171,7 @@ public static class ResultSnapshotProjection
     private static bool IsSafeSequence(Type type) => type.IsArray || type == typeof(ArrayList) ||
         type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);
 
-    private static string? GetScalarText(object value) => value switch
+    internal static string? GetScalarText(object value) => value switch
     {
         string text => text,
         char character => character.ToString(),

@@ -41,7 +41,9 @@ public partial class RunspaceWorkspaceView
 
         var dialog = new MarkedResultsWindow(() => owner.CaptureMarkedResults(runspace),
             index => owner.TryChangeResultMark(runspace, index, marked: false),
-            () => owner.ClearCurrentRunspaceResultMarks(runspace));
+            () => owner.ClearCurrentRunspaceResultMarks(runspace),
+            (review, baselineLabel, currentLabel, token) => owner.CompareMarkedResultPropertiesAsync(runspace, review,
+                baselineLabel, currentLabel, token));
         _markedResultsWindow = dialog;
         using var retired = CancellationTokenSource.CreateLinkedTokenSource(initial.History.Token);
         owner.PropertyChanged += OnOwnerChanged;

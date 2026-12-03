@@ -358,6 +358,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop, int debuggerFrame,
         CancellationToken cancellationToken = default, bool evaluateDeferred = false);
 
+    Task<CapturedPropertyComparison.Pair?> CompareStoredOutputsAsync(string baselineLabel, object? baseline,
+        string currentLabel, object? current, CancellationToken cancellationToken = default) =>
+        Task.FromResult<CapturedPropertyComparison.Pair?>(null);
+
     // Returns null if the capture or its owning execution context can no longer be used.
     Task<ObjectInspectionSnapshot?> ReadInspectorPropertyAsync(object target, ObjectInspectionSnapshot snapshot, string propertyName,
         DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default) =>

@@ -54,7 +54,7 @@
   </Window.Styles>
   <Grid Margin="14" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
     <StackPanel Spacing="2">
-      <TextBlock Text="PROPERTIES / COMPARE" Classes="capture-caption" Foreground="#9CD2FA"/>
+      <TextBlock Text="{Binding SourceHeading}" Classes="capture-caption" Foreground="#9CD2FA"/>
       <TextBlock Text="Captured properties" FontSize="19" FontWeight="SemiBold"/>
     </StackPanel>
     <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="8">
@@ -84,7 +84,7 @@
         <CheckBox x:Name="ComparisonShowSame" Grid.Column="1" Content="Show same display"
                   IsChecked="{Binding ShowSameDisplay, Mode=TwoWay}" FontSize="11" MinHeight="24" Padding="4,0"/>
       </Grid>
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasNestedPaths}">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding ShowFilter}">
         <TextBox x:Name="ComparisonFilter" Classes="workbench-input" MinHeight="24" MaxLength="128" FontSize="11" Padding="6,2"
                  PlaceholderText="Filter captured paths or values" AutomationProperties.Name="Filter captured paths or values"
                  Text="{Binding Filter, Mode=TwoWay}"/>
@@ -99,7 +99,7 @@
                   AutomationProperties.Name="Captured differences">
           <DataGrid.Columns>
             <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
-                                    Header="Status" Width="100" ClipboardContentBinding="{Binding Status}">
+                                    Header="Status" Width="84" ClipboardContentBinding="{Binding Status}">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
                   <TextBlock Text="{Binding Status}" Classes="capture-cell capture-status" FontSize="11"
@@ -109,7 +109,7 @@
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
-                                    Header="Property / path" Width="1.45*" MinWidth="136"
+                                    Header="Property / path" Width="2*" MinWidth="175"
                                     ClipboardContentBinding="{Binding Name}">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
@@ -119,7 +119,7 @@
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
-                                    Header="Baseline value" Width="1.35*" MinWidth="125"
+                                    Header="Baseline value" Width="1.2*" MinWidth="116"
                                     ClipboardContentBinding="{Binding BaselineValue}">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
@@ -130,7 +130,7 @@
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
-                                    Header="Current value" Width="1.35*" MinWidth="125"
+                                    Header="Current value" Width="1.2*" MinWidth="116"
                                     ClipboardContentBinding="{Binding CurrentValue}">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="models:CapturedPropertyComparison+Row">
@@ -147,7 +147,7 @@
       </Grid>
     </Border>
     <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="10">
-      <TextBlock Text="Only captured values are compared. Array slots are matched by index."
+      <TextBlock Text="{Binding Coverage}"
                  TextWrapping="Wrap" FontSize="11" Foreground="#9FB2CD" VerticalAlignment="Center"/>
       <Button Grid.Column="1" x:Name="ComparisonClose" Classes="workbench toolbar" Content="Close"
               Padding="12,3" Click="OnCloseClick"/>

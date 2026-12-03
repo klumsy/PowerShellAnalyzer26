@@ -7,8 +7,8 @@
   <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
     <StackPanel Spacing="3">
       <TextBlock x:Name="MarkedResultsHeading" FontWeight="SemiBold" FontSize="16" AutomationProperties.LiveSetting="Polite"/>
-      <TextBlock Text="Pipeline order, including filtered-out rows. CSV uses the displayed grouped columns."
-                 Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+      <TextBlock x:Name="MarkedResultsDetails" Text="Pipeline order, including filtered-out rows. CSV uses the displayed grouped columns."
+                 Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
     </StackPanel>
     <Border Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <Grid RowDefinitions="Auto,*">
@@ -43,13 +43,15 @@
                    Margin="10" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap" IsVisible="False"/>
       </Grid>
     </Border>
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
       <Button x:Name="RemoveMark" Classes="workbench toolbar" Content="Unmark" Click="OnRemoveClick"
               ToolTip.Tip="Unmark the selected output (Delete)" IsEnabled="False"/>
       <Button Grid.Column="1" x:Name="ClearMarks" Classes="workbench toolbar" Content="Clear All" Click="OnClearClick"/>
-      <Button Grid.Column="3" x:Name="ExportMarks" Classes="workbench toolbar" Content="Export CSV..." Click="OnExportClick"/>
-      <Button Grid.Column="4" x:Name="StoreMarks" Classes="workbench toolbar" Content="Store in Variable..." Click="OnStoreClick"/>
-      <Button Grid.Column="5" x:Name="CloseMarks" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+      <Button Grid.Column="3" x:Name="CompareMarks" Classes="workbench toolbar" Content="Compare..." Click="OnCompareClick"
+              AutomationProperties.Name="Compare two marked outputs" ToolTip.Tip="Mark exactly two outputs, then compare their stored properties."/>
+      <Button Grid.Column="4" x:Name="ExportMarks" Classes="workbench toolbar" Content="Export CSV..." Click="OnExportClick"/>
+      <Button Grid.Column="5" x:Name="StoreMarks" Classes="workbench toolbar" Content="Store in Variable..." Click="OnStoreClick"/>
+      <Button Grid.Column="6" x:Name="CloseMarks" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
     </Grid>
   </Grid>
 </Window>

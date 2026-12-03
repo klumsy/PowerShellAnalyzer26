@@ -39,7 +39,7 @@ public static partial class CapturedPropertyComparison
             token.ThrowIfCancellationRequested();
             baseline.Properties.TryGetValue(name, out var before);
             current.Properties.TryGetValue(name, out var after);
-            CompareProperty(after?.Name ?? before!.Name, before, after, !baseline.IsPreview, !current.IsPreview, rows, token);
+            CompareProperty(after?.Name ?? before!.Name, before, after, baseline.HasCompleteProperties, current.HasCompleteProperties, rows, token);
         }
         return rows.AsReadOnly();
     }
@@ -47,7 +47,10 @@ public static partial class CapturedPropertyComparison
     public sealed record Snapshot(string Label, string TypeName, bool IsPreview, IReadOnlyDictionary<string, Property> Properties)
     {
         public string TypeLabel => IsPreview ? $"{TypeName} (preview)" : TypeName;
+        public bool HasCompleteProperties { get; init; } = !IsPreview;
     }
+
+    public sealed record Pair(Snapshot Baseline, Snapshot Current, IReadOnlyList<Row> Rows);
 
     public sealed record Property(string Name, string Display, string? TypeName, bool IsNull, bool IsUnavailable)
     {
