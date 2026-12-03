@@ -11,11 +11,11 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     private string? _findQuery;
     private string? _replacementDraft;
 
-    public DocumentTabViewModel(string title, string text, string? sourcePath = null)
+    public DocumentTabViewModel(string title, string text, string? sourcePath = null, WorkspaceTextEncoding? encoding = null)
     {
         _title = title;
         _text = text;
-        DiskBaseline = new(text);
+        DiskBaseline = new(text, encoding);
         _sourcePath = sourcePath;
         BreakpointLines.CollectionChanged += (_, _) =>
         {
@@ -141,6 +141,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     internal long TextRevision { get; private set; }
     // Disk baseline, not the current buffer: an asynchronous save may commit an older revision.
     internal DocumentDiskBaseline DiskBaseline { get; private set; }
+    public string FileEncodingLabel => WorkspaceDocumentText.EncodingLabel(DiskBaseline.Encoding ??
+        (SourcePath is null ? WorkspaceTextEncoding.Utf8 : null));
     internal string LastSavedText => DiskBaseline.Text;
 
     public string Text
@@ -464,11 +466,11 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         }
     }
 
-    public void LoadPersistedText(string text, string? sourcePath = null)
+    public void LoadPersistedText(string text, string? sourcePath = null, WorkspaceTextEncoding? encoding = null)
     {
         var previous = _text;
         _text = text;
-        DiskBaseline = new(text);
+        DiskBaseline = new(text, encoding);
         if ((sourcePath is not null && sourcePath != _sourcePath) || _workingCopyPath is not null)
         {
             SourcePathRevision++;
@@ -489,17 +491,19 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         OnPropertyChanged(nameof(DisplayTitle));
         OnPropertyChanged(nameof(StateSummary));
         OnPropertyChanged(nameof(DiskBaseline));
+        OnPropertyChanged(nameof(FileEncodingLabel));
     }
 
-    internal void MarkSaved(string text, string path)
+    internal void MarkSaved(string text, string path, WorkspaceTextEncoding? encoding = null)
     {
         KeepOpen();
-        DiskBaseline = new(text);
+        DiskBaseline = new(text, encoding);
         SourcePath = path;
         Title = Path.GetFileName(path);
         IsDirty = !string.Equals(Text, text, StringComparison.Ordinal);
         DiskState = OpenDocumentDiskState.Unchecked;
         OnPropertyChanged(nameof(DiskBaseline));
+        OnPropertyChanged(nameof(FileEncodingLabel));
     }
 
     internal bool TryReplaceDiskBaseline(DocumentDiskBaseline expected, DocumentDiskBaseline replacement)
@@ -509,11 +513,15 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         IsDirty = !string.Equals(Text, replacement.Text, StringComparison.Ordinal);
         DiskState = OpenDocumentDiskState.Unchecked;
         OnPropertyChanged(nameof(DiskBaseline));
+        OnPropertyChanged(nameof(FileEncodingLabel));
         return true;
     }
 }
 
-internal sealed record DocumentDiskBaseline(string Text);
+internal sealed record DocumentDiskBaseline(string Text, WorkspaceTextEncoding? Encoding = null)
+{
+    public WorkspaceDocumentText Document => new(Text, Encoding);
+}
 
 internal sealed record DocumentOutline(long Revision, IReadOnlyList<ScriptFold> Folds, bool HasIncompleteInput,
     ScriptParagraphLayout? ParagraphLayout);

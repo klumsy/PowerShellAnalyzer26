@@ -7,8 +7,9 @@ public sealed partial class MainWindowViewModel
     private DocumentTabViewModel? _reloadingBreakpointDocument;
 
     private async Task<bool> ReloadSourceWithBreakpointsAsync(DocumentTabViewModel document, string path,
-        string original, string diskText, CancellationToken cancellationToken)
+        string original, WorkspaceDocumentText disk, CancellationToken cancellationToken)
     {
+        var diskText = disk.Text;
         if (ToggleBreakpointCommand.IsRunning)
         {
             StatusText = "Finish the current breakpoint change before reloading source.";
@@ -68,7 +69,7 @@ public sealed partial class MainWindowViewModel
             _reloadingBreakpointDocument = document;
             try
             {
-                document.LoadPersistedText(diskText, path);
+                document.LoadPersistedText(diskText, path, disk.Encoding);
             }
             finally
             {

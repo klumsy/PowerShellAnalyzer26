@@ -38,11 +38,12 @@
       <TextBlock x:Name="ComparisonSummary" Text="{Binding Summary}" VerticalAlignment="Center" TextWrapping="Wrap"
                  AutomationProperties.LiveSetting="Polite" Foreground="#CEDFF0"/>
       <Button Grid.Column="1" x:Name="PreviousChangeButton" Classes="workbench toolbar" Click="OnPreviousChangeClick"
-              Content="Previous Change" IsEnabled="False"/>
+              Content="Previous Change" IsEnabled="False" IsVisible="{Binding !IsEncodingOnlyChange}"/>
       <Button Grid.Column="2" x:Name="NextChangeButton" Classes="workbench toolbar" Click="OnNextChangeClick"
-              Content="Next Change" IsEnabled="False"/>
+              Content="Next Change" IsEnabled="False" IsVisible="{Binding !IsEncodingOnlyChange}"/>
     </Grid>
-    <Border Grid.Row="2" Background="#101720" BorderBrush="#2A384B" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+    <Border Grid.Row="2" IsVisible="{Binding !IsEncodingOnlyChange}"
+            Background="#101720" BorderBrush="#2A384B" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <Grid RowDefinitions="Auto,*">
         <Border Background="#1A293B" Padding="9,4">
           <Grid ColumnDefinitions="49,49,20,*,38,16">
@@ -74,9 +75,23 @@
         </ListBox>
       </Grid>
     </Border>
+    <Border Grid.Row="2" x:Name="EncodingOnlyNotice" IsVisible="{Binding IsEncodingOnlyChange}"
+            Background="#101720" BorderBrush="#2A384B" BorderThickness="1" CornerRadius="4" Padding="16">
+      <StackPanel MaxWidth="380" Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <PathIcon Data="M3,1 H9 L13,5 V15 H3 Z M9,1 V5 H13 M5,9 H11 M5,12 H9"
+                  Width="24" Height="24" Foreground="#7DBEFF" HorizontalAlignment="Center"/>
+        <TextBlock Text="Only the encoding changed" FontSize="16" FontWeight="SemiBold" TextAlignment="Center"/>
+        <TextBlock Text="Merge Changes accepts the disk encoding without editing the file. Your next save keeps that encoding."
+                   Foreground="#AEBBCD" TextWrapping="Wrap" TextAlignment="Center"/>
+      </StackPanel>
+    </Border>
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-      <TextBlock Text="Read-only snapshot. Ctrl/Cmd+C copies the selected line." Foreground="#AEBBCD"
-                 VerticalAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
+      <Panel>
+        <TextBlock Text="Read-only snapshot. Ctrl/Cmd+C copies the selected line." Foreground="#AEBBCD"
+                   IsVisible="{Binding !IsEncodingOnlyChange}" VerticalAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
+        <TextBlock Text="The file on disk has not been modified." Foreground="#AEBBCD"
+                   IsVisible="{Binding IsEncodingOnlyChange}" VerticalAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
+      </Panel>
       <Button Grid.Column="1" x:Name="ReviewMergeButton" Classes="workbench toolbar" Content="Merge Changes..."
               IsVisible="{Binding CanMerge}" Click="OnMergeChangesClick"/>
       <Button Grid.Column="2" x:Name="CloseComparisonButton" Classes="workbench toolbar" Content="Close" Click="OnCloseComparisonClick"/>

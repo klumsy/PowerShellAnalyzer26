@@ -147,6 +147,7 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
                 tab.Title.Any(char.IsControl) || tab.Caret < 0 ||
                 (tab.Path is { } path && (!IsPath(path) || !paths.Add(Path.GetFullPath(path)))) ||
                 (tab.Path is null && tab.Draft is null) ||
+                (tab.Encoding is { } encoding && !Enum.IsDefined(encoding)) ||
                 (tab.RecoveredFromPath is { } recovered && (tab.Path is not null || !IsPath(recovered))) ||
                 ((tab.Draft is not null && tab.Path is not null) != (tab.SavedTextHash is { Length: 64 })) ||
                 (tab.SavedTextHash is { } hash && (hash.Length != 64 || !hash.All(Uri.IsHexDigit))))

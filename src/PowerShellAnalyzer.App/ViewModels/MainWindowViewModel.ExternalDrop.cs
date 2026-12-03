@@ -77,7 +77,7 @@ public sealed partial class MainWindowViewModel
                         revision = document.TextRevision;
                         intent = Volatile.Read(ref _sourceRunIntent);
                     },
-                    readSource: cancellation => ReadDroppedTextAsync(file.Path, cancellation)))
+                    readDocumentSource: cancellation => ReadDroppedTextAsync(file.Path, cancellation)))
                     opened++;
             }
             catch (Exception error) when (IsWorkspaceFileError(error))
@@ -100,13 +100,13 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(SelectedDocument, selection) && SelectedDocument?.TextRevision == revision;
     }
 
-    private async Task<string?> ReadDroppedTextAsync(string path, CancellationToken token)
+    private async Task<WorkspaceDocumentText?> ReadDroppedTextAsync(string path, CancellationToken token)
     {
-        var text = await _workspaceFileService.ReadTextWithinLimitAsync(path, DropCharacterLimit, token).ConfigureAwait(false);
-        if (text is null)
+        var source = await _workspaceFileService.ReadDocumentTextWithinLimitAsync(path, DropCharacterLimit, token).ConfigureAwait(false);
+        if (source is null)
             throw new IOException("The file exceeds the two-million-character drop limit. Use Open File to open larger text files.");
-        if (text.Any(character => char.IsControl(character) && character is not ('\r' or '\n' or '\t' or '\f')))
+        if (source.Text.Any(character => char.IsControl(character) && character is not ('\r' or '\n' or '\t' or '\f')))
             throw new IOException("The file does not look like a text document.");
-        return text;
+        return source;
     }
 }

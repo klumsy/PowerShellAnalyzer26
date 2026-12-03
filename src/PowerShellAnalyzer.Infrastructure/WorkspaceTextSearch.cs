@@ -61,13 +61,17 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         }
     }
 
-    public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) => Task.Run(async () =>
+    public async Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) =>
+        (await ReadDocumentSourceAsync(root, filePath, cancellationToken).ConfigureAwait(false))?.Text;
+
+    public Task<WorkspaceDocumentText?> ReadDocumentSourceAsync(string root, string filePath, CancellationToken cancellationToken) => Task.Run(async () =>
     {
         if (!IsSupported(filePath)) return null;
         var buffer = ArrayPool<byte>.Shared.Rent(MaxFileBytes + 1);
         try
         {
-            return (await ReadDiskSourceAsync(root, filePath, buffer, cancellationToken).ConfigureAwait(false)).Text;
+            var disk = await ReadDiskSourceAsync(root, filePath, buffer, cancellationToken).ConfigureAwait(false);
+            return disk.Text is { } text ? new WorkspaceDocumentText(text, disk.Encoding) : null;
         }
         finally
         {
@@ -290,7 +294,7 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     }
 
     private readonly record struct DiskSource(string? Text, int BytesRead,
-        WorkspaceSearchAnchor.FileWitness? Witness = null, WorkspaceTextBuffer? Buffer = null);
+        WorkspaceSearchAnchor.FileWitness? Witness = null, WorkspaceTextBuffer? Buffer = null, WorkspaceTextEncoding? Encoding = null);
     private sealed record ScopedBuffer(string Relative, WorkspaceTextBuffer Buffer);
 
     private static async Task<DiskSource> ReadDiskSourceAsync(string root, string path, byte[] buffer,
@@ -310,20 +314,19 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                 return default;
             }
             var length = stream.Length;
-            if (length == 0 && anchor is null) return new(string.Empty, 0);
+            if (length == 0 && anchor is null) return new(string.Empty, 0, Encoding: WorkspaceTextEncoding.Utf8);
             if (length > MaxFileBytes) return default;
 
             read = await stream.ReadAtLeastAsync(buffer.AsMemory(0, MaxFileBytes + 1), MaxFileBytes + 1, false, cancellationToken)
                 .ConfigureAwait(false);
             if (read > MaxFileBytes || anchor is not null && !anchor.IsVisibleFile(relative!, witness)) return new(null, read);
 
-            using var reader = new StreamReader(new MemoryStream(buffer, 0, read), new UTF8Encoding(false, true));
-            var text = reader.ReadToEnd();
-            if (text.Contains('\0')) return new(null, read);
+            var decoded = WorkspaceDocumentCodec.Decode(buffer.AsSpan(0, read));
+            if (decoded.Text.Contains('\0')) return new(null, read);
             // Resolve candidate names while the enumerated file and its parent are still pinned.
             var openBuffer = anchor is not null && hints is not null
                 ? ResolveScopedBuffer(anchor, relative!, witness, hints, cancellationToken) : null;
-            return new(text, read, anchor is null ? null : witness, openBuffer);
+            return new(decoded.Text, read, anchor is null ? null : witness, openBuffer, decoded.Encoding);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {

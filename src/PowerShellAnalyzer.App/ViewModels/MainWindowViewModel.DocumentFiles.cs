@@ -27,7 +27,7 @@ public sealed partial class MainWindowViewModel
 
     internal DocumentDiskComparisonViewModel? CaptureDiskComparison(DocumentTabViewModel? document) =>
         document is { SourcePath: { Length: > 0 } path } && IsOpenDocument(document) && !_documentFileOperationInProgress
-            ? new(_workspaceFileService, path, document.Text, document.LastSavedText) : null;
+            ? new(_workspaceFileService, path, document.Text, document.DiskBaseline.Document) : null;
 
     internal async Task<WorkspaceCloseReview?> ReviewWindowCloseAsync()
     {
@@ -303,7 +303,7 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            var diskText = await _workspaceFileService.ReadAllTextAsync(path, cancellationToken);
+            var disk = await _workspaceFileService.ReadDocumentTextAsync(path, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (CanDiscardSnapshot(document, text, path, "revert"))
             {
@@ -314,8 +314,8 @@ public sealed partial class MainWindowViewModel
                         ApplyDiskText);
                     return;
                 }
-                if (!wasDirty && !string.Equals(text, diskText, StringComparison.Ordinal) &&
-                    await ReloadSourceWithBreakpointsAsync(document, path, text, diskText, cancellationToken))
+                if (!wasDirty && !string.Equals(text, disk.Text, StringComparison.Ordinal) &&
+                    await ReloadSourceWithBreakpointsAsync(document, path, text, disk, cancellationToken))
                 {
                     return;
                 }
@@ -324,7 +324,7 @@ public sealed partial class MainWindowViewModel
 
             void ApplyDiskText()
             {
-                document.LoadPersistedText(diskText, path);
+                document.LoadPersistedText(disk.Text, path, disk.Encoding);
                 StatusText = $"Reverted {document.Title}.";
             }
         }
@@ -382,27 +382,40 @@ public sealed partial class MainWindowViewModel
             return false;
         }
 
-        var (savedText, sourcePath) = (document.Text, document.SourcePath);
+        var (savedText, sourcePath, baseline) = (document.Text, document.SourcePath, document.DiskBaseline);
+        WorkspaceTextEncoding? writtenEncoding;
         try
         {
             if (PathsEqual(sourcePath, filePath))
             {
-                var result = await _workspaceFileService.WriteExistingTextIfUnchangedAsync(filePath, document.LastSavedText, savedText, cancellationToken);
-                if (result != WorkspaceFileWriteResult.Saved)
+                var result = await _workspaceFileService.WriteExistingDocumentIfUnchangedAsync(filePath, baseline.Document, savedText, cancellationToken);
+                if (result.Result != WorkspaceFileWriteResult.Saved)
                 {
-                    StatusText = result == WorkspaceFileWriteResult.Missing
+                    StatusText = result.Result == WorkspaceFileWriteResult.Missing
                         ? $"Save conflict: {document.Title} is missing. Use Save As to keep your edits in a new file."
                         : $"Save conflict: {document.Title} changed on disk. Use File > Compare with Disk to review or Merge Disk Changes to combine edits. Save As to a new file, or use File > Revert File.";
                     return false;
                 }
-            }
-            else if (createNew)
-            {
-                await _workspaceFileService.CreateNewTextAsync(filePath, savedText, cancellationToken);
+                writtenEncoding = result.Encoding;
             }
             else
             {
-                await _workspaceFileService.WriteAllTextAsync(filePath, savedText, cancellationToken);
+                var sourceEncoding = baseline.Encoding;
+                if (sourceEncoding is null && sourcePath is { } originalPath)
+                {
+                    // Older checkpoints and text-only navigation proofs may not carry an encoding.
+                    // Use the disk format only when the same committed text still exists.
+                    try
+                    {
+                        var original = await _workspaceFileService.ReadDocumentTextWithinLimitAsync(originalPath,
+                            baseline.Text.Length, cancellationToken);
+                        if (original?.Text == baseline.Text) sourceEncoding = original.Encoding;
+                    }
+                    catch (Exception error) when (IsWorkspaceFileError(error)) { }
+                }
+                var destination = new WorkspaceDocumentText(savedText, sourceEncoding);
+                await _workspaceFileService.WriteDocumentTextAsync(filePath, destination, createNew, cancellationToken);
+                writtenEncoding = destination.EncodingForWrite;
             }
         }
         catch (Exception error) when (IsWorkspaceFileError(error))
@@ -416,7 +429,7 @@ public sealed partial class MainWindowViewModel
             return false;
         }
 
-        document.MarkSaved(savedText, filePath);
+        document.MarkSaved(savedText, filePath, writtenEncoding ?? baseline.Encoding);
         if (!PathsEqual(sourcePath, filePath)) RememberOpenedDocument(document);
         StatusText = document.IsDirty
             ? $"Saved {document.Title}; newer edits are still unsaved."

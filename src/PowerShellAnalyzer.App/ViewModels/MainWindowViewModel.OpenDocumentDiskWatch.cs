@@ -207,7 +207,7 @@ public sealed partial class MainWindowViewModel
             OpenDocumentDiskState state;
             try
             {
-                state = await _workspaceFileService.ReadOpenDocumentDiskStateAsync(target.Path, target.Baseline.Text, token);
+                state = await _workspaceFileService.ReadOpenDocumentDiskStateAsync(target.Path, target.Baseline.Document, token);
             }
             catch (Exception error) when (IsWorkspaceFileError(error))
             {

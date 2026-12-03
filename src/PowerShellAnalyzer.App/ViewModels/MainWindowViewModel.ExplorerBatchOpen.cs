@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
@@ -33,7 +35,7 @@ public sealed partial class MainWindowViewModel
         CancelExplorerBatchOpen();
         using var cancellation = new CancellationTokenSource();
         _explorerBatchRead = cancellation;
-        var results = new List<(FileExplorerItemViewModel Item, string? Text, string? Error)>(files.Length);
+        var results = new List<(FileExplorerItemViewModel Item, WorkspaceDocumentText? Source, string? Error)>(files.Length);
         var remaining = ExplorerOpenBatchCharacters;
 
         try
@@ -48,17 +50,17 @@ public sealed partial class MainWindowViewModel
                 }
                 try
                 {
-                    var text = remaining > 0
-                        ? await _workspaceFileService.ReadTextWithinLimitAsync(file.FullPath,
+                    var disk = remaining > 0
+                        ? await _workspaceFileService.ReadDocumentTextWithinLimitAsync(file.FullPath,
                             Math.Min(remaining, ExplorerOpenFileCharacters), cancellation.Token).ConfigureAwait(false) : null;
-                    if (text is null)
+                    if (disk is null)
                         results.Add((file, null, "Could not read the file or it exceeds the batch text limit."));
-                    else if (text.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t' or '\f')))
+                    else if (disk.Text.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t' or '\f')))
                         results.Add((file, null, "The file does not look like a text document."));
                     else
                     {
-                        remaining -= text.Length;
-                        results.Add((file, text, null));
+                        remaining -= disk.Text.Length;
+                        results.Add((file, disk, null));
                     }
                 }
                 catch (Exception error) when (IsWorkspaceFileError(error))
@@ -89,18 +91,18 @@ public sealed partial class MainWindowViewModel
             try
             {
                 _publishingExplorerBatch = true;
-                foreach (var (item, text, error) in results)
+                foreach (var (item, disk, error) in results)
                 {
                     var tab = Documents.FirstOrDefault(document => PathsEqual(document.SourcePath, item.FullPath));
                     if (tab is null)
                     {
-                        if (text is null)
+                        if (disk is null)
                         {
                             skipped++;
                             firstError ??= $"{item.Name}: {error ?? "The original tab was closed."}";
                             continue;
                         }
-                        tab = CreateDocumentTab(item.Name, text, item.FullPath);
+                        tab = CreateDocumentTab(item.Name, disk.Text, item.FullPath, disk.Encoding);
                         Documents.Add(tab);
                     }
                     tab.KeepOpen();

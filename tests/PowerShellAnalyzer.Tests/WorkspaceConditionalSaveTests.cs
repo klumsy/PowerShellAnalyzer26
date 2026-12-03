@@ -53,7 +53,7 @@ public sealed class WorkspaceConditionalSaveTests : IDisposable
         Assert.Equal(shortDraft, await _files.ReadAllTextAsync(path, token));
         Assert.Equal(WorkspaceFileWriteResult.Saved,
             await _files.WriteExistingTextIfUnchangedAsync(path, shortDraft, string.Empty, token));
-        Assert.Empty(await File.ReadAllBytesAsync(path, token));
+        Assert.Equal(Encoding.Unicode.GetPreamble(), await File.ReadAllBytesAsync(path, token));
         Assert.Equal(WorkspaceFileWriteResult.Saved,
             await _files.WriteExistingTextIfUnchangedAsync(path, string.Empty, "# starting again", token));
     }

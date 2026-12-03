@@ -1,3 +1,4 @@
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -5,20 +6,21 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class DocumentDiskMergeViewModel : ViewModelBase, IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly Func<CancellationToken, Task<string?>> _readDisk;
-    private readonly Func<string, DocumentTextMerge.Composition, CancellationToken, Task<string?>> _apply;
-    private readonly string _original;
+    private readonly Func<CancellationToken, Task<WorkspaceDocumentText?>> _readDisk;
+    private readonly Func<WorkspaceDocumentText, DocumentTextMerge.Composition, CancellationToken, Task<string?>> _apply;
+    private readonly WorkspaceDocumentText _original;
     private readonly string _editor;
     private DocumentTextMerge.Plan? _plan;
     private DocumentTextMerge.Composition? _composition;
-    private string? _disk;
+    private WorkspaceDocumentText? _disk;
     private string _summary = "Reading the file on disk...";
     private DocumentMergeConflictViewModel? _selected;
     private bool _applying;
     private bool _retired;
 
-    internal DocumentDiskMergeViewModel(string path, string original, string editor, Func<CancellationToken, Task<string?>> readDisk,
-        Func<string, DocumentTextMerge.Composition, CancellationToken, Task<string?>> apply)
+    internal DocumentDiskMergeViewModel(string path, WorkspaceDocumentText original, string editor,
+        Func<CancellationToken, Task<WorkspaceDocumentText?>> readDisk,
+        Func<WorkspaceDocumentText, DocumentTextMerge.Composition, CancellationToken, Task<string?>> apply)
     {
         FilePath = path;
         FileName = Path.GetFileName(path);
@@ -55,19 +57,19 @@ public sealed class DocumentDiskMergeViewModel : ViewModelBase, IDisposable
         var token = _lifetime.Token;
         try
         {
-            if (_original.Length > DocumentTextComparison.CharacterLimit || _editor.Length > DocumentTextComparison.CharacterLimit)
+            if (_original.Text.Length > DocumentTextComparison.CharacterLimit || _editor.Length > DocumentTextComparison.CharacterLimit)
             {
                 Summary = tooLarge;
                 return;
             }
             var disk = await _readDisk(token);
             token.ThrowIfCancellationRequested();
-            if (disk == _original)
+            if (disk is not null && disk.Text == _original.Text && !disk.HasEncodingChangeFrom(_original))
             {
                 Summary = "No outside changes since the last save.";
                 return;
             }
-            var plan = disk is null ? null : await Task.Run(() => DocumentTextMerge.Review(_original, _editor, disk, token), token);
+            var plan = disk is null ? null : await Task.Run(() => DocumentTextMerge.Review(_original.Text, _editor, disk.Text, token), token);
             token.ThrowIfCancellationRequested();
             if (plan is null)
             {
@@ -109,6 +111,8 @@ public sealed class DocumentDiskMergeViewModel : ViewModelBase, IDisposable
         var automatic = _plan.AutomaticChanges;
         Summary = $"{automatic} change{(automatic == 1 ? "" : "s")} combined automatically. " + (Conflicts.Count == 0
             ? "No conflicts." : $"{unresolved} of {Conflicts.Count} conflicts unresolved.");
+        if (_disk?.HasEncodingChangeFrom(_original) == true)
+            Summary += $" Apply also accepts the disk encoding ({WorkspaceDocumentText.EncodingLabel(_disk.Encoding)}).";
         OnPropertyChanged(nameof(HasPreview));
         OnPropertyChanged(nameof(Preview));
         OnPropertyChanged(nameof(PreviewNotice));

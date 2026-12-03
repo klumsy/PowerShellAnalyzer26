@@ -34,7 +34,7 @@ public sealed partial class MainWindowViewModel
         if (!OwnsWorkspaceSession) return null;
 
         var tabs = Documents.Select(document => new TabWitness(document, document.TextRevision, document.SourcePathRevision,
-            document.CaretOffset, document.IsDirty, document.IsPreview, document.IsPinned)).ToArray();
+            document.CaretOffset, document.IsDirty, document.IsPreview, document.IsPinned, document.DiskBaseline)).ToArray();
         var selected = SelectedDocument;
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
@@ -56,7 +56,7 @@ public sealed partial class MainWindowViewModel
             snapshots.Add(new(document.Title, path is null ? null : Path.GetFullPath(path), tab.Caret,
                 retained ? document.Text : null,
                 retained && path is not null ? HashSource(document.LastSavedText) : null,
-                path is null ? document.RecoveredFromPath : null) { IsPinned = tab.Pinned });
+                path is null ? document.RecoveredFromPath : null) { IsPinned = tab.Pinned, Encoding = tab.Baseline.Encoding });
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
             new WorkspaceSession(folder, explorerVisible, snapshots, active, crashRecovery) { Layout = layout, Explorer = explorer }, CancellationToken.None);
@@ -70,7 +70,7 @@ public sealed partial class MainWindowViewModel
             tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
             tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
                 tab.Document.IsDirty == tab.Dirty && tab.Document.IsPreview == tab.Preview && tab.Document.IsPinned == tab.Pinned &&
-                tab.Document.CaretOffset == tab.Caret);
+                tab.Document.CaretOffset == tab.Caret && ReferenceEquals(tab.Document.DiskBaseline, tab.Baseline));
     }
 
     private async Task<string?> RestoreWorkspaceSessionAsync()
@@ -105,7 +105,7 @@ public sealed partial class MainWindowViewModel
                     : null;
                 // A save may finish before the next automatic checkpoint. If the
                 // complete draft is already on disk, restore that file as clean.
-                if (session.IsCrashCheckpoint && entry.Draft is not null && entry.Draft == disk)
+                if (session.IsCrashCheckpoint && entry.Draft is not null && entry.Draft == disk?.Text)
                     entry = entry with { Draft = null, SavedTextHash = null };
                 if (entry.Draft is null && disk is null)
                 {
@@ -113,8 +113,9 @@ public sealed partial class MainWindowViewModel
                     continue;
                 }
                 var attached = entry.Path is not null && disk is not null &&
-                    (entry.Draft is null || string.Equals(entry.SavedTextHash, HashSource(disk), StringComparison.OrdinalIgnoreCase));
-                if (attached) available -= disk!.Length;
+                    (entry.Draft is null || string.Equals(entry.SavedTextHash, HashSource(disk.Text), StringComparison.OrdinalIgnoreCase) &&
+                        (entry.Encoding is null || disk.Encoding is null || entry.Encoding == disk.Encoding));
+                if (attached) available -= disk!.Text.Length;
                 restored.Add(new(entry, attached ? disk : null, attached ? entry.Path : null, index == session.ActiveTab));
             }
 
@@ -146,8 +147,8 @@ public sealed partial class MainWindowViewModel
                     var collision = tab.Path is not null && Documents.Any(document => PathsEqual(document.SourcePath, tab.Path));
                     var detached = tab.Entry.Path is not null && (tab.Path is null || collision);
                     var title = detached ? $"{tab.Entry.Title} (Recovered)" : tab.Entry.Title;
-                    var document = CreateDocumentTab(title, detached ? string.Empty : tab.Disk ?? string.Empty,
-                        detached ? null : tab.Path);
+                    var document = CreateDocumentTab(title, detached ? string.Empty : tab.Disk?.Text ?? string.Empty,
+                        detached ? null : tab.Path, tab.Disk?.Encoding ?? tab.Entry.Encoding);
                     document.IsPinned = tab.Entry.IsPinned;
                     document.AwaitingFirstRestoredParse = true;
                     document.RecoveredFromPath = detached ? tab.Entry.Path : tab.Entry.RecoveredFromPath;
@@ -221,11 +222,11 @@ public sealed partial class MainWindowViewModel
         finally { _applyingWorkbenchLayout = false; }
     }
 
-    private async Task<string?> ReadRestoredTextAsync(string path, int maxCharacters)
+    private async Task<WorkspaceDocumentText?> ReadRestoredTextAsync(string path, int maxCharacters)
     {
         try
         {
-            return await _workspaceFileService.ReadTextWithinLimitAsync(path, maxCharacters).ConfigureAwait(false);
+            return await _workspaceFileService.ReadDocumentTextWithinLimitAsync(path, maxCharacters).ConfigureAwait(false);
         }
         catch (Exception error) when (IsWorkspaceSessionError(error) || error is NotSupportedException)
         {
@@ -260,9 +261,9 @@ public sealed partial class MainWindowViewModel
 
     private static string HashSource(string text) => Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(text.AsSpan())));
 
-    private sealed record RestoredTab(WorkspaceSessionTab Entry, string? Disk, string? Path, bool IsActive);
+    private sealed record RestoredTab(WorkspaceSessionTab Entry, WorkspaceDocumentText? Disk, string? Path, bool IsActive);
     private sealed record TabWitness(DocumentTabViewModel Document, long TextRevision, long PathRevision, int Caret, bool Dirty,
-        bool Preview, bool Pinned);
+        bool Preview, bool Pinned, DocumentDiskBaseline Baseline);
 }
 
 internal sealed record PreparedWorkspaceClose(IWorkspaceSessionCheckpoint Checkpoint, Func<bool> IsCurrent) : IDisposable

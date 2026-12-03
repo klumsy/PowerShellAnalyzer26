@@ -10,6 +10,9 @@ public interface IWorkspaceTextSearch
 
     Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken);
 
+    async Task<WorkspaceDocumentText?> ReadDocumentSourceAsync(string root, string filePath, CancellationToken cancellationToken) =>
+        await ReadSourceAsync(root, filePath, cancellationToken).ConfigureAwait(false) is { } text ? new(text) : null;
+
     // A null capture means scoped search is unavailable, not that the caller can use a path fallback.
     Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken cancellationToken) =>
         Task.FromResult<IWorkspaceFolderSearchRoot?>(null);

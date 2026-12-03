@@ -23,4 +23,7 @@ public sealed record WorkspaceSessionTab(string Title, string? Path, int Caret, 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsPinned { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceTextEncoding? Encoding { get; init; }
 }

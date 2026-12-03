@@ -17,7 +17,11 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
 
     public Task<OpenDocumentDiskState> ReadOpenDocumentDiskStateAsync(string filePath, string committedText,
         CancellationToken cancellationToken = default) =>
-        Task.Run(() => OpenDocumentDiskMonitor.ReadAsync(filePath, committedText, cancellationToken), cancellationToken);
+        ReadOpenDocumentDiskStateAsync(filePath, new WorkspaceDocumentText(committedText), cancellationToken);
+
+    public Task<OpenDocumentDiskState> ReadOpenDocumentDiskStateAsync(string filePath, WorkspaceDocumentText committed,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => OpenDocumentDiskMonitor.ReadAsync(filePath, committed, cancellationToken), cancellationToken);
 
     public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
@@ -71,56 +75,85 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         return File.ReadAllTextAsync(filePath, cancellationToken);
     }
 
-    public Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters, CancellationToken cancellationToken = default) =>
-        Task.Run(() => ReadTextWithinLimitCoreAsync(filePath, maxCharacters, cancellationToken), cancellationToken);
+    public Task<WorkspaceDocumentText> ReadDocumentTextAsync(string filePath, CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
+        {
+            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+            var (reader, encoding) = await WorkspaceDocumentCodec.OpenReaderAsync(stream, cancellationToken).ConfigureAwait(false);
+            using (reader) return new WorkspaceDocumentText(await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), encoding);
+        }, cancellationToken);
 
-    private static async Task<string?> ReadTextWithinLimitCoreAsync(string filePath, int maxCharacters, CancellationToken cancellationToken)
+    public async Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters, CancellationToken cancellationToken = default) =>
+        (await ReadDocumentTextWithinLimitAsync(filePath, maxCharacters, cancellationToken).ConfigureAwait(false))?.Text;
+
+    public Task<WorkspaceDocumentText?> ReadDocumentTextWithinLimitAsync(string filePath, int maxCharacters,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => ReadDocumentTextWithinLimitCoreAsync(filePath, maxCharacters, cancellationToken), cancellationToken);
+
+    private static async Task<WorkspaceDocumentText?> ReadDocumentTextWithinLimitCoreAsync(string filePath, int maxCharacters, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxCharacters);
         cancellationToken.ThrowIfCancellationRequested();
         await using var stream = OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
             ? UnixWorkspaceRead.OpenOrdinaryDocument(filePath)
             : new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
-        using var reader = new StreamReader(stream, leaveOpen: true);
-        var buffer = new char[checked(maxCharacters + 1)];
-        var count = await reader.ReadBlockAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-        return count > maxCharacters ? null : new string(buffer, 0, count);
+        var (reader, encoding) = await WorkspaceDocumentCodec.OpenReaderAsync(stream, cancellationToken).ConfigureAwait(false);
+        using (reader)
+        {
+            var buffer = new char[checked(maxCharacters + 1)];
+            var count = await reader.ReadBlockAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            return count > maxCharacters ? null : new(new string(buffer, 0, count), encoding);
+        }
     }
 
-    public async Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
+    public Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
+        WriteDocumentTextAsync(filePath, new(content), createNew: false, cancellationToken);
+
+    public Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default) =>
+        WriteDocumentTextAsync(filePath, new(content), createNew: true, cancellationToken);
+
+    public Task WriteDocumentTextAsync(string filePath, WorkspaceDocumentText document, bool createNew,
+        CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var directory = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrWhiteSpace(directory))
+        var encoding = WorkspaceDocumentCodec.ValidateForWrite(document);
+        if (!createNew && Path.GetDirectoryName(filePath) is { Length: > 0 } directory)
         {
             Directory.CreateDirectory(directory);
         }
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = new FileStream(filePath, createNew ? FileMode.CreateNew : FileMode.Create,
+            FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+        // Once the destination has been created/truncated, complete the write.
+        await using var writer = new StreamWriter(stream, encoding, leaveOpen: true);
+        await writer.WriteAsync(document.Text).ConfigureAwait(false);
+    }, cancellationToken);
 
-        await File.WriteAllTextAsync(filePath, content, GetWriteEncoding(content), cancellationToken).ConfigureAwait(false);
-    }
-
-    public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
+    public async Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
         CancellationToken cancellationToken = default) =>
-        Task.Run(() => WriteExistingTextCoreAsync(filePath, expectedText, content, cancellationToken), cancellationToken);
+        (await WriteExistingDocumentIfUnchangedAsync(filePath, new(expectedText), content, cancellationToken).ConfigureAwait(false)).Result;
 
-    private static async Task<WorkspaceFileWriteResult> WriteExistingTextCoreAsync(string filePath, string expectedText, string content,
+    public Task<WorkspaceDocumentWriteResult> WriteExistingDocumentIfUnchangedAsync(string filePath, WorkspaceDocumentText expected,
+        string content, CancellationToken cancellationToken = default) =>
+        Task.Run(() => WriteExistingTextCoreAsync(filePath, expected, content, cancellationToken), cancellationToken);
+
+    private static async Task<WorkspaceDocumentWriteResult> WriteExistingTextCoreAsync(string filePath, WorkspaceDocumentText expected, string content,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var path = Path.GetFullPath(filePath);
-        var encoding = GetWriteEncoding(content);
-        encoding.GetByteCount(content); // Fail on invalid text before making any destructive write.
-        cancellationToken.ThrowIfCancellationRequested();
         var commitStarted = false;
         try
         {
-            // Keep the comparison and write on one handle. Unix sharing is advisory, not a compare-and-swap.
+            WorkspaceDocumentText written;
+            // Keep the encoding, comparison and write on one handle. Unix sharing is advisory, not a compare-and-swap.
             await using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.Asynchronous))
             {
-                if (!await TextMatchesAsync(stream, expectedText, cancellationToken).ConfigureAwait(false))
-                {
-                    return WorkspaceFileWriteResult.Changed;
-                }
+                if (await WorkspaceDocumentCodec.MatchAsync(stream, expected, cancellationToken).ConfigureAwait(false) is not { } originalEncoding)
+                    return new(WorkspaceFileWriteResult.Changed);
+
+                written = new(content, new WorkspaceDocumentText(content, originalEncoding).EncodingForWrite);
+                var encoding = WorkspaceDocumentCodec.ValidateForWrite(written);
 
                 stream.Position = 0;
                 cancellationToken.ThrowIfCancellationRequested();
@@ -135,9 +168,9 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
 
             // A rename or unlink can detach an open handle. Verify the path before marking the draft saved.
             await using var visible = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
-            return await TextMatchesAsync(visible, content, CancellationToken.None).ConfigureAwait(false)
-                ? WorkspaceFileWriteResult.Saved
-                : WorkspaceFileWriteResult.Changed;
+            return await WorkspaceDocumentCodec.MatchAsync(visible, written, CancellationToken.None).ConfigureAwait(false) is not null
+                ? new(WorkspaceFileWriteResult.Saved, written.Encoding)
+                : new(WorkspaceFileWriteResult.Changed);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -145,36 +178,12 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            return WorkspaceFileWriteResult.Missing;
+            return new(WorkspaceFileWriteResult.Missing);
         }
-    }
-
-    private static async Task<bool> TextMatchesAsync(Stream stream, string text, CancellationToken cancellationToken)
-    {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
-        var buffer = new char[4096];
-        var offset = 0;
-        while (offset < text.Length)
+        catch (DecoderFallbackException)
         {
-            var count = await reader.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, text.Length - offset)), cancellationToken).ConfigureAwait(false);
-            if (count == 0 || !buffer.AsSpan(0, count).SequenceEqual(text.AsSpan(offset, count)))
-            {
-                return false;
-            }
-
-            offset += count;
+            return new(WorkspaceFileWriteResult.Changed);
         }
-
-        return await reader.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) == 0;
-    }
-
-    public async Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        await using var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            bufferSize: 4096, useAsync: true);
-        await using var writer = new StreamWriter(stream, GetWriteEncoding(content));
-        await writer.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
     }
 
     public Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,
@@ -270,6 +279,4 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         }
     }
 
-    // A leading literal BOM character needs a separate encoding preamble to round-trip.
-    private static Encoding GetWriteEncoding(string text) => new UTF8Encoding(text.StartsWith('\uFEFF'), throwOnInvalidBytes: true);
 }

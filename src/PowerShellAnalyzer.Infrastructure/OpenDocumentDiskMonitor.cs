@@ -1,4 +1,3 @@
-using System.Buffers;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Infrastructure;
@@ -41,11 +40,10 @@ internal static class OpenDocumentDiskMonitor
         }
     }
 
-    internal static async Task<OpenDocumentDiskState> ReadAsync(string path, string committedText, CancellationToken token)
+    internal static async Task<OpenDocumentDiskState> ReadAsync(string path, WorkspaceDocumentText committed, CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(path)) return OpenDocumentDiskState.Unchecked;
         token.ThrowIfCancellationRequested();
-        var buffer = ArrayPool<char>.Shared.Rent(4096);
         try
         {
             if (OperatingSystem.IsWindows() && (File.GetAttributes(path) &
@@ -54,16 +52,8 @@ internal static class OpenDocumentDiskMonitor
             await using var stream = OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
                 ? UnixWorkspaceRead.OpenOrdinaryDocument(path)
                 : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
-            using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
-            var offset = 0;
-            while (true)
-            {
-                var count = await reader.ReadAsync(buffer.AsMemory(0, 4096), token).ConfigureAwait(false);
-                if (count == 0) return offset == committedText.Length ? OpenDocumentDiskState.Matches : OpenDocumentDiskState.Changed;
-                if (count > committedText.Length - offset || !committedText.AsSpan(offset, count).SequenceEqual(buffer.AsSpan(0, count)))
-                    return OpenDocumentDiskState.Changed;
-                offset += count;
-            }
+            return await WorkspaceDocumentCodec.MatchAsync(stream, committed, token).ConfigureAwait(false) is not null
+                ? OpenDocumentDiskState.Matches : OpenDocumentDiskState.Changed;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -72,10 +62,6 @@ internal static class OpenDocumentDiskMonitor
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return OpenDocumentDiskState.Unreadable;
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(buffer, clearArray: true);
         }
     }
 }

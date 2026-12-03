@@ -22,9 +22,16 @@ public interface IWorkspaceFileService
 
     Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default);
 
+    async Task<WorkspaceDocumentText> ReadDocumentTextAsync(string filePath, CancellationToken cancellationToken = default) =>
+        new(await ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false));
+
     // Return null rather than a partial file if the decoded text exceeds the limit.
     Task<string?> ReadTextWithinLimitAsync(string filePath, int maxCharacters, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Bounded file reading is unavailable.");
+
+    async Task<WorkspaceDocumentText?> ReadDocumentTextWithinLimitAsync(string filePath, int maxCharacters,
+        CancellationToken cancellationToken = default) =>
+        await ReadTextWithinLimitAsync(filePath, maxCharacters, cancellationToken).ConfigureAwait(false) is { } text ? new(text) : null;
 
     Task WriteAllTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
 
@@ -32,7 +39,19 @@ public interface IWorkspaceFileService
     Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string filePath, string expectedText, string content,
         CancellationToken cancellationToken = default);
 
+    async Task<WorkspaceDocumentWriteResult> WriteExistingDocumentIfUnchangedAsync(string filePath, WorkspaceDocumentText expected,
+        string content, CancellationToken cancellationToken = default) =>
+        new(await WriteExistingTextIfUnchangedAsync(filePath, expected.Text, content, cancellationToken).ConfigureAwait(false));
+
+    Task<OpenDocumentDiskState> ReadOpenDocumentDiskStateAsync(string filePath, WorkspaceDocumentText committed,
+        CancellationToken cancellationToken = default) => ReadOpenDocumentDiskStateAsync(filePath, committed.Text, cancellationToken);
+
     Task CreateNewTextAsync(string filePath, string content, CancellationToken cancellationToken = default);
+
+    Task WriteDocumentTextAsync(string filePath, WorkspaceDocumentText document, bool createNew,
+        CancellationToken cancellationToken = default) => createNew
+        ? CreateNewTextAsync(filePath, document.Text, cancellationToken)
+        : WriteAllTextAsync(filePath, document.Text, cancellationToken);
 
     // Create only the last component, and fail if it already exists.
     Task CreateNewDirectoryAsync(string workspaceRoot, IReadOnlyList<string> parentSegments, string name,

@@ -243,7 +243,8 @@ public sealed partial class MainWindowViewModel
                 .Select((document, index) => new RecoveryTab(index,
                     document.Title, document.SourcePath, document.CaretOffset,
                     document.IsDirty && !ReferenceEquals(document, discard) ? document.Text : null,
-                    document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument), document.IsPinned)).ToArray());
+                    document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument), document.IsPinned,
+                    document.DiskBaseline.Encoding)).ToArray());
     }
 
     private static WorkspaceSession BuildRecoverySession(RecoveryState captured, bool enabled)
@@ -279,7 +280,7 @@ public sealed partial class MainWindowViewModel
             }
             var title = tab.Title is { Length: > 0 and <= 512 } value && !value.Any(char.IsControl) ? value : "Recovered draft";
             retained.Add((tab, new(title, path, tab.Caret, draft,
-                draft is not null && path is not null ? HashSource(tab.Baseline) : null, recoveredFrom) { IsPinned = tab.Pinned }));
+                draft is not null && path is not null ? HashSource(tab.Baseline) : null, recoveredFrom) { IsPinned = tab.Pinned, Encoding = tab.Encoding }));
         }
         retained.Sort((left, right) => left.Tab.Index.CompareTo(right.Tab.Index));
         return new WorkspaceSession(captured.Folder, captured.ExplorerVisible, retained.Select(item => item.Stored).ToArray(),
@@ -300,7 +301,7 @@ public sealed partial class MainWindowViewModel
     private sealed record RecoveryState(string? Folder, bool ExplorerVisible, WorkbenchLayout? Layout, WorkspaceExplorerState? Explorer,
         RecoveryTab[] Tabs);
     private sealed record RecoveryTab(int Index, string Title, string? Path, int Caret, string? Draft, string Baseline,
-        string? RecoveredFrom, bool Active, bool Pinned);
+        string? RecoveredFrom, bool Active, bool Pinned, WorkspaceTextEncoding? Encoding);
     private sealed class RecoveryPause(Action resume) : IDisposable
     {
         private Action? _resume = resume;

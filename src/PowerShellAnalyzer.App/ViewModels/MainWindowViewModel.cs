@@ -694,7 +694,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private async Task<bool> OpenDocumentFromPathAsync(string filePath, CancellationToken cancellationToken, Func<bool>? isCurrent,
         Func<string, bool>? acceptsText = null, Action<DocumentTabViewModel>? onSelected = null,
         Func<CancellationToken, Task<string?>>? readSource = null, bool recordSourceJump = false, bool preview = false,
-        bool includeWorkingCopy = false)
+        bool includeWorkingCopy = false, Func<CancellationToken, Task<WorkspaceDocumentText?>>? readDocumentSource = null)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -707,9 +707,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return selected;
         }
 
-        var text = readSource is null
-            ? await _workspaceFileService.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false)
-            : await readSource(cancellationToken).ConfigureAwait(false);
+        WorkspaceDocumentText? disk;
+        if (readDocumentSource is not null)
+            disk = await readDocumentSource(cancellationToken).ConfigureAwait(false);
+        else if (readSource is not null)
+            disk = await readSource(cancellationToken).ConfigureAwait(false) is { } scopedText ? new(scopedText) : null;
+        else
+            disk = await _workspaceFileService.ReadDocumentTextAsync(filePath, cancellationToken).ConfigureAwait(false);
         return await _uiDispatcher.InvokeAsync(() =>
         {
             if (!CanApply())
@@ -721,12 +725,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 return selectedAfterRead;
             }
-            if (text is null || acceptsText?.Invoke(text) == false)
+            if (disk is null || acceptsText?.Invoke(disk.Text) == false)
             {
                 return false;
             }
             var retiring = preview ? Documents.FirstOrDefault(tab => tab is { IsPreview: true, IsDirty: false }) : null;
-            var document = CreateDocumentTab(Path.GetFileName(filePath), text, filePath);
+            var document = CreateDocumentTab(Path.GetFileName(filePath), disk.Text, filePath, disk.Encoding);
             document.IsPreview = preview;
             Documents.Insert(retiring is null ? Documents.Count : Documents.IndexOf(retiring), document);
             SelectDocument(document);
@@ -3215,9 +3219,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return item;
     }
 
-    private DocumentTabViewModel CreateDocumentTab(string title, string text, string? sourcePath = null)
+    private DocumentTabViewModel CreateDocumentTab(string title, string text, string? sourcePath = null, WorkspaceTextEncoding? encoding = null)
     {
-        var document = new DocumentTabViewModel(title, text, sourcePath);
+        var document = new DocumentTabViewModel(title, text, sourcePath, encoding);
         TrackSourceNavigation(document);
         TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>

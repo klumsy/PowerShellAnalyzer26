@@ -48,8 +48,8 @@ public sealed partial class MainWindowViewModel
             return await OpenDocumentFromPathAsync(match.FullPath, token,
                 () => IsCurrent() && isRequestCurrent() && (!match.FromOpenBuffer || Documents.Any(document => PathsEqual(document.SourcePath, match.FullPath))),
                 text => (offset = match.LocateIn(text)) is not null,
-                SelectMatch, readToken => _workspaceTextSearch.ReadSourceAsync(root, match.FullPath, readToken),
-                recordSourceJump: true)
+                SelectMatch, recordSourceJump: true,
+                readDocumentSource: readToken => _workspaceTextSearch.ReadDocumentSourceAsync(root, match.FullPath, readToken))
                 ? selected : null;
 
             void SelectMatch(DocumentTabViewModel document)
