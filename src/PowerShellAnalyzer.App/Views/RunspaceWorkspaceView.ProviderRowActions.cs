@@ -1,10 +1,12 @@
 using System.Collections.Specialized;
+using System.Management.Automation.Language;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
@@ -181,6 +183,38 @@ public partial class RunspaceWorkspaceView
             };
             menu.Items.Add(location);
         }
+        if (target.Item.LiteralProviderPath is { Length: > 0 } literalPath)
+        {
+            var command = FormatProviderGetItem(literalPath);
+            var runspace = target.Runspace;
+            var revision = runspace.CommandTextRevision;
+            menu.Items.Add(new Separator());
+            var draft = new MenuItem
+            {
+                Header = "Draft Get-Item in REPL",
+                IsEnabled = CanDraftProviderCommand(runspace),
+                StaysOpenOnClick = true
+            };
+            draft.Click += (_, _) =>
+            {
+                if (!ReferenceEquals(_providerRowMenu, menu) || !menu.IsOpen) return;
+                var canDraft = IsCurrentProviderRow(target) && revision == runspace.CommandTextRevision &&
+                               CanDraftProviderCommand(runspace);
+                menu.Close();
+                if (!canDraft) return;
+
+                runspace.CommandText = command;
+                runspace.CommandCaretIndex = command.Length;
+                var draftRevision = runspace.CommandTextRevision;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsCurrentProviderRow(target) && runspace.CommandTextRevision == draftRevision)
+                        FocusRecalledCommand();
+                }, DispatcherPriority.Loaded);
+            };
+            menu.Items.Add(draft);
+            AddCopyAction("Copy Get-Item Command", command, null);
+        }
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_providerRowMenu, menu))
@@ -211,6 +245,21 @@ public partial class RunspaceWorkspaceView
             };
             menu.Items.Add(item);
         }
+    }
+
+    private static bool CanDraftProviderCommand(RunspaceTabViewModel runspace) =>
+        !runspace.IsRetired && !runspace.IsStartingProfile && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
+        !runspace.HasPendingHostPrompt && string.IsNullOrEmpty(runspace.CommandText);
+
+    internal static string FormatProviderGetItem(string path)
+    {
+        var escaped = CodeGeneration.EscapeSingleQuotedStringContent(path);
+        // Keep filenames with line breaks intact in the single-line REPL entry.
+        var argument = path.Contains('\r') || path.Contains('\n')
+            ? "('" + escaped.Replace("\r", "' + \"`r\" + '", StringComparison.Ordinal)
+                .Replace("\n", "' + \"`n\" + '", StringComparison.Ordinal) + "')"
+            : "'" + escaped + "'";
+        return @"Microsoft.PowerShell.Management\Get-Item -LiteralPath " + argument;
     }
 
     private void InvalidateProviderRowActions()

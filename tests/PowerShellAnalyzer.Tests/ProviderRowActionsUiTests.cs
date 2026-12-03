@@ -279,6 +279,97 @@ public sealed class ProviderRowActionsUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task ProviderMenuDraftsTheClickedItemWithoutRunningOrReplacingAnotherDraft()
+    {
+        using var folder = new TemporaryProviderFolder();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var (owner, drive, workspace) = await MountAsync(shell, folder);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = vm.SelectedRunspace!;
+        peer.CommandText = "'peer draft'";
+        vm.SelectedRunspace = owner;
+        var tabs = workspace.FindControl<TabControl>("ProviderDetailsTabs")!;
+        var grid = workspace.FindControl<DataGrid>("ProviderChildGrid")!;
+        var commandBox = workspace.FindControl<TextBox>("CommandBox")!;
+        tabs.SelectedIndex = 1;
+        var alpha = Assert.Single(owner.ProviderChildren, item => item.Name == "Alpha.ps1");
+        var exact = Assert.Single(owner.ProviderChildren, item => item.Name == folder.ExactName);
+        Click(await ChildLabelAsync(grid, alpha));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(owner.SelectedProviderChild, alpha));
+        var execution = owner.LatestExecutionRequestId;
+        var transcript = owner.TranscriptBlocks.ToArray();
+        var results = owner.ResultRows.ToArray();
+        var command = @"Microsoft.PowerShell.Management\Get-Item -LiteralPath '" + FileSystemPrefix +
+            Path.Combine(folder.Root, folder.ExactName).Replace("'", "''", StringComparison.Ordinal) + "'";
+
+        owner.CommandText = "Write-Output 'in progress'";
+        RightClick(await ChildLabelAsync(grid, exact));
+        var menu = await OpenMenuAsync(grid);
+        Assert.False(FindAction(menu, "Draft Get-Item in REPL").IsEnabled);
+        await CopyFromMenuAsync(menu, "Copy Get-Item Command", window.Clipboard!, command);
+        Assert.Equal("Write-Output 'in progress'", owner.CommandText);
+        Assert.Same(alpha, owner.SelectedProviderChild);
+
+        owner.CommandText = "";
+        RightClick(await ChildLabelAsync(grid, exact));
+        menu = await OpenMenuAsync(grid);
+        var stale = FindAction(menu, "Draft Get-Item in REPL");
+        Assert.True(stale.IsEnabled);
+        vm.SelectedRunspace = peer;
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen);
+        stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Empty(owner.CommandText);
+        Assert.Equal("'peer draft'", peer.CommandText);
+
+        vm.SelectedRunspace = owner;
+        tabs.SelectedIndex = 1;
+        Click(await ChildLabelAsync(grid, alpha));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(owner.SelectedProviderChild, alpha) &&
+            owner.SelectedInspectorTarget?.DetailText == alpha.DisplayPath);
+        var inspector = owner.SelectedInspectorTarget;
+        RightClick(await ChildLabelAsync(grid, exact));
+        menu = await OpenMenuAsync(grid);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "provider-item-command-menu.png", shell.ContentRoot)));
+        var draft = FindAction(menu, "Draft Get-Item in REPL");
+        await UiTestHost.WaitForAsync(() => draft.Bounds.Width > 0 && draft.IsEnabled);
+        Click(draft);
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen && commandBox.IsFocused && commandBox.CaretIndex == command.Length);
+        Assert.Equal(command, owner.CommandText);
+        Assert.Equal(command, commandBox.Text);
+        Assert.Equal(RunspaceWorkspaceTab.ProviderExplorer, owner.SelectedWorkspaceTab);
+        Assert.Same(drive, owner.SelectedProvider);
+        Assert.Same(alpha, owner.SelectedProviderChild);
+        Assert.Same(inspector, owner.SelectedInspectorTarget);
+        Assert.Equal(execution, owner.LatestExecutionRequestId);
+        Assert.Equal(transcript, owner.TranscriptBlocks);
+        Assert.Equal(results, owner.ResultRows);
+
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.ResultRows.Any(row =>
+            (row is System.Management.Automation.PSObject value ? value.BaseObject : row) is FileInfo file &&
+            file.FullName == Path.Combine(folder.Root, folder.ExactName)));
+    }
+
+    [Fact]
+    public void ProviderCommandRoundTripsLiteralPathsAndBypassesAnUnqualifiedShadow()
+    {
+        using var folder = new TemporaryProviderFolder();
+        var name = "Item[\u2019]'; $(throw 'not code')" + (OperatingSystem.IsWindows() ? "" : "\r\ncontinued") + ".ps1";
+        var path = Path.Combine(folder.Root, name);
+        File.WriteAllText(path, "test");
+        var command = RunspaceWorkspaceView.FormatProviderGetItem(FileSystemPrefix + path);
+        Assert.DoesNotContain('\r', command);
+        Assert.DoesNotContain('\n', command);
+
+        using var powershell = System.Management.Automation.PowerShell.Create();
+        var result = powershell.AddScript("function Get-Item { throw 'shadow' }; " + command).Invoke();
+        Assert.False(powershell.HadErrors, string.Join(Environment.NewLine, powershell.Streams.Error));
+        Assert.Equal(path, Assert.IsType<FileInfo>(Assert.Single(result).BaseObject).FullName);
+    }
+
     private static async Task<(RunspaceTabViewModel Runspace, ProviderItemViewModel Drive, RunspaceWorkspaceView Workspace)>
         MountAsync(UiShellHandle shell, TemporaryProviderFolder folder)
     {
