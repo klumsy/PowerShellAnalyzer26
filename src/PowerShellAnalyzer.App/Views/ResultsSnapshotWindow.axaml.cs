@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -18,7 +19,11 @@ public partial class ResultsSnapshotWindow : Window
     private readonly ResultSnapshot? _baseline;
     private readonly string? _path;
 
-    public ResultsSnapshotWindow() => InitializeComponent();
+    public ResultsSnapshotWindow()
+    {
+        InitializeComponent();
+        ConfigureSnapshotSearch();
+    }
 
     internal ResultsSnapshotWindow(string path, ResultSnapshot snapshot, IWorkspacePathPicker picker,
         Func<string, CancellationToken, Task<ResultSnapshot>> readSnapshot) : this()
@@ -29,11 +34,23 @@ public partial class ResultsSnapshotWindow : Window
         _readSnapshot = readSnapshot;
         Closed += (_, _) => _comparisonRequest?.Cancel();
         SnapshotTitle.Text = Path.GetFileName(path);
-        SnapshotSummary.Text = $"Read-only  |  {snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} outputs  |  {snapshot.CapturedAt.ToLocalTime():g}";
+        SnapshotSummary.Text = DescribeSnapshot(snapshot);
         SnapshotCompare.IsVisible = true;
         SnapshotCompare.IsEnabled = true;
         BindSnapshot(snapshot);
     }
+
+    internal ResultsSnapshotWindow(string runspaceName, ResultSnapshot snapshot, string query) : this()
+    {
+        Title = "Search Stored Results";
+        SnapshotTitle.Text = $"Stored results from {runspaceName}";
+        SnapshotSummary.Text = DescribeSnapshot(snapshot);
+        BindSnapshot(snapshot);
+        Opened += (_, _) => OpenSnapshotSearch(query);
+    }
+
+    private static string DescribeSnapshot(ResultSnapshot snapshot) =>
+        $"Read-only  |  {snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} outputs  |  {snapshot.CapturedAt.ToLocalTime():g}";
 
     internal ResultsSnapshotWindow(string itemName, string runspaceName, ProviderValueKind kind, ResultSnapshot snapshot) : this()
     {
@@ -45,8 +62,8 @@ public partial class ResultsSnapshotWindow : Window
         if (snapshot.Roots is [{ Kind: not (ResultSnapshotKind.Record or ResultSnapshotKind.Sequence or ResultSnapshotKind.Dictionary) } root])
         {
             SnapshotGridFrame.IsVisible = false;
-            SnapshotLayout.RowDefinitions[1].Height = new GridLength(0);
-            SnapshotLayout.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
+            SnapshotLayout.RowDefinitions[2].Height = new GridLength(0);
+            SnapshotLayout.RowDefinitions[3].Height = new GridLength(1, GridUnitType.Star);
             SnapshotNotice.IsVisible = snapshot.HasOmissions;
             SnapshotSelection.Text = $"{root.Name}  |  {root.TypeName}";
             SnapshotValue.Text = root.Text;
@@ -61,11 +78,14 @@ public partial class ResultsSnapshotWindow : Window
         }
 
         Height = 505;
-        BindSnapshot(snapshot);
+        BindSnapshot(snapshot, searchable: false);
     }
 
-    private void BindSnapshot(ResultSnapshot snapshot)
+    private void BindSnapshot(ResultSnapshot snapshot, bool searchable = true)
     {
+        _searchableSnapshot = searchable ? snapshot : null;
+        SnapshotFind.IsVisible = searchable;
+        SnapshotCopyPath.IsVisible = searchable;
         SnapshotNotice.IsVisible = snapshot.HasOmissions;
         var source = new HierarchicalTreeDataGridSource<ResultSnapshotNode>(snapshot.Roots);
         source.Columns.Add(new HierarchicalExpanderColumn<ResultSnapshotNode>(
@@ -77,7 +97,9 @@ public partial class ResultsSnapshotWindow : Window
         selection.SelectionChanged += (_, _) =>
         {
             var row = selection.SelectedItem;
-            SnapshotSelection.Text = row is null ? "Selected value" : $"{row.Name}  |  {row.TypeName}  |  {row.Kind}" +
+            _snapshotSelectedPath = row is null || !searchable ? null : ResultSnapshotSearch.GetPath(snapshot, selection.SelectedIndex.ToArray());
+            SnapshotCopyPath.IsEnabled = _snapshotSelectedPath is not null;
+            SnapshotSelection.Text = row is null ? "Selected value" : $"{_snapshotSelectedPath ?? row.Name}  |  {row.TypeName}  |  {row.Kind}" +
                 (row.KeyTypeName is { Length: > 0 } keyType ? $"  |  {keyType} key" : "");
             SnapshotValue.Text = row?.Text;
         };
@@ -85,6 +107,7 @@ public partial class ResultsSnapshotWindow : Window
             source.Expand(0);
         if (snapshot.Roots.Count > 0)
             selection.SelectedIndex = new IndexPath(0);
+        Closed += (_, _) => source.Dispose();
     }
 
     private static TextColumn<ResultSnapshotNode, string> Column(string title,

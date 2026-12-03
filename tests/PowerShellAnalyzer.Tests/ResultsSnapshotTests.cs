@@ -6,12 +6,31 @@ using System.Text.Json;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.Infrastructure;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsSnapshotTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task CapturesOnlyAfterTheOwnedRunspaceIsIdle()
+    {
+        await using var session = new PowerShellSession("stored-results-capture");
+        using var held = new ManualResetEventSlim();
+        session.NativeRunspace.SessionStateProxy.SetVariable("holdCaptureTest", held);
+        var events = await session.ExecuteAsync(new ExecutionRequest("$holdCaptureTest.Wait()"), Token);
+        try
+        {
+            Assert.Null(await session.CaptureResultSnapshotAsync(["older output"], 1, Token));
+        }
+        finally { held.Set(); }
+        await foreach (var _ in events.ReadAllAsync(Token)) { }
+
+        var snapshot = Assert.IsType<ResultSnapshot>(await session.CaptureResultSnapshotAsync(["older output"], 1, Token));
+        Assert.Equal("older output", Assert.Single(snapshot.Roots).Text);
+    }
 
     [Fact]
     public void PreservesKnownNestedDataWithoutCallingDisplayCodeGettersOrUnknownEnumerators()

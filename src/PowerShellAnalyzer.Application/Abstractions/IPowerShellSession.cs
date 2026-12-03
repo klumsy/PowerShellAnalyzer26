@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Application.Abstractions;
 
@@ -29,6 +30,9 @@ public interface IPowerShellSession : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     ResultVariableContext? CaptureResultVariableContext() => null;
+    Task<ResultSnapshot?> CaptureResultSnapshotAsync(IReadOnlyList<object?> outputs, int total,
+        CancellationToken cancellationToken = default) =>
+        Task.Run<ResultSnapshot?>(() => ResultSnapshotProjection.Capture(outputs, total, cancellationToken), cancellationToken);
     Task<ResultVariableAssignment> TryStoreResultVariableAsync(ResultVariableContext context, string name, object? value,
         CancellationToken cancellationToken = default) => Task.FromResult(ResultVariableAssignment.Unavailable);
 

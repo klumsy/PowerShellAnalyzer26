@@ -3,7 +3,7 @@
         x:Class="PowerShellAnalyzer.App.Views.ResultsSnapshotWindow"
         Title="Results Snapshot" Width="800" Height="465" MinWidth="485" MinHeight="330"
         WindowStartupLocation="CenterOwner">
-  <Grid x:Name="SnapshotLayout" Margin="12" RowDefinitions="Auto,*,100" RowSpacing="8">
+  <Grid x:Name="SnapshotLayout" Margin="12" RowDefinitions="Auto,Auto,*,100" RowSpacing="8">
     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <StackPanel Spacing="3">
         <TextBlock x:Name="SnapshotTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -14,19 +14,54 @@
                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+        <Button x:Name="SnapshotFind" Content="Find" Classes="workbench toolbar" IsVisible="False"
+                AutomationProperties.Name="Find in captured results" ToolTip.Tip="Find (Ctrl/Cmd+F)" Click="OnSnapshotSearchOpen"/>
         <Button x:Name="SnapshotCompare" Content="Compare With..." Classes="workbench toolbar"
                 AutomationProperties.Name="Compare with another results snapshot"
                 IsVisible="False" IsEnabled="False" Click="OnCompareClick"/>
         <Button Content="Close" Classes="workbench toolbar" Click="OnCloseClick"/>
       </StackPanel>
     </Grid>
-    <Border x:Name="SnapshotGridFrame" Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+    <Grid x:Name="SnapshotSearchBar" Grid.Row="1" IsVisible="False" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+      <TextBox x:Name="SnapshotSearchInput" Classes="workbench-input" PlaceholderText="Find a path, value, or type" MaxLength="256"
+               AutomationProperties.Name="Search captured results" AutomationProperties.HelpText="Enter goes to the next match, Shift+Enter to the previous, and Escape closes Find."/>
+      <ComboBox x:Name="SnapshotSearchField" Grid.Column="1" SelectedIndex="0" Width="83" MinHeight="22" Padding="6,1"
+                AutomationProperties.Name="Search scope">
+        <ComboBoxItem Content="All"/>
+        <ComboBoxItem Content="Path"/>
+        <ComboBoxItem Content="Value"/>
+        <ComboBoxItem Content="Type"/>
+      </ComboBox>
+      <TextBlock x:Name="SnapshotSearchStatus" Grid.Column="2" MinWidth="60" VerticalAlignment="Center" FontSize="11"
+                 Foreground="#AEBBCD" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="SnapshotFindPrevious" Grid.Column="3" Classes="workbench icon" Width="24" MinWidth="24" Padding="4,1" IsEnabled="False"
+              AutomationProperties.Name="Previous captured result match" ToolTip.Tip="Previous match (Shift+Enter)" Click="OnSnapshotSearchPrevious">
+        <PathIcon Data="M1,7 L6,2 11,7 9.5,8.5 6,5 2.5,8.5 Z" Width="11" Height="11"/>
+      </Button>
+      <Button x:Name="SnapshotFindNext" Grid.Column="4" Classes="workbench icon" Width="24" MinWidth="24" Padding="4,1" IsEnabled="False"
+              AutomationProperties.Name="Next captured result match" ToolTip.Tip="Next match (Enter)" Click="OnSnapshotSearchNext">
+        <PathIcon Data="M1,5 L2.5,3.5 6,7 9.5,3.5 11,5 6,10 Z" Width="11" Height="11"/>
+      </Button>
+      <Button Grid.Column="5" Classes="workbench icon" Width="24" MinWidth="24" Padding="4,1"
+              AutomationProperties.Name="Close captured results Find" ToolTip.Tip="Close Find (Escape)" Click="OnSnapshotSearchClose">
+        <PathIcon Data="M1,0 L5,4 9,0 10,1 6,5 10,9 9,10 5,6 1,10 0,9 4,5 0,1 Z" Width="10" Height="10"/>
+      </Button>
+    </Grid>
+    <Border x:Name="SnapshotGridFrame" Grid.Row="2" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <TreeDataGrid x:Name="SnapshotGrid" CanUserResizeColumns="True" CanUserSortColumns="False"
                     AutomationProperties.Name="Captured result hierarchy"/>
     </Border>
-    <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="5">
-      <TextBlock x:Name="SnapshotSelection" Text="Selected value" Foreground="#AEBBCD" TextTrimming="CharacterEllipsis"/>
-      <TextBox Grid.Row="1" x:Name="SnapshotValue" Classes="workbench-input" IsReadOnly="True"
+    <Grid Grid.Row="3" RowDefinitions="Auto,*" ColumnDefinitions="*,Auto" RowSpacing="5" ColumnSpacing="6">
+      <TextBlock x:Name="SnapshotSelection" Text="Selected value" Foreground="#AEBBCD" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis">
+        <ToolTip.Tip>
+          <TextBlock Text="{Binding #SnapshotSelection.Text}" TextWrapping="Wrap" MaxWidth="500" MaxLines="4"
+                     TextTrimming="CharacterEllipsis"/>
+        </ToolTip.Tip>
+      </TextBlock>
+      <Button x:Name="SnapshotCopyPath" Grid.Column="1" Content="Copy Path" Classes="workbench toolbar" IsVisible="False"
+              AutomationProperties.Name="Copy captured result path" Click="OnSnapshotCopyPath"/>
+      <TextBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="SnapshotValue" Classes="workbench-input" IsReadOnly="True"
                AcceptsReturn="True" TextWrapping="Wrap" FontFamily="monospace" VerticalAlignment="Stretch"
                AutomationProperties.Name="Selected captured text"/>
     </Grid>

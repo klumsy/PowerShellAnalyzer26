@@ -171,6 +171,8 @@
                           Command="{Binding SaveResultsSnapshotCommand}"/>
                 <MenuItem x:Name="OpenResultsSnapshotMenuItem" Header="Open Results Snapshot..."
                           Click="OnOpenResultsSnapshotClick"/>
+                <MenuItem x:Name="SearchStoredResultsMenuItem" Header="Search Stored Results..."
+                          IsEnabled="{Binding CanSearchStoredResults}" Click="OnSearchStoredResultsClick"/>
                 <Separator/>
                 <MenuItem Header="Runspaces">
                     <MenuItem x:Name="NewRunspaceMenuItem" Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>

@@ -2956,6 +2956,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OnPropertyChanged(nameof(CanOpenGroupedResultSummary));
         OnPropertyChanged(nameof(CanUseResultsLayout));
         SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanSearchStoredResults));
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();
         SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();

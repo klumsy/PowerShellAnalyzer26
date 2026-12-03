@@ -46,6 +46,7 @@ public partial class RunspaceWorkspaceView
         if (_resultsFind is null)
         {
             _resultsFind = new(runspace, grid, runspace.ResultHistory);
+            ResultsFindStored.IsVisible = ReferenceEquals(grid, HierarchicalResultsTreeGrid);
             ResultsFindSummarySlot.IsVisible = false;
             ResultsFindControls.IsVisible = true;
             UpdateResultsFindStatus("");
@@ -390,6 +391,11 @@ public partial class RunspaceWorkspaceView
     private void OnResultsFindPrevious(object? sender, RoutedEventArgs e) => MoveToResultsFindMatch(forward: false);
     private void OnResultsFindNext(object? sender, RoutedEventArgs e) => MoveToResultsFindMatch(forward: true);
     private void OnResultsFindClose(object? sender, RoutedEventArgs e) => CloseResultsFind(restoreFocus: true);
+    private async void OnResultsFindStored(object? sender, RoutedEventArgs e)
+    {
+        if (_resultsFind is { } find && IsCurrentResultsFind(find) && TopLevel.GetTopLevel(this) is MainWindow owner)
+            await owner.OpenStoredResultsSearchAsync(find.Runspace, ResultsFindInput.Text ?? "");
+    }
 
     private sealed record ResultsFindSession(RunspaceTabViewModel Runspace, TreeDataGrid Grid, CancellationTokenSource History);
     private sealed record ResultsFindCapture(ResultsFindSession Find, ITreeDataGridSource Source, long Revision);

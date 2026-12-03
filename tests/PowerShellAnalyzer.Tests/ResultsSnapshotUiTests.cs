@@ -3,11 +3,13 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -22,6 +24,82 @@ public sealed class ResultsSnapshotUiTests
         $typed | Add-Member -MemberType ScriptProperty -Name LiveStatus -Value { throw 'Must not run during snapshot' }
         $typed
         """;
+
+    [AvaloniaFact]
+    public async Task SearchesUnopenedLiveBranchesAndRevealsTheExactRowInARetainedCapture()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (main, vm) = (shell.Window, shell.ViewModel);
+        var runspace = Assert.Single(vm.Runspaces);
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        var workspace = main.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        runspace.IsHierarchicalResultsMode = true;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            $global:storedSearchGetterCalls = 0
+            $readings = @(0..75 | ForEach-Object {
+                $item = [pscustomobject]@{ State = ('relay-west-{0:000}' -f $_); Signal = $_ - 100 }
+                $item | Add-Member ScriptProperty Derived { $global:storedSearchGetterCalls++; 'not a stored value' }
+                $item
+            })
+            [pscustomobject]@{ Station = 'West Pier'; Survey = [ordered]@{ "O'Brien" = $readings }; Status = 'Ready' }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && vm.CanSearchStoredResults && grid.IsEffectivelyVisible &&
+            runspace.HierarchicalResultRoots.Count == 1);
+        var root = Assert.Single(runspace.HierarchicalResultRoots);
+        var placeholder = Assert.Single(root.Children);
+        Assert.True(placeholder.IsPlaceholder);
+        var before = runspace.LatestExecutionRequestId;
+        var reads = session.NativeRunspace.SessionStateProxy.GetVariable("storedSearchGetterCalls");
+        Assert.True(grid.Focus());
+        Press(main, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        var input = workspace.FindControl<TextBox>("ResultsFindInput")!;
+        var count = workspace.FindControl<TextBlock>("ResultsFindCount")!;
+        Assert.True(input.IsFocused);
+        input.Text = "relay-west-042";
+        await UiTestHost.WaitForAsync(() => count.Text == "No matches");
+        Click(workspace.FindControl<Button>("ResultsFindStored")!);
+        await UiTestHost.WaitForAsync(() => main.OwnedWindows.OfType<ResultsSnapshotWindow>().Any());
+        var viewer = Assert.Single(main.OwnedWindows.OfType<ResultsSnapshotWindow>());
+        var captureGrid = viewer.FindControl<TreeDataGrid>("SnapshotGrid")!;
+        var tree = Assert.IsType<HierarchicalTreeDataGridSource<ResultSnapshotNode>>(captureGrid.Source);
+        var find = viewer.FindControl<TextBox>("SnapshotSearchInput")!;
+        var status = viewer.FindControl<TextBlock>("SnapshotSearchStatus")!;
+        var heading = viewer.FindControl<TextBlock>("SnapshotSelection")!;
+        Assert.Equal("relay-west-042", find.Text);
+        await UiTestHost.WaitForAsync(() => find.IsFocused && status.Text == "1 match");
+        var exactIndex = new IndexPath(0, 1, 0, 42, 0);
+        Assert.Equal(-1, tree.Rows.ModelIndexToRowIndex(exactIndex));
+        Press(viewer, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => tree.RowSelection!.SelectedIndex == exactIndex &&
+            captureGrid.TryGetRow(tree.Rows.ModelIndexToRowIndex(exactIndex)) is { });
+        const string path = "Output[0].Survey['O''Brien'][42].State";
+        Assert.StartsWith(path, heading.Text, StringComparison.Ordinal);
+        Assert.Equal("relay-west-042", viewer.FindControl<TextBox>("SnapshotValue")!.Text);
+        Assert.True(find.IsFocused);
+        Click(viewer.FindControl<Button>("SnapshotCopyPath")!);
+        Assert.Equal(path, await viewer.Clipboard!.TryGetTextAsync());
+        Assert.Same(placeholder, Assert.Single(root.Children));
+        Assert.Equal(before, runspace.LatestExecutionRequestId);
+        Assert.Equal(reads, session.NativeRunspace.SessionStateProxy.GetVariable("storedSearchGetterCalls"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(viewer, "results-stored-branch-search.png", shell.ContentRoot)));
+        viewer.Width = viewer.MinWidth;
+        await UiTestHost.WaitForAsync(() => viewer.ClientSize.Width <= viewer.MinWidth + 1 && find.Bounds.Width >= 100);
+
+        runspace.CommandText = "'new live run'";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.LatestExecutionRequestId != before);
+        var scope = viewer.FindControl<ComboBox>("SnapshotSearchField")!;
+        scope.SelectedIndex = 1;
+        find.Text = "[43].signal";
+        await UiTestHost.WaitForAsync(() => status.Text == "1 match");
+        Click(viewer.FindControl<Button>("SnapshotFindNext")!);
+        Assert.Equal("-57", viewer.FindControl<TextBox>("SnapshotValue")!.Text);
+        Assert.StartsWith("Output[0].Survey['O''Brien'][43].Signal", heading.Text, StringComparison.Ordinal);
+        viewer.Close();
+    }
 
     [AvaloniaFact]
     public async Task SaveFromTheFileMenuAndOpenFromAnEmptyWorkbenchWithNoPipelineReplay()
@@ -84,6 +162,18 @@ public sealed class ResultsSnapshotUiTests
             var valueTop = value.TranslatePoint(default, viewer)!.Value;
             Assert.True(valueTop.Y >= headingBottom.Y);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(viewer, "results-snapshot-reopened.png", reopened.ContentRoot)));
+            Press(viewer, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+            var find = viewer.FindControl<TextBox>("SnapshotSearchInput")!;
+            Assert.True(find.IsFocused);
+            viewer.FindControl<ComboBox>("SnapshotSearchField")!.SelectedIndex = 2;
+            find.Text = "North Ridge";
+            await UiTestHost.WaitForAsync(() => viewer.FindControl<TextBlock>("SnapshotSearchStatus")!.Text == "1 match");
+            Press(viewer, Key.F3, PhysicalKey.F3);
+            Assert.Equal("North Ridge", value.Text);
+            Assert.StartsWith("Output[0].Station", heading.Text, StringComparison.Ordinal);
+            Press(viewer, Key.Escape, PhysicalKey.Escape);
+            Assert.False(find.IsEffectivelyVisible);
+            Assert.True(viewer.IsVisible);
             viewer.Close();
         }
         finally { folder.Delete(recursive: true); }
@@ -239,6 +329,12 @@ public sealed class ResultsSnapshotUiTests
         await UiTestHost.WaitForAsync(() => !shell.Window.OwnedWindows.Contains(viewer));
         Assert.Equal(0, reads);
         Assert.False(viewer.FindControl<TextBlock>("SnapshotCompareNotice")!.IsVisible);
+    }
+
+    private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physical, null);
+        window.KeyRelease(key, modifiers, physical, null);
     }
 
     private static void Click(Control control)

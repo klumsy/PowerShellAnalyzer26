@@ -8,6 +8,43 @@ public partial class MainWindow
 {
     private CancellationTokenSource? _resultsSnapshotOpen;
 
+    private async void OnSearchStoredResultsClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel { SelectedRunspace: { } runspace })
+            await OpenStoredResultsSearchAsync(runspace, "");
+    }
+
+    internal async Task OpenStoredResultsSearchAsync(RunspaceTabViewModel runspace, string query)
+    {
+        if (DataContext is not MainWindowViewModel { CanSearchStoredResults: true } owner || !IsVisible ||
+            _resultsSnapshotOpen is not null || !ReferenceEquals(owner.SelectedRunspace, runspace)) return;
+
+        using var request = new CancellationTokenSource();
+        _resultsSnapshotOpen = request;
+        Closed += Retire;
+        DataContextChanged += Retire;
+        try
+        {
+            var snapshot = await owner.CaptureStoredResultsAsync(runspace, request.Token);
+            if (snapshot is not null && IsCurrent())
+                new ResultsSnapshotWindow(runspace.Name, snapshot, query).Show(this);
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        {
+            if (IsCurrent()) owner.StatusText = $"Could not capture stored results. {error.Message}";
+        }
+        finally
+        {
+            Closed -= Retire;
+            DataContextChanged -= Retire;
+            _resultsSnapshotOpen = null;
+        }
+
+        bool IsCurrent() => !request.IsCancellationRequested && IsVisible && ReferenceEquals(owner, DataContext) &&
+            ReferenceEquals(owner.SelectedRunspace, runspace);
+        void Retire(object? sender, EventArgs args) => request.Cancel();
+    }
+
     Task<string?> IResultsExportInteraction.PickChartImageSavePathAsync(string suggestedName) =>
         DataContext is MainWindowViewModel owner && IsVisible
             ? PickWorkspacePathAsync(owner, () => _workspacePicker.PickChartImageSavePathAsync(this, suggestedName))

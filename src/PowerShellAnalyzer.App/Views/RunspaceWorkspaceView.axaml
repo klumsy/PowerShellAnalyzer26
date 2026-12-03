@@ -1131,7 +1131,7 @@
                 </Panel>
               </Panel>
             </Panel>
-            <Grid x:Name="ResultsFindControls" Grid.Row="1" IsVisible="False" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="2">
+            <Grid x:Name="ResultsFindControls" Grid.Row="1" IsVisible="False" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="2">
               <TextBox x:Name="ResultsFindInput" Classes="workbench-input" MinWidth="0" MinHeight="22" MaxLength="256"
                        Padding="6,1" PlaceholderText="Find in results" AutomationProperties.Name="Find in results"
                        AutomationProperties.HelpText="Search captured results. Enter goes to the next match, Shift+Enter to the previous, and Escape closes Find."/>
@@ -1146,7 +1146,12 @@
                       AutomationProperties.Name="Next result match" ToolTip.Tip="Next match (Enter)" Click="OnResultsFindNext">
                 <PathIcon Data="M1,5 L2.5,3.5 6,7 9.5,3.5 11,5 6,10 Z" Width="11" Height="11"/>
               </Button>
-              <Button Grid.Column="4" Classes="workbench icon" Width="24" MinWidth="24" Padding="4,1"
+              <Button x:Name="ResultsFindStored" Grid.Column="4" Classes="workbench icon" Width="24" MinWidth="24" Padding="4,1" IsVisible="False"
+                      IsEnabled="{Binding CanSearchStoredResults}" AutomationProperties.Name="Search unopened stored result branches"
+                      ToolTip.Tip="Search Stored Results, including unopened branches" Click="OnResultsFindStored">
+                <PathIcon Width="12" Height="12" Data="M0,2 L5,2 6,4 10,4 10,6 4,6 4,8 2,8 2,10 6,10 6,12 0,12 Z M8,7 A2,2 0 1 1 8,11 A2,2 0 1 1 8,7 M9,10 L12,12"/>
+              </Button>
+              <Button Grid.Column="5" Classes="workbench icon" Width="24" MinWidth="24" Padding="4,1"
                       AutomationProperties.Name="Close Results Find" ToolTip.Tip="Close Find (Escape)" Click="OnResultsFindClose">
                 <PathIcon Data="M1,0 L5,4 9,0 10,1 6,5 10,9 9,10 5,6 1,10 0,9 4,5 0,1 Z" Width="10" Height="10"/>
               </Button>

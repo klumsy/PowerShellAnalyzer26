@@ -2,6 +2,8 @@
 
 These scripts are meant to show off the main PowerShell Analyzer surfaces from the file explorer.
 
+- `87-Search-Stored-Results-Demo.ps1`: run **Ctrl+1**, open **Results Explorer > Hierarchy**, and type `relay-west-042` into **Ctrl+F**. With the branch unopened, use **Search Stored Results** beside the Find arrows. In the capture, press **Enter** and **Copy Path** to get `Output[0].Survey['O''Brien'][42].State`.
+
 Import [Survey.code-snippets](Survey.code-snippets) through **Edit > Snippet Library**. Select PowerShell lines, then insert **Survey region** to wrap them in a named hotkey section. Choose a number and label with **Up/Down**, **Enter**, or **Tab**. The template uses the current document name and never runs the selection.
 
 - `00-RegionHotkeys-Demo.ps1`: one file with `#region @n` blocks for hotkey execution.
