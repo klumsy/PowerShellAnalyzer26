@@ -333,13 +333,16 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 }
                 if (depth == 0 && WorkspaceModuleFolderLoad.ParseListLoop(statement) is { } loop)
                 {
-                    if (explicitExports || fileLists.ContainsKey(loop.Variable)) return false;
+                    if (explicitExports || loop.Variable is { } item && fileLists.ContainsKey(item) ||
+                        loop.Command is { } loader && IsShadowed(loader)) return false;
                     foreach (var list in loop.Lists)
                     {
-                        if (!fileLists.TryGetValue(list, out var resolved) || loop.Lists.Length > 1 && !resolved.IsArray ||
+                        if (!fileLists.TryGetValue(list, out var resolved) || !resolved.IsArray &&
+                            (loop.Lists.Length > 1 || loop.Command is not null && resolved.Folder.Files.Length == 0) ||
                             resolved.Folder.Files.Any(child => !ReadScope(child, depth + 1, fromFolder: true)))
                             return false;
                     }
+                    if (loop.Command is { } pipelineLoader) LoaderCommands.Add(pipelineLoader);
                     continue;
                 }
                 if (WorkspaceModuleFolderLoad.Parse(statement) is { } load)
@@ -348,6 +351,19 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                         return false;
                     // Unique names and stable loader bindings make the projection independent of provider order.
                     if (snapshot.Files.Any(child => !ReadScope(child, depth + 1, fromFolder: true))) return false;
+                    continue;
+                }
+                if (depth == 0 && statement is PipelineAst { PipelineElements: [var input, CommandAst selector, CommandAst exporter] } &&
+                    exporter is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } && IsCommand(exporter, "Export-ModuleMember"))
+                {
+                    var exportName = exporter.GetCommandName()!;
+                    if (IsShadowed(exportName) || WorkspaceModuleFolderLoad.ReadBaseNames(input, selector) is not { } projection ||
+                        ResolveFileBaseNames(projection) is not { } names ||
+                        !ReadExportCommand(exporter, functionExports, aliasExports, ReadFileBaseNames, pipedFunctions: true))
+                        return false;
+                    functionExports.AddRange(names);
+                    LoaderCommands.Add(exportName);
+                    explicitExports = true;
                     continue;
                 }
                 if (GetDirectCommand(statement) is not { } command) return false;
@@ -391,16 +407,28 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             }
             return true;
 
-            string[]? ReadFileBaseNames(ExpressionAst expression)
-            {
-                if (WorkspaceModuleFolderLoad.ReadBaseNameList(expression) is not { } name ||
-                    !fileLists.TryGetValue(name, out var list) || list.Folder.Files.Length == 0)
-                    return null;
+            string[]? ReadFileBaseNames(ExpressionAst expression) => WorkspaceModuleFolderLoad.ReadBaseNames(expression) is { } projection
+                ? ResolveFileBaseNames(projection) : null;
 
-                var names = list.Folder.Files.Select(Path.GetFileNameWithoutExtension).ToArray();
-                if (names.Any(name => name is null || !IsBare(name))) return null;
+            string[]? ResolveFileBaseNames(WorkspaceModuleFolderLoad.BaseNameProjection projection)
+            {
+                if (projection.Command is { } selector && IsShadowed(selector)) return null;
+                var names = new List<string>();
+                foreach (var name in projection.Lists)
+                {
+                    if (!fileLists.TryGetValue(name, out var list) || projection.Lists.Length > 1 && !list.IsArray) return null;
+                    foreach (var file in list.Folder.Files)
+                    {
+                        var baseName = Path.GetFileNameWithoutExtension(file);
+                        if (!IsBare(baseName)) return null;
+                        names.Add(baseName);
+                    }
+                }
+
+                if (names.Count == 0) return null;
+                if (projection.Command is { } used) LoaderCommands.Add(used);
                 UsesFileBaseNames = true;
-                return names!;
+                return names.ToArray();
             }
         }
 
@@ -418,7 +446,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             return snapshot;
         }
 
-        bool IsShadowed(string name) => definitions.ContainsKey(name) || aliases.ContainsKey(name);
+        bool IsShadowed(string name) => definitions.ContainsKey(name) || aliases.ContainsKey(name) ||
+            WorkspaceModuleFolderLoad.AliasTarget(name) is { } target && (definitions.ContainsKey(target) || aliases.ContainsKey(target));
     }
 
     private static void KeepMatching<T>(Dictionary<string, T> binding, IReadOnlyList<string> patterns)
@@ -526,16 +555,16 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     };
 
     private static bool ReadExportCommand(CommandAst command, List<string> functions, List<string> aliases,
-        Func<ExpressionAst, string[]?> readFileBaseNames)
+        Func<ExpressionAst, string[]?> readFileBaseNames, bool pipedFunctions = false)
     {
         var args = command.CommandElements;
-        if (args.Count == 1) return true; // Explicitly exports nothing.
         var flags = new HashSet<string>(Names);
         for (var index = 1; index < args.Count; index += 2)
         {
             if (index + 1 == args.Count || args[index] is not CommandParameterAst { Argument: null } flag ||
                 args[index + 1] is not ExpressionAst value || !flags.Add(flag.ParameterName)) return false;
-            if (Names.Equals(flag.ParameterName, "Function") && (ReadPatterns(value) ?? readFileBaseNames(value)) is { } functionsToAdd)
+            if (!pipedFunctions && Names.Equals(flag.ParameterName, "Function") &&
+                (ReadPatterns(value) ?? readFileBaseNames(value)) is { } functionsToAdd)
                 functions.AddRange(functionsToAdd);
             else if (Names.Equals(flag.ParameterName, "Alias") && ReadPatterns(value) is { } aliasesToAdd)
                 aliases.AddRange(aliasesToAdd);
@@ -590,6 +619,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
 
     private static bool IsLoaderBinding(string name) => Names.Equals(name, WorkspaceModuleFolderLoad.Enumerate) ||
         Names.Equals(name, WorkspaceModuleFolderLoad.ForEachItem) || Names.Equals(name, WorkspaceModuleFolderLoad.JoinPath) ||
+        Names.Equals(name, WorkspaceModuleFolderLoad.Select) || WorkspaceModuleFolderLoad.AliasTarget(name) is not null ||
         Names.Equals(name, "Export-ModuleMember") ||
         Names.Equals(name, "Set-Alias") || Names.Equals(name, "New-Alias");
 

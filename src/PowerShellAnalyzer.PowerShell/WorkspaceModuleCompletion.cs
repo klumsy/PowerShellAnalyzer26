@@ -332,18 +332,20 @@ internal static class WorkspaceModuleCompletion
                 reader.Read(workspace, group.Key, prefix) is not { } members) return null;
             exports.AddRange(members);
         }
-        if (reader.LoaderCommands.Any(localNames.Contains)) return null;
+        if (reader.LoaderCommands.Any(name => localNames.Contains(name) ||
+                WorkspaceModuleFolderLoad.AliasTarget(name) is { } target && localNames.Contains(target))) return null;
         var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsesCommandPrefixes);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
         var useVerifiedCompletion = hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests ||
             reader.UsesCommandPrefixes;
-        var usesPathJoin = importers.Any(name => Names.Equals(name[(name.LastIndexOf('\\') + 1)..], WorkspaceModuleFolderLoad.JoinPath));
+        var usesFolderBindings = importers.Select(WorkspaceModuleFolderLoad.NativeName).Any(native =>
+            (Names.Equals(native, WorkspaceModuleFolderLoad.JoinPath) || Names.Equals(native, WorkspaceModuleFolderLoad.Enumerate)));
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport),
-            hasRequirements || useVerifiedCompletion || usesPathJoin, useVerifiedCompletion);
+            hasRequirements || useVerifiedCompletion || usesFolderBindings, useVerifiedCompletion);
 
         bool VerifyRequirementScope(ScriptBlockAst scope)
         {

@@ -156,7 +156,15 @@ public sealed partial class PowerShellSession
         var hasPathJoin = false;
         foreach (var name in bindings.Commands)
         {
-            var simpleName = name[(name.LastIndexOf('\\') + 1)..];
+            var simpleName = WorkspaceModuleFolderLoad.NativeName(name);
+            if (WorkspaceModuleFolderLoad.AliasTarget(name) is { } target)
+            {
+                var module = target == WorkspaceModuleFolderLoad.ForEachItem ? "Core" : "Utility";
+                if (commands.GetCommands(name, CommandTypes.Alias, nameIsPattern: false)
+                    .FirstOrDefault(candidate => candidate.Visibility == SessionStateEntryVisibility.Public) is not AliasInfo alias ||
+                    !(alias.Definition.Equals(target, StringComparison.OrdinalIgnoreCase) ||
+                        alias.Definition.Equals($"Microsoft.PowerShell.{module}\\{target}", StringComparison.OrdinalIgnoreCase))) return false;
+            }
             var expected = simpleName.ToUpperInvariant() switch
             {
                 "IMPORT-MODULE" => typeof(Microsoft.PowerShell.Commands.ImportModuleCommand),
@@ -164,6 +172,7 @@ public sealed partial class PowerShellSession
                 "GET-CHILDITEM" => typeof(Microsoft.PowerShell.Commands.GetChildItemCommand),
                 "JOIN-PATH" => typeof(Microsoft.PowerShell.Commands.JoinPathCommand),
                 "FOREACH-OBJECT" => typeof(Microsoft.PowerShell.Commands.ForEachObjectCommand),
+                "SELECT-OBJECT" => typeof(Microsoft.PowerShell.Commands.SelectObjectCommand),
                 "SET-ALIAS" => typeof(Microsoft.PowerShell.Commands.SetAliasCommand),
                 "NEW-ALIAS" => typeof(Microsoft.PowerShell.Commands.NewAliasCommand),
                 _ => null

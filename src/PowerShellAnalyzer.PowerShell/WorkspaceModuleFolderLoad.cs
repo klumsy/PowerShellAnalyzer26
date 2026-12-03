@@ -8,6 +8,7 @@ internal static class WorkspaceModuleFolderLoad
     internal const string Enumerate = "Get-ChildItem";
     internal const string ForEachItem = "ForEach-Object";
     internal const string JoinPath = "Join-Path";
+    internal const string Select = "Select-Object";
     private const int MaxEntries = 512;
     private const int MaxFiles = 48;
     private const int MaxDirectories = 64;
@@ -18,7 +19,8 @@ internal static class WorkspaceModuleFolderLoad
 
     internal sealed record Load(string FolderSuffix, bool Recursive, string[] Commands, string? LoopVariable = null);
     internal sealed record ListAssignment(string Variable, bool IsArray, Load Listing);
-    internal sealed record ListLoop(string Variable, string[] Lists);
+    internal sealed record ListLoop(string? Variable, string[] Lists, string? Command = null);
+    internal sealed record BaseNameProjection(string[] Lists, string? Command = null);
     internal sealed record JoinedPath(string Relative, string Command);
     private sealed record Enumeration(string FolderSuffix, bool Recursive, string[] Commands);
     internal sealed record DirectoryVersion(string Path, DiskSiblingSource.Stamp Stamp);
@@ -35,12 +37,7 @@ internal static class WorkspaceModuleFolderLoad
             return ReadEnumeration(enumerate) is { } listing
                 ? new(listing.FolderSuffix, listing.Recursive, listing.Commands, loop.Variable) : null;
         }
-        if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } &&
-            IsCommand(each, ForEachItem, "Microsoft.PowerShell.Core") &&
-            ReadProcessBody(each) is { EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var action] },
-                ParamBlock: null, BeginBlock: null, ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
-                UsingStatements.Count: 0, Attributes.Count: 0 } &&
-            DotsFullName(action, name => Names.Equals(name, "_") || Names.Equals(name, "PSItem")) &&
+        if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } && IsDotSourceStage(each) &&
             ReadEnumeration(list) is { } listingPipeline)
             return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, [.. listingPipeline.Commands, each.GetCommandName()!]);
         return null;
@@ -69,24 +66,71 @@ internal static class WorkspaceModuleFolderLoad
 
     internal static ListLoop? ParseListLoop(StatementAst statement)
     {
-        if (ReadForEach(statement) is not { } loop || loop.Condition.PipelineElements is not
-            [CommandExpressionAst { Redirections.Count: 0, Expression: var sequence }]) return null;
-
-        if (sequence is ArrayExpressionAst
-            { SubExpression: { Traps: null or { Count: 0 }, Statements: [PipelineAst
-                { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var content }] }] } })
-            sequence = content;
-
-        if (ReadListName(sequence) is { } list) return new(loop.Variable, [list]);
-        return sequence is BinaryExpressionAst { Operator: TokenKind.Plus } plus &&
-            ReadListName(plus.Left) is { } left && ReadListName(plus.Right) is { } right && !Names.Equals(left, right)
-            ? new(loop.Variable, [left, right]) : null;
+        if (ReadForEach(statement) is { Condition.PipelineElements: [var input] } loop && ListSequence(input) is { } lists)
+            return new(loop.Variable, lists);
+        return statement is PipelineAst { PipelineElements: [var source, CommandAst each] } &&
+            IsDotSourceStage(each) && ListSequence(source) is { } pipelineLists
+            ? new(null, pipelineLists, each.GetCommandName()) : null;
     }
 
-    internal static string? ReadBaseNameList(ExpressionAst value) =>
-        value.GetType() == typeof(MemberExpressionAst) && value is MemberExpressionAst
-        { Static: false, NullConditional: false, Member: StringConstantExpressionAst { Value: var member } } property &&
-        Names.Equals(member, "BaseName") ? ReadListName(property.Expression) : null;
+    internal static BaseNameProjection? ReadBaseNames(ExpressionAst expression)
+    {
+        if (ReadMemberReceiver(expression, "BaseName") is { } variable && ReadListName(variable) is { } list)
+            return new([list]);
+        return ReadSinglePipeline(expression) is { PipelineElements: [var input, CommandAst selector] }
+            ? ReadBaseNames(input, selector) : null;
+    }
+
+    internal static BaseNameProjection? ReadBaseNames(CommandBaseAst input, CommandAst selector)
+    {
+        if (ListSequence(input) is not { } lists) return null;
+        var selectsProperty = IsCommand(selector, Select, "Microsoft.PowerShell.Utility") && HasBaseNameArgument(selector, "ExpandProperty");
+        var enumeratesProperty = IsCommand(selector, ForEachItem, "Microsoft.PowerShell.Core") &&
+            (HasBaseNameArgument(selector, "MemberName") ||
+                selector.CommandElements is [_, StringConstantExpressionAst literal] && Names.Equals(literal.Value, "BaseName") ||
+                ReadProcessAction(selector) is PipelineAst
+                    { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var access }] } &&
+                ReadMemberReceiver(access, "BaseName") is { } item && IsPipelineItem(item.VariablePath.UserPath));
+        return selectsProperty || enumeratesProperty ? new(lists, selector.GetCommandName()) : null;
+    }
+
+    private static bool HasBaseNameArgument(CommandAst command, string parameter) => command.CommandElements switch
+    {
+        [_, CommandParameterAst { Argument: null } flag, StringConstantExpressionAst member] =>
+            Names.Equals(flag.ParameterName, parameter) && Names.Equals(member.Value, "BaseName"),
+        [_, CommandParameterAst { Argument: StringConstantExpressionAst member } flag] =>
+            Names.Equals(flag.ParameterName, parameter) && Names.Equals(member.Value, "BaseName"),
+        _ => false
+    };
+
+    private static string[]? ListSequence(CommandBaseAst input)
+    {
+        if (input is not CommandExpressionAst { Redirections.Count: 0, Expression: var expression }) return null;
+        var lists = new List<string>();
+        return Read(expression, depth: 0) ? lists.ToArray() : null;
+
+        bool Read(ExpressionAst item, int depth)
+        {
+            if (depth > MaxDepth || lists.Count == MaxDepth) return false;
+            if (ReadListName(item) is { } name)
+            {
+                if (lists.Contains(name, Names)) return false;
+                lists.Add(name);
+                return true;
+            }
+            if (ReadSinglePipeline(item) is { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var grouped }] })
+                return Read(grouped, depth + 1);
+            return item is BinaryExpressionAst { Operator: TokenKind.Plus } plus &&
+                Read(plus.Left, depth + 1) && Read(plus.Right, depth + 1);
+        }
+    }
+
+    private static PipelineAst? ReadSinglePipeline(ExpressionAst expression) => expression switch
+    {
+        ParenExpressionAst { Pipeline: PipelineAst pipeline } => pipeline,
+        ArrayExpressionAst { SubExpression: { Traps: null or { Count: 0 }, Statements: [PipelineAst pipeline] } } => pipeline,
+        _ => null
+    };
 
     private static string? ReadListName(ExpressionAst expression) =>
         expression is VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable &&
@@ -278,17 +322,39 @@ internal static class WorkspaceModuleFolderLoad
         _ => null
     };
 
+    private static StatementAst? ReadProcessAction(CommandAst command) => ReadProcessBody(command) is
+        { EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var action] },
+            ParamBlock: null, BeginBlock: null, ProcessBlock: null, CleanBlock: null, DynamicParamBlock: null,
+            UsingStatements.Count: 0, Attributes.Count: 0 } ? action : null;
+
+    private static bool IsDotSourceStage(CommandAst command) => IsCommand(command, ForEachItem, "Microsoft.PowerShell.Core") &&
+        ReadProcessAction(command) is { } action && DotsFullName(action, IsPipelineItem);
+
+    private static bool IsPipelineItem(string name) => Names.Equals(name, "_") || Names.Equals(name, "PSItem");
+
     private static bool DotsFullName(StatementAst statement, Func<string, bool> matches) =>
         WorkspaceModuleExports.GetDirectCommand(statement) is { InvocationOperator: TokenKind.Dot, CommandElements:
-            [MemberExpressionAst { Static: false, NullConditional: false,
-                Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } item,
-                Member: StringConstantExpressionAst member } access] } && access.GetType() == typeof(MemberExpressionAst) &&
-                matches(item.VariablePath.UserPath) && Names.Equals(member.Value, "FullName");
+            [ExpressionAst access] } && ReadMemberReceiver(access, "FullName") is { } item && matches(item.VariablePath.UserPath);
+
+    private static VariableExpressionAst? ReadMemberReceiver(ExpressionAst expression, string name) =>
+        expression.GetType() == typeof(MemberExpressionAst) && expression is MemberExpressionAst
+        { Static: false, NullConditional: false, Expression: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } item,
+            Member: StringConstantExpressionAst member } && Names.Equals(member.Value, name) ? item : null;
+
+    internal static string? AliasTarget(string name) => name.ToUpperInvariant() switch
+    {
+        "%" or "FOREACH" => ForEachItem,
+        "SELECT" => Select,
+        _ => null
+    };
+
+    internal static string NativeName(string name) => AliasTarget(name) ?? name[(name.LastIndexOf('\\') + 1)..];
 
     private static bool IsCommand(CommandAst command, string name, string module) =>
         command is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0, CommandElements:
             [StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } word, ..] } &&
-        word.Value == word.Extent.Text && (Names.Equals(word.Value, name) || Names.Equals(word.Value, $"{module}\\{name}"));
+        word.Value == word.Extent.Text && (Names.Equals(word.Value, name) || Names.Equals(word.Value, $"{module}\\{name}") ||
+            Names.Equals(AliasTarget(word.Value), name));
 
     private static bool IsOrdinaryLoopVariable(string name) => CommandSignatureContext.IsBareName(name) &&
         !name.StartsWith("PS", StringComparison.OrdinalIgnoreCase) && !name.EndsWith("Preference", StringComparison.OrdinalIgnoreCase) &&
