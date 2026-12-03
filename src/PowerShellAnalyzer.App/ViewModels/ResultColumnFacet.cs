@@ -30,16 +30,27 @@ internal sealed record ResultColumnPredicate
 {
     internal ResultColumnPredicate(string column, FrozenSet<ResultFacetKey> allowed) => (Column, Allowed) = (column, allowed);
     internal ResultColumnPredicate(string column, ResultColumnRange range) => (Column, Range) = (column, range);
+    internal ResultColumnPredicate(string column, ResultColumnRange? range, FrozenSet<ResultFacetKey> excluded) =>
+        (Column, Range, Excluded) = (column, range, excluded);
 
     internal string Column { get; }
     internal FrozenSet<ResultFacetKey>? Allowed { get; }
     internal ResultColumnRange? Range { get; }
+    internal FrozenSet<ResultFacetKey> Excluded { get; } = FrozenSet<ResultFacetKey>.Empty;
 
-    internal bool Includes(ResultTableRow row) => Range is { } range ? range.Includes(row, Column) :
-        Allowed!.Contains(ResultFacetKey.Read(row, Column));
+    internal static ResultColumnPredicate Keep(string column, ResultFacetKey value) => new(column, new[] { value }.ToFrozenSet());
 
-    internal bool EquivalentTo(ResultColumnPredicate other) => Range is not null ? Range == other.Range :
-        other.Allowed is { } choices && Allowed!.SetEquals(choices);
+    internal static ResultColumnPredicate Exclude(string column, ResultFacetKey value, ResultColumnPredicate? current) =>
+        current?.Allowed is { } allowed ? new(column, allowed.Where(item => item != value).ToFrozenSet()) :
+        new(column, current?.Range, (current?.Excluded ?? FrozenSet<ResultFacetKey>.Empty).Append(value).ToFrozenSet());
+
+    internal bool Includes(ResultTableRow row) => (Range is null || Range.Includes(row, Column)) &&
+        (Allowed is null && Excluded.Count == 0 || IncludesChoice(ResultFacetKey.Read(row, Column)));
+
+    internal bool IncludesChoice(ResultFacetKey value) => (Allowed is null || Allowed.Contains(value)) && !Excluded.Contains(value);
+
+    internal bool EquivalentTo(ResultColumnPredicate other) => Range == other.Range && Excluded.SetEquals(other.Excluded) &&
+        (Allowed is null ? other.Allowed is null : other.Allowed is { } choices && Allowed.SetEquals(choices));
 }
 
 internal sealed record ResultColumnFacet(bool IsComplete, IReadOnlyList<ResultColumnFacet.Value> Values, bool HasNumbers, bool HasDates)

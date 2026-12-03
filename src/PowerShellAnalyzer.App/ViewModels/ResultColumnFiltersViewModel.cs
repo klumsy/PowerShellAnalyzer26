@@ -120,7 +120,7 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
         _facet = facet;
         _ready = facet.IsComplete;
         _draft.TryGetValue(column.Key, out var rule);
-        _values = facet.Values.Select(value => new Choice(value, rule?.Allowed?.Contains(value.Key) ?? true, OnChoiceChanged)).ToArray();
+        _values = facet.Values.Select(value => new Choice(value, rule?.IncludesChoice(value.Key) ?? true, OnChoiceChanged)).ToArray();
         ReplaceModes();
         UpdateNotice();
         NotifySelection();
@@ -176,11 +176,13 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
         if (SelectedColumn is not { } column || _selectedMode.Kind is not { } kind) return;
         var (range, error) = ResultColumnRange.Parse(kind, _lower, _upper);
         _rangeEdits[column.Key] = new(_selectedMode, _lower, _upper, error);
-        if (range is null) _draft.Remove(column.Key);
-        else _draft[column.Key] = new(column.Key, range);
-        column.IsFiltered = range is not null;
+        var excluded = _draft.GetValueOrDefault(column.Key)?.Excluded ?? FrozenSet<ResultFacetKey>.Empty;
+        if (range is null && excluded.Count == 0) _draft.Remove(column.Key);
+        else _draft[column.Key] = new(column.Key, range, excluded);
+        column.IsFiltered = _draft.ContainsKey(column.Key);
         column.HasRangeError = error.Length != 0;
         SetRangeText(_lower, _upper, error);
+        UpdateNotice();
         NotifySelection();
     }
 
@@ -191,8 +193,17 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
         if (SetProperty(ref _rangeError, error, nameof(RangeError))) OnPropertyChanged(nameof(HasRangeError));
     }
 
-    private void UpdateNotice() => Notice = IsRangeMode ? "Only captured values of the selected kind can match a range." : _ready
-        ? "Counts are from the capture, before filters." : $"More than {ResultColumnFacet.DistinctLimit:N0} distinct values. Use a range if available, or the grouped text filter.";
+    private void UpdateNotice()
+    {
+        var rule = SelectedColumn is { } column ? _draft.GetValueOrDefault(column.Key) : null;
+        var excluded = rule?.Excluded.Count ?? 0;
+        Notice = IsRangeMode
+            ? excluded > 0 ? $"{excluded:N0} exact value{(excluded == 1 ? "" : "s")} excluded in addition to the range rule." : "Only captured values of the selected kind can match a range."
+            : _ready ? "Counts are from the capture, before filters."
+            : rule?.Allowed is { } kept ? $"{kept.Count:N0} exact value{(kept.Count == 1 ? "" : "s")} kept. Reset column clears this rule."
+            : excluded > 0 ? $"{excluded:N0} exact value{(excluded == 1 ? "" : "s")} excluded. Reset column clears this rule."
+            : $"More than {ResultColumnFacet.DistinctLimit:N0} distinct values. Filter a grid cell directly or use a range.";
+    }
 
     private void OnChoiceChanged(Choice choice)
     {
@@ -202,10 +213,23 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
     private void SaveChoices()
     {
         if (SelectedColumn is not { } column) return;
-        var allowed = _values.Where(value => value.IsChecked).Select(value => value.Key).ToFrozenSet();
-        if (allowed.Count == _values.Length) _draft.Remove(column.Key);
-        else _draft[column.Key] = new(column.Key, allowed);
+        if (_draft.GetValueOrDefault(column.Key) is { Allowed: null, Range: null, Excluded.Count: > 0 } previous)
+        {
+            // Editing exclusions in a checklist must not turn the rule into a closed list of the current values.
+            var observed = _values.Select(value => value.Key).ToHashSet();
+            var excluded = previous.Excluded.Where(key => !observed.Contains(key))
+                .Concat(_values.Where(value => !value.IsChecked).Select(value => value.Key)).ToFrozenSet();
+            if (excluded.Count == 0) _draft.Remove(column.Key);
+            else _draft[column.Key] = new(column.Key, range: null, excluded);
+        }
+        else
+        {
+            var allowed = _values.Where(value => value.IsChecked).Select(value => value.Key).ToFrozenSet();
+            if (allowed.Count == _values.Length) _draft.Remove(column.Key);
+            else _draft[column.Key] = new(column.Key, allowed);
+        }
         column.IsFiltered = _draft.ContainsKey(column.Key);
+        UpdateNotice();
         NotifySelection();
     }
 

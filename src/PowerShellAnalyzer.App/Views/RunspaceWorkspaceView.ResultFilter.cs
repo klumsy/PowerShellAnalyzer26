@@ -10,6 +10,7 @@ public partial class RunspaceWorkspaceView
 {
     private ResultFilterCapture? _resultFilter;
     private CancellationTokenSource? _resultFilterRequest;
+    private CancellationTokenSource? _resultCellFilterRequest;
     private ResultColumnFiltersWindow? _resultColumnFiltersWindow;
 
     private void ConfigureResultFilter()
@@ -53,6 +54,7 @@ public partial class RunspaceWorkspaceView
     private void CloseResultFilter()
     {
         OnResultFilterClosed(null, EventArgs.Empty);
+        CancelResultCellFilter();
         ResultFilterButton.Flyout?.Hide();
         _resultColumnFiltersWindow?.Close();
     }

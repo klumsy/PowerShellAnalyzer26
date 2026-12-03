@@ -339,6 +339,8 @@ public partial class RunspaceWorkspaceView
             {
                 AddCopyAction("Copy Cell", cell.Text, new KeyGesture(Key.C, primary | KeyModifiers.Shift),
                     () => cell.Index < source.Columns.Count && ReferenceEquals(source.Columns[cell.Index], cell.Column));
+                if (ReferenceEquals(grid, ResultsTreeGrid) && model is ResultTreeNodeViewModel { Row: { } captured })
+                    AddResultCellFilterActions(menu, runspace, captured, cell, IsCurrent);
             }
         }
         if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
@@ -668,6 +670,7 @@ public partial class RunspaceWorkspaceView
 
     private void InvalidateResultRowActions()
     {
+        CancelResultCellFilter();
         var menu = _resultRowMenu;
         _resultRowMenu = null;
         menu?.Close();

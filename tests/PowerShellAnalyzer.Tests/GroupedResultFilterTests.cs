@@ -64,6 +64,61 @@ public sealed class GroupedResultFilterTests
     }
 
     [Fact]
+    public void CellActionsDoNotNeedAFacetAndExcludingOneValueRefinesTheRange()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var number = AsOutput("Number", 520);
+        var text = AsOutput("Text", "520");
+        var table = new ResultTableProjectionService().Project([
+            number, text, .. Enumerable.Range(1, 540).Select(value => AsOutput("Station", value))]);
+        Assert.False(ResultColumnFacet.Read(table, "Signal", token).IsComplete);
+        var key = ResultFacetKey.Read(table.Rows[0], "Signal");
+        var only = ResultColumnPredicate.Keep("Signal", key);
+        var matching = GroupedResultFilter.Create("", table, token, [only]).Match(table).ToArray();
+        Assert.Equal(2, matching.Length);
+        Assert.DoesNotContain(matching, row => ReferenceEquals(row.Source, text));
+
+        var excluded = ResultColumnPredicate.Exclude("Signal", key, current: null);
+        Assert.Contains(GroupedResultFilter.Create("", table, token, [excluded]).Match(table), row => ReferenceEquals(row.Source, text));
+        Assert.DoesNotContain(GroupedResultFilter.Create("", table, token, [excluded]).Match(table), row => ReferenceEquals(row.Source, number));
+        Assert.Empty(GroupedResultFilter.Create("", table, token, [ResultColumnPredicate.Exclude("Signal", key, only)]).Match(table));
+
+        var range = ResultColumnRange.Parse(ResultRangeKind.Number, "519", "521").Range!;
+        var refined = ResultColumnPredicate.Exclude("Signal", key, new("Signal", range));
+        Assert.Equal(range, refined.Range);
+        Assert.Equal(new[] { "519", "521" }, GroupedResultFilter.Create("", table, token, [refined]).Match(table).Select(row => row["Signal"]));
+
+        var dialog = new ResultColumnFiltersViewModel(table.Columns, [refined]);
+        dialog.SetFacet(dialog.SelectedColumn!, ResultColumnFacet.Read(table, "Signal", token));
+        Assert.Contains("1 exact value excluded", dialog.Notice);
+        dialog.UpperBound = "522";
+        var updated = Assert.Single(dialog.Capture());
+        Assert.Contains((IEnumerable<ResultFacetKey>)updated.Excluded, value => value == key);
+        Assert.Equal("522", updated.Range!.Upper);
+        dialog.ResetColumn();
+        Assert.Empty(dialog.Capture());
+    }
+
+    [Fact]
+    public void EditingAnExclusionChecklistRetainsAnOpenEndedExclusion()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var table = new ResultTableProjectionService().Project([AsOutput("North", 1), AsOutput("South", 2), AsOutput("East", 3)]);
+        var excluded = ResultColumnPredicate.Exclude("Signal", ResultFacetKey.Read(table.Rows[0], "Signal"), current: null);
+        var dialog = new ResultColumnFiltersViewModel(table.Columns, [excluded]);
+        var column = dialog.SelectedColumn!;
+        dialog.SetFacet(column, ResultColumnFacet.Read(table, "Signal", token));
+        Assert.False(Assert.Single(dialog.VisibleValues, value => value.Display == "1").IsChecked);
+        Assert.Single(dialog.VisibleValues, value => value.Display == "2").IsChecked = false;
+        var rule = Assert.Single(dialog.Capture());
+        Assert.Null(rule.Allowed);
+        Assert.Equal(2, rule.Excluded.Count);
+
+        var appended = new ResultTableProjectionService().Project([AsOutput("New capture", 4)]);
+        Assert.True(rule.Includes(Assert.Single(appended.Rows)));
+    }
+
+    [Fact]
     public void NumericRangesUseExactCapturedNumbersEvenWhenDistinctChoicesAreCapped()
     {
         var token = TestContext.Current.CancellationToken;
