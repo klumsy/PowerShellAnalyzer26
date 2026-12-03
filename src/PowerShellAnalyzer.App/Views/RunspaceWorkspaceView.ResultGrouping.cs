@@ -193,13 +193,13 @@ public partial class RunspaceWorkspaceView
 
         if (!expand)
         {
-            // Choose the surviving row once, rather than selecting every ancestor as it closes.
+            // Prune the selection once, rather than scanning the remaining rows after each collapse.
             var selection = source.RowSelection!;
             var selected = selection.SelectedIndex;
-            if (branch is null ? selected.Count > 1 : branch.ModelIndexPath.IsAncestorOf(selected))
-            {
-                selection.SelectedIndex = branch?.ModelIndexPath ?? selected.Slice(0, 1);
-            }
+            if (branch is null)
+                GroupedResultSelection.RemoveHidden(selection, path => path.Count > 1, selected.Count > 1 ? selected.Slice(0, 1) : selected);
+            else
+                GroupedResultSelection.RemoveHidden(selection, path => branch.ModelIndexPath.IsAncestorOf(path), branch.ModelIndexPath);
 
             // TreeDataGrid does not visit below folded rows; reset their cached disclosure too.
             foreach (var root in roots)

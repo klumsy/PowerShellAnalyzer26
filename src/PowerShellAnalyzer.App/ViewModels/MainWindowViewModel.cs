@@ -3938,13 +3938,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var visibleCount = runspace.VisibleResultRows.Count;
         var groupCount = runspace.ResultGroups.Count;
         var groupLabel = runspace.SelectedResultGroup?.Name;
-        var showingGroupDetail = runspace.ShowGroupedResults && runspace.GroupedFilter is null &&
+        var groupedSelection = runspace.GroupedResultsTreeSource?.RowSelection;
+        var selectedOutputs = runspace.ShowGroupedResults && groupedSelection is { Count: > 1 }
+            ? groupedSelection.SelectedItems.Count(static item => item?.Row is not null) : 0;
+        var showingGroupDetail = selectedOutputs < 2 && runspace.ShowGroupedResults && runspace.GroupedFilter is null &&
             !string.IsNullOrWhiteSpace(groupLabel) && runspace.SelectedResultRow is null;
         runspace.ResultSummaryLineLimit = showingGroupDetail ? 2 : 1;
 
         if (runspace.IsHierarchicalResultsMode)
         {
             runspace.ResultSummaryText = $"{totalCount} output row{(totalCount == 1 ? string.Empty : "s")}. Hierarchical.";
+        }
+        else if (selectedOutputs > 1)
+        {
+            runspace.ResultSummaryText = $"{selectedOutputs:N0} outputs selected. {visibleCount:N0} matching rows.";
         }
         else if (runspace.GroupedFilter is not null)
         {

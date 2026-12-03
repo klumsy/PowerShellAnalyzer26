@@ -619,7 +619,7 @@ public sealed partial class MainWindowViewModel
             _publishedGroupedLayouts.Add(source, published);
         }
         PublishGroupedResultSource(runspace, source, published, prior.Items.Any(node => node.IsGroup && node.IsGroupExpanded),
-            prior.RowSelection?.SelectedIndex ?? default);
+            prior.RowSelection?.SelectedIndex ?? default, prior.RowSelection?.SelectedIndexes.ToArray());
         // Both sources observe the retained child collections until the retired binding is released.
         prior.Dispose();
         ApplyActiveResultSelection(runspace, inspect: false);
@@ -659,8 +659,16 @@ public sealed partial class MainWindowViewModel
 
         var source = CreateGroupedResultSourceWithLayout(runspace, runspace.GetDisplayedGroupedResultColumns(), layout.Nodes);
         _publishedGroupedLayouts.Add(source, published);
-        PublishGroupedResultSource(runspace, source, published, published.DisclosedPaths.Count > 0, selectedPath);
+        var retained = prior?.RowSelection is { Count: > 1 } selection
+            ? selection.SelectedItems.OfType<ResultTreeNodeViewModel>().Select(FindNewPath).Where(path => path.Count > 0).ToArray() : null;
+        PublishGroupedResultSource(runspace, source, published, published.DisclosedPaths.Count > 0, selectedPath, retained);
         prior?.Dispose();
+
+        IndexPath FindNewPath(ResultTreeNodeViewModel previous)
+        {
+            if (previous.Row is { } row && layout.OutputPaths.TryGetValue(row.OutputIndex, out var output)) return output;
+            return previous.GroupPath is { } key && layout.GroupPaths.TryGetValue(key, out var group) ? group.Index : default;
+        }
     }
 
     internal bool TryGetGroupedOutputPath(HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
@@ -688,7 +696,7 @@ public sealed partial class MainWindowViewModel
     }
 
     private void PublishGroupedResultSource(RunspaceTabViewModel runspace, HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> source,
-        PublishedGroupedLayout? published, bool restoreDisclosure, IndexPath selectedPath)
+        PublishedGroupedLayout? published, bool restoreDisclosure, IndexPath selectedPath, IReadOnlyList<IndexPath>? selectedPaths = null)
     {
         if (published is not null)
         {
@@ -717,13 +725,34 @@ public sealed partial class MainWindowViewModel
             }
         };
         source.RowCollapsed += (_, args) => args.Row.Model.IsGroupExpanded = false;
+        var selection = source.RowSelection!;
+        selection.SingleSelect = false;
         if (selectedPath.Count > 0)
         {
             if (selectedPath.Count > 1)
             {
                 source.Expand(selectedPath.Slice(0, selectedPath.Count - 1));
             }
-            source.RowSelection!.SelectedIndex = selectedPath;
+            selection.SelectedIndex = selectedPath;
+        }
+        if (selectedPaths is { Count: > 0 })
+        {
+            // Restore by model identity, but never open extra groups just to restore a range.
+            selection.BeginBatchUpdate();
+            try
+            {
+                foreach (var path in selectedPaths.Order())
+                    if (path != selectedPath && GroupedResultSelection.IsVisible(source, path)) selection.Select(path);
+            }
+            finally
+            {
+                selection.EndBatchUpdate();
+            }
+            if (selection.Count > 0)
+            {
+                selection.AnchorIndex = selection.SelectedIndex;
+                selection.RangeAnchorIndex = selection.SelectedIndex;
+            }
         }
 
         TrackResultSelection(runspace, source, ResultExplorerMode.Grouped);
@@ -750,7 +779,10 @@ public sealed partial class MainWindowViewModel
         source.RowCollapsed += (_, args) =>
         {
             var path = args.Row.ModelIndexPath;
-            if (IsCurrent() && path.IsAncestorOf(selection.SelectedIndex))
+            if (!IsCurrent()) return;
+            if (mode == ResultExplorerMode.Grouped)
+                GroupedResultSelection.RemoveHidden(selection, selected => path.IsAncestorOf(selected), path);
+            else if (path.IsAncestorOf(selection.SelectedIndex))
             {
                 selection.SelectedIndex = path;
             }

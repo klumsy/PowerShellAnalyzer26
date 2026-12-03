@@ -118,7 +118,11 @@ public partial class RunspaceWorkspaceView
         else if (copy)
         {
             e.Handled = true;
-            if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
+            if (CaptureGroupedResultBatch(grid) is { } batch)
+            {
+                await CopyGroupedResultBatchAsync(batch);
+            }
+            else if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
             {
                 await CopyCapturedRowTextAsync(CapturedRowClipboardText.Format(target.Row.Model!, grid.Source!));
             }
@@ -298,9 +302,21 @@ public partial class RunspaceWorkspaceView
         {
             Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom,
         };
+        var batch = CaptureGroupedResultBatch(grid, target.Row);
+        if (batch is not null)
+        {
+            var copy = new MenuItem { Header = "Copy Selected Rows", InputGesture = new KeyGesture(Key.C, primary), StaysOpenOnClick = true };
+            copy.Click += async (_, _) =>
+            {
+                var current = IsCurrent() && IsCurrentGroupedResultBatch(grid, runspace, batch);
+                menu.Close();
+                if (current) await CopyGroupedResultBatchAsync(batch);
+            };
+            menu.Items.Add(copy);
+        }
         if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
         {
-            AddCopyAction("Copy Row", CapturedRowClipboardText.Format(model, source), new KeyGesture(Key.C, primary));
+            AddCopyAction("Copy Row", CapturedRowClipboardText.Format(model, source), batch is null ? new KeyGesture(Key.C, primary) : null);
             if (FindResultClipboardCell(grid, target, origin) is { } cell)
             {
                 AddCopyAction("Copy Cell", cell.Text, new KeyGesture(Key.C, primary | KeyModifiers.Shift),
@@ -366,6 +382,18 @@ public partial class RunspaceWorkspaceView
                     _viewModel?.TryChangeResultMark(runspace, markIndex, !marked);
             };
             menu.Items.Add(mark);
+        }
+
+        if (batch is { IsOverLimit: false } && CanStoreResultVariable(runspace, model))
+        {
+            var store = new MenuItem { Header = "Store Selected Outputs in Variable...", StaysOpenOnClick = true };
+            store.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current) await StoreGroupedResultBatchAsync(grid, runspace, batch);
+            };
+            menu.Items.Add(store);
         }
 
         if (CanStoreResultVariable(runspace, model))
@@ -491,7 +519,7 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(item);
         }
 
-        void AddCopyAction(string label, string text, KeyGesture gesture, Func<bool>? isCurrentColumn = null)
+        void AddCopyAction(string label, string text, KeyGesture? gesture, Func<bool>? isCurrentColumn = null)
         {
             var item = new MenuItem { Header = label, InputGesture = gesture, StaysOpenOnClick = true };
             item.Click += async (_, _) =>

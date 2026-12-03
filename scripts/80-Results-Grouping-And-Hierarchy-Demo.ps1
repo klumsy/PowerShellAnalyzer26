@@ -2,6 +2,8 @@
 # Use region hotkeys to populate the Results Explorer with grouped and hierarchical data.
 
 #region @1 Grouped By Type
+# Expand two groups. Use Shift+click for a range or Cmd/Ctrl+click for
+# individual outputs, then Cmd/Ctrl+C to copy without including headings.
 $repoRoot = Get-Item .
 $topFolders = Get-ChildItem . -Directory | Select-Object -First 2
 $topFiles = Get-ChildItem . -File | Select-Object -First 3

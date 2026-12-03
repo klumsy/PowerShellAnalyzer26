@@ -1,0 +1,191 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.PowerShell;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class GroupedResultBatchUiTests
+{
+    private const string Fixture = """
+        $shared = [pscustomobject]@{ Team = 'Harbor'; Station = 'Alder'; Signal = 10 }
+        $shared
+        [pscustomobject]@{ Team = 'Harbor'; Station = 'Pier'; Signal = 20 }
+        $shared
+        [pscustomobject]@{ Team = 'Ridge'; Station = "High`tTrail"; Signal = 40 }
+        [pscustomobject]@{ Team = 'Ridge'; Station = 'Summit'; Signal = 30 }
+        """;
+    private const string Store = "Store Selected Outputs in Variable...";
+
+    [AvaloniaFact]
+    public async Task KeyboardRangeAndPointerToggleCopyAndStoreInDisplayedOrder()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        var children = runspace.ResultRows.ToArray();
+        var clipboard = window.Clipboard!;
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!);
+        Press(window, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 2]));
+        Assert.Same(children[0], runspace.CurrentInspectorRawValue);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        Click(window, (await LeafAsync(grid, 3)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 1, 2, 3]));
+
+        var prior = runspace.GroupedResultsTreeSource;
+        runspace.IsResultSortDescending = true;
+        await UiTestHost.WaitForAsync(() => !ReferenceEquals(prior, runspace.GroupedResultsTreeSource) &&
+            ReferenceEquals(grid.Source, runspace.GroupedResultsTreeSource));
+        Assert.Equal([0, 1, 2, 3], Selected(runspace));
+        Assert.True(owner.ApplyGroupedResultColumnVisibility(runspace, new HashSet<string>(StringComparer.Ordinal) { "Station", "Signal" }));
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(grid.Source, runspace.GroupedResultsTreeSource) &&
+            grid.Source?.Columns.Count == 2);
+        Assert.Equal([0, 1, 2, 3], Selected(runspace));
+        var ridge = await LeafAsync(grid, 3);
+        Assert.True(ridge.TryGetCell(0)!.Focus());
+        Press(window, Key.C, PhysicalKey.C, PlatformCommand(window));
+        // The header is omitted, the duplicate occurrence remains, and its exact TSV column order is retained.
+        const string expected = "Pier\t20\nAlder\t10\nAlder\t10\n\"High\tTrail\"\t40";
+        Assert.Equal(expected, await clipboard.TryGetTextAsync());
+        var summary = UiTestHost.FindRequiredDescendant<TextBlock>(window, "ResultsExplorerSummary");
+        Assert.Equal("4 outputs selected. 5 matching rows.", summary.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-multi-row-selection.png", shell.ContentRoot)));
+
+        var dialog = await OpenStoreAsync(window, ridge);
+        var transcript = runspace.TranscriptBlocks.ToArray();
+        var command = runspace.CommandText;
+        dialog.FindControl<TextBox>("VariableInput")!.Text = "$chosen";
+        Click(dialog, dialog.FindControl<Button>("StoreResultButton")!);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+        var native = Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace;
+        var saved = Assert.IsType<object[]>(native.SessionStateProxy.PSVariable.GetValue("chosen"));
+        Assert.Collection(saved, item => Assert.Same(children[1], item), item => Assert.Same(children[0], item),
+            item => Assert.Same(children[2], item), item => Assert.Same(children[3], item));
+        Assert.Equal(command, runspace.CommandText);
+        Assert.Equal(transcript, runspace.TranscriptBlocks.ToArray());
+    }
+
+    [AvaloniaFact]
+    public async Task FilteringDropsOnlyExcludedOccurrencesAndDoesNotRestoreThemAfterClearing()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        Click(window, (await LeafAsync(grid, 3)).TryGetCell(0)!);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([1, 3]));
+        var token = TestContext.Current.CancellationToken;
+        Assert.True(await owner.SetGroupedResultFilterAsync(runspace, "Harbor", () => true, token));
+        Assert.Equal([1], Selected(runspace));
+        Assert.Equal(1, runspace.SelectedResultRow?.OutputIndex);
+        Assert.Equal(runspace.GroupedResultsTreeSource!.RowSelection!.SelectedIndex,
+            runspace.GroupedResultsTreeSource.RowSelection.RangeAnchorIndex);
+        Assert.True(await owner.SetGroupedResultFilterAsync(runspace, "", () => true, token));
+        Assert.Equal([1], Selected(runspace));
+
+        runspace.CommandText = "[pscustomobject]@{ Team = 'Harbor'; Station = 'New'; Signal = 99 }";
+        await owner.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 1 &&
+            runspace.GroupedResultsTreeSource is not null && runspace.ResultRows.Count == 1);
+        Assert.Empty(Selected(runspace));
+    }
+
+    [AvaloniaFact]
+    public async Task GroupHeadersAndCollapsedChildrenAreNotBatchOutputsAndAChangedSelectionRetiresStore()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, _, runspace, grid) = await PopulateAsync(shell);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!);
+        // Shift-click over the Ridge header, including its first visible leaf.
+        Click(window, (await LeafAsync(grid, 4)).TryGetCell(0)!, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([1, 4]));
+        var source = runspace.GroupedResultsTreeSource!;
+        Assert.Equal(3, source.RowSelection!.Count);
+        var dialog = await OpenStoreAsync(window, await LeafAsync(grid, 4));
+        dialog.FindControl<TextBox>("VariableInput")!.Text = "$retiredBatch";
+        var previousPaths = source.RowSelection.SelectedIndexes.ToArray();
+        source.RowSelection.Clear();
+        foreach (var path in previousPaths) source.RowSelection.Select(path);
+        Click(dialog, dialog.FindControl<Button>("StoreResultButton")!);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible ||
+            dialog.FindControl<TextBlock>("VariableFeedback") is { IsVisible: true });
+        var native = Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace;
+        Assert.Null(native.SessionStateProxy.PSVariable.Get("retiredBatch"));
+        if (dialog.IsVisible) dialog.Close();
+
+        source.Collapse(1);
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([1]));
+        source.Expand(1);
+        Assert.Equal([1], Selected(runspace));
+        Assert.DoesNotContain("outputs selected", runspace.ResultSummaryText);
+    }
+
+    private static async Task<(MainWindow, MainWindowViewModel, RunspaceTabViewModel, TreeDataGrid)> PopulateAsync(UiShellHandle shell)
+    {
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        window.Width = 1140;
+        window.Height = 810;
+        var runspace = owner.SelectedRunspace!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = Fixture;
+        await owner.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 5);
+        runspace.SetResultGroupingKeys(["Team"]);
+        runspace.SelectedResultSortColumn = "Signal";
+        runspace.IsResultSortDescending = false;
+        await UiTestHost.WaitForAsync(() => runspace.GroupedResultsTreeSource?.Items.Count() == 2 && !runspace.IsGroupedResultsUpdating);
+        runspace.GroupedResultsTreeSource!.Expand(0);
+        runspace.GroupedResultsTreeSource!.Expand(1);
+        runspace.CommandText = "$unfinished |";
+        return (window, owner, runspace, UiTestHost.FindRequiredDescendant<TreeDataGrid>(window, "ResultsTreeGrid"));
+    }
+
+    private static int[] Selected(RunspaceTabViewModel runspace) =>
+        runspace.GroupedResultsTreeSource!.RowSelection!.SelectedItems.OfType<ResultTreeNodeViewModel>()
+            .Where(node => node.Row is not null).Select(node => node.Row!.OutputIndex).Order().ToArray();
+
+    private static async Task<TreeDataGridRow> LeafAsync(TreeDataGrid grid, int index)
+    {
+        TreeDataGridRow? row = null;
+        await UiTestHost.WaitForAsync(() => (row = grid.GetVisualDescendants().OfType<TreeDataGridRow>()
+            .FirstOrDefault(candidate => candidate.IsEffectivelyVisible && candidate.Model is ResultTreeNodeViewModel node &&
+                node.Row?.OutputIndex == index && candidate.TryGetCell(0) is { Bounds.Width: > 0 })) is not null);
+        return row!;
+    }
+
+    private static async Task<ResultVariableWindow> OpenStoreAsync(MainWindow window, TreeDataGridRow row)
+    {
+        Click(window, row.TryGetCell(0)!, button: MouseButton.Right);
+        MenuItem? menuItem = null;
+        await UiTestHost.WaitForAsync(() => (menuItem = row.ContextMenu?.Items.OfType<MenuItem>()
+            .FirstOrDefault(item => Equals(item.Header, Store))) is { Bounds.Width: > 0 });
+        menuItem!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultVariableWindow>().Any(dialog =>
+            dialog.FindControl<Button>("StoreResultButton") is { Bounds.Width: > 0 }));
+        return Assert.Single(window.OwnedWindows.OfType<ResultVariableWindow>());
+    }
+
+    private static void Click(Window window, Control control, RawInputModifiers modifiers = RawInputModifiers.None,
+        MouseButton button = MouseButton.Left)
+    {
+        var point = control.TranslatePoint(new Point(Math.Min(35, control.Bounds.Width / 2), control.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(point, button, modifiers);
+        window.MouseUp(point, button, modifiers);
+    }
+
+    private static RawInputModifiers PlatformCommand(Window window) =>
+        window.GetPlatformSettings()?.HotkeyConfiguration.CommandModifiers == KeyModifiers.Meta
+            ? RawInputModifiers.Meta : RawInputModifiers.Control;
+
+    private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers)
+    {
+        window.KeyPress(key, modifiers, physical, null);
+        window.KeyRelease(key, modifiers, physical, null);
+    }
+}

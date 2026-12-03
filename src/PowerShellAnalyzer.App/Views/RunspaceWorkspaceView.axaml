@@ -1097,6 +1097,7 @@
                       <TextBlock TextWrapping="Wrap" Text="{Binding SelectedRunspace.SelectedResultSummaryText}"/>
                       <TextBlock TextWrapping="Wrap" Text="Ctrl/Cmd+F finds results. Right-click a cell or press Shift+F10 for copy and row actions."/>
                       <TextBlock TextWrapping="Wrap" Text="Drag grouped column headers to reorder. Right-click a header for display options."/>
+                      <TextBlock TextWrapping="Wrap" Text="Shift selects a range. Cmd/Ctrl+click toggles rows. Cmd/Ctrl+C copies selected outputs."/>
                     </StackPanel>
                   </ToolTip.Tip>
                 </TextBlock>

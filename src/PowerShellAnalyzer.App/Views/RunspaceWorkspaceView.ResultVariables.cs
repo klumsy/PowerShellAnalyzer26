@@ -49,18 +49,19 @@ public partial class RunspaceWorkspaceView
     }
 
     private async Task StoreCapturedResultsAsync(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace,
-        CancellationTokenSource history, object? value, string summary, int? count, Func<bool> isTargetCurrent, bool fromMarks)
+        CancellationTokenSource history, object? value, string summary, int? count, Func<bool> isTargetCurrent, bool fromMarks,
+        string? title = null, CancellationToken targetLifetime = default)
     {
         if (_resultVariableWindow is not null || !window.IsVisible || !ReferenceEquals(owner.SelectedRunspace, runspace) ||
             !ReferenceEquals(runspace.ResultHistory, history) || !isTargetCurrent() ||
             runspace.Session.CaptureResultVariableContext() is not { } context)
             return;
 
-        using var retired = CancellationTokenSource.CreateLinkedTokenSource(history.Token);
+        using var retired = CancellationTokenSource.CreateLinkedTokenSource(history.Token, targetLifetime);
         var commandWasEmpty = string.IsNullOrWhiteSpace(runspace.CommandText);
         var commandRevision = runspace.CommandTextRevision;
         var dialog = new ResultVariableWindow(summary, count is not null, StoreAsync,
-            title: fromMarks ? "Store Marked Results in Variable" : null);
+            title: title ?? (fromMarks ? "Store Marked Results in Variable" : null));
         _resultVariableWindow = dialog;
         owner.PropertyChanged += OwnerChanged;
         runspace.PropertyChanged += RunspaceChanged;
