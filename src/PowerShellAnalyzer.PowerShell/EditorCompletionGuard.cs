@@ -37,7 +37,7 @@ internal static class EditorCompletionGuard
         return mayDiscover ? Route.NativeWithoutExtraParsing : Route.Native;
     }
 
-    private static string? TryMaskInertText(string source)
+    internal static string? TryMaskInertText(string source, bool allowLiteralHereStrings = false)
     {
         // This is a proof for a subset, not a PowerShell lexer. In particular,
         // smart quotes and non-ASCII whitespace can change token boundaries.
@@ -84,12 +84,17 @@ internal static class EditorCompletionGuard
                     }
                 }
             }
+            else if (allowLiteralHereStrings && rest.StartsWith("@'", StringComparison.Ordinal))
+            {
+                if (!StartsLiteral(source, index) || !TryReadLiteralHereString(source, ref index))
+                    return null;
+            }
             else if (source[index] is '\'' or '"')
             {
-                // Includes a refusal of here-strings and of quotes embedded in
-                // bare tokens. Expandable strings with any possible interpolation
-                // are left entirely to the original guard, including nested code.
-                if (!AfterWhitespace(source, index) || !TryReadQuoted(source, ref index))
+                // Expandable strings with any possible interpolation are left
+                // entirely to the original guard, including nested code.
+                if (!(allowLiteralHereStrings ? StartsLiteral(source, index) : AfterWhitespace(source, index)) ||
+                    !TryReadQuoted(source, ref index))
                 {
                     return null;
                 }
@@ -108,6 +113,31 @@ internal static class EditorCompletionGuard
 
     private static bool AfterWhitespace(string source, int index) =>
         index == 0 || source[index - 1] is ' ' or '\t' or '\r' or '\n';
+
+    private static bool StartsLiteral(string source, int index) =>
+        AfterWhitespace(source, index) || source[index - 1] == '(';
+
+    private static bool TryReadLiteralHereString(string source, ref int index)
+    {
+        var line = index + 2;
+        while (line < source.Length && source[line] is ' ' or '\t') line++;
+        if (line == source.Length || source[line] is not ('\r' or '\n')) return false;
+        for (var end = line + 1; end + 1 < source.Length; end++)
+        {
+            if (source[end - 1] is not ('\r' or '\n')) continue;
+            var first = end;
+            while (first < source.Length && source[first] is ' ' or '\t') first++;
+            if (source.AsSpan(first).StartsWith("'@", StringComparison.Ordinal))
+            {
+                // The parser can recover after an indented terminator. Do not
+                // mask any code that follows it while looking for another one.
+                if (first != end) return false;
+                index = end + 1;
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static bool TryReadQuoted(string source, ref int index)
     {

@@ -2,14 +2,14 @@ using System.Management.Automation.Language;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class SourceRecordOutput
+internal static partial class SourceRecordOutput
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly HashSet<string> Reserved = new(
         ["PSBase", "PSAdapted", "PSExtended", "PSObject", "PSTypeNames", "PSTypeName"], Names);
 
     internal abstract record Value;
-    internal sealed record Fields(IReadOnlyDictionary<string, Value> Members, bool IsDictionary = false) : Value;
+    internal sealed record Fields(IReadOnlyDictionary<string, Value> Members, bool IsDictionary = false, bool CaseSensitive = false) : Value;
     internal sealed record Items(IReadOnlyList<Value> Elements) : Value;
     internal sealed record Output(Fields Record, int MaxRecords);
     private sealed record Opaque : Value;
@@ -207,10 +207,11 @@ internal static class SourceRecordOutput
     // Keep a nested branch only when all possible result records agree on its shape.
     private static Value Common(Value first, Value next) => (first, next) switch
     {
-        (Fields left, Fields right) when left.IsDictionary == right.IsDictionary => new Fields(
+        (Fields left, Fields right) when left.IsDictionary == right.IsDictionary && left.CaseSensitive == right.CaseSensitive => new Fields(
                 left.Members.Where(field => right.Members.ContainsKey(field.Key))
-                    .ToDictionary(field => field.Key, field => Common(field.Value, right.Members[field.Key]), Names),
-                left.IsDictionary),
+                    .ToDictionary(field => field.Key, field => Common(field.Value, right.Members[field.Key]),
+                        left.CaseSensitive ? StringComparer.Ordinal : Names),
+                left.IsDictionary, left.CaseSensitive),
         (Items left, Items right) when left.Elements.Count == right.Elements.Count =>
             new Items(left.Elements.Select((item, index) => Common(item, right.Elements[index])).ToArray()),
         _ => Unknown

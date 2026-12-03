@@ -17,23 +17,25 @@ internal static partial class SourceOutputCompletion
         Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
+        Func<string, Type, IReadOnlyList<VariablePath>, IDefinitionDiskWitness> watchStockProducer,
         CancellationToken token)
     {
         var original = request?.Caller.Text ?? source;
         var mightBeLocal = original.Contains("pscustomobject", StringComparison.OrdinalIgnoreCase) ||
             editor && original.Contains("OutputType", StringComparison.OrdinalIgnoreCase);
+        var mightBeJson = original.Contains(JsonConverterName, StringComparison.OrdinalIgnoreCase);
         var mightBeExternal = request is not null && (WorkspaceScriptInvocation.MightCallScript(original) ||
             PowerShellScriptParseService.MightImportWorkspaceModule(original) ||
             original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase));
         if (original.Length > 65_536 || caret <= 0 || caret > original.Length ||
-            !mightBeLocal && !mightBeExternal ||
+            !mightBeLocal && !mightBeExternal && !mightBeJson ||
             !original.AsSpan(0, caret).ContainsAny('.', '|'))
             return null;
 
         var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(original);
         var text = preamble?.Text ?? original;
         token.ThrowIfCancellationRequested();
-        var script = PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors);
+        var script = ParseOutputSource(text, mightBeJson, out var tokens, out var errors);
         var inserted = errors is [{ ErrorId: "MissingPropertyName", Extent: { } missing }] &&
             missing.StartOffset == caret && missing.EndOffset == caret;
         if (inserted)
@@ -41,7 +43,7 @@ internal static partial class SourceOutputCompletion
             // The binding proof needs a complete AST. The placeholder is strictly after the producer.
             text = text.Insert(caret, EmptyMember);
             original = original.Insert(caret, EmptyMember);
-            script = PowerShellScriptParseService.ParseGuardedEditorSource(text, out tokens, out errors);
+            script = ParseOutputSource(text, mightBeJson, out tokens, out errors);
         }
         if (script is null || errors.Length != 0 ||
             (FindMember(script, text, caret, inserted, hasLiveVariable) ?? FindProperty(script, text, caret, hasLiveVariable)) is not { } slot ||
@@ -50,13 +52,17 @@ internal static partial class SourceOutputCompletion
             name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(slot.Producer))
             return null;
 
-        var declaration = mightBeLocal && preamble is null
+        var literalPipe = slot.Producer.Parent is PipelineAst p && ReferenceEquals(LiteralJsonPipelineProducer(p), slot.Producer);
+        var declaration = mightBeLocal && preamble is null && !literalPipe
             && slot.Producer.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } bare
             ? ReadDraftDeclaration(script, slot, bare, tokens, errors, witnessDraftBinding, editor, token) : null;
         // Existing SDK inference (and custom completion) wins for same-buffer declarations.
         var local = declaration is not null;
         if (declaration?.Shape is Shape.Clr && readNative().Length > 0) return null;
-        if (declaration is null && mightBeExternal && request is not null)
+        var json = declaration is null && mightBeJson && preamble is null
+            ? ReadLiteralJsonDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token) : null;
+        declaration ??= json;
+        if (declaration is null && mightBeExternal && !literalPipe && request is not null)
             declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Variables);
         if (declaration is null) return null;
         var witness = declaration.Witness;
@@ -84,6 +90,10 @@ internal static partial class SourceOutputCompletion
 
         if (declaration.Shape is Shape.Record(var record, var maxRecords))
         {
+            if (json is not null && slot.RootIndex is { } recordIndex &&
+                (recordIndex >= (singleResultStage ? 1 : maxRecords) || record.CaseSensitive &&
+                    !IsMaterializedArray(slot.Producer) && (maxRecords == 1 || slot.Stages.Length != 0)))
+                return null;
             // Member enumeration can change the meaning of later map/array indexes.
             if (slot.Path is { Count: > 0 } && slot.Consumer?.IsMember != true && slot.IterationVariable is null &&
                 (slot.RootIndex is { } rootIndex ? rootIndex >= (singleResultStage ? 1 : maxRecords) :
@@ -129,9 +139,8 @@ internal static partial class SourceOutputCompletion
                 SourceDiskWitness = witness
             }).ToArray();
 
-        bool IsSourceCommand(string candidate) => declaration.PossibleShadows.Contains(candidate[(candidate.LastIndexOf('\\') + 1)..]) ||
-            script.Find(node => node is FunctionDefinitionAst function &&
-                Names.Equals(CommandSignatureContext.UnqualifiedName(function), candidate[(candidate.LastIndexOf('\\') + 1)..]), true) is not null;
+        bool IsSourceCommand(string candidate) => declaration.PossibleShadows.Contains(Unqualified(candidate)) ||
+            HasSourceFunction(script, candidate);
     }
 
     private static bool IsSingleRecordLimit(CommandAst stage)
@@ -309,17 +318,23 @@ internal static partial class SourceOutputCompletion
         return new(upstream.Producer, start, length, prefix, consumer, [.. upstream.Stages, .. downstream], quoted, receiver.VariablePath);
     }
 
-    private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end) =>
-        pipeline.PipelineElements[0] is CommandAst producer && ReadStages(pipeline, end) is { } stages ? (producer, stages) : null;
+    private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end)
+    {
+        var start = LiteralJsonPipelineProducer(pipeline) is null ? 0 : 1;
+        return end > start && pipeline.PipelineElements[start] is CommandAst producer &&
+            ReadStages(pipeline, end, start) is { } stages ? (producer, stages) : null;
+    }
 
-    private static CommandAst[]? ReadStages(PipelineAst pipeline, int end) =>
-        !pipeline.Background && end is >= 1 and <= 16 && pipeline.PipelineElements.Skip(1).Take(end - 1).All(stage => stage is CommandAst)
-            ? pipeline.PipelineElements.Skip(1).Take(end - 1).Cast<CommandAst>().ToArray() : null;
+    private static CommandAst[]? ReadStages(PipelineAst pipeline, int end, int start = 0) =>
+        !pipeline.Background && end is >= 1 and <= 16 && pipeline.PipelineElements.Skip(start + 1).Take(end - start - 1)
+            .All(stage => stage is CommandAst)
+            ? pipeline.PipelineElements.Skip(start + 1).Take(end - start - 1).Cast<CommandAst>().ToArray() : null;
 
-    internal static StatementAst? FindProducerStatement(PipelineAst pipeline, NamedBlockAst block)
+    internal static StatementAst? FindProducerStatement(PipelineAst pipeline, NamedBlockAst block, bool allowLiteralJsonInput = false)
     {
         if (ReferenceEquals(pipeline.Parent, block)) return pipeline;
-        if (pipeline.PipelineElements[0] is not CommandAst) return null;
+        if (pipeline.PipelineElements[0] is not CommandAst &&
+            (!allowLiteralJsonInput || LiteralJsonPipelineProducer(pipeline) is null)) return null;
         if (FindDirectForEachProducer(pipeline, block) is { } loop) return loop;
         if (pipeline.Parent is AssignmentStatementAst
             {
