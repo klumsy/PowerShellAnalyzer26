@@ -16,11 +16,12 @@ internal static partial class SourceOutputCompletion
         Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand,
         StockProducerWitness watchBinding, CancellationToken token)
     {
-        if (commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
+        if (slot.Producer is not { } producer ||
+            commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text || !IsJsonConverterName(name.Value) ||
             VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, typeof(ConvertFromJsonCommand)) is not { } pipeline ||
-            !ReferenceEquals(pipeline.PipelineElements[0], slot.Producer) && !ReferenceEquals(LiteralDataPipelineProducer(pipeline), slot.Producer) ||
-            ReadJsonArgument(slot.Producer, pipeline, slot.CaptureOptionFor(slot.Producer)) is not { } argument ||
+            !ReferenceEquals(pipeline.PipelineElements[0], producer) && !ReferenceEquals(LiteralDataPipelineProducer(pipeline), producer) ||
+            ReadJsonArgument(producer, pipeline, slot.CaptureOptionFor(producer)) is not { } argument ||
             SourceRecordOutput.ReadJson(argument.Text, argument.AsHashtable, token) is not { } output)
             return null;
 

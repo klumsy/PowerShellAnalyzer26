@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Reflection;
@@ -24,6 +25,14 @@ internal static class PowerShellCollectionSignatures
     internal static bool SupportsReceiver(Type type, object? stored) =>
         type.IsArray || stored is not null && type.Assembly == typeof(List<>).Assembly && type != typeof(string) &&
         typeof(IEnumerable).IsAssignableFrom(type) && !typeof(IDictionary).IsAssignableFrom(type);
+
+    internal static bool IsUnshadowedIntrinsic(Type type, string name)
+    {
+        object? sample = type == typeof(ArrayList) ? new ArrayList() :
+            type == typeof(Collection<PSObject>) ? new Collection<PSObject>() : null;
+        return (sample is not null || type == typeof(object[])) &&
+            TryReadMember(type, sample, name, out var member) && member is null;
+    }
 
     internal static bool TryReadMember(Type type, object? stored, string name, out PSMemberInfo? member)
     {

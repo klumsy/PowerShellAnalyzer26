@@ -33,8 +33,8 @@ internal static partial class SourceOutputCompletion
         Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand,
         StockProducerWitness watchBinding, CancellationToken token)
     {
-        if (slot.Producer.Parent is not PipelineAst pipe || LiteralRecordPipelineInput(pipe) is not { } source ||
-            !ReferenceEquals(slot.Producer, source.FirstStage) ||
+        if (slot.Producer is not { Parent: PipelineAst pipe } producer || LiteralRecordPipelineInput(pipe) is not { } source ||
+            !ReferenceEquals(producer, source.FirstStage) ||
             commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text ||
             findCommand(name.Value, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo first ||
@@ -61,9 +61,9 @@ internal static partial class SourceOutputCompletion
     private static PipelineAst? VerifiedStockPipeline(ScriptBlockAst script, Slot slot, string name,
         Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand, Type expected)
     {
-        if (slot.Producer is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst pipeline } ||
+        if (slot.Producer is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst pipeline } producer ||
             script.UsingStatements.Count != 0 || script.ParamBlock is not null || script.Attributes.Count != 0 ||
-            EditorDraftScope.FindInvocationBody(script, slot.Producer, tokens, errors, allowNamedBlocks: false) is not { } body ||
+            EditorDraftScope.FindInvocationBody(script, producer, tokens, errors, allowNamedBlocks: false) is not { } body ||
             !ReferenceEquals(body.Scope, script) || body.Block.Traps is { Count: > 0 } ||
             FindProducerStatement(pipeline, body.Block, allowLiteralDataInput: true) is not { } use ||
             !body.Block.Statements.TakeWhile(statement => !ReferenceEquals(statement, use)).All(statement =>

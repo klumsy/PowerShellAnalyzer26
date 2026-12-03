@@ -79,6 +79,23 @@ public sealed partial class PowerShellSession
         ForEachMemberReadDoesNotPrompt() ? new OutputTypeWitness(source, async token =>
             await ConfirmDefinitionAsync(_ => ForEachMemberReadDoesNotPrompt() ? source : null, token).ConfigureAwait(false) is not null) : null;
 
+    private IDefinitionDiskWitness? TryWitnessCollectionMethod(IDefinitionDiskWitness source, Type type, string name)
+    {
+        return IsUnshadowed() ? new OutputTypeWitness(source, async token =>
+            await ConfirmDefinitionAsync(_ => IsUnshadowed() ? name : null, token).ConfigureAwait(false) is not null) : null;
+
+        bool IsUnshadowed()
+        {
+            var previous = Runspace.DefaultRunspace;
+            try
+            {
+                Runspace.DefaultRunspace = _runspace;
+                return PowerShellCollectionSignatures.IsUnshadowedIntrinsic(type, name);
+            }
+            finally { Runspace.DefaultRunspace = previous; }
+        }
+    }
+
     private bool ForEachMemberReadDoesNotPrompt()
     {
         var variables = _runspace.SessionStateProxy.PSVariable;

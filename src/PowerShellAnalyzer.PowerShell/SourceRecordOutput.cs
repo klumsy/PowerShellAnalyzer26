@@ -79,7 +79,8 @@ internal static partial class SourceRecordOutput
         return new(common!, updated.Count) { ExactRows = updated };
     }
 
-    internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token, bool allowEmptyRecords = false)
+    internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token, bool allowEmptyRecords = false,
+        bool allowDictionaryRecords = false)
     {
         var value = ReadStoredLiteral(expression, token);
         if (value is Fields { IsDictionary: false } record && (allowEmptyRecords || record.Members.Count > 0))
@@ -89,7 +90,7 @@ internal static partial class SourceRecordOutput
         var exact = new List<Fields>(rows.Elements.Count);
         foreach (var row in rows.Elements)
         {
-            if (row is not Fields { IsDictionary: false } fields) return null;
+            if (row is not Fields fields || fields.IsDictionary && !allowDictionaryRecords) return null;
             exact.Add(fields);
             common = common is null ? fields : Common(common, fields) as Fields;
             if (common is null || !allowEmptyRecords && common.Members.Count == 0) return null;

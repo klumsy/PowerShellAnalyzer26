@@ -17,15 +17,16 @@ internal static partial class SourceOutputCompletion
         Token[] tokens, ParseError[] errors, WorkspaceCompletionRequest? workspace, Func<string, Func<string, bool>, CommandInfo?> findCommand,
         StockProducerWitness watchBinding, DataWorkspaceContext context, CancellationToken token)
     {
-        if (commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
+        if (slot.Producer is not { } producer ||
+            commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text)
             return null;
         var import = IsCsvCommandName(name.Value, CsvImporterName);
         if (import ? workspace is null : !IsCsvCommandName(name.Value, CsvConverterName)) return null;
         var expected = import ? typeof(ImportCsvCommand) : typeof(ConvertFromCsvCommand);
         if (VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, expected) is not { } pipeline ||
-            ReadCsvInput(slot.Producer, pipeline, import,
-                slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(slot.Producer) : null) is not { } input)
+            ReadCsvInput(producer, pipeline, import,
+                slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(producer) : null) is not { } input)
             return null;
 
         WorkspaceDataPath? dataPath = null;

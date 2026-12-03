@@ -1,0 +1,66 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using PowerShellAnalyzer.App.Views;
+
+namespace PowerShellAnalyzer.Tests;
+
+public sealed class CollectionRecordCompletionUiTests
+{
+    [AvaloniaFact]
+    public async Task BothSurfacesAcceptACollectionFieldWithoutRunningTheCallback()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        window.Width = 1220;
+        window.Height = 830;
+        owner.AutoParse = false;
+        var doc = owner.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        const string prefix = """
+            #region @1 Find the first relay with a ready link
+            $readings = @(
+                [pscustomobject]@{ Station = 'Alder'; 'Link State' = 'Ready'; Signal = 42 }
+                [pscustomobject]@{ Station = 'Pier'; 'Link State' = 'Hold'; Signal = 53 }
+            )
+
+            $readings.PSWhere({ $_.
+            """;
+        const string suffix = " -eq 'Ready' }, 'First') # Preserve the rest of the call\n#endregion";
+        doc.Text = prefix + "LinOld" + suffix;
+        doc.CaretOffset = prefix.Length + 3;
+        Assert.True(editor.FocusEditor());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editor.IsCompletionWindowOpen && editor.VisibleCompletionItems.Contains("'Link State'"));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("Collection record", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "collection-method-intellisense.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => doc.Text == prefix + "'Link State'" + suffix);
+
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
+        var runspace = owner.SelectedRunspace!;
+        const string commandPrefix = """
+            @('[{"Packet":{"Relay Station":"Alder"}}]' | ConvertFrom-Json).PSForEach({ $_.Packet })[0].
+            """;
+        command.Text = commandPrefix + "RelOld # Preserve this suffix";
+        command.CaretIndex = commandPrefix.Length + 3;
+        Assert.True(command.Focus());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Any(row =>
+            CollectionRecordCompletionTests.IsCollection(row.Item) && row.Item.CompletionText == "'Relay Station'"));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => !popup.IsOpen && command.Text == commandPrefix + "'Relay Station' # Preserve this suffix");
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    private static void Press(MainWindow window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physical, null);
+        window.KeyRelease(key, modifiers, physical, null);
+    }
+}

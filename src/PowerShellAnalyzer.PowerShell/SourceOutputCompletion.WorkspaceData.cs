@@ -45,8 +45,8 @@ internal static partial class SourceOutputCompletion
         WorkspaceCompletionRequest workspace, Func<string, Func<string, bool>, CommandInfo?> findCommand,
         StockProducerWitness watchBinding, DataWorkspaceContext context, CancellationToken token)
     {
-        if (!HasExactCommandSpelling(slot.Producer, out var producerName) ||
-            slot.Producer.Parent is not PipelineAst pipeline)
+        if (slot.Producer is not { Parent: PipelineAst pipeline } producer ||
+            !HasExactCommandSpelling(producer, out var producerName))
             return null;
 
         var json = IsJsonConverterName(producerName);
@@ -55,13 +55,13 @@ internal static partial class SourceOutputCompletion
             VerifiedStockPipeline(script, slot, producerName, tokens, errors, findCommand, producerType) is null)
             return null;
 
-        var loader = slot.Producer;
+        var loader = producer;
         var loaderName = producerName;
         var asHashtable = false;
-        var capture = slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(slot.Producer) : null;
+        var capture = slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(producer) : null;
         if (json)
         {
-            if (ReadJsonFileLoader(pipeline, slot.Producer, capture) is not { } jsonInput ||
+            if (ReadJsonFileLoader(pipeline, producer, capture) is not { } jsonInput ||
                 !HasExactCommandSpelling(jsonInput.Loader, out loaderName) || !IsStockName(loaderName, "Management", GetContentName) ||
                 findCommand(loaderName, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo { ImplementingType: var type } ||
                 type != typeof(GetContentCommand))

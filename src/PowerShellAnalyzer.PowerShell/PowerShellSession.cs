@@ -1802,7 +1802,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                         (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
                         HasLiveDraftVariable, WitnessDraftOutputBinding, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
                         FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding, TryWitnessStoredNotes,
-                        TryWitnessForEachPreference,
+                        TryWitnessForEachPreference, TryWitnessCollectionMethod,
                         new(ReadRequirementDirectory, CanUseWorkspaceDataPath), cancellationToken) is { } outputMembers)
                     return outputMembers;
                 if (conditionalKeys is not null)

@@ -455,14 +455,19 @@ internal static partial class CalculatedPipelineCompletion
             SourceRecordOutput.IsStoredFieldName(name.Value) && !WildcardPattern.ContainsWildcardCharacters(name.Value))
             return (name, true);
         if (binding is { Value: ScriptBlockExpressionAst argument } &&
-            (binding.Parameter is null || Names.Equals(binding.Parameter, "Process")) &&
-            argument.ScriptBlock.EndBlock?.Statements is [PipelineAst
-            {
-                Background: false, PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var access }]
-            } body] && ReferenceEquals(FindSingleBodyArgument(body), argument))
+            (binding.Parameter is null || Names.Equals(binding.Parameter, "Process")) && ReadSingleCallbackExpression(argument) is { } access)
             return (access, false);
         return null;
     }
+
+    internal static ExpressionAst? ReadSingleCallbackExpression(ScriptBlockExpressionAst argument) =>
+        argument.ScriptBlock.EndBlock?.Statements is [PipelineAst
+        {
+            Background: false, PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var body }]
+        } pipeline] && ReferenceEquals(FindSingleBodyArgument(pipeline), argument) ? body : null;
+
+    internal static bool IsPassiveCollectionCallback(ExpressionAst body) =>
+        body is VariableExpressionAst variable && SourceRecordOutput.IsPipelineItem(variable) || IsPassiveExpression(body, 0);
 
     private static ProjectedField[]? ReadRecordMap(CommandAst command) =>
         ReadRecordMapTable(command)?.KeyValuePairs.Select(pair => new ProjectedField(((StringConstantExpressionAst)pair.Item1).Value, false)).ToArray();
