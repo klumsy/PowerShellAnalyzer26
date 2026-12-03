@@ -15,6 +15,57 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task PrivateImmediateCompletesAndEvaluatesInTheSelectedCallerScope()
+    {
+        using var files = new ScriptFile(CallerCommandCompletionTests.Source);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        await ToggleLineAsync(shell.ViewModel, CallerCommandCompletionTests.StopLine);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        await debugger.ResumeAsync(DebugResumeActionKind.Continue);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SelectedFrame?.Line == CallerCommandCompletionTests.StopLine);
+        var execution = debugger.SelectedFrame;
+        var caller = Assert.Single(debugger.Frames, frame => frame.FunctionName == "Invoke-PsaCaller");
+        var stop = debugger.StopId;
+        debugger.SelectedFrame = caller;
+        Press(window, Key.I, PhysicalKey.I, RawInputModifiers.Control | RawInputModifiers.Alt);
+        var input = window.FindControl<TextBox>("OwnedDebugImmediateInput")!;
+        var output = window.FindControl<TextBox>("OwnedDebugImmediateOutput")!;
+        var signature = window.FindControl<Popup>("OwnedDebugImmediateSignaturePopup")!;
+        var completion = window.FindControl<Popup>("OwnedDebugImmediateSuggestions")!;
+        var card = window.FindControl<CommandSignatureCard>("OwnedDebugImmediateSignatureCard")!;
+        await UiTestHost.WaitForAsync(() => input.IsFocused);
+        input.Text = "ReadProbe -Sta 'Coast'";
+        input.CaretIndex = "ReadProbe -Sta".Length;
+        RequestSignature(window);
+        await UiTestHost.WaitForAsync(() => signature.IsOpen && card.Bounds.Width > 0 &&
+            card.DataContext is CommandSignatureViewModel { ActiveParameterLabel: "-StationId" });
+        Assert.Contains("Caller frame", Assert.IsType<CommandSignatureViewModel>(card.DataContext).Origin);
+        var stackHeading = window.FindControl<TextBlock>("OwnedDebugCallStackHeading")!;
+        Assert.True(stackHeading.Bounds.Width >= 60, "Call Stack heading should not be truncated at 640 DIP.");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-immediate-caller-signature-640.png", shell.ContentRoot)));
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => completion.IsOpen && !signature.IsOpen);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal("ReadProbe -StationId 'Coast'", input.Text);
+        Assert.Empty(debugger.ImmediateTranscript);
+        Assert.Equal(stop, debugger.StopId);
+
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && output.Text?.Contains("caller:Coast", StringComparison.Ordinal) == true);
+        Assert.Same(caller, debugger.SelectedFrame);
+        Assert.Equal(stop, debugger.StopId);
+        debugger.SelectedFrame = execution;
+        await debugger.ResumeAsync(DebugResumeActionKind.Continue);
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("callee:42", debugger.Output);
+    }
+
+    [AvaloniaFact]
     public async Task OwnedImmediateSignatureTracksArgumentsAndHandsOffToCompletionWithoutEvaluating()
     {
         using var files = new ScriptFile("Import-Module Microsoft.PowerShell.Management\n'After the pause'\n");

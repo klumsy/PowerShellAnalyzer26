@@ -99,6 +99,10 @@ public interface IPowerShellSession : IAsyncDisposable
         DebugStopInfo stop, string scriptText, int cursorIndex, CancellationToken cancellationToken = default) =>
         Task.FromResult<CommandSignatureHelp?>(null);
 
+    Task<CommandSignatureHelp?> GetPausedCallerSignatureHelpAsync(DebugStopInfo stop, DebugCallStackFrameInfo frame,
+        string scriptText, int cursorIndex, bool openingOnly, CancellationToken cancellationToken = default) =>
+        Task.FromResult<CommandSignatureHelp?>(null);
+
     // Passive help only at the exact opening parenthesis of a supported method invocation.
     Task<CommandSignatureHelp?> GetMethodOpeningSignatureHelpAsync(
         string scriptText, int cursorIndex, DebugStopInfo? stop, CancellationToken cancellationToken = default) =>

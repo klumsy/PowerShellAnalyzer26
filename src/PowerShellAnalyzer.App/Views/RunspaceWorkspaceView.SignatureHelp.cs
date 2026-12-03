@@ -32,7 +32,7 @@ public partial class RunspaceWorkspaceView
         var stop = MainWindowViewModel.GetPausedSignatureStop(runspace);
         if (isPaused && stop is null)
         {
-            viewModel.StatusText = "Signature help needs the active local debugger frame.";
+            viewModel.StatusText = "Signature help needs a verified local debugger frame.";
             return;
         }
         if (!isPaused && runspace.IsBusy)
@@ -78,7 +78,8 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
-        var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop);
+        var help = await _methodOpeningSignature.QueryAsync(runspace.Session, text, caret, stop,
+            caller: scope.Frame is { Index: > 0 } caller ? caller.FrameInfo : null);
         if (help is null || !IsCommandSignatureScopeCurrent(scope) || !HasCommandSignatureInput(scope, text, caret, revision) ||
             CommandBox.SelectionStart != CommandBox.SelectionEnd ||
             CommandSignatureDraftAnchor.Create(text, help) is not { } anchor)

@@ -30,9 +30,10 @@ public sealed partial class MainWindowViewModel
 
         if (runspace.IsDebuggerStopped)
         {
-            return stop is not null && ReferenceEquals(stop, GetPausedSignatureStop(runspace))
-                ? runspace.Session.GetPausedCommandSignatureHelpAsync(stop, text, caret, cancellationToken)
-                : Task.FromResult<CommandSignatureHelp?>(null);
+            if (stop is null || !ReferenceEquals(stop, GetPausedSignatureStop(runspace))) return Task.FromResult<CommandSignatureHelp?>(null);
+            return runspace.SelectedCallStackFrame is { Index: > 0, FrameInfo: { } caller }
+                ? runspace.Session.GetPausedCallerSignatureHelpAsync(stop, caller, text, caret, openingOnly: false, cancellationToken)
+                : runspace.Session.GetPausedCommandSignatureHelpAsync(stop, text, caret, cancellationToken);
         }
 
         return runspace.IsBusy || stop is not null
@@ -44,6 +45,6 @@ public sealed partial class MainWindowViewModel
     {
         IsDebuggerStopped: true, IsWatchResumePending: false, IsApplyingDebuggerStop: false,
         CurrentDebuggerStop: { IsAttachedRunspace: false, ActiveFrameIndex: 0 } stop,
-        SelectedCallStackFrame: { Index: 0, FrameInfo.HasVerifiedLocalScope: true }
-    } ? stop : null;
+        SelectedCallStackFrame: { FrameInfo: { HasVerifiedLocalScope: true, IsHostInfrastructure: false } frame }
+    } && (frame.Index == 0 || !stop.WasOwnedScriptBreakpoint) ? stop : null;
 }

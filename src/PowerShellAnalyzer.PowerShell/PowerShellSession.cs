@@ -3092,20 +3092,19 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
             }
 
-            var commandTextToRun = isResume
-                ? trimmedCommand
-                : _attachedStopDebugger is not null || frameIndex <= 0 ? commandText : BuildFrameScopedDebuggerScript(commandText, frameIndex + 1);
-            if (evaluation is not null)
-            {
-                // The SDK keeps this string by reference when it clones a command.
-                commandTextToRun = new string(commandTextToRun.AsSpan());
-            }
             try
             {
-                if (evaluation is null || !TrackDebuggerConsoleCommand(evaluation, commandTextToRun))
+                resumeAction = !isResume && _attachedStopDebugger is null && frameIndex > 0
+                    ? InvokeCallerDebuggerCommand(frameIndex, commandText, ProcessCommand)
+                    : ProcessCommand(isResume ? trimmedCommand : commandText);
+
+                DebugResumeActionKind? ProcessCommand(string script)
                 {
-                    var command = new PSCommand().AddScript(commandTextToRun, useLocalScope: true);
-                    resumeAction = (remote ?? _runspace.Debugger).ProcessCommand(command, output).ResumeAction switch
+                    // The SDK keeps this string by reference when it clones a command.
+                    if (evaluation is not null && TrackDebuggerConsoleCommand(evaluation, script = new string(script.AsSpan())))
+                        return null;
+                    var command = new PSCommand().AddScript(script, useLocalScope: true);
+                    return (remote ?? _runspace.Debugger).ProcessCommand(command, output).ResumeAction switch
                     {
                         DebuggerResumeAction.Continue => DebugResumeActionKind.Continue,
                         DebuggerResumeAction.StepInto => DebugResumeActionKind.StepInto,
@@ -3222,15 +3221,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private DebuggerWatchResult EvaluatePausedWatchWhileStopped(string expression, int frameIndex,
         Func<string?, bool>? trackOwnedCommand = null)
     {
-        // Do not resolve a user-defined Write-Output command when inspecting an expression.
-        var script = $"({expression}\n)";
-        if (frameIndex > 0)
-        {
-            script = BuildFrameScopedDebuggerScript(script, frameIndex + 1);
-        }
-
         using var output = new PSDataCollection<PSObject>();
-        var command = new PSCommand().AddScript(script, useLocalScope: true);
         var values = new List<object?>();
         var errors = new List<string>();
         var displayValue = string.Empty;
@@ -3244,10 +3235,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         try
         {
             var discardOutput = false;
-            trackOwnedCommand?.Invoke(script);
             try
             {
-                _runspace.Debugger.ProcessCommand(command, output);
+                var script = $"({expression}\n)";
+                _ = frameIndex > 0 ? InvokeCallerDebuggerCommand(frameIndex, script, ProcessWatch) : ProcessWatch(script);
             }
             finally
             {
@@ -3293,6 +3284,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
 
         return new DebuggerWatchResult(values.AsReadOnly(), errors.AsReadOnly(), displayValue);
+
+        DebuggerCommandResults ProcessWatch(string script)
+        {
+            trackOwnedCommand?.Invoke(script);
+            return _runspace.Debugger.ProcessCommand(new PSCommand().AddScript(script, useLocalScope: true), output);
+        }
     }
 
     private bool TryReadStoredWatchVariable(VariablePath path, int frameIndex, out object? value)
@@ -3390,8 +3387,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             .ToDictionary(static group => group.Key, static group => group.Last().RawValue, StringComparer.OrdinalIgnoreCase);
     }
 
-    // The stopped frame uses native evaluation directly. Caller evaluation copies a
-    // numbered scope, which is only safe after verifying its invocation at this stop.
+    // The stopped frame uses native evaluation directly. A caller requires a verified
+    // invocation before using either its native scope or the stored-variable fallback.
     private bool IsUnverifiedCallerScope(int frameIndex) => frameIndex > 0 &&
         _currentDebugStopInfo?.CallStack.Any(frame => frame.Index == frameIndex && frame.HasVerifiedLocalScope) != true;
 

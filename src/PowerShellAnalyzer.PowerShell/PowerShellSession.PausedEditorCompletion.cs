@@ -32,7 +32,8 @@ public sealed partial class PowerShellSession
                 var syntax = CommandSignatureContext.ParseWithoutDiscovery(text);
                 var key = PausedIndexKeySlice.TryCreateConsoleSlot(text, caretOffset);
                 return (Key: key, Member: key is null && syntax is not null
-                    ? PausedEditorMemberSlice.TryCreateDraftSlot(text, caretOffset, syntax) : null, Variables: syntax);
+                    ? PausedEditorMemberSlice.TryCreateDraftSlot(text, caretOffset, syntax) : null, Variables: syntax,
+                    Command: key is null && syntax is not null ? PausedCallerCommandSlot.Find(text, caretOffset) : null);
             }
 
             if (frame.DataTips?.SourceText is not { } frozen ||
@@ -42,9 +43,9 @@ public sealed partial class PowerShellSession
             }
             var overlayKey = PausedIndexKeySlice.TryCreateOverlay(source, frozen, text, caretOffset, frame.Line, frame.Column);
             return (overlayKey, overlayKey is null
-                ? PausedEditorMemberSlice.TryCreateOverlay(frozen, text, caretOffset, frame.Line, frame.Column, source) : null, null);
+                ? PausedEditorMemberSlice.TryCreateOverlay(frozen, text, caretOffset, frame.Line, frame.Column, source) : null, null, null);
         }, cancellationToken).ConfigureAwait(false);
-        if (draft is (null, null, null))
+        if (draft is (null, null, null, null))
         {
             return [];
         }
@@ -88,8 +89,10 @@ public sealed partial class PowerShellSession
 
         IReadOnlyList<CompletionItem> CompleteAtStop()
         {
-            if (!IsCurrent() || _runspace.Debugger.GetCallStack().ElementAtOrDefault(frame.Index) is not { } nativeFrame ||
-                RunWithoutBreakpoints(() => GetVerifiedDebuggerScope(frame.Index + 1, nativeFrame)) is not { } scope)
+            if (!IsCurrent()) return [];
+            if (draft is { Key: null, Member: null, Command: { } command })
+                return CompleteCallerCommand(frame.Index, command, cancellationToken);
+            if (GetNativeCallerVariables(frame.Index) is not { } scope)
             {
                 return [];
             }

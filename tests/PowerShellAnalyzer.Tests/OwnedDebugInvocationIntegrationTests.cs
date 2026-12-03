@@ -12,6 +12,35 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Fact]
+    public async Task CallerImmediateCompletesTheSelectedFramesCommandsAndExactParameterSpans()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script(CallerCommandCompletionTests.Source);
+        await using var session = new PowerShellSession("owned-caller-commands");
+        var invocation = Prepare(session, script, new(CallerCommandCompletionTests.StopLine));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        var caller = Assert.Single(stop.CallStack, frame => frame.FunctionName == "Invoke-PsaCaller");
+        Assert.True(caller.HasVerifiedLocalScope);
+        await CallerCommandCompletionTests.CheckItems((text, caret) => lease.CompleteConsoleAsync(stop.StopId, caller.Index, text, caret, token));
+        var signature = await lease.GetConsoleSignatureAsync(stop.StopId, caller.Index, "ReadProbe -Sta", 14, token);
+        CallerCommandCompletionTests.CheckSignature(signature);
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, caller.Index, "ReadProbe -StationId Coast");
+        Assert.True(await lease.TryEvaluateConsoleAsync(request, token));
+        var immediate = await ReadImmediateAsync(events, request, token);
+        Assert.Contains(immediate, item => item.Text == "caller:Coast\n");
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+        var next = await ReadStopAsync(events, token);
+        Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, caller.Index, "Get-Call", 8, token));
+        Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
+        Assert.Equal(new object[] { "stop", "callee:42" }, (await FinishAsync(events, token)).OutputObjects);
+    }
+
+    [Fact]
     public async Task OwnedCollectionDraftsReplaceOnlyTheVerifiedSlotAndRetireOnRefreshDriftAndResume()
     {
         using var deadline = Deadline();
@@ -304,7 +333,9 @@ public sealed class OwnedDebugInvocationIntegrationTests
         Assert.Equal("psaReading", command.InvocationName);
         Assert.Equal(CommandSignatureSource.DebuggerFrame, command.Source);
         Assert.Contains(command.Signatures, set => set.ActiveParameter == "Station");
-        Assert.Null(await Query(caller, "psaReading -Sta"));
+        var callerCommand = Assert.IsType<CommandSignatureHelp>(await Query(caller, "psaReading -Sta"));
+        Assert.Equal(CommandSignatureSource.DebuggerCaller, callerCommand.Source);
+        Assert.Contains(callerCommand.Signatures, set => set.ActiveParameter == "Station");
         Assert.Null(await Query(active, "$value.Substring("));
         var method = Assert.IsType<CommandSignatureHelp>(await Query(caller, "$value.Substring("));
         Assert.Equal(CommandSignatureSource.DebuggerCaller, method.Source);

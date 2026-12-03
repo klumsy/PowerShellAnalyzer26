@@ -516,7 +516,7 @@
         <Border Classes="owned-section">
           <Grid RowDefinitions="Auto,*">
             <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-              <TextBlock Text="Call Stack" Classes="owned-label" Margin="8,5" VerticalAlignment="Center"/>
+              <TextBlock x:Name="OwnedDebugCallStackHeading" Text="Call Stack" Classes="owned-label" Margin="8,5" VerticalAlignment="Center"/>
               <Button Grid.Column="1" x:Name="OwnedDebugStopHistory" Classes="workbench toolbar" MinHeight="20"
                       Padding="5,1" Margin="0,2,4,2" IsEnabled="{Binding CanBrowseStopHistory}"
                       AutomationProperties.Name="Open stop history" ToolTip.Tip="Review recorded stops without changing execution"
@@ -531,9 +531,10 @@
                       MinHeight="20" Padding="5,1" Margin="0,2,4,2" IsVisible="{Binding HasActiveBreakpointHits}"
                       IsEnabled="{Binding CanBrowseStopHistory}" AutomationProperties.Name="Show breakpoint hits at this stop"
                       ToolTip.Tip="Review the breakpoint hits recorded for this stop" Click="OnOwnedBreakpointHitsClick"/>
-              <Button Grid.Column="3" x:Name="OwnedDebugGoToExecution" Content="Go to Execution"
+              <Button Grid.Column="3" x:Name="OwnedDebugGoToExecution" Content="Execution"
                       Classes="workbench toolbar" MinHeight="20" Padding="6,1" Margin="0,2,6,2"
                       IsVisible="{Binding CanGoToExecutionFrame}"
+                      AutomationProperties.Name="Go to Execution"
                       AutomationProperties.AcceleratorKey="Alt+Home"
                       AutomationProperties.HelpText="Show the stopped frame's captured source and locals without resuming."
                       ToolTip.Tip="Go to the stopped frame without resuming (Alt+Home)" Click="OnGoToExecutionClick"/>

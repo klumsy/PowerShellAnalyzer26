@@ -25,8 +25,7 @@ public sealed partial class PowerShellSession
         DebuggerRequest<OwnedSignatureCapture?> request;
         lock (_debugSync)
         {
-            if (!IsCurrent() || lease.Invocation.HasPausedEvaluation ||
-                method is null && frameIndex != _completionDebugStop!.ActiveFrameIndex)
+            if (!IsCurrent() || lease.Invocation.HasPausedEvaluation)
             {
                 return null;
             }
@@ -42,7 +41,8 @@ public sealed partial class PowerShellSession
             var capture = await request.Completion.Task.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var help = capture?.Command is { } descriptor && command is not null
-                ? await Task.Run(() => ProjectPausedSignature(descriptor, command, token), token).ConfigureAwait(false)
+                ? await Task.Run(() => capture.IsCaller ? ProjectCallerSignature(descriptor, command, token) :
+                    ProjectPausedSignature(descriptor, command, token), token).ConfigureAwait(false)
                 : capture?.Method;
             token.ThrowIfCancellationRequested();
             lock (_debugSync)
@@ -81,7 +81,8 @@ public sealed partial class PowerShellSession
             return RunPrivateInspectorOperation(() => method is not null
                 ? new OwnedSignatureCapture(ProjectMethodSignature(method, ReadReceiver,
                     active ? CommandSignatureSource.DebuggerFrame : CommandSignatureSource.DebuggerCaller), null)
-                : active && command is not null ? new(null, ReadPausedSignatureCommand(command, token)) : null);
+                : command is not null ? active ? new(null, ReadPausedSignatureCommand(command, token)) :
+                    new(null, ReadCallerMetadata(frameIndex, () => ReadPausedSignatureCommand(command, token)), IsCaller: true) : null);
 
             bool ReadReceiver(VariablePath path, out object? value)
             {
@@ -103,5 +104,5 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private sealed record OwnedSignatureCapture(CommandSignatureHelp? Method, PausedSignatureCommand? Command);
+    private sealed record OwnedSignatureCapture(CommandSignatureHelp? Method, PausedSignatureCommand? Command, bool IsCaller = false);
 }

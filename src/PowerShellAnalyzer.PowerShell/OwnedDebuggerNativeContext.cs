@@ -33,6 +33,7 @@ internal static class OwnedDebuggerNativeContext
     private static readonly FieldInfo? ContextExecution = FrameContext?.PropertyType.GetField("_executionContext", PrivateInstance);
     private static readonly PropertyInfo? EngineState = ContextExecution?.FieldType.GetProperty("EngineSessionState", PrivateInstance);
     private static readonly PropertyInfo? CurrentScope = EngineState?.PropertyType.GetProperty("CurrentScope", PrivateInstance);
+    private static readonly PropertyInfo? ScopeParent = CurrentScope?.PropertyType.GetProperty("Parent", PrivateInstance | BindingFlags.Public);
     private static readonly PropertyInfo? ScopeTuple = CurrentScope?.PropertyType.GetProperty("LocalsTuple", PrivateInstance);
     private static readonly PropertyInfo? ScopeDottedTuples = CurrentScope?.PropertyType.GetProperty("DottedScopes", PrivateInstance);
     private static readonly FieldInfo? ScopeVariables = CurrentScope?.PropertyType.GetField("_variables", PrivateInstance);
@@ -216,6 +217,52 @@ internal static class OwnedDebuggerNativeContext
     }
 
     private static bool IsTupleLookupFailure(Exception error) => error is TargetInvocationException or MemberAccessException or ArgumentException;
+
+    internal static bool TryInFrameScope<T>(CallStackFrame frame, Func<T> action, out T result)
+    {
+        result = default!;
+        object session;
+        object original;
+        object selected;
+        try
+        {
+            if (FrameContext?.GetValue(frame) is not { } context || ContextTuple?.GetValue(context) is not { } tuple ||
+                ContextExecution?.GetValue(context) is not { } execution || EngineState?.GetValue(execution) is not { } state ||
+                CurrentScope is not { CanWrite: true } || CurrentScope.GetValue(state) is not { } initial ||
+                ScopeParent is null || ScopeTuple is null || ScopeDottedTuples is null)
+                return false;
+
+            session = state;
+            original = initial;
+            object? scope = original;
+            for (var depth = 0; scope is not null && depth < 128; depth++, scope = ScopeParent.GetValue(scope))
+            {
+                // A dotted caller can share a scope with a different running frame. Do not substitute that scope.
+                if (ReferenceEquals(ScopeTuple.GetValue(scope), tuple) && ScopeDottedTuples.GetValue(scope) is IEnumerable dotted &&
+                    !dotted.Cast<object>().Any())
+                    break;
+            }
+            if (scope is null || !ReferenceEquals(ScopeTuple.GetValue(scope), tuple) ||
+                ScopeDottedTuples.GetValue(scope) is not IEnumerable scopes || scopes.Cast<object>().Any())
+                return false;
+            selected = scope;
+        }
+        catch (Exception error) when (IsTupleLookupFailure(error))
+        {
+            return false;
+        }
+
+        try
+        {
+            CurrentScope.SetValue(session, selected);
+            result = action();
+            return true;
+        }
+        finally
+        {
+            CurrentScope.SetValue(session, original);
+        }
+    }
 
     internal readonly struct InjectedBreakpointSlot(object root, BitArray values)
     {

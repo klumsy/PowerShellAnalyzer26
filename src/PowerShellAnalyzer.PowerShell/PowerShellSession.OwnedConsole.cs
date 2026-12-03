@@ -75,10 +75,12 @@ public sealed partial class PowerShellSession
                 }
 
                 // Keep PowerShell statements separate from the SDK's whole-line debugger controls.
-                var script = request.FrameIndex <= 0 ? $"& {{\n{request.CommandText}\n}}" :
-                    BuildFrameScopedDebuggerScript(request.CommandText, request.FrameIndex + 1);
-                if (!TrackDebuggerConsoleCommand(evaluation, script))
+                _ = request.FrameIndex > 0 ? InvokeCallerDebuggerCommand(request.FrameIndex, request.CommandText, ProcessCommand)
+                    : ProcessCommand($"& {{\n{request.CommandText}\n}}");
+
+                DebuggerCommandResults? ProcessCommand(string script)
                 {
+                    if (TrackDebuggerConsoleCommand(evaluation, script)) return null;
                     using var output = new PSDataCollection<PSObject>();
                     output.DataAdded += (_, _) =>
                     {
@@ -97,7 +99,7 @@ public sealed partial class PowerShellSession
                             }
                         }
                     };
-                    _runspace.Debugger.ProcessCommand(new PSCommand().AddScript(script, useLocalScope: true), output);
+                    return _runspace.Debugger.ProcessCommand(new PSCommand().AddScript(script, useLocalScope: true), output);
                 }
             }
             catch (PipelineStoppedException) when (WasDebuggerConsoleInterrupted(evaluation))

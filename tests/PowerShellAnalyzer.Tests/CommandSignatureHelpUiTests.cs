@@ -52,11 +52,22 @@ public sealed class CommandSignatureHelpUiTests
 
         Click(stack.GetVisualDescendants().OfType<ListBoxItem>().Single(item => ReferenceEquals(item.DataContext, caller)));
         await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, caller) && !popup.IsOpen);
-        Assert.True(commandBox.Focus());
+        SetDraft(commandBox, "Get-PsaFrameSignature -Call");
         RequestSignature(window);
-        Assert.Equal("Signature help needs the active local debugger frame.", shell.ViewModel.StatusText);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && card.Bounds.Height > 0);
+        signature = Assert.IsType<CommandSignatureViewModel>(card.DataContext);
+        Assert.Contains("Caller frame", signature.Origin);
+        Assert.Equal("-CallerOnly", signature.ActiveParameterLabel);
+        AssertPopupFits(card, window);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debug-console-caller-signature.png", shell.ContentRoot)));
+
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => completion.IsOpen);
         Assert.False(popup.IsOpen);
-        Assert.Null(card.DataContext);
+        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Assert.Equal("Get-PsaFrameSignature -CallerOnly", commandBox.Text);
+        Assert.False(completion.IsOpen);
+        Assert.Equal(commandCount, runspace.TranscriptBlocks.Count);
 
         Click(stack.GetVisualDescendants().OfType<ListBoxItem>().Single(item => ReferenceEquals(item.DataContext, active)));
         await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedCallStackFrame, active));

@@ -15,7 +15,9 @@ public sealed partial class PowerShellSession
             return [];
         }
 
-        var parsed = await Task.Run(() => CommandSignatureContext.ParseWithoutDiscovery(draft), token).ConfigureAwait(false);
+        var (parsed, commandSlot) = await Task.Run(() =>
+            (CommandSignatureContext.ParseWithoutDiscovery(draft), frameIndex > 0 ? PausedCallerCommandSlot.Find(draft, caret) : null),
+            token).ConfigureAwait(false);
         if (parsed is null)
         {
             return [];
@@ -100,6 +102,8 @@ public sealed partial class PowerShellSession
                     return CompleteStoredMember(draft, caret, member, stored, token,
                         script => TrackDebuggerConsoleCommand(evaluation, script));
                 }
+
+                if (commandSlot is not null) return CompleteCallerCommand(frameIndex, commandSlot, token);
 
                 // Never ask a completer in the executing frame to resolve the caller's variables.
                 return _ownedWatchScopes?.GetValueOrDefault(frameIndex) is { } scope
