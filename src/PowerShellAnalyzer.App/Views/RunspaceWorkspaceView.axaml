@@ -3,6 +3,7 @@
              xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
              xmlns:views="using:PowerShellAnalyzer.App.Views"
              xmlns:models="using:PowerShellAnalyzer.Application.Models"
+             xmlns:services="using:PowerShellAnalyzer.Application.Services"
              xmlns:converters="using:Avalonia.Data.Converters"
              xmlns:edit="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
              xmlns:lc="clr-namespace:LiveChartsCore.SkiaSharpView.Avalonia;assembly=LiveChartsCore.SkiaSharpView.Avalonia"
@@ -709,14 +710,22 @@
                            ToolTip.Tip="{Binding SelectedRunspace.XmlStatusText}"/>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
                   <Button x:Name="XmlOutlineButton" Content="Elements" Classes="workbench toolbar" IsEnabled="False"
-                          AutomationProperties.Name="Find XML element" ToolTip.Tip="Find an element by name, path or ID">
+                          AutomationProperties.Name="Find XML element" ToolTip.Tip="Find an element by name, path, ID, or XPath">
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight" Opened="OnXmlOutlineOpened" Closed="OnXmlOutlineClosed">
-                        <Grid x:Name="XmlOutlinePane" Width="338" Height="300" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
-                          <TextBlock Text="XML elements" FontSize="13" FontWeight="SemiBold"/>
-                          <TextBox x:Name="XmlOutlineQuery" Grid.Row="1" Classes="workbench-input" MaxLength="256"
-                                   PlaceholderText="Find name, path, or ID" AutomationProperties.Name="Filter XML elements"/>
-                          <ListBox x:Name="XmlOutlineList" Grid.Row="2" Background="#101721"
+                        <Grid x:Name="XmlOutlinePane" Width="354" Height="310" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="6">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBlock Text="XML elements" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <ToggleButton x:Name="XmlXPathMode" Grid.Column="1" Classes="workbench toolbar" Content="XPath" TabIndex="1"
+                                          Click="OnXmlXPathModeClick" ToolTip.Tip="Use a bounded XPath expression on the captured XML"/>
+                          </Grid>
+                          <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                            <TextBox x:Name="XmlOutlineQuery" Classes="workbench-input" MaxLength="{x:Static services:XmlElementQuery.MaxQueryLength}" TabIndex="0"
+                                     PlaceholderText="Find name, path, or ID" AutomationProperties.Name="Filter XML elements"/>
+                            <Button x:Name="XmlXPathRun" Grid.Column="1" Classes="workbench toolbar" Content="Run" IsVisible="False" TabIndex="2"
+                                    AutomationProperties.Name="Run XPath query" Click="OnXmlXPathRunClick"/>
+                          </Grid>
+                          <ListBox x:Name="XmlOutlineList" Grid.Row="2" Background="#101721" TabIndex="3"
                                    AutomationProperties.Name="Indexed XML elements" DoubleTapped="OnXmlOutlineDoubleTapped"
                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.ItemTemplate>
@@ -734,10 +743,12 @@
                               </DataTemplate>
                             </ListBox.ItemTemplate>
                           </ListBox>
-                          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                          <TextBlock x:Name="XmlXPathNamespaces" Grid.Row="3" FontSize="10" Opacity="0.75" IsVisible="False"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+                          <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBlock x:Name="XmlOutlineStatus" FontSize="11" Opacity="0.8" VerticalAlignment="Center"
-                                       AutomationProperties.LiveSetting="Polite"/>
-                            <Button x:Name="XmlGo" Grid.Column="1" Classes="workbench toolbar" Content="Go to Element"
+                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}" AutomationProperties.LiveSetting="Polite"/>
+                            <Button x:Name="XmlGo" Grid.Column="1" Classes="workbench toolbar" Content="Go to Element" TabIndex="4"
                                     Click="OnXmlGoClick"/>
                           </Grid>
                         </Grid>

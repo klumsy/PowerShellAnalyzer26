@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -12,6 +13,69 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class XmlOutlineUiTests
 {
+    [AvaloniaFact]
+    public async Task XPathQueriesCapturedXmlAndJumpsToTheExactRepeatedNode()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 1100;
+        window.Height = 780;
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Xml;
+        await RunAsync(vm, runspace, """
+            [xml] @'
+            <fleet xmlns:r="urn:relay">
+              <r:relay id="harbor" state="standby"><port>5000</port></r:relay>
+              <r:relay id="beacon" state="ready"><port>5443</port></r:relay>
+              <r:relay id="pier" state="ready"><port>9443</port></r:relay>
+            </fleet>
+            '@
+            """);
+        await UiTestHost.WaitForAsync(() => runspace.XmlPreview?.Elements.Count == 7);
+        var before = runspace.ConsoleTranscript;
+        var revision = runspace.LatestExecutionRequestId;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "XmlEditor");
+        var outline = UiTestHost.FindRequiredDescendant<Button>(window, "XmlOutlineButton");
+        Click(window, UiTestHost.FindRequiredDescendant<Button>(window, "XmlCollapseAll"));
+        Click(window, outline);
+        var flyout = Assert.IsType<Flyout>(outline.Flyout);
+        var pane = Assert.IsAssignableFrom<Control>(flyout.Content);
+        var input = pane.FindControl<TextBox>("XmlOutlineQuery")!;
+        var xpath = pane.FindControl<ToggleButton>("XmlXPathMode")!;
+        var list = pane.FindControl<ListBox>("XmlOutlineList")!;
+        var status = pane.FindControl<TextBlock>("XmlOutlineStatus")!;
+        var go = pane.FindControl<Button>("XmlGo")!;
+        await UiTestHost.WaitForAsync(() => flyout.IsOpen && xpath.IsEnabled && xpath.Bounds.Width > 0);
+        var popup = TopLevel.GetTopLevel(input)!;
+        Click(popup, xpath);
+        await UiTestHost.WaitForAsync(() => xpath.IsChecked == true && input.IsFocused);
+        popup.KeyTextInput("//r:relay[@state='ready']");
+        Assert.Equal(0, list.ItemCount);
+        popup.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => status.Text == "2 XPath matches" && list.ItemCount == 2);
+        Assert.Contains("r = urn:relay", pane.FindControl<TextBlock>("XmlXPathNamespaces")!.Text);
+        Assert.Equal(new[] { "beacon", "pier" }, list.Items.Cast<XmlElementSpan>().Select(element => element.Key));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "xml-xpath-results.png", shell.ContentRoot)));
+
+        input.Text = "count(//r:relay)";
+        Assert.False(go.IsEnabled);
+        Assert.Equal(0, list.ItemCount);
+        popup.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => status.Text?.StartsWith("Use an element path", StringComparison.Ordinal) == true);
+        input.Text = "//r:relay[@state='ready']";
+        popup.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => list.ItemCount == 2 && go.IsEnabled);
+        popup.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+        var selected = Assert.IsType<XmlElementSpan>(list.SelectedItem);
+        Assert.Equal("pier", selected.Key);
+        popup.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && editor.SelectedText == "<r:relay");
+        Assert.Equal(selected.Line, editor.TextArea.Caret.Line);
+        Assert.Equal(before, runspace.ConsoleTranscript);
+        Assert.Equal(revision, runspace.LatestExecutionRequestId);
+    }
+
     [AvaloniaFact]
     public async Task PickerUnfoldsTheMatchingElementAndKeepsStateSeparatePerRunspace()
     {

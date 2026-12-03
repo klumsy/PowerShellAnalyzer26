@@ -1,3 +1,5 @@
+# Run this script, then choose XML > Elements > XPath.
+# Try //feature[@status='Ready'] or /catalog/owners/owner[2].
 [xml]@"
 <catalog generated="$(Get-Date -Format o)">
   <module name="PowerShellAnalyzer" version="2026.03">

@@ -84,6 +84,9 @@ public sealed class XmlPresentationService : IXmlPresentationService
         xmlWriter.Flush();
         var text = stringWriter.ToString();
         var (elements, limited) = XmlOutlineIndexer.Read(text, level);
-        return new XmlPresentationResult(text, true, null) { Elements = elements, IsOutlineLimited = limited };
+        return new XmlPresentationResult(text, true, null)
+        {
+            Elements = elements, IsOutlineLimited = limited, IsFragment = level == ConformanceLevel.Fragment
+        };
     }
 }
