@@ -1806,6 +1806,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     scriptText, cursorIndex, baseline, ReadLoadedModules, cancellationToken);
                 baseline = SplatKeyCompletion.CompleteIfMissing(
                     scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken, editor ? HasLiveCommand : null);
+                if (baseline.Length == 0 && ClrMemberSuffixCompletion.TryComplete(workspace?.Caller.Text ?? scriptText, cursorIndex, _runspace,
+                        ReadLiveMethodReceiver, HasLiveDraftVariable, Complete, WitnessClrReceiver, cancellationToken) is { } repaired)
+                    return repaired;
                 return CalculatedPipelineCompletion.CompleteIfMissing(
                     scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken);
             });
@@ -1838,6 +1841,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
                     !HasEditorCompletionCommand(commands, name) && (receiver is null || !HasLiveDraftVariable(receiver)) ? name : null,
                     token).ConfigureAwait(false) is not null);
+
+            IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>
+                new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(_ =>
+                    resolve() == expected ? expected : null, token).ConfigureAwait(false) is not null);
 
             bool ConfirmWorkspaceBindings(WorkspaceModuleCompletion.ModuleBindings bindings) =>
                 ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, bindings, cancellationToken);

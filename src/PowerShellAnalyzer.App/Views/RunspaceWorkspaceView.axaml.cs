@@ -616,12 +616,18 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (e.Key == Key.Escape && !_commandSuggestionsDismissed &&
-            !string.IsNullOrWhiteSpace(CommandBox.Text))
+        if (e.Key == Key.Escape && (_pendingCommandSuggestion is not null || !_commandSuggestionsDismissed &&
+            !string.IsNullOrWhiteSpace(CommandBox.Text)))
         {
             e.Handled = true;
             viewModel.CancelPausedCommandCompletion();
             DismissCommandSuggestions();
+            return;
+        }
+
+        if (_pendingCommandSuggestion is not null && e.Key is Key.Tab or Key.Enter)
+        {
+            e.Handled = true;
             return;
         }
 
@@ -636,7 +642,7 @@ public partial class RunspaceWorkspaceView : UserControl
             if (e.Key == Key.Tab || (e.Key == Key.Enter && _commandSuggestionExplicitlySelected))
             {
                 e.Handled = true;
-                AcceptCommandSuggestion();
+                await AcceptCommandSuggestionAsync();
                 return;
             }
         }
@@ -737,37 +743,46 @@ public partial class RunspaceWorkspaceView : UserControl
         }
     }
 
-    private void OnSuggestionListDoubleTapped(object? sender, TappedEventArgs e)
+    private async void OnSuggestionListDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (IsSuggestionItem(e.Source))
         {
-            AcceptCommandSuggestion();
+            await AcceptCommandSuggestionAsync();
         }
     }
 
     private static bool IsSuggestionItem(object? source) =>
         source is ListBoxItem || source is Visual visual && visual.FindAncestorOfType<ListBoxItem>() is not null;
 
-    private void AcceptCommandSuggestion()
+    private long _commandSuggestionEpoch;
+    private long? _pendingCommandSuggestion;
+
+    private async Task AcceptCommandSuggestionAsync()
     {
-        var method = _trackedRunspace?.SelectedCommandSuggestion?.Item is { Kind: CompletionKind.Method } item &&
-            item.CompletionText.EndsWith('(');
-        var accepted = false;
-        if (CommandSuggestionPopup.IsOpen && _viewModel?.ApplySelectedCommandSuggestion(CommandBox.CaretIndex) is { } result)
-        {
-            CommandBox.CaretIndex = result.CaretIndex;
-            accepted = true;
-        }
+        if (!CommandSuggestionPopup.IsOpen || _viewModel is not { } owner || _trackedRunspace is not { } runspace ||
+            runspace.SelectedCommandSuggestion?.Item is not { } item) return;
 
         DismissCommandSuggestions();
-        if (method && accepted)
+        var epoch = _commandSuggestionEpoch;
+        var caret = CommandBox.CaretIndex;
+        _pendingCommandSuggestion = epoch;
+        try
         {
-            _ = TryOpenCommandMethodSignatureAsync();
+            if (await owner.ApplySelectedCommandSuggestionAsync(caret, IsCurrent) is not { } result) return;
+            CommandBox.CaretIndex = result.CaretIndex;
+            if (item.Kind == CompletionKind.Method && item.CompletionText.EndsWith('('))
+                _ = TryOpenCommandMethodSignatureAsync();
         }
+        finally { if (_pendingCommandSuggestion == epoch) _pendingCommandSuggestion = null; }
+
+        bool IsCurrent() => epoch == _commandSuggestionEpoch && ReferenceEquals(owner, _viewModel) &&
+            ReferenceEquals(_trackedRunspace, runspace) && CommandBox.IsFocused && CommandBox.CaretIndex == caret;
     }
 
     private void ResetCommandSuggestionPopup(bool dismissed = false)
     {
+        _commandSuggestionEpoch++;
+        _pendingCommandSuggestion = null;
         _commandSuggestionsDismissed = dismissed;
         _commandSuggestionExplicitlySelected = false;
         CommandSuggestionPopup.IsOpen = false;

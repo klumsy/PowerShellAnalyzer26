@@ -3052,19 +3052,37 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public CommandTextEditResult? ApplySelectedCommandSuggestion(int cursorIndex = -1)
     {
-        var runspace = SelectedRunspace;
-        if (runspace is null || (cursorIndex >= 0 && cursorIndex != runspace.CommandCaretIndex) ||
-            (runspace.IsDebuggerStopped && runspace.IsWatchResumePending))
+        return SelectedRunspace is { } runspace && GetApplicableCommandSuggestion(runspace, cursorIndex) is
+            { Item.SourceDiskWitness: null } suggestion ? ApplyCommandSuggestion(runspace, suggestion) : null;
+    }
+
+    internal async Task<CommandTextEditResult?> ApplySelectedCommandSuggestionAsync(int cursorIndex, Func<bool> canApply)
+    {
+        if (SelectedRunspace is not { } runspace || GetApplicableCommandSuggestion(runspace, cursorIndex) is not { } suggestion ||
+            !canApply()) return null;
+
+        if (suggestion.Item.SourceDiskWitness is { } witness)
         {
-            return null;
+            if (runspace.IsBusy || runspace.IsDebuggerStopped) return null;
+            var textRevision = runspace.CommandTextRevision;
+            var executionRevision = runspace.ExecutionRevision;
+            if (!await witness.IsCurrentAsync(CancellationToken.None) || !canApply() || _isDisposing ||
+                !ReferenceEquals(SelectedRunspace, runspace) || runspace.IsRetired || runspace.IsBusy || runspace.IsDebuggerStopped ||
+                runspace.CommandTextRevision != textRevision || runspace.ExecutionRevision != executionRevision ||
+                !ReferenceEquals(GetApplicableCommandSuggestion(runspace, cursorIndex), suggestion)) return null;
         }
 
-        if (runspace.SelectedCommandSuggestion is not { } suggestion || !runspace.CommandSuggestions.Contains(suggestion) ||
-            suggestion.Item.IsBlockedAtCaret(Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length)))
-        {
-            return null;
-        }
+        return ApplyCommandSuggestion(runspace, suggestion);
+    }
 
+    private static CompletionSuggestionViewModel? GetApplicableCommandSuggestion(RunspaceTabViewModel runspace, int cursorIndex) =>
+        (cursorIndex < 0 || cursorIndex == runspace.CommandCaretIndex) &&
+        (!runspace.IsDebuggerStopped || !runspace.IsWatchResumePending) &&
+        runspace.SelectedCommandSuggestion is { } suggestion && runspace.CommandSuggestions.Contains(suggestion) &&
+        !suggestion.Item.IsBlockedAtCaret(Math.Clamp(runspace.CommandCaretIndex, 0, runspace.CommandText.Length)) ? suggestion : null;
+
+    private CommandTextEditResult ApplyCommandSuggestion(RunspaceTabViewModel runspace, CompletionSuggestionViewModel suggestion)
+    {
         var result = _commandTextEditService.ApplyCompletion(runspace.CommandText, suggestion.Item, runspace.CommandCaretIndex);
         runspace.CommandText = result.Text;
         runspace.CommandCaretIndex = result.CaretIndex;

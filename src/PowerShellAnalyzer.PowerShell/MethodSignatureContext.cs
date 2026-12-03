@@ -272,6 +272,9 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         ResolveReceiver(expression, IgnoreVariables, false, source) is { } receiver && SupportsDraftReceiver(receiver.Type)
             ? receiver.Type : null;
 
+    internal static Type? ResolveCompletionReceiver(ExpressionAst expression, ReadVariable read, bool isStatic, string source) =>
+        ResolveReceiver(expression, read, isStatic, source)?.Type;
+
     private static bool IgnoreVariables(VariablePath _, out object? value)
     {
         value = null;

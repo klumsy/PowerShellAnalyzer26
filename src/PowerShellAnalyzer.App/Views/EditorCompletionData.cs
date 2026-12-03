@@ -63,10 +63,7 @@ internal sealed class EditorCompletionData : ICompletionData
                 return;
         }
 
-        var insertion = exactRange
-            ? CompletionInsertion.Plan(Candidate.Item, offset, length,
-                offset + length < document.TextLength ? document.GetCharAt(offset + length) : null)
-            : CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
+        var insertion = CompletionInsertion.Plan(Candidate.Item, offset, length, document.TextLength, document.GetCharAt);
         document.Replace(offset, length + insertion.FollowingCharactersToReplace, insertion.Text);
         textArea.Caret.Offset = insertion.CaretIndex;
         if (Candidate.Item.Kind == CompletionKind.Method && Candidate.Item.CompletionText.EndsWith('('))
