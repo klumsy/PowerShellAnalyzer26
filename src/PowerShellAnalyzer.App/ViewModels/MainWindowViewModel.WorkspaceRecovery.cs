@@ -143,7 +143,8 @@ public sealed partial class MainWindowViewModel
     {
         if (args.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.DiskBaseline) or
             nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.Title) or
-            nameof(DocumentTabViewModel.CaretOffset) or nameof(DocumentTabViewModel.IsPreview) or nameof(DocumentTabViewModel.IsPinned))
+            nameof(DocumentTabViewModel.CaretOffset) or nameof(DocumentTabViewModel.IsPreview) or nameof(DocumentTabViewModel.IsPinned) or
+            nameof(DocumentTabViewModel.HasBookmarks))
             QueueRecoveryCheckpoint();
     }
 
@@ -244,7 +245,7 @@ public sealed partial class MainWindowViewModel
                     document.Title, document.SourcePath, document.CaretOffset,
                     document.IsDirty && !ReferenceEquals(document, discard) ? document.Text : null,
                     document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument), document.IsPinned,
-                    document.DiskBaseline.Encoding)).ToArray());
+                    document.DiskBaseline.Encoding, !ReferenceEquals(document, discard) ? document.BookmarkLines.ToArray() : [])).ToArray());
     }
 
     private static WorkspaceSession BuildRecoverySession(RecoveryState captured, bool enabled)
@@ -280,7 +281,12 @@ public sealed partial class MainWindowViewModel
             }
             var title = tab.Title is { Length: > 0 and <= 512 } value && !value.Any(char.IsControl) ? value : "Recovered draft";
             retained.Add((tab, new(title, path, tab.Caret, draft,
-                draft is not null && path is not null ? HashSource(tab.Baseline) : null, recoveredFrom) { IsPinned = tab.Pinned, Encoding = tab.Encoding }));
+                draft is not null && path is not null ? HashSource(tab.Baseline) : null, recoveredFrom)
+            {
+                IsPinned = tab.Pinned,
+                Encoding = tab.Encoding,
+                Bookmarks = draft == tab.Draft ? CaptureTabBookmarks(draft ?? tab.Baseline, tab.Bookmarks) : null
+            }));
         }
         retained.Sort((left, right) => left.Tab.Index.CompareTo(right.Tab.Index));
         return new WorkspaceSession(captured.Folder, captured.ExplorerVisible, retained.Select(item => item.Stored).ToArray(),
@@ -301,7 +307,7 @@ public sealed partial class MainWindowViewModel
     private sealed record RecoveryState(string? Folder, bool ExplorerVisible, WorkbenchLayout? Layout, WorkspaceExplorerState? Explorer,
         RecoveryTab[] Tabs);
     private sealed record RecoveryTab(int Index, string Title, string? Path, int Caret, string? Draft, string Baseline,
-        string? RecoveredFrom, bool Active, bool Pinned, WorkspaceTextEncoding? Encoding);
+        string? RecoveredFrom, bool Active, bool Pinned, WorkspaceTextEncoding? Encoding, int[] Bookmarks);
     private sealed class RecoveryPause(Action resume) : IDisposable
     {
         private Action? _resume = resume;

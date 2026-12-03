@@ -34,7 +34,8 @@ public sealed partial class MainWindowViewModel
         if (!OwnsWorkspaceSession) return null;
 
         var tabs = Documents.Select(document => new TabWitness(document, document.TextRevision, document.SourcePathRevision,
-            document.CaretOffset, document.IsDirty, document.IsPreview, document.IsPinned, document.DiskBaseline)).ToArray();
+            document.CaretOffset, document.IsDirty, document.IsPreview, document.IsPinned, document.DiskBaseline,
+            document.BookmarkLines.ToArray())).ToArray();
         var selected = SelectedDocument;
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
@@ -56,7 +57,12 @@ public sealed partial class MainWindowViewModel
             snapshots.Add(new(document.Title, path is null ? null : Path.GetFullPath(path), tab.Caret,
                 retained ? document.Text : null,
                 retained && path is not null ? HashSource(document.LastSavedText) : null,
-                path is null ? document.RecoveredFromPath : null) { IsPinned = tab.Pinned, Encoding = tab.Baseline.Encoding });
+                path is null ? document.RecoveredFromPath : null)
+            {
+                IsPinned = tab.Pinned,
+                Encoding = tab.Baseline.Encoding,
+                Bookmarks = retained || !tab.Dirty ? CaptureTabBookmarks(document.Text, tab.Bookmarks) : null
+            });
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
             new WorkspaceSession(folder, explorerVisible, snapshots, active, crashRecovery) { Layout = layout, Explorer = explorer }, CancellationToken.None);
@@ -70,7 +76,8 @@ public sealed partial class MainWindowViewModel
             tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
             tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
                 tab.Document.IsDirty == tab.Dirty && tab.Document.IsPreview == tab.Preview && tab.Document.IsPinned == tab.Pinned &&
-                tab.Document.CaretOffset == tab.Caret && ReferenceEquals(tab.Document.DiskBaseline, tab.Baseline));
+                tab.Document.CaretOffset == tab.Caret && ReferenceEquals(tab.Document.DiskBaseline, tab.Baseline) &&
+                tab.Bookmarks.SequenceEqual(tab.Document.BookmarkLines));
     }
 
     private async Task<string?> RestoreWorkspaceSessionAsync()
@@ -158,6 +165,7 @@ public sealed partial class MainWindowViewModel
                         document.IsDirty = true;
                         recovered++;
                     }
+                    RestoreTabBookmarks(document, tab.Entry.Bookmarks);
                     RestoreCaret(document, tab.Entry.Caret);
                     Documents.Insert(document.IsPinned ? Documents.TakeWhile(open => open.IsPinned).Count() : Documents.Count, document);
                     added++;
@@ -263,7 +271,7 @@ public sealed partial class MainWindowViewModel
 
     private sealed record RestoredTab(WorkspaceSessionTab Entry, WorkspaceDocumentText? Disk, string? Path, bool IsActive);
     private sealed record TabWitness(DocumentTabViewModel Document, long TextRevision, long PathRevision, int Caret, bool Dirty,
-        bool Preview, bool Pinned, DocumentDiskBaseline Baseline);
+        bool Preview, bool Pinned, DocumentDiskBaseline Baseline, int[] Bookmarks);
 }
 
 internal sealed record PreparedWorkspaceClose(IWorkspaceSessionCheckpoint Checkpoint, Func<bool> IsCurrent) : IDisposable

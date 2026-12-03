@@ -111,6 +111,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        CloseBookmarks();
         CloseCommandPalette();
         CloseEditorAppearance();
         CloseConsoleDisplay();
@@ -151,6 +152,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CloseBookmarks();
         CloseCommandPalette();
         CloseEditorAppearance();
         CloseConsoleDisplay();
@@ -366,6 +368,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             e.Handled = true;
             _ = ShowCommandPaletteAsync();
+            return;
+        }
+
+        if (e.Key == Key.F2 && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = ShowBookmarksAsync();
             return;
         }
 

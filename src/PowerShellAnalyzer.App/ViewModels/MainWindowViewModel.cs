@@ -160,6 +160,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ToggleBookmarkCommand = new AsyncRelayCommand(ToggleBookmarkAsync, CanExecuteAgainstDocument);
         NextBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(1), CanNavigateBookmarks);
         PreviousBookmarkCommand = new AsyncRelayCommand(() => MoveToBookmarkAsync(-1), CanNavigateBookmarks);
+        Documents.CollectionChanged += OnBookmarkDocumentsChanged;
         TogglePropertyPaneCommand = new AsyncRelayCommand(TogglePropertyPaneAsync);
         StopCommand = new AsyncRelayCommand(StopAsync, CanStopOrCancelDebuggerCommand);
         NewRunspaceCommand = new AsyncRelayCommand(NewRunspaceAsync, () => Runspaces.Count > 0 && CanChangeRunspaceList);
@@ -601,6 +602,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             ownedCleanup = StopOwnedScriptDebuggerAsync();
             _commandCompletionRefresh?.Cancel();
             Documents.CollectionChanged -= OnSourceNavigationDocumentsChanged;
+            Documents.CollectionChanged -= OnBookmarkDocumentsChanged;
             RefreshSourceNavigationState();
             StopDocumentParsing();
             RefreshFileExplorerCommand.Cancel();
@@ -1165,56 +1167,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _ => "Use Breakpoint Actions on this source line to change the existing rules."
         };
         if (error is not null) await PublishBreakpointChangeAsync(target.Runspace, error).ConfigureAwait(false);
-    }
-
-    private Task ToggleBookmarkAsync()
-    {
-        var document = SelectedDocument;
-        if (document is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        var line = Math.Max(document.CaretLine, 1);
-        if (document.BookmarkLines.Contains(line))
-        {
-            document.BookmarkLines.Remove(line);
-            StatusText = $"Bookmark cleared at line {line}.";
-        }
-        else
-        {
-            document.BookmarkLines.Add(line);
-            SortLineCollection(document.BookmarkLines);
-            StatusText = $"Bookmark set at line {line}.";
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private Task MoveToBookmarkAsync(int direction)
-    {
-        var document = SelectedDocument;
-        if (document is null || document.BookmarkLines.Count == 0)
-        {
-            return Task.CompletedTask;
-        }
-
-        var ordered = document.BookmarkLines.OrderBy(static line => line).ToArray();
-        var currentLine = Math.Max(document.CaretLine, 1);
-        var targetLine = direction >= 0
-            ? ordered.FirstOrDefault(line => line > currentLine)
-            : ordered.LastOrDefault(line => line < currentLine);
-
-        if (targetLine == 0)
-        {
-            targetLine = direction >= 0 ? ordered[0] : ordered[^1];
-        }
-
-        var origin = CaptureSourceNavigationPoint();
-        MoveCaretToLine(document, targetLine);
-        RecordSourceJump(origin, document, document.CaretOffset);
-        StatusText = $"Moved to bookmark on line {targetLine}.";
-        return Task.CompletedTask;
     }
 
     private async Task StopAsync()
@@ -3015,8 +2967,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         { IsRetired: false, IsDebuggerStopped: true, CurrentDebuggerStop: not null, IsWatchResumePending: false,
             IsPausedWatchActive: false, PendingDebuggerCommand: null, PendingHostPrompt: null };
 
-    private bool CanNavigateBookmarks() => SelectedDocument?.BookmarkLines.Count > 0;
-
     private bool CanOpenHelpOnline() => ParseWebHelpUri(SelectedRunspace?.HelpContent?.OnlineHelpUri) is not null;
 
     private static Uri? ParseWebHelpUri(string? text) => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
@@ -3224,6 +3174,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         var document = new DocumentTabViewModel(title, text, sourcePath, encoding);
         TrackSourceNavigation(document);
+        TrackBookmarks(document);
         TrackDocumentBreakpoints(document);
         document.PropertyChanged += (_, args) =>
         {

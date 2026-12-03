@@ -64,6 +64,30 @@ public sealed class WorkspaceSessionStoreTests
         Assert.True(new WorkspaceExplorerState(["Source", "Source/Sub folder"], "Source/Sub folder/R\u00e9sum\u00e9.ps1", false).IsUsable());
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("[0]")]
+    [InlineData("[1,1]")]
+    [InlineData("[9999999]")]
+    [InlineData("""["wrong type"]""")]
+    public async Task InvalidBookmarkHintsDoNotBlockDraftRecovery(string lines)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-invalid-bookmark-session-");
+        try
+        {
+            var path = Path.Combine(root.CreateSubdirectory("Workspace").FullName, "session.json");
+            var hash = new string('A', 64);
+            await File.WriteAllTextAsync(path,
+                $$$"""{"version":1,"session":{"folder":null,"explorerVisible":true,"tabs":[{"title":"Draft.ps1","path":null,"caret":0,"draft":"kept","savedTextHash":null,"bookmarks":{"sourceHash":"{{{hash}}}","lines":{{{lines}}} }}],"activeTab":0}}""", token);
+            var session = Assert.IsType<WorkspaceSession>(await new JsonWorkspaceSessionStore().LoadAsync(root.FullName, token));
+            var tab = Assert.Single(session.Tabs);
+            Assert.Equal("kept", tab.Draft);
+            Assert.Null(tab.Bookmarks);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task ExplorerRestoreListingDoesNotPublishAPartialDirectory()
     {

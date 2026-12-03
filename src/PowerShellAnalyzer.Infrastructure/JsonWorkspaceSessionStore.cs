@@ -18,7 +18,7 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8,
-        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter() }
+        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter(), new BookmarkStateConverter() }
     };
 
     public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
@@ -222,6 +222,33 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         public override void Write(Utf8JsonWriter writer, WorkspaceExplorerState value, JsonSerializerOptions options)
         {
             if (value.IsUsable()) JsonSerializer.Serialize(writer, value, StateOptions);
+            else writer.WriteNullValue();
+        }
+    }
+
+    private sealed class BookmarkStateConverter : JsonConverter<WorkspaceTabBookmarks>
+    {
+        private static readonly JsonSerializerOptions BookmarkOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+
+        public override WorkspaceTabBookmarks? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<WorkspaceTabBookmarks>(BookmarkOptions) is { } marks && marks.IsUsable()
+                    ? marks : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        public override void Write(Utf8JsonWriter writer, WorkspaceTabBookmarks value, JsonSerializerOptions options)
+        {
+            if (value.IsUsable()) JsonSerializer.Serialize(writer, value, BookmarkOptions);
             else writer.WriteNullValue();
         }
     }

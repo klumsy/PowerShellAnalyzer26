@@ -151,6 +151,7 @@ public sealed partial class MainWindowViewModel
                             if (entry.Pinned && Documents.IndexOf(document) is >= 0 and var index)
                                 SetDocumentPin(document, index, true);
                             RestoreClosedEditorCaret(document, entry);
+                            RestoreTabBookmarks(document, entry.Bookmarks);
                         }
                         SourceNavigationRequested?.Invoke(new(document, document.CaretOffset));
                     }, recordSourceJump: true);
@@ -168,7 +169,8 @@ public sealed partial class MainWindowViewModel
     {
         if (document.IsPreview || RecentWorkspacePath.Normalize(document.SourcePath) is not { } path) return;
         ForgetClosedEditor(path);
-        _closedEditors.Insert(0, new(path, document.CaretLine, document.CaretColumn, document.IsPinned));
+        _closedEditors.Insert(0, new(path, document.CaretLine, document.CaretColumn, document.IsPinned,
+            document.IsDirty ? null : CaptureTabBookmarks(document.Text, document.BookmarkLines)));
         if (_closedEditors.Count > RecentWorkspacePath.FileLimit) _closedEditors.RemoveAt(_closedEditors.Count - 1);
         if (!_recentPaths.Any(row => !row.IsFolder && RecentWorkspacePath.PathComparer.Equals(row.Path, path)))
             RememberWorkspacePath(path, isFolder: false);
@@ -207,5 +209,5 @@ public sealed partial class MainWindowViewModel
     private static bool SameRecentPath(RecentWorkspacePath left, RecentWorkspacePath right) =>
         left.IsFolder == right.IsFolder && RecentWorkspacePath.PathComparer.Equals(left.Path, right.Path);
 
-    private sealed record ClosedEditor(string Path, int Line, int Column, bool Pinned);
+    private sealed record ClosedEditor(string Path, int Line, int Column, bool Pinned, WorkspaceTabBookmarks? Bookmarks);
 }

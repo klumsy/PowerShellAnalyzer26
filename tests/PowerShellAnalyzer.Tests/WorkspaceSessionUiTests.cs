@@ -34,6 +34,7 @@ public sealed partial class DirtyDocumentUiTests
                 foreach (var name in names)
                     await vm.OpenDocumentFromPathAsync(Path.Combine(project, name), token);
                 var routes = Assert.Single(vm.Documents, tab => tab.Title == names[0]);
+                routes.BookmarkLines.Add(1);
                 var alerts = Assert.Single(vm.Documents, tab => tab.Title == names[1]);
                 var telemetry = Assert.Single(vm.Documents, tab => tab.Title == names[2]);
                 var reports = Assert.Single(vm.Documents, tab => tab.Title == names[3]);
@@ -55,6 +56,7 @@ public sealed partial class DirtyDocumentUiTests
             Assert.Equal([true, true, false, false], actual.Documents.Select(tab => tab.IsPinned));
             Assert.Same(actual.Documents[^1], actual.SelectedDocument);
             Assert.Equal($"# {names[0]}", actual.SelectedDocument!.Text);
+            Assert.Equal([1], actual.SelectedDocument.BookmarkLines);
         }
         finally
         {
@@ -92,15 +94,20 @@ public sealed partial class DirtyDocumentUiTests
                 vm.AutoParse = false;
                 await vm.OpenFolderAsync(project, token);
                 await vm.OpenDocumentFromPathAsync(clean, token);
+                vm.SelectedDocument!.BookmarkLines.Add(1);
                 await vm.OpenDocumentFromPathAsync(changed, token);
                 var original = vm.SelectedDocument!;
                 original.Text = changedDraft;
+                original.BookmarkLines.Add(2);
                 await vm.OpenDocumentFromPathAsync(matching, token);
                 vm.SelectedDocument!.Text = kept;
+                vm.SelectedDocument.BookmarkLines.Add(1);
                 await vm.OpenDocumentFromPathAsync(discarded, token);
                 vm.SelectedDocument!.Text = "'discarded edits'";
+                vm.SelectedDocument.BookmarkLines.Add(1);
                 var untitled = NewDocument(vm);
                 untitled.Text = scratch;
+                untitled.BookmarkLines.Add(1);
                 vm.SelectedDocument = original;
                 vm.IsFileExplorerVisible = false;
                 original.CaretOffset = caret;
@@ -135,6 +142,7 @@ public sealed partial class DirtyDocumentUiTests
             Assert.Equal(5, actual.Documents.Count);
             Assert.Equal(clean, actual.Documents[0].SourcePath);
             Assert.Equal("'fresh clean file'", actual.Documents[0].Text);
+            Assert.Empty(actual.Documents[0].BookmarkLines);
             var recovered = actual.Documents[1];
             Assert.Same(recovered, actual.SelectedDocument);
             Assert.Contains("Recovered", recovered.Title);
@@ -142,17 +150,21 @@ public sealed partial class DirtyDocumentUiTests
             Assert.Null(recovered.SourcePath);
             Assert.Contains(changed, recovered.StateSummary);
             Assert.Equal(changedDraft, recovered.Text);
+            Assert.Equal([2], recovered.BookmarkLines);
             Assert.Equal(caret, recovered.CaretOffset);
             var editor = UiTestHost.FindRequiredDescendant<TextEditor>(restored.Window);
             Assert.Equal(caret, editor.CaretOffset);
             Assert.Equal(matching, actual.Documents[2].SourcePath);
             Assert.True(actual.Documents[2].IsDirty);
             Assert.Equal(kept, actual.Documents[2].Text);
+            Assert.Equal([1], actual.Documents[2].BookmarkLines);
             Assert.Equal(discarded, actual.Documents[3].SourcePath);
             Assert.False(actual.Documents[3].IsDirty);
             Assert.Equal("'discard original'", actual.Documents[3].Text);
+            Assert.Empty(actual.Documents[3].BookmarkLines);
             Assert.Null(actual.Documents[4].SourcePath);
             Assert.Equal(scratch, actual.Documents[4].Text);
+            Assert.Equal([1], actual.Documents[4].BookmarkLines);
             Assert.All(actual.Documents, doc => Assert.Contains("Restored without parsing", doc.ParseSummary));
             Assert.False(File.Exists(executionMarker));
             Assert.Equal("'newer external content'", await File.ReadAllTextAsync(changed, token));

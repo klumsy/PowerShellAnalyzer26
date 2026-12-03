@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -303,7 +304,24 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     public bool HasTracepoints => TracepointLines.Count + MixedBreakpointLines.Count > 0;
     public bool HasStoppingBreakpoints => BreakpointLines.Any(line => !TracepointLines.Contains(line));
 
-    public ObservableCollection<int> BookmarkLines { get; } = [];
+    private readonly BookmarkLineCollection _bookmarkLines = new();
+    public ObservableCollection<int> BookmarkLines => _bookmarkLines;
+
+    internal void ReplaceBookmarkLines(IReadOnlyCollection<int> lines) => _bookmarkLines.Replace(lines);
+
+    private sealed class BookmarkLineCollection : ObservableCollection<int>
+    {
+        internal void Replace(IReadOnlyCollection<int> lines)
+        {
+            if (this.SequenceEqual(lines)) return;
+            CheckReentrancy();
+            Items.Clear();
+            foreach (var line in lines) Items.Add(line);
+            OnPropertyChanged(new(nameof(Count)));
+            OnPropertyChanged(new("Item[]"));
+            OnCollectionChanged(new(NotifyCollectionChangedAction.Reset));
+        }
+    }
 
     public bool HasBookmarks => BookmarkLines.Count > 0;
 

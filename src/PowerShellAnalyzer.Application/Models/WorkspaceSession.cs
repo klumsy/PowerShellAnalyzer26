@@ -26,4 +26,18 @@ public sealed record WorkspaceSessionTab(string Title, string? Path, int Caret, 
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkspaceTextEncoding? Encoding { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceTabBookmarks? Bookmarks { get; init; }
+}
+
+public sealed record WorkspaceTabBookmarks(string SourceHash, IReadOnlyList<int> Lines)
+{
+    public const int MaxLines = 64;
+
+    public bool IsUsable() =>
+        SourceHash is { Length: 64 } && SourceHash.All(Uri.IsHexDigit) &&
+        Lines is { Count: > 0 and <= MaxLines } &&
+        Lines.All(line => line is > 0 and <= WorkspaceSession.MaxDocumentCharacters + 1) &&
+        Lines.Distinct().Count() == Lines.Count;
 }

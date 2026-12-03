@@ -131,6 +131,9 @@ public sealed partial class DirtyDocumentUiTests
                 vm.SelectedDocument = discarded;
                 await vm.ToggleWorkspaceCrashRecoveryCommand.ExecuteAsync(null);
                 Assert.Equal(2, (await store.LoadAsync(root.FullName, token))!.Tabs.Count);
+                retained.BookmarkLines.Add(1);
+                var checkpointPath = Path.Combine(root.FullName, "Workspace", "session.json");
+                await UiTestHost.WaitForAsync(() => File.ReadAllText(checkpointPath).Contains("\"bookmarks\"", StringComparison.Ordinal));
 
                 var closing = vm.CloseSelectedDocumentCommand.ExecuteAsync(null);
                 var prompt = await GetDialogAsync(shell.Window);
@@ -140,6 +143,7 @@ public sealed partial class DirtyDocumentUiTests
                 var checkpoint = (await store.LoadAsync(root.FullName, token))!;
                 Assert.True(checkpoint.IsCrashCheckpoint);
                 Assert.Equal(retained.Text, Assert.Single(checkpoint.Tabs).Draft);
+                Assert.Equal([1], checkpoint.Tabs[0].Bookmarks!.Lines);
 
                 Assert.True(RequestPlatformClose(shell.Window));
                 prompt = await GetDialogAsync(shell.Window);

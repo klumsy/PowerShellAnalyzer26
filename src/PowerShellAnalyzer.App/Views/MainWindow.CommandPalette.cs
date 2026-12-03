@@ -96,6 +96,7 @@ public partial class MainWindow
         Add(ReplaceInFilesMenuItem, "Search", "workspace edit multiple files");
         Add(WorkspaceSymbolsMenuItem, "Search", "function class enum definition");
         Add(DocumentMapMenuItem, "Search", "symbols map code navigation");
+        Add(BookmarksMenuItem, "Search", "marked lines go to source");
         Add(WorkspaceProblemsMenuItem, "Search", "diagnostics lint analyzer");
         Add(FindReferencesMenuItem, "Search", "usages callers");
         Add(FindConsoleOutputMenuItem, "Search", "console transcript output");
