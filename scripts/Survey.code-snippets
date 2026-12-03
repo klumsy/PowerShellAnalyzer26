@@ -1,0 +1,18 @@
+{
+  "Survey region": {
+    "scope": "powershell",
+    "prefix": ["survey-region", "sr"],
+    "description": "Wrap a selection in a named region with a PowerShell Analyzer hotkey.",
+    "body": [
+      "#region @${1|1,2,3|} ${2|Survey,Audit,Report|}: $TM_FILENAME_BASE",
+      "try {",
+      "    ${TM_SELECTED_TEXT:Write-Output 'Ready'}",
+      "}",
+      "finally {",
+      "    # $2 finished",
+      "}",
+      "#endregion",
+      "$0"
+    ]
+  }
+}

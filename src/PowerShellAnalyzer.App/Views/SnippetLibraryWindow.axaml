@@ -56,7 +56,7 @@
         <CheckBox x:Name="NumberedSnippetMode" Content="Use numbered tab stops" IsChecked="{Binding UsesTabStops, Mode=TwoWay}"
                   IsEnabled="{Binding CanType}" IsVisible="{Binding IsEditing}" FontSize="11"/>
         <TextBlock IsVisible="{Binding UsesTabStops}" FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"
-                   Text="Use $1 and &#36;{2:default} for linked fields, $0 to place the final caret. Escape literal dollar signs with a backslash."/>
+                   Text="Use $1 for linked fields, &#36;{2|first,second|} for choices, and $0 for the final caret. $TM_SELECTED_TEXT and $TM_FILENAME use the current editor. Escape literal dollar signs with a backslash."/>
         <Grid IsVisible="{Binding !UsesTabStops}" ColumnDefinitions="154,*" ColumnSpacing="6">
           <TextBlock Text="Linked fields (optional)&#10;Exact text, one per line" FontSize="11" Foreground="#AEBBCD" VerticalAlignment="Center"/>
           <TextBox Grid.Column="1" x:Name="SnippetFields" Classes="workbench-input" AcceptsReturn="True" Height="59"

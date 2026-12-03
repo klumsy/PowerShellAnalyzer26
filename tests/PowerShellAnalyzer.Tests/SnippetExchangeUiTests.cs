@@ -1,8 +1,11 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -111,6 +114,106 @@ public sealed class SnippetExchangeUiTests
         Assert.False(UiTestHost.FindRequiredDescendant<TextBlock>(editorView, "SnippetModeStatus").IsEffectivelyVisible);
     }
 
+    [AvaloniaFact]
+    public async Task ImportsChoicesAndWrapsTheCurrentSelectionWithoutRunningTheDraft()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("psa-context-snippet-ui-");
+        try
+        {
+            var importPath = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "Survey.code-snippets");
+            var file = Path.Combine(temp.FullName, "Relay Survey.ps1");
+            const string source = "function Test-Relay {\n    Write-Output 'Alder Dock'\n    Write-Output 'Briar Wharf'\n}\n";
+            await File.WriteAllTextAsync(file, source, token);
+            var paths = new ExchangePicker(importPath, Path.Combine(temp.FullName, "saved.code-snippets"));
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(Path.Combine(temp.FullName, "Profile"), workspacePicker: paths);
+            var window = shell.Window;
+            window.Width = 1150;
+            window.Height = 820;
+            await shell.ViewModel.OpenDocumentFromPathAsync(file, token);
+            var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+            var editor = editorView.FindControl<TextEditor>("Editor")!;
+            var picker = editorView.FindControl<Popup>("SnippetChoicePopup")!;
+            var choiceList = editorView.FindControl<ListBox>("SnippetChoiceList")!;
+            await UiTestHost.WaitForAsync(() => editor.Text == source);
+            Assert.True(editor.TextArea.Focus());
+            var start = source.IndexOf("Write-Output", StringComparison.Ordinal);
+            editor.Select(start, source.IndexOf("\n}", StringComparison.Ordinal) - start);
+
+            var library = await OpenLibraryAsync(window);
+            Raise(library, "ImportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => library.OwnedWindows.OfType<SnippetImportReviewWindow>().Any());
+            var review = Assert.Single(library.OwnedWindows.OfType<SnippetImportReviewWindow>());
+            var model = Assert.IsType<SnippetImportReview>(review.DataContext);
+            Assert.True(Assert.Single(model.Rows).CanImport);
+            var preview = review.FindControl<TextEditor>("SnippetImportPreview")!;
+            await UiTestHost.WaitForAsync(() => preview.Text.Contains("<selection>", StringComparison.Ordinal));
+            Assert.Contains("<filename base>", preview.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Alder Dock", preview.Text, StringComparison.Ordinal);
+            Raise(review, "ConfirmSnippetImport");
+            var libraryModel = Assert.IsType<SnippetLibraryViewModel>(library.DataContext);
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && libraryModel.CanInsert && libraryModel.Selected?.Name == "Survey region");
+            Raise(library, "InsertLibrarySnippetButton");
+            await UiTestHost.WaitForAsync(() => picker.IsOpen && editor.TextArea.IsFocused && editor.SelectedText == "1");
+            Assert.Equal(3, choiceList.ItemCount);
+            Assert.Contains("    #region @1 Survey: Relay Survey", editor.Text, StringComparison.Ordinal);
+            Assert.Contains("        Write-Output 'Alder Dock'\n        Write-Output 'Briar Wharf'", editor.Text, StringComparison.Ordinal);
+            Press(window, Key.Down, PhysicalKey.ArrowDown);
+            PressTab(window);
+            Assert.True(picker.IsOpen);
+            Assert.Equal("Survey", editor.SelectedText);
+            Assert.Contains("#region @2 Survey", editor.Text, StringComparison.Ordinal);
+            Press(window, Key.End, PhysicalKey.End);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "snippet-survey-choices.png", shell.ContentRoot)));
+            Press(window, Key.Enter, PhysicalKey.Enter);
+            Assert.False(picker.IsOpen);
+            Assert.Equal("Report", editor.SelectedText);
+            Assert.Contains("# Report finished", editor.Text, StringComparison.Ordinal);
+
+            Press(window, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+            Assert.True(picker.IsOpen);
+            Assert.Equal(2, choiceList.SelectedIndex);
+            Press(window, Key.Escape, PhysicalKey.Escape);
+            Assert.False(picker.IsOpen);
+            window.KeyTextInput("Signal check");
+            Assert.Contains("# Signal check finished", editor.Text, StringComparison.Ordinal);
+            PressTab(window);
+            Assert.False(picker.IsOpen);
+            Assert.Empty(editor.SelectedText);
+            Assert.Contains("#endregion\n", editor.Text[..editor.CaretOffset], StringComparison.Ordinal);
+            Assert.Equal(source, await File.ReadAllTextAsync(file, token));
+            Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ClickSelectsAChoiceWithoutStealingEditorFocusOrEndingTheFieldSession()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = editorView.FindControl<TextEditor>("Editor")!;
+        var popup = editorView.FindControl<Popup>("SnippetChoicePopup")!;
+        var list = editorView.FindControl<ListBox>("SnippetChoiceList")!;
+        shell.ViewModel.SelectedDocument!.Text = "";
+        await UiTestHost.WaitForAsync(() => editor.Text == "");
+        Assert.True(editor.TextArea.Focus());
+        editorView.InsertSnippet(new("Choice", "", "Write-Output '${1|North,South|}' # $1\n$0", UsesTabStops: true));
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && list.GetVisualDescendants().OfType<ListBoxItem>().Any(item => item.IsEffectivelyVisible));
+        var choice = list.GetVisualDescendants().OfType<ListBoxItem>().Single(item => item.DataContext?.ToString() == "South");
+        var point = choice.TranslatePoint(new Point(12, choice.Bounds.Height / 2), window);
+        Assert.NotNull(point);
+        window.MouseMove(point.Value);
+        window.MouseDown(point.Value, MouseButton.Left);
+        window.MouseUp(point.Value, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => !popup.IsOpen && editor.Text == "Write-Output 'South' # South\n");
+        Assert.True(editor.TextArea.IsFocused);
+        Assert.Equal("South", editor.SelectedText);
+        PressTab(window);
+        Assert.Equal(editor.Text.Length, editor.CaretOffset);
+    }
+
     private static async Task<SnippetLibraryWindow> OpenLibraryAsync(Window window)
     {
         window.FindControl<MenuItem>("SnippetLibraryMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -124,8 +227,13 @@ public sealed class SnippetExchangeUiTests
 
     private static void PressTab(Window window)
     {
-        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
-        window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+    }
+
+    private static void Press(Window window, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physicalKey, null);
+        window.KeyRelease(key, modifiers, physicalKey, null);
     }
 
     private sealed class ExchangePicker(string importPath, string exportPath) : IWorkspacePathPicker

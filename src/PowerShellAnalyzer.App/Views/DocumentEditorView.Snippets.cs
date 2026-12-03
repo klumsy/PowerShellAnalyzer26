@@ -1,4 +1,5 @@
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Snippets;
 using PowerShellAnalyzer.App.ViewModels;
@@ -6,7 +7,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
-internal sealed record SnippetEditorTarget(DocumentTabViewModel Document, long Revision, int Offset, string Selection);
+internal sealed record SnippetEditorTarget(DocumentTabViewModel Document, long Revision, long PathRevision, int Offset, string Selection);
 
 public partial class DocumentEditorView
 {
@@ -15,7 +16,7 @@ public partial class DocumentEditorView
     private IReadOnlyList<IActiveElement>? _orderedSnippetFields;
 
     internal SnippetEditorTarget? GetSnippetEditorTarget() => DataContext is DocumentTabViewModel document
-        ? new(document, document.TextRevision, Editor.SelectionStart, Editor.SelectedText) : null;
+        ? new(document, document.TextRevision, document.SourcePathRevision, Editor.SelectionStart, Editor.SelectedText) : null;
 
     public void InsertSnippet(SnippetDefinition definition)
     {
@@ -24,14 +25,31 @@ public partial class DocumentEditorView
             return;
         }
 
+        NumberedSnippetLayout? layout = null;
+        if (definition.UsesTabStops)
+        {
+            if (DataContext is not DocumentTabViewModel document) return;
+            var start = Editor.SelectionStart;
+            var line = Editor.Document.GetLineByOffset(start);
+            var prefix = Editor.Document.GetText(line.Offset, start - line.Offset);
+            var context = new NumberedSnippetContext(Editor.SelectedText,
+                prefix.AsSpan().IndexOfAnyExcept(' ', '\t') >= 0 ? "" : prefix,
+                document.SourcePath is { } path ? Path.GetFileName(path) : document.Title, document.SourcePath);
+            if (!NumberedSnippetTemplate.TryParse(definition.ScriptText, context, out layout, out var error))
+            {
+                if (this.FindAncestorOfType<MainWindow>()?.DataContext is MainWindowViewModel owner)
+                    owner.StatusText = error ?? "The snippet cannot be inserted in this editor context.";
+                return;
+            }
+        }
+
         EndEditorSnippet();
         CancelAliasExpansion();
         DismissCompletion();
         DismissSignatureHelp();
-        if (definition.UsesTabStops)
+        if (layout is not null)
         {
-            if (NumberedSnippetTemplate.TryParse(definition.ScriptText, out var layout, out _) && layout is not null)
-                InsertNumberedSnippet(layout);
+            InsertNumberedSnippet(layout);
             return;
         }
         var occurrences = SnippetFieldLayout.Resolve(definition);
@@ -76,6 +94,7 @@ public partial class DocumentEditorView
     {
         var snippet = new Snippet();
         var fields = new SortedDictionary<int, SnippetReplaceableTextElement>();
+        var choices = new Dictionary<SnippetReplaceableTextElement, IReadOnlyList<string>>();
         var offset = 0;
         for (var i = 0; i < layout.Fields.Count; i++)
         {
@@ -88,13 +107,14 @@ public partial class DocumentEditorView
             {
                 field = new SnippetReplaceableTextElement { Text = occurrence.Text };
                 fields.Add(occurrence.Number, field);
+                if (occurrence.Choices is { Count: > 0 } items) choices.Add(field, items);
                 snippet.Elements.Add(field);
             }
             offset = occurrence.Offset + occurrence.Text.Length;
         }
         if (layout.FieldsBeforeFinal == layout.Fields.Count) AddFinal(layout.Fields.Count);
         AddLiteral(layout.Text.Length);
-        ActivateSnippet(snippet, fields.Values.ToArray());
+        ActivateSnippet(snippet, fields.Values.ToArray(), choices);
 
         void AddFinal(int index)
         {
@@ -131,7 +151,8 @@ public partial class DocumentEditorView
         }
     }
 
-    private void ActivateSnippet(Snippet snippet, IReadOnlyList<SnippetReplaceableTextElement>? numbered = null)
+    private void ActivateSnippet(Snippet snippet, IReadOnlyList<SnippetReplaceableTextElement>? numbered = null,
+        IReadOnlyDictionary<SnippetReplaceableTextElement, IReadOnlyList<string>>? choices = null)
     {
         using (Editor.Document.RunUpdate())
         {
@@ -152,6 +173,8 @@ public partial class DocumentEditorView
                 else
                 {
                     _orderedSnippetFields = numbered.Select(active.GetActiveElement).ToArray();
+                    if (choices is { Count: > 0 })
+                        _snippetChoices = choices.ToDictionary(choice => active.GetActiveElement(choice.Key), choice => choice.Value);
                     if (_orderedSnippetFields[0].Segment is { } first)
                     {
                         Editor.Select(first.Offset, first.Length);
@@ -159,10 +182,12 @@ public partial class DocumentEditorView
                     }
                 }
                 active.Deactivated += OnSnippetDeactivated;
+                SnippetModeStatus.Text = _snippetChoices is { Count: > 0 } ? "Snippet: Tab fields | Alt+Down choices" : "Snippet: Tab fields";
                 SnippetModeStatus.IsVisible = true;
             }
         }
         FocusEditor();
+        if (_orderedSnippetFields is { Count: > 0 } fields) ShowSnippetChoices(fields[0]);
     }
 
     private bool TryHandleSnippetKey(KeyEventArgs e)
@@ -173,14 +198,16 @@ public partial class DocumentEditorView
         }
 
         var fields = (_orderedSnippetFields ?? snippet.ActiveElements.Where(element => element.IsEditable))
-            .Select(element => element.Segment).Where(segment => segment is not null).ToArray();
+            .Where(element => element.Segment is not null).ToArray();
         var caret = Editor.CaretOffset;
-        var active = Array.FindIndex(fields, field => caret >= field.Offset && caret <= field.EndOffset);
+        var active = Array.FindIndex(fields, field => field.Segment is { } span && caret >= span.Offset && caret <= span.EndOffset);
         if (active < 0 || (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
         {
             EndEditorSnippet();
             return false;
         }
+
+        if (TryHandleSnippetChoiceKey(e, fields[active])) return true;
 
         if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
         {
@@ -189,10 +216,11 @@ public partial class DocumentEditorView
             {
                 FinishEditorSnippet(DeactivateReason.ReturnPressed);
             }
-            else if (next >= 0)
+            else if (next >= 0 && fields[next].Segment is { } nextField)
             {
-                Editor.Select(fields[next].Offset, fields[next].Length);
-                Editor.CaretOffset = fields[next].EndOffset;
+                Editor.Select(nextField.Offset, nextField.Length);
+                Editor.CaretOffset = nextField.EndOffset;
+                ShowSnippetChoices(fields[next]);
             }
             e.Handled = true;
         }
@@ -228,6 +256,8 @@ public partial class DocumentEditorView
             _activeSnippet = null;
             _snippetEnd = null;
             _orderedSnippetFields = null;
+            _snippetChoices = null;
+            CloseSnippetChoices();
             SnippetModeStatus.IsVisible = false;
         }
     }

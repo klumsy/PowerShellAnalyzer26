@@ -119,6 +119,27 @@
                                    Foreground="#E2E8F0" />
           <Canvas x:Name="EditorWatchPinOverlay" ClipToBounds="True" IsHitTestVisible="False"/>
           <Canvas x:Name="SignatureHelpOverlay" ClipToBounds="True"/>
+          <Popup x:Name="SnippetChoicePopup" Placement="AnchorAndGravity" PlacementAnchor="BottomLeft"
+                 PlacementGravity="BottomRight" PlacementConstraintAdjustment="SlideX,FlipY"
+                 ShouldUseOverlayLayer="True" TakesFocusFromNativeControl="False">
+            <Border Background="{DynamicResource ToolTipBackground}" BorderBrush="{DynamicResource ToolTipBorderBrush}"
+                    BorderThickness="1" CornerRadius="5" MinWidth="160" MaxWidth="350">
+              <StackPanel>
+                <Border Background="#192535" CornerRadius="4,4,0,0" Padding="8,4">
+                  <TextBlock Text="Snippet choices" FontWeight="SemiBold" FontSize="11" Foreground="#D8E6F6"/>
+                </Border>
+                <ListBox x:Name="SnippetChoiceList" Classes="compact-list" MaxHeight="192" Focusable="False"
+                         Padding="2" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="Snippet choices" AutomationProperties.HelpText="Up and Down select. Enter applies. Tab applies and moves to the next field. Escape closes the list.">
+                  <ListBox.Styles>
+                    <Style Selector="ListBoxItem">
+                      <Setter Property="Focusable" Value="False"/>
+                    </Style>
+                  </ListBox.Styles>
+                </ListBox>
+              </StackPanel>
+            </Border>
+          </Popup>
         </Grid>
       </Border>
       <Grid x:Name="EditorStatusBar" Grid.Row="4" Margin="4,1" Height="20"
@@ -141,7 +162,7 @@
         <TextBlock Grid.Column="1" x:Name="SnippetModeStatus" IsVisible="False"
                    Text="Snippet: Tab fields" Foreground="#65C9C5" FontSize="10.5"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                   ToolTip.Tip="Tab or Shift+Tab to move between fields. Enter finishes. Esc leaves the snippet as it is."/>
+                   ToolTip.Tip="Tab or Shift+Tab to move between fields. Alt+Down reopens choices. Enter finishes. Esc leaves the snippet as it is."/>
         <Border Grid.Column="2"
                 Background="#3B1F1F"
                 BorderBrush="#7F1D1D"

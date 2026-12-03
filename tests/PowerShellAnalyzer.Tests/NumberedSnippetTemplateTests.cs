@@ -38,11 +38,16 @@ public sealed class NumberedSnippetTemplateTests
     }
 
     [Theory]
-    [InlineData("$TM_FILENAME", "Editor variables")]
+    [InlineData("$CLIPBOARD", "Editor variables")]
     [InlineData("$1$2", "adjacent")]
     [InlineData("$0 $0", "one $0")]
     [InlineData("$2048", "0 to 999")]
-    [InlineData("${1|on,off|}", "Choice lists")]
+    [InlineData("${1|on,off}", "close the list")]
+    [InlineData("${1|on,off|} ${1:unknown}", "conflicting defaults")]
+    [InlineData("${1|on,off|} ${1|off,on|}", "conflicting")]
+    [InlineData("${1|line\nbreak,off|}", "single-line")]
+    [InlineData("${TM_FILENAME/(.*)/$1/}", "transforms")]
+    [InlineData("${TM_SELECTED_TEXT:$1}", "Nested fields")]
     [InlineData("${1:prefix $2}", "Nested fields")]
     public void RefusesTemplatesThatCannotBeInsertedWithTheirOriginalSemantics(string template, string reason)
     {
@@ -59,5 +64,46 @@ public sealed class NumberedSnippetTemplateTests
         Assert.True(NumberedSnippetTemplate.TryParse(template, out var layout, out var error), error);
         Assert.Equal(legacy.ScriptText, layout!.Text);
         Assert.Equal([1, 2, 1], layout.Fields.Select(field => field.Number));
+    }
+
+    [Fact]
+    public void OrderedChoicesSupplyTheFirstValueToEarlierMirrorsAndDecodeOnlyChoiceEscapes()
+    {
+        const string template = """$2: ${2|North\, Dock,West\|East,C:\\Temp,$true,|}; ${1:Report}$0.""";
+        Assert.True(NumberedSnippetTemplate.TryParse(template, out var layout, out var error), error);
+        Assert.Equal("North, Dock: North, Dock; Report.", layout!.Text);
+        Assert.Equal([2, 2, 1], layout.Fields.Select(field => field.Number));
+        Assert.Equal(["North, Dock", "West|East", @"C:\Temp", "$true", ""], layout.Fields[0].Choices);
+        Assert.Equal(layout.Fields[0].Choices, layout.Fields[1].Choices);
+        Assert.Equal(layout.Text.Length - 1, layout.FinalOffset);
+    }
+
+    [Fact]
+    public void ExpandsOnlyCapturedEditorContextAndPreservesRelativeIndentation()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "Harbor Survey");
+        var path = Path.Combine(folder, "Check Relay.ps1");
+        const string template = "# ${TM_FILENAME_BASE} at ${TM_DIRECTORY}\nif (\\$true) {\n    ${TM_SELECTED_TEXT:Write-Output 'empty'}\n    ${1:$TM_FILENAME}\n}\n$0";
+        Assert.True(NumberedSnippetTemplate.TryParse(template, out var preview, out var error), error);
+        Assert.Contains("<selection>", preview!.Text);
+        Assert.DoesNotContain(folder, preview.Text);
+
+        var context = new NumberedSnippetContext("Write-Output '$TM_FILENAME'\r\n    Write-Output 2", "    ", "Check Relay.ps1", path);
+        Assert.True(NumberedSnippetTemplate.TryParse(template, context, out var layout, out error), error);
+        Assert.Equal($"# Check Relay at {folder}\nif ($true) {{\n    Write-Output '$TM_FILENAME'\r\n    Write-Output 2\n    Check Relay.ps1\n}}\n", layout!.Text);
+        Assert.Equal("Check Relay.ps1", Assert.Single(layout.Fields).Text);
+
+        Assert.True(NumberedSnippetTemplate.TryParse(template, context with { SelectedText = "", FilePath = null }, out var empty, out error), error);
+        Assert.Contains("    Write-Output 'empty'", empty!.Text);
+        Assert.DoesNotContain(folder, empty.Text);
+    }
+
+    [Fact]
+    public void RejectsOversizedExpansionWithoutDroppingTheSelectedTextIntoThePreview()
+    {
+        var context = new NumberedSnippetContext(new string('x', 10_000), "", "Draft.ps1", null);
+        Assert.False(NumberedSnippetTemplate.TryParse("$TM_SELECTED_TEXT + $TM_SELECTED_TEXT", context, out var layout, out var error));
+        Assert.Null(layout);
+        Assert.Contains("16,384", error);
     }
 }

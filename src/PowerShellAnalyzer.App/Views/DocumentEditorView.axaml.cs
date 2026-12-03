@@ -60,6 +60,7 @@ public partial class DocumentEditorView : UserControl
         WireDataTips();
         WireEditorWatchPins();
         WireSignatureHelp();
+        WireSnippetChoices();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         FindReplacePanel.AddHandler(KeyDownEvent, OnFindPanelKeyDown, RoutingStrategies.Tunnel);
@@ -545,6 +546,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
+        CloseSnippetChoices();
         CancelFormatting();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
@@ -575,6 +577,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        UpdateSnippetChoicePlacement();
         CancelFormattingIfPositionChanged();
         UpdateCaretMarkerDescription();
         CancelCommentHelpScaffold();

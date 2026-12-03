@@ -27,7 +27,7 @@ public sealed class VsCodeSnippetExchangeTests
             "body": "Write-Output 'collision'",
           },
           "Template variables": {
-            "body": "$TM_FILENAME"
+            "body": "$CLIPBOARD"
           },
           "Foreign language": {
             "scope": "python",
@@ -72,7 +72,9 @@ public sealed class VsCodeSnippetExchangeTests
             var original = new SnippetDefinition("Previous style", "", "$Station = 'West'\r\n$Station", ["Station"]);
             var numbered = new SnippetDefinition("Numbered", "With fields", "Write-Output '$1' $0",
                 UsesTabStops: true, Prefixes: ["nf"]);
-            await service.WriteNewAsync(destination, [original, numbered], token);
+            var contextual = new SnippetDefinition("Region", "With context", "#region ${1|Report,Check|} $TM_FILENAME_BASE\n${TM_SELECTED_TEXT}\n#endregion\n$0",
+                UsesTabStops: true);
+            await service.WriteNewAsync(destination, [original, numbered, contextual], token);
             var originalBytes = await File.ReadAllBytesAsync(destination, token);
             var loaded = await service.ReadAsync(destination, token);
             Assert.Equal(original.ScriptText, loaded[0].Preview);
@@ -80,6 +82,9 @@ public sealed class VsCodeSnippetExchangeTests
             Assert.Equal([1, 1], Parse(loaded[0]).Fields.Select(field => field.Number));
             Assert.Equal(numbered.ScriptText, loaded[1].Definition!.ScriptText);
             Assert.Equal(numbered.Prefixes, loaded[1].Definition!.Prefixes);
+            Assert.Equal(contextual.ScriptText, loaded[2].Definition!.ScriptText);
+            Assert.Equal(["Report", "Check"], Assert.Single(Parse(loaded[2]).Fields).Choices);
+            Assert.Contains("#region Report <filename base>\n<selection>", loaded[2].Preview);
             await Assert.ThrowsAnyAsync<IOException>(() => service.WriteNewAsync(destination, [numbered], token));
             Assert.Equal(originalBytes, await File.ReadAllBytesAsync(destination, token));
             Assert.Single(root.EnumerateFiles());

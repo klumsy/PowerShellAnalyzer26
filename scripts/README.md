@@ -2,6 +2,8 @@
 
 These scripts are meant to show off the main PowerShell Analyzer surfaces from the file explorer.
 
+Import [Survey.code-snippets](Survey.code-snippets) through **Edit > Snippet Library**. Select PowerShell lines, then insert **Survey region** to wrap them in a named hotkey section. Choose a number and label with **Up/Down**, **Enter**, or **Tab**. The template uses the current document name and never runs the selection.
+
 - `00-RegionHotkeys-Demo.ps1`: one file with `#region @n` blocks for hotkey execution.
 - `10-Results-Explorer-Demo.ps1`: wide object output for the results grid.
 - `12-Pipeline-Progress-Demo.ps1`: run **Ctrl+1** and open the progress control in the runspace header. Watch a determinate deployment, its indeterminate verification child, and a separate release-notes activity. Try **Ctrl+2** in a peer runspace to see independent activity IDs.
