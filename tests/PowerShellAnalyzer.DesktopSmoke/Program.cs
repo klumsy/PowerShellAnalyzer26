@@ -29,9 +29,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"])
+        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files]");
             return 2;
         }
 
@@ -118,6 +118,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
             {
                 "--workbench-parity" => "Workbench parity",
                 "--file-clipboard" => "Native file clipboard",
+                "--workspace-files" => "Workspace file lifecycle",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -130,6 +131,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
             {
                 _report["Input"] = "Avalonia routed keys, automation peers and tree selection; not OS keyboard injection";
                 if (scenario == "--file-clipboard") await VerifyFileClipboardAsync(window, vm, runspace);
+                else if (scenario == "--workspace-files") await VerifyWorkspaceFilesAsync(window, vm, runspace);
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");

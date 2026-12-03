@@ -39,7 +39,7 @@ jobs:
         if: always() && !cancelled() && steps.sdk.outcome == 'success'
         env:
           PSA_WINDOWS_TEST_FILTER: >-
-            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~SourceRecordOutputCompletionTests|FullyQualifiedName~WorkspaceOutputTypeCompletionUiTests|FullyQualifiedName~WorkspaceModuleJoinedImportsTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ReplHistorySearch|FullyQualifiedName~DocumentTabStripUiTests|FullyQualifiedName~WorkspaceSessionRestoresPinnedTabOrder|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~GroupedResultFilter|FullyQualifiedName~InspectorInlineBranchesUiTests|FullyQualifiedName~WorkspaceQuickOpenUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~ExplorerClipboardImportTests|FullyQualifiedName~ExplorerFileClipboardTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
+            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~SourceRecordOutputCompletionTests|FullyQualifiedName~WorkspaceOutputTypeCompletionUiTests|FullyQualifiedName~WorkspaceModuleJoinedImportsTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ReplHistorySearch|FullyQualifiedName~DocumentTabStripUiTests|FullyQualifiedName~DirtyDocumentUiTests|FullyQualifiedName~WorkspaceConditionalSaveTests|FullyQualifiedName~WorkspaceSessionRestoresPinnedTabOrder|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~GroupedResultFilter|FullyQualifiedName~InspectorInlineBranchesUiTests|FullyQualifiedName~WorkspaceQuickOpenUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~ExplorerClipboardImportTests|FullyQualifiedName~ExplorerFileClipboardTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
         run: >
           dotnet test tests/PowerShellAnalyzer.Tests -c Release
           --filter "$env:PSA_WINDOWS_TEST_FILTER"
@@ -78,12 +78,10 @@ jobs:
           -ReportDirectory TestResults/windows-release/keyboard
           -ReplayKeyboard
 
-      - name: Verify module IntelliSense, Results, Properties and Explorer navigation
+      - name: Stage the self-contained native workbench harness
+        id: workbench
         if: always() && !cancelled() && steps.publish.outcome == 'success'
         timeout-minutes: 5
-        env:
-          AVALONIA_TELEMETRY_OPTOUT: '1'
-          PSExecutionPolicyPreference: RemoteSigned
         run: |
           $app = Join-Path $env:RUNNER_TEMP 'psa-win-x64'
           $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
@@ -91,8 +89,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $modules = Join-Path $app 'Modules'
           Copy-Item -LiteralPath $modules -Destination $smoke -Recurse -ErrorAction Stop
+          foreach ($name in 'App', 'Application', 'Infrastructure', 'PowerShell') {
+            $assembly = "PowerShellAnalyzer.$name.dll"
+            if ((Get-FileHash (Join-Path $app $assembly)).Hash -ne (Get-FileHash (Join-Path $smoke $assembly)).Hash) {
+              throw "The harness assembly $assembly does not match the published app."
+            }
+          }
+
+      - name: Verify module IntelliSense, Results, Properties and Explorer navigation
+        if: always() && !cancelled() && steps.workbench.outcome == 'success'
+        timeout-minutes: 5
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+          PSExecutionPolicyPreference: RemoteSigned
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
           $env:PSModulePath = Join-Path $smoke 'Modules'
           & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/workbench-parity --workbench-parity
+
+      - name: Verify native save conflicts, merge and workspace switching
+        if: always() && !cancelled() && steps.workbench.outcome == 'success'
+        timeout-minutes: 5
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+          PSExecutionPolicyPreference: RemoteSigned
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
+          $env:PSModulePath = Join-Path $smoke 'Modules'
+          & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/workspace-files --workspace-files
 
       - name: Validate the native keyboard fixture and scan-code encoding
         if: always() && !cancelled()

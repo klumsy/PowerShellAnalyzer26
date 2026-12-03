@@ -11,9 +11,10 @@ internal static class WorkspaceDocumentCodec
         var signature = new byte[4];
         var read = await stream.ReadAtLeastAsync(signature.AsMemory(), signature.Length, false, token).ConfigureAwait(false);
         var (kind, preambleLength) = Detect(signature.AsSpan(0, read));
-        stream.Position = preambleLength;
+        // Replay bytes already read instead of rewinding a possibly buffered handle at EOF.
         // Consume exactly one preamble. A second U+FEFF is part of the document.
-        return (new StreamReader(stream, EncodingFor(kind, emitPreamble: false), detectEncodingFromByteOrderMarks: false, leaveOpen: true), kind);
+        var content = new PrefixedReadStream(signature.AsMemory(preambleLength, read - preambleLength), stream);
+        return (new StreamReader(content, EncodingFor(kind, emitPreamble: false), detectEncodingFromByteOrderMarks: false), kind);
     }
 
     private static (WorkspaceTextEncoding Encoding, int Bytes) Detect(ReadOnlySpan<byte> bytes) => bytes switch
@@ -78,6 +79,39 @@ internal static class WorkspaceDocumentCodec
             {
                 ArrayPool<char>.Shared.Return(buffer, clearArray: true);
             }
+        }
+    }
+
+    // The owner retains the underlying handle for conditional comparison followed by writing.
+    private sealed class PrefixedReadStream(ReadOnlyMemory<byte> prefix, Stream rest) : Stream
+    {
+        private ReadOnlyMemory<byte> _prefix = prefix;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer) => _prefix.IsEmpty ? rest.Read(buffer) : CopyPrefix(buffer);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _prefix.IsEmpty ? rest.ReadAsync(buffer, cancellationToken) : ValueTask.FromResult(CopyPrefix(buffer.Span));
+        }
+
+        private int CopyPrefix(Span<byte> destination)
+        {
+            var count = Math.Min(_prefix.Length, destination.Length);
+            _prefix.Span[..count].CopyTo(destination);
+            _prefix = _prefix[count..];
+            return count;
         }
     }
 }

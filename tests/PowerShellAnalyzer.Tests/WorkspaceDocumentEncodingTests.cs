@@ -56,6 +56,50 @@ public sealed class WorkspaceDocumentEncodingTests : IDisposable
         Assert.Equal(changedBytes, await File.ReadAllBytesAsync(path, Token));
     }
 
+    [Theory]
+    [InlineData("", WorkspaceTextEncoding.Utf8)]
+    [InlineData("1", WorkspaceTextEncoding.Utf8)]
+    [InlineData("42", WorkspaceTextEncoding.Utf8)]
+    [InlineData("# x", WorkspaceTextEncoding.Utf8)]
+    [InlineData("#\U0001f642", WorkspaceTextEncoding.Utf8)]
+    [InlineData("\u0001\u0000\u0002", WorkspaceTextEncoding.Utf8)]
+    [InlineData("", WorkspaceTextEncoding.Utf8Bom)]
+    [InlineData("1", WorkspaceTextEncoding.Utf8Bom)]
+    [InlineData("\u00e9", WorkspaceTextEncoding.Utf8Bom)]
+    [InlineData("", WorkspaceTextEncoding.Utf16LittleEndian)]
+    [InlineData("", WorkspaceTextEncoding.Utf16BigEndian)]
+    [InlineData("1", WorkspaceTextEncoding.Utf16LittleEndian)]
+    [InlineData("1", WorkspaceTextEncoding.Utf16BigEndian)]
+    [InlineData("", WorkspaceTextEncoding.Utf32LittleEndian)]
+    [InlineData("", WorkspaceTextEncoding.Utf32BigEndian)]
+    public async Task SignatureProbeDoesNotLoseShortDocumentsAtEof(string text, WorkspaceTextEncoding kind)
+    {
+        var path = Path.Combine(_root.FullName, "short.ps1");
+        var encoding = MakeEncoding(kind);
+        var baseline = new WorkspaceDocumentText(text, kind);
+        await File.WriteAllBytesAsync(path, Bytes(encoding, text), Token);
+        Assert.Equal(baseline, await _files.ReadDocumentTextAsync(path, Token));
+        Assert.Equal(baseline, await _files.ReadDocumentTextWithinLimitAsync(path, text.Length, Token));
+        if (text.Length > 0) Assert.Null(await _files.ReadDocumentTextWithinLimitAsync(path, text.Length - 1, Token));
+        Assert.Equal(OpenDocumentDiskState.Matches, await _files.ReadOpenDocumentDiskStateAsync(path, baseline, Token));
+        var save = await _files.WriteExistingDocumentIfUnchangedAsync(path, baseline, "# saved\r\n", Token);
+        Assert.Equal(WorkspaceFileWriteResult.Saved, save.Result);
+        Assert.Equal(Bytes(encoding, "# saved\r\n"), await File.ReadAllBytesAsync(path, Token));
+    }
+
+    [Fact]
+    public async Task EmptyBaselineDoesNotAuthorizeOverwritingAShortExternalEdit()
+    {
+        var path = Path.Combine(_root.FullName, "empty.ps1");
+        await File.WriteAllTextAsync(path, string.Empty, Token);
+        var baseline = await _files.ReadDocumentTextAsync(path, Token);
+        await File.WriteAllTextAsync(path, "42", Token);
+        Assert.Equal(OpenDocumentDiskState.Changed, await _files.ReadOpenDocumentDiskStateAsync(path, baseline, Token));
+        var result = await _files.WriteExistingDocumentIfUnchangedAsync(path, baseline, "# do not overwrite", Token);
+        Assert.Equal(WorkspaceFileWriteResult.Changed, result.Result);
+        Assert.Equal("42", await File.ReadAllTextAsync(path, Token));
+    }
+
     [Fact]
     public async Task InvalidTextIsNeverSilentlyDecodedOrWrittenOver()
     {

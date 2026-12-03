@@ -79,7 +79,16 @@ public sealed class ExplorerActivationUiTests
         Press(window, Key.A, PhysicalKey.A, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 3);
         Press(window, Key.Enter, PhysicalKey.Enter);
-        await UiTestHost.WaitForAsync(() => vm.StatusText.StartsWith("Opened 2 selected files. Skipped 1.", StringComparison.Ordinal));
+        try
+        {
+            await UiTestHost.WaitForAsync(() => vm.StatusText.StartsWith("Opened 2 selected files. Skipped 1.", StringComparison.Ordinal));
+        }
+        catch (TimeoutException error)
+        {
+            throw new InvalidOperationException(
+                $"Batch open did not report the skipped file. Status: '{vm.StatusText}'. Files: {tree.SelectedItems.Count}. " +
+                $"Focus: {window.FocusManager?.GetFocusedElement()?.GetType().Name}. Active file: {vm.SelectedDocument?.Title}.", error);
+        }
         Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == binary);
         Assert.Equal(3, vm.Documents.Count);
         Press(window, Key.Escape, PhysicalKey.Escape);
