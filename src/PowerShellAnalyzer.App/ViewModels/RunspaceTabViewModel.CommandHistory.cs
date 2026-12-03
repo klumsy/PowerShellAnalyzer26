@@ -1,3 +1,5 @@
+using PowerShellAnalyzer.Application.Models;
+
 namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class RunspaceTabViewModel
@@ -43,9 +45,16 @@ public sealed partial class RunspaceTabViewModel
         return true;
     }
 
+    internal void RecallSavedCommand(SavedReplCommand entry)
+    {
+        RememberHistoryDraft();
+        _historyIndex = _commandHistory.Count;
+        ApplyHistoryText(entry.Text, entry.Text.Length);
+    }
+
     public bool TryMoveHistory(int direction)
     {
-        if (_commandHistory.Count == 0 || direction is not (-1 or 1) || (_historyIndex < 0 && direction > 0))
+        if (direction is not (-1 or 1) || (_historyIndex < 0 && direction > 0) || (_commandHistory.Count == 0 && direction < 0))
             return false;
         RememberHistoryDraft();
         var index = _historyIndex < 0 ? _commandHistory.Count : _historyIndex;
@@ -89,10 +98,11 @@ public sealed partial class RunspaceTabViewModel
     }
 }
 
-internal sealed class CommandHistoryEntry(string text, bool isDebugger)
+internal sealed class CommandHistoryEntry(string text, bool isDebugger, SavedReplCommand? saved = null)
 {
     public string Text { get; } = text;
     public bool IsDebugger { get; } = isDebugger;
-    public string SourceLabel => IsDebugger ? "Debug Console" : "Console";
+    public SavedReplCommand? Saved { get; } = saved;
+    public string SourceLabel => Saved is { } command ? $"Saved: {command.Runspace}" : IsDebugger ? "Debug Console" : "Console";
     public string Preview => Text.Length <= 240 ? Text.ReplaceLineEndings(" ") : Text[..240].ReplaceLineEndings(" ") + "...";
 }

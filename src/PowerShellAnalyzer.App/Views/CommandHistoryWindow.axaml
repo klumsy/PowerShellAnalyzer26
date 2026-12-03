@@ -18,9 +18,10 @@
                AutomationProperties.HelpText="Use Up and Down to select a command. Enter recalls it without running it."/>
       <ComboBox Grid.Column="1" x:Name="HistorySource" SelectedIndex="{Binding SourceFilter, Mode=TwoWay}"
                 MinWidth="130" AutomationProperties.Name="History source filter">
-        <ComboBoxItem Content="All sources"/>
+        <ComboBoxItem Content="This runspace"/>
         <ComboBoxItem Content="Console"/>
         <ComboBoxItem Content="Debug Console"/>
+        <ComboBoxItem Content="Saved commands"/>
       </ComboBox>
     </Grid>
     <ListBox x:Name="HistoryResults" Grid.Row="2" ItemsSource="{Binding Matches}"
@@ -38,7 +39,8 @@
         <DataTemplate x:DataType="vm:CommandHistoryEntry">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
             <TextBlock Text="{Binding Preview}" FontFamily="monospace" TextTrimming="CharacterEllipsis"/>
-            <TextBlock Grid.Column="1" Text="{Binding SourceLabel}" Foreground="#AEBBCD" FontSize="11"
+            <TextBlock Grid.Column="1" Text="{Binding SourceLabel}" Foreground="#AEBBCD" FontSize="11" MaxWidth="154"
+                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SourceLabel}"
                        VerticalAlignment="Center"/>
           </Grid>
         </DataTemplate>

@@ -22,6 +22,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<IScriptLaunchProfileStore, JsonScriptLaunchProfileStore>();
         services.AddSingleton<IWorkspaceSessionStore, JsonWorkspaceSessionStore>();
         services.AddSingleton<IRecentWorkspaceStore, JsonRecentWorkspaceStore>();
+        services.AddSingleton<ISavedCommandHistoryStore, JsonSavedCommandHistoryStore>();
         services.AddSingleton<IDebuggerWatchSetStore, JsonDebuggerWatchSetStore>();
         services.AddSingleton<IDebuggerWatchWorkspaceStore, JsonDebuggerWatchWorkspaceStore>();
         services.AddSingleton<IBreakpointSetStore, JsonBreakpointSetStore>();

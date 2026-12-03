@@ -88,6 +88,7 @@ public sealed partial class MainWindowViewModel
 
             var watchNotice = await RestoreWatchWorkspaceAsync().ConfigureAwait(false);
             await RestoreRecentWorkspaceAsync().ConfigureAwait(false);
+            await RestoreSavedCommandHistoryAsync().ConfigureAwait(false);
 
             if (await _workspaceSessionStore.LoadAsync(_artifactRoot, CancellationToken.None).ConfigureAwait(false) is not { } session)
                 return watchNotice;

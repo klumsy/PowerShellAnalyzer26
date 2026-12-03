@@ -9,13 +9,31 @@ public partial class MainWindow
 {
     private CommandHistoryWindow? _commandHistoryWindow;
     private HistoryScriptBuilderWindow? _historyScriptBuilder;
+    private CommandHistorySettingsWindow? _commandHistorySettings;
 
     private async void OnCommandHistoryClick(object? sender, RoutedEventArgs e) => await ShowCommandHistoryAsync();
+
+    private async void OnCommandHistorySettingsClick(object? sender, RoutedEventArgs e)
+    {
+        if (!IsVisible || _commandHistorySettings is not null || _commandHistoryWindow is not null || _historyScriptBuilder is not null ||
+            _commandBuilderWindow is not null ||
+            DataContext is not MainWindowViewModel { CanManageSavedCommandHistory: true } owner) return;
+        RunspaceWorkspace.DismissCommandEntryAssist();
+        var dialog = new CommandHistorySettingsWindow(owner.SavedHistory);
+        _commandHistorySettings = dialog;
+        try
+        {
+            if (await dialog.ShowDialog<CommandHistorySettingsWindow.Settings?>(this) is { } settings &&
+                IsVisible && ReferenceEquals(DataContext, owner))
+                await owner.UpdateSavedHistorySettingsAsync(settings.Enabled, settings.Clear);
+        }
+        finally { if (ReferenceEquals(_commandHistorySettings, dialog)) _commandHistorySettings = null; }
+    }
 
     private async void OnHistoryScriptBuilderClick(object? sender, RoutedEventArgs e)
     {
         if (!IsVisible || DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } owner ||
-            _commandHistoryWindow is not null || _historyScriptBuilder is not null || _commandBuilderWindow is not null)
+            _commandHistoryWindow is not null || _historyScriptBuilder is not null || _commandBuilderWindow is not null || _commandHistorySettings is not null)
             return;
 
         var origin = FocusManager?.GetFocusedElement();
@@ -46,7 +64,7 @@ public partial class MainWindow
 
     private async Task ShowCommandHistoryAsync()
     {
-        if (!IsVisible || _historyScriptBuilder is not null || _commandBuilderWindow is not null ||
+        if (!IsVisible || _historyScriptBuilder is not null || _commandBuilderWindow is not null || _commandHistorySettings is not null ||
             DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } model)
             return;
         if (_commandHistoryWindow is { } existing)
@@ -61,7 +79,7 @@ public partial class MainWindow
         var frame = runspace.SelectedCallStackFrame;
         var stop = runspace.CurrentDebuggerStop;
         RunspaceWorkspace.DismissCommandEntryAssist();
-        var picker = new CommandHistoryPickerViewModel(runspace.Name, runspace.CaptureCommandHistory());
+        var picker = new CommandHistoryPickerViewModel(runspace.Name, runspace.CaptureCommandHistory(), model.SavedHistory.Commands);
         var window = new CommandHistoryWindow { DataContext = picker };
         _commandHistoryWindow = window;
         var selected = await window.ShowDialog<CommandHistoryEntry?>(this);
@@ -74,7 +92,7 @@ public partial class MainWindow
         {
             recalled = draftRevision == runspace.CommandTextRevision && debugContext == runspace.DebuggerCommandContextVersion &&
                 ReferenceEquals(stop, runspace.CurrentDebuggerStop) && ReferenceEquals(frame, runspace.SelectedCallStackFrame) &&
-                runspace.TryRecallCommand(selected);
+                (selected.Saved is { } saved ? model.TryRecallSavedCommand(runspace, saved) : runspace.TryRecallCommand(selected));
             if (!recalled) model.StatusText = "The command, history, or debugger context changed. Open Command History again.";
         }
 
@@ -99,5 +117,8 @@ public partial class MainWindow
         var builder = _historyScriptBuilder;
         _historyScriptBuilder = null;
         builder?.Close();
+        var settings = _commandHistorySettings;
+        _commandHistorySettings = null;
+        settings?.Close();
     }
 }

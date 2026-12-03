@@ -1,0 +1,20 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.CommandHistorySettingsWindow"
+        Title="Command History Settings" Width="476" MinWidth="360" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="18,15" Spacing="10">
+    <TextBlock Text="RUN / HISTORY" Foreground="#9CBDE4" FontSize="10" FontWeight="Bold"/>
+    <TextBlock Text="Keep commands between launches" FontSize="19" FontWeight="SemiBold"/>
+    <TextBlock Text="Save future Console commands from this workbench to your local profile. Commands from before you enable this, scripts, output, prompt replies, and Debug Console inputs are not saved." TextWrapping="Wrap" Foreground="#C1D1E0"/>
+    <Border Background="#192231" BorderBrush="#32445B" BorderThickness="1" CornerRadius="4" Padding="10,8">
+      <TextBlock Text="Saved commands are not encrypted. Avoid typing passwords or tokens as command text. Start a command with a space to keep it out of the saved list." TextWrapping="Wrap"/>
+    </Border>
+    <CheckBox x:Name="SaveFutureCommands" Content="Save future Console commands"/>
+    <CheckBox x:Name="ClearSavedCommands" Content="Clear existing saved commands"/>
+    <TextBlock Text="Turning saving off clears the saved list. Current runspace history is unchanged." TextWrapping="Wrap" Foreground="#AEBBCD" FontSize="11"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+      <Button x:Name="CancelHistorySettings" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+      <Button x:Name="ApplyHistorySettings" Classes="workbench toolbar" Content="Apply" Click="OnApplyClick"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

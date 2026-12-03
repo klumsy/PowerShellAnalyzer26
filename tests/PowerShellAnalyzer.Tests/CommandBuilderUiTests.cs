@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -21,7 +22,7 @@ public sealed class CommandBuilderUiTests
         var owner = shell.ViewModel;
         var runspace = owner.SelectedRunspace!;
         var session = Assert.IsType<PowerShellSession>(runspace.Session);
-        SetUp(session);
+        await SetUpAsync(session);
         var request = runspace.LatestExecutionRequestId;
         var history = runspace.CaptureCommandHistory().Count;
         var builder = Open(shell.Window);
@@ -92,7 +93,7 @@ public sealed class CommandBuilderUiTests
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var owner = shell.ViewModel;
         var runspace = owner.SelectedRunspace!;
-        SetUp(Assert.IsType<PowerShellSession>(runspace.Session));
+        await SetUpAsync(Assert.IsType<PowerShellSession>(runspace.Session));
         runspace.CommandText = "Get-Process -Name";
         var original = owner.SelectedDocument!;
         var builder = Open(shell.Window);
@@ -131,11 +132,11 @@ public sealed class CommandBuilderUiTests
         var other = owner.SelectedRunspace!;
         owner.SelectedRunspace = runspace;
         var session = Assert.IsType<PowerShellSession>(runspace.Session);
-        SetUp(session);
+        await SetUpAsync(session);
         var builder = Open(shell.Window);
         var model = await LoadAsync(builder, "psa-build");
         model.Fields.Single(row => row.Name == "Name").Value = "Test";
-        Run(session, "Set-Alias psa-build Get-Process -Scope Global");
+        await RunAsync(session, "Set-Alias psa-build Get-Process -Scope Global");
         Click(builder, "LoadCommandDraftButton");
         await UiTestHost.WaitForAsync(() => !model.IsWorking && model.Signature is null);
         Assert.Contains("reviewed command changed", model.Status);
@@ -178,7 +179,7 @@ public sealed class CommandBuilderUiTests
     private static int ReadCounter(PowerShellSession session, string name) =>
         Assert.IsType<int>(session.NativeRunspace.SessionStateProxy.GetVariable(name));
 
-    private static void SetUp(PowerShellSession session) => Run(session, """
+    private static Task SetUpAsync(PowerShellSession session) => RunAsync(session, """
         $global:psaBuilderBodyRuns = $global:psaBuilderDynamicRuns = 0
         function global:Invoke-PsaBuilderSample {
             [CmdletBinding(DefaultParameterSetName = 'ByName')]
@@ -201,12 +202,14 @@ public sealed class CommandBuilderUiTests
         Set-Alias psa-build Invoke-PsaBuilderSample -Scope Global
         """);
 
-    private static void Run(PowerShellSession session, string script)
+    private static async Task RunAsync(PowerShellSession session, string script)
     {
-        using var engine = System.Management.Automation.PowerShell.Create();
-        engine.Runspace = session.NativeRunspace;
-        engine.AddScript(script);
-        engine.Invoke();
-        Assert.False(engine.HadErrors, string.Join('\n', engine.Streams.Error));
+        var token = TestContext.Current.CancellationToken;
+        var events = await session.ExecuteAsync(new ExecutionRequest(script), token);
+        await foreach (var item in events.ReadAllAsync(token))
+        {
+            Assert.IsNotType<ErrorReceivedEvent>(item);
+            if (item is ExecutionCompletedEvent completed) Assert.Empty(completed.Summary.Errors);
+        }
     }
 }

@@ -200,6 +200,8 @@
                 <MenuItem x:Name="CommandBuilderMenuItem" Header="Build Command..." Click="OnCommandBuilderClick"/>
                 <MenuItem x:Name="CommandHistoryMenuItem" Header="Command History..." Click="OnCommandHistoryClick"
                           IsEnabled="{Binding !!SelectedRunspace}" InputGesture="Ctrl+Alt+R"/>
+                <MenuItem x:Name="CommandHistorySettingsMenuItem" Header="Command History Settings..." Click="OnCommandHistorySettingsClick"
+                          IsEnabled="{Binding CanManageSavedCommandHistory}"/>
                 <MenuItem x:Name="OutputHistoryMenuItem" Header="Output History..." Click="OnOutputHistoryClick"
                           IsEnabled="{Binding SelectedRunspace.HasOutputHistory}"/>
                 <MenuItem x:Name="ConsoleScrollingMenuItem" Header="{Binding SelectedRunspace.ConsoleScrollMenuLabel}"

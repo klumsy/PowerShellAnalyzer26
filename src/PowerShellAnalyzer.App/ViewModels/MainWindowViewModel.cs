@@ -69,6 +69,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IWorkspaceSessionStore workspaceSessionStore,
         IDebuggerWatchWorkspaceStore watchWorkspaceStore,
         IRecentWorkspaceStore recentWorkspaceStore,
+        ISavedCommandHistoryStore savedCommandHistoryStore,
         IXmlPresentationService xmlPresentationService,
         IBreakpointWorkspaceStore breakpointWorkspaceStore,
         IEditorAliasPreferenceStore editorAliasPreferenceStore,
@@ -109,6 +110,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceSessionStore = workspaceSessionStore;
         _watchWorkspaceStore = watchWorkspaceStore;
         _recentWorkspaceStore = recentWorkspaceStore;
+        _savedCommandHistoryStore = savedCommandHistoryStore;
         WorkspaceSessionEnabled = workspaceSessionPersistence == WorkspaceSessionPersistence.Enabled;
         ToggleWorkspaceCrashRecoveryCommand = new AsyncRelayCommand(ToggleCrashRecoveryAsync, CanToggleCrashRecovery);
         _xmlPresentationService = xmlPresentationService;
@@ -539,14 +541,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
 
     internal bool IsProfileWritePending => !_breakpointWorkspaceWrite.IsCompleted || !_editorPreferenceWrite.IsCompleted ||
-        !_recentWorkspaceWrite.IsCompleted || !_watchWorkspaceWrite.IsCompleted || !_watchWorkspacePreferenceWrite.IsCompleted;
+        !_recentWorkspaceWrite.IsCompleted || !_watchWorkspaceWrite.IsCompleted || !_watchWorkspacePreferenceWrite.IsCompleted ||
+        !_savedHistoryWrite.IsCompleted || !_savedHistorySettingsWrite.IsCompleted || _changingSavedHistory;
 
     internal async Task FlushProfileWritesAsync()
     {
         do
         {
             await Task.WhenAll(_breakpointWorkspaceWrite, _editorPreferenceWrite, _recentWorkspaceWrite,
-                _watchWorkspaceWrite, _watchWorkspacePreferenceWrite);
+                _watchWorkspaceWrite, _watchWorkspacePreferenceWrite, _savedHistoryWrite, _savedHistorySettingsWrite);
         } while (IsProfileWritePending);
     }
 
@@ -566,7 +569,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await Task.WhenAll(ownedCleanup, _breakpointWorkspaceWrite, _editorPreferenceWrite,
                 _workspaceRecoveryWrite, _workspaceRecoveryPreferenceWrite, _recentWorkspaceWrite,
-                _watchWorkspaceWrite, _watchWorkspacePreferenceWrite).ConfigureAwait(false);
+                _watchWorkspaceWrite, _watchWorkspacePreferenceWrite, _savedHistoryWrite, _savedHistorySettingsWrite).ConfigureAwait(false);
         }
         finally
         {
@@ -1017,7 +1020,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await RunAgainstRunspaceAsync(
             runspace,
             new ExecutionRequest(commandText, ExecutionKind.SingleLine, commandText, null, AddToHistory: true),
-            submittedDraft: commandText).ConfigureAwait(false);
+            submittedDraft: commandText, savedHistoryPolicy: CaptureSavedHistoryPolicy()).ConfigureAwait(false);
     }
 
     private async Task SubmitDebuggerConsoleCommandAsync(RunspaceTabViewModel runspace, DebuggerConsoleRequest request)
@@ -1666,7 +1669,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private async Task RunAgainstRunspaceAsync(RunspaceTabViewModel runspace, ExecutionRequest request, string? submittedDraft = null,
-        DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null, bool startupProfile = false)
+        DebugEntry? debugEntry = null, PendingDebugRestart? restarting = null, bool startupProfile = false, long? savedHistoryPolicy = null)
     {
         if (_isDisposing || runspace.IsRetired || (runspace.IsStartingProfile && !startupProfile)) return;
         Interlocked.Increment(ref _sourceRunIntent);
@@ -1721,6 +1724,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.PendingHostPrompt = null;
             runspace.ResetInspectorDebuggerReveal();
             BeginTranscriptCommandBlock(runspace, startupProfile ? "Runspace startup profile" : request.ScriptText);
+            if (savedHistoryPolicy is { } policy) SaveSubmittedCommand(runspace, request.ScriptText, policy);
             runspace.IsBusy = true;
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
             if (ReferenceEquals(SelectedRunspace, runspace)) StatusText = runspace.StatusText;

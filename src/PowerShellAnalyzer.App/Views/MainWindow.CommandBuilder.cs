@@ -17,7 +17,7 @@ public partial class MainWindow
 
     private async void OnCommandBuilderClick(object? sender, RoutedEventArgs e)
     {
-        if (!IsVisible || _commandHistoryWindow is not null || _historyScriptBuilder is not null ||
+        if (!IsVisible || _commandHistoryWindow is not null || _historyScriptBuilder is not null || _commandHistorySettings is not null ||
             _commandBuilderWindow is not null || DataContext is not MainWindowViewModel { SelectedRunspace: { } runspace } owner ||
             !CanBuildCommand(runspace))
             return;
