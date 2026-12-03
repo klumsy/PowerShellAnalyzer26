@@ -48,17 +48,19 @@ public sealed class ExplorerActivationUiTests
         Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
         Assert.Equal(string.Join(Environment.NewLine, workspace.Alpha, workspace.Beta), await window.Clipboard!.TryGetTextAsync());
         Press(window, Key.X, PhysicalKey.X, RawInputModifiers.Control);
-        Assert.False(vm.HasExplorerTransfer);
+        Assert.True(vm.HasExplorerCut);
+        Assert.Equal("2 items", vm.ExplorerTransferName);
+        vm.ClearExplorerTransfer();
         Press(window, Key.F2, PhysicalKey.F2);
         Assert.Empty(window.OwnedWindows);
         ClickExplorerRow(betaRow, MouseButton.Right);
         ContextMenu? menu = null;
         await UiTestHost.WaitForAsync(() => (menu = betaRow.ContextMenu) is { IsOpen: true });
         var menuItems = menu!.ItemsSource!.OfType<MenuItem>().ToArray();
-        Assert.Equal(["Open Selected Files (2)", "Copy Selected Items", "Copy Paths", "Copy Relative Paths", "Clear Multi-Selection"],
+        Assert.Equal(["Open Selected Files (2)", "Cut Selected Items", "Copy Selected Items", "Copy Paths", "Copy Relative Paths", "Clear Multi-Selection"],
             menuItems.Select(action => (string?)action.Header));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-multi-selection.png", shell.ContentRoot)));
-        ClickExplorerMenuItem(menuItems[3]);
+        ClickExplorerMenuItem(Assert.Single(menuItems, item => Equals(item.Header, "Copy Relative Paths")));
         await UiTestHost.WaitForAsync(() => !menu.IsOpen);
         Assert.Equal(string.Join(Environment.NewLine, "alpha.ps1", "beta.ps1"), await window.Clipboard.TryGetTextAsync());
 

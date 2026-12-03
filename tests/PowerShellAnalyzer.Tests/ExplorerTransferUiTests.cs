@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
@@ -16,6 +18,225 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerTransferUiTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [AvaloniaFact]
+    public async Task MixedCutMovesTheFolderOnceAndRetargetsBothDraftsAndBreakpoints()
+    {
+        using var files = new Fixture();
+        const string savedNotes = "Write-Output 'Release notes'\n";
+        var notes = Path.Combine(files.Root, "Release Notes.ps1");
+        var destinationFolder = Path.Combine(files.Archive, "Plans");
+        var destinationScript = Path.Combine(destinationFolder, "Deploy.ps1");
+        var destinationNotes = Path.Combine(files.Archive, "Release Notes.ps1");
+        await File.WriteAllTextAsync(notes, savedNotes, Token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        window.Width = 930;
+        window.Height = 650;
+        window.SetSidebarPaneWidth(180);
+        await vm.OpenFolderAsync(files.Root, Token);
+        var (tree, bar) = GetExplorer(window);
+        var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
+        var archive = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Archive);
+        var entry = Assert.Single(vm.FileExplorerItems, item => item.FullPath == notes);
+        plans.IsExpanded = true;
+        await UiTestHost.WaitForAsync(() => plans.ChildrenLoaded);
+        var child = Assert.Single(plans.Children, item => item.FullPath == files.SourceFile);
+
+        await vm.OpenDocumentFromPathAsync(files.SourceFile, Token);
+        var script = vm.SelectedDocument!;
+        script.CaretLine = 1;
+        await vm.ToggleBreakpointCommand.ExecuteAsync(null);
+        script.Text += "\n# Deploy draft";
+        await vm.OpenDocumentFromPathAsync(notes, Token);
+        var notesDocument = vm.SelectedDocument!;
+        var runspace = Assert.Single(vm.Runspaces);
+        await runspace.Session.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", sourcePath: notes, cancellationToken: Token);
+        notesDocument.Text += "# Notes draft";
+        var documents = vm.Documents.ToArray();
+        var breakpoints = runspace.Session.GetBreakpointSnapshot();
+
+        await FocusAsync(tree, vm, plans);
+        SelectAdditionally(window, Assert.IsType<TreeViewItem>(FindRow(tree, child)));
+        var notesRow = Assert.IsType<TreeViewItem>(FindRow(tree, entry));
+        SelectAdditionally(window, notesRow);
+        await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 3);
+        await UiTestHost.WaitForAsync(() => HeadingFits("3 selected"));
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => notesRow.ContextMenu is { IsOpen: true });
+        Click(Assert.Single(notesRow.ContextMenu!.Items.OfType<MenuItem>(), action => Equals(action.Header, "Cut Selected Items")));
+        await UiTestHost.WaitForAsync(() => bar.IsEffectivelyVisible && vm.ExplorerTransferName == "2 items");
+        Assert.Equal("CUT", vm.ExplorerTransferLabel);
+        Assert.Equal(string.Join(Environment.NewLine, files.Plans, notes), vm.ExplorerTransferHint);
+        Assert.True(File.Exists(files.SourceFile));
+        Assert.Contains("cut", bar.Classes);
+
+        await FocusAsync(tree, vm, archive);
+        await UiTestHost.WaitForAsync(() => HeadingFits("Explorer"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-batch-cut-180.png", shell.ContentRoot)));
+        Press(window, Key.V, PhysicalKey.V, PasteModifier());
+        await UiTestHost.WaitForAsync(() => !vm.HasExplorerTransfer && vm.SelectedFileExplorerItem?.FullPath == destinationFolder);
+        Assert.StartsWith("Moved 2 items to Archive.", vm.StatusText);
+        Assert.Contains("Moved 2 workspace breakpoints.", vm.StatusText);
+        Assert.True(archive.IsExpanded);
+        Assert.True(Assert.Single(archive.Children, item => item.FullPath == destinationFolder).IsExpanded);
+        Assert.False(Directory.Exists(files.Plans));
+        Assert.False(File.Exists(notes));
+        Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(destinationScript, Token));
+        Assert.Equal(savedNotes, await File.ReadAllTextAsync(destinationNotes, Token));
+        Assert.Equal(documents, vm.Documents);
+        Assert.Same(notesDocument, vm.SelectedDocument);
+        Assert.Equal(destinationScript, script.SourcePath);
+        Assert.Equal(destinationNotes, notesDocument.SourcePath);
+        Assert.True(script.IsDirty && notesDocument.IsDirty);
+        Assert.EndsWith("# Deploy draft", script.Text);
+        Assert.EndsWith("# Notes draft", notesDocument.Text);
+        var moved = runspace.Session.GetBreakpointSnapshot().ToDictionary(point => point.Id);
+        Assert.All(breakpoints, point => Assert.Equal(point with
+        {
+            Path = point.Kind == BreakpointKind.Line ? destinationScript : destinationNotes
+        }, moved[point.Id]));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-batch-moved-180.png", shell.ContentRoot)));
+
+        bool HeadingFits(string text)
+        {
+            var heading = UiTestHost.FindRequiredDescendant<TextBlock>(window, "ExplorerHeading");
+            using var full = new TextLayout(text, new Typeface(heading.FontFamily, heading.FontStyle, heading.FontWeight, heading.FontStretch),
+                heading.FontSize, heading.Foreground);
+            return heading.Text == text && heading.Bounds.Width >= full.WidthIncludingTrailingWhitespace;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task KeyboardCutAndRootPasteMoveBothSelectedFilesWithoutOpeningThem()
+    {
+        using var files = new Fixture();
+        var notes = Path.Combine(files.Plans, "Notes.ps1");
+        await File.WriteAllTextAsync(notes, "Notes", Token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        var documents = vm.Documents.ToArray();
+        await vm.OpenFolderAsync(files.Root, Token);
+        var (tree, _) = GetExplorer(window);
+        var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
+        plans.IsExpanded = true;
+        await UiTestHost.WaitForAsync(() => plans.ChildrenLoaded);
+        var script = Assert.Single(plans.Children, item => item.FullPath == files.SourceFile);
+        var note = Assert.Single(plans.Children, item => item.FullPath == notes);
+        await FocusAsync(tree, vm, script);
+        SelectAdditionally(window, Assert.IsType<TreeViewItem>(FindRow(tree, note)));
+        await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 2);
+        Press(window, Key.X, PhysicalKey.X, PasteModifier());
+        Assert.True(vm.HasExplorerCut);
+        Assert.Equal("2 items", vm.ExplorerTransferName);
+        Click(UiTestHost.FindRequiredDescendant<Button>(window, "ExplorerPasteRoot"));
+        await UiTestHost.WaitForAsync(() => !vm.HasExplorerTransfer);
+        Assert.StartsWith("Moved 2 items to workspace root.", vm.StatusText);
+        Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(Path.Combine(files.Root, "Deploy.ps1"), Token));
+        Assert.Equal("Notes", await File.ReadAllTextAsync(Path.Combine(files.Root, "Notes.ps1"), Token));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(files.Plans));
+        Assert.Equal(documents, vm.Documents);
+    }
+
+    [AvaloniaFact]
+    public async Task BatchMovePreflightsTheWholeSetAndKeepsAnUnappliedCutForAnotherDestination()
+    {
+        using var files = new Fixture();
+        var notes = Path.Combine(files.Root, "Notes.ps1");
+        var duplicate = Path.Combine(files.Root, "Deploy.ps1");
+        await File.WriteAllTextAsync(notes, "Notes", Token);
+        await File.WriteAllTextAsync(duplicate, "Second Deploy", Token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(files.Root, Token);
+        var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
+        var archive = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Archive);
+        var note = Assert.Single(vm.FileExplorerItems, item => item.FullPath == notes);
+        var other = Assert.Single(vm.FileExplorerItems, item => item.FullPath == duplicate);
+        plans.IsExpanded = true;
+        await UiTestHost.WaitForAsync(() => plans.ChildrenLoaded);
+        var script = Assert.Single(plans.Children, item => item.FullPath == files.SourceFile);
+
+        Assert.True(vm.StageExplorerTransferSelection([script, other], cut: true));
+        await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(archive))();
+        Assert.Contains("More than one selected item", vm.StatusText);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
+
+        Assert.True(vm.StageExplorerTransferSelection([plans, note], cut: true));
+        await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(plans))();
+        Assert.Contains("outside Plans", vm.StatusText);
+        await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(null))();
+        Assert.Contains("already in the destination", vm.StatusText);
+
+        Assert.True(vm.StageExplorerTransferSelection([note, script], cut: true));
+        await File.WriteAllTextAsync(files.ArchivedFile, "Do not overwrite", Token);
+        await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(archive))();
+        Assert.Contains("Nothing was moved", vm.StatusText);
+        Assert.Equal("Do not overwrite", await File.ReadAllTextAsync(files.ArchivedFile, Token));
+        Assert.True(vm.HasExplorerCut);
+        File.Delete(files.ArchivedFile);
+        File.Delete(files.SourceFile);
+        await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(archive))();
+        Assert.Contains("is missing or has changed type", vm.StatusText);
+        Assert.True(File.Exists(notes));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchMoveKeepsCommittedItemsAndDoesNotRevealOverANewerSelection(bool cancel)
+    {
+        using var files = new Fixture();
+        var notes = Path.Combine(files.Root, "Notes.ps1");
+        var other = Path.Combine(files.Root, "Retain.ps1");
+        await File.WriteAllTextAsync(notes, "Notes", Token);
+        await File.WriteAllTextAsync(other, "Keep selection", Token);
+        var gated = new GatedEntryMove("Plans");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(gated));
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        await vm.OpenFolderAsync(files.Root, Token);
+        var (tree, bar) = GetExplorer(window);
+        var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
+        var archive = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Archive);
+        var note = Assert.Single(vm.FileExplorerItems, item => item.FullPath == notes);
+        var retain = Assert.Single(vm.FileExplorerItems, item => item.FullPath == other);
+        await vm.OpenDocumentFromPathAsync(notes, Token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "Unsaved notes";
+        Assert.True(vm.StageExplorerTransferSelection([note, plans], cut: true));
+        await FocusAsync(tree, vm, archive);
+        Press(window, Key.V, PhysicalKey.V, PasteModifier());
+        await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.True(vm.IsExplorerTransferRunning);
+        var published = Path.Combine(files.Archive, "Notes.ps1");
+        Assert.Equal("Notes", await File.ReadAllTextAsync(published, Token));
+        Assert.Equal(published, draft.SourcePath);
+        await FocusAsync(tree, vm, retain);
+        if (cancel)
+        {
+            Press(window, Key.Escape, PhysicalKey.Escape);
+            await gated.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.Combine(files.Archive, "Plans"));
+            gated.Finish.TrySetResult();
+        }
+        await UiTestHost.WaitForAsync(() => !vm.IsExplorerTransferRunning && !bar.IsEffectivelyVisible);
+
+        Assert.StartsWith("Moved 1 of 2 items.", vm.StatusText);
+        Assert.Contains(cancel ? "Move canceled" : "Could not move Plans", vm.StatusText);
+        Assert.False(File.Exists(notes));
+        Assert.True(File.Exists(files.SourceFile));
+        Assert.Equal("Unsaved notes", draft.Text);
+        Assert.Same(retain, vm.SelectedFileExplorerItem);
+        Assert.False(archive.IsExpanded);
+    }
 
     [AvaloniaFact]
     public async Task SelectedFolderAndFileCopyTogetherWithoutDuplicatingSelectedDescendantsOrSavingDrafts()
@@ -60,7 +281,7 @@ public sealed class ExplorerTransferUiTests
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-copy-selection.png", shell.ContentRoot)));
         Press(window, Key.V, PhysicalKey.V, PasteModifier());
         await UiTestHost.WaitForAsync(() => vm.StatusText.StartsWith("Copied 2 items to Archive.", StringComparison.Ordinal)
-            && !vm.IsExplorerCopyRunning);
+            && !vm.IsExplorerTransferRunning);
         Assert.True(archive.IsExpanded);
         var copied = Path.Combine(files.Archive, "Plans");
         Assert.Equal(Fixture.Saved, await File.ReadAllTextAsync(Path.Combine(copied, "Deploy.ps1"), Token));
@@ -99,17 +320,17 @@ public sealed class ExplorerTransferUiTests
         var note = Assert.Single(vm.FileExplorerItems, item => item.FullPath == notes);
         var other = Assert.Single(vm.FileExplorerItems, item => item.FullPath == duplicate);
 
-        Assert.True(vm.StageExplorerCopySelection([deploy, other]));
+        Assert.True(vm.StageExplorerTransferSelection([deploy, other]));
         await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(archive))();
         Assert.Contains("More than one selected item", vm.StatusText);
         Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
 
-        Assert.True(vm.StageExplorerCopySelection([note, plans]));
+        Assert.True(vm.StageExplorerTransferSelection([note, plans]));
         await Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(plans))();
         Assert.Contains("outside Plans", vm.StatusText);
         Assert.Equal(files.SourceFile, Assert.Single(Directory.EnumerateFileSystemEntries(files.Plans)));
 
-        Assert.True(vm.StageExplorerCopySelection([note, deploy]));
+        Assert.True(vm.StageExplorerTransferSelection([note, deploy]));
         var paste = Assert.IsType<Func<Task>>(vm.CaptureExplorerPaste(archive));
         await File.WriteAllTextAsync(files.ArchivedFile, "Do not overwrite", Token);
         await paste();
@@ -143,11 +364,11 @@ public sealed class ExplorerTransferUiTests
         var plans = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Plans);
         var archive = Assert.Single(vm.FileExplorerItems, item => item.FullPath == files.Archive);
         var note = Assert.Single(vm.FileExplorerItems, item => item.FullPath == notes);
-        Assert.True(vm.StageExplorerCopySelection([note, plans]));
+        Assert.True(vm.StageExplorerTransferSelection([note, plans]));
         await FocusAsync(tree, vm, archive);
         Press(window, Key.V, PhysicalKey.V, PasteModifier());
         await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
-        Assert.True(vm.IsExplorerCopyRunning);
+        Assert.True(vm.IsExplorerTransferRunning);
         var finished = Path.Combine(files.Archive, "Notes.ps1");
         Assert.Equal("Notes", await File.ReadAllTextAsync(finished, Token));
         if (cancel)
@@ -156,7 +377,7 @@ public sealed class ExplorerTransferUiTests
             await gated.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
         }
         else gated.Finish.TrySetResult(false);
-        await UiTestHost.WaitForAsync(() => !vm.IsExplorerCopyRunning);
+        await UiTestHost.WaitForAsync(() => !vm.IsExplorerTransferRunning);
         Assert.StartsWith("Copied 1 of 2 items.", vm.StatusText);
         Assert.Contains(cancel ? "Copy canceled" : "The target appeared", vm.StatusText);
         Assert.Equal(finished, Assert.Single(Directory.EnumerateFileSystemEntries(files.Archive)));
@@ -193,7 +414,7 @@ public sealed class ExplorerTransferUiTests
         SelectAdditionally(window, noteRow);
         await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 2);
         gated.Finish.TrySetResult(true);
-        await UiTestHost.WaitForAsync(() => !vm.IsExplorerCopyRunning);
+        await UiTestHost.WaitForAsync(() => !vm.IsExplorerTransferRunning);
 
         Assert.StartsWith("Copied 2 items to Archive.", vm.StatusText);
         Assert.Equal("Notes", await File.ReadAllTextAsync(Path.Combine(files.Archive, "Notes.ps1"), Token));
@@ -353,6 +574,33 @@ public sealed class ExplorerTransferUiTests
         Assert.False(bar.IsEffectivelyVisible);
         Assert.False(vm.HasExplorerTransfer);
         Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
+    }
+
+    private sealed class GatedEntryMove(string gatedName) : IWorkspaceFileService
+    {
+        private readonly WorkspaceFileService _inner = new();
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task MoveWorkspaceEntryAsync(string root, IReadOnlyList<string> from, IReadOnlyList<string> to,
+            string name, bool directory, CancellationToken token)
+        {
+            if (name == gatedName)
+            {
+                Started.TrySetResult();
+                try { await Finish.Task.WaitAsync(token); }
+                finally { if (token.IsCancellationRequested) Canceled.TrySetResult(); }
+            }
+            await _inner.MoveWorkspaceEntryAsync(root, from, to, name, directory, token);
+        }
+
+        public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string path, CancellationToken token) => _inner.GetEntriesAsync(path, token);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken token) => _inner.ReadAllTextAsync(path, token);
+        public Task WriteAllTextAsync(string path, string content, CancellationToken token) => _inner.WriteAllTextAsync(path, content, token);
+        public Task<WorkspaceFileWriteResult> WriteExistingTextIfUnchangedAsync(string path, string expected, string text, CancellationToken token) =>
+            _inner.WriteExistingTextIfUnchangedAsync(path, expected, text, token);
+        public Task CreateNewTextAsync(string path, string text, CancellationToken token) => _inner.CreateNewTextAsync(path, text, token);
     }
 
     private sealed class CancelableFolderCopy : IWorkspaceFileService

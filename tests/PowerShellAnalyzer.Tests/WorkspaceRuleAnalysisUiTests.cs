@@ -41,6 +41,7 @@ public sealed class WorkspaceRuleAnalysisUiTests
             var draft = owner.SelectedDocument!;
             draft.Text = "# Unsaved relay check\ngci";
             var runspace = owner.SelectedRunspace!;
+            await UiTestHost.WaitForAsync(() => runspace.ConsoleTranscript.StartsWith("PSA26>", StringComparison.Ordinal));
             var transcript = runspace.ConsoleTranscript;
 
             var dialog = OpenProblems(window);

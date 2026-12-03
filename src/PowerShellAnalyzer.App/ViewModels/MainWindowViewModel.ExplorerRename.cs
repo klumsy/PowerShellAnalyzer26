@@ -66,7 +66,7 @@ public sealed partial class MainWindowViewModel
                         return;
                     }
 
-                    var breakpointNote = await CompleteExplorerRelocationAsync(relocation, breakpointPlans);
+                    var breakpointNote = (await CompleteExplorerRelocationAsync(relocation, breakpointPlans)).Message;
                     if (!_isDisposing && request == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
                     {
                         RefreshFileExplorerCommand.Cancel();

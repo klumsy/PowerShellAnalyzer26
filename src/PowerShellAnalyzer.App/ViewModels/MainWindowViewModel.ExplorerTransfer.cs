@@ -4,17 +4,18 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal const int ExplorerCopyLimit = 24;
+    internal const int ExplorerTransferLimit = 24;
     private ExplorerTransfer? _explorerTransfer;
-    private CancellationTokenSource? _explorerCopyCancellation;
+    private CancellationTokenSource? _explorerTransferCancellation;
 
     public bool HasExplorerTransfer => _explorerTransfer is not null;
-    public string ExplorerTransferLabel => _explorerTransfer is { Move: not null } ? "CUT" : "COPY";
+    public bool HasExplorerCut => _explorerTransfer?.IsCut == true;
+    public string ExplorerTransferLabel => HasExplorerCut ? "CUT" : "COPY";
     public string ExplorerTransferName => _explorerTransfer is { } transfer
         ? transfer.Sources is [var single] ? single.Item.Name : $"{transfer.Sources.Length} items" : "";
     public string ExplorerTransferHint => _explorerTransfer is { } transfer
         ? string.Join(Environment.NewLine, transfer.Sources.Select(source => source.Item.FullPath)) : "";
-    internal bool IsExplorerCopyRunning => _explorerCopyCancellation is not null;
+    internal bool IsExplorerTransferRunning => _explorerTransferCancellation is not null;
 
     internal bool StageExplorerTransfer(FileExplorerItemViewModel item, bool cut)
     {
@@ -24,13 +25,13 @@ public sealed partial class MainWindowViewModel
         if (cut && move is null)
             return false;
 
-        SetExplorerTransfer(new(WorkspaceFolderPath, [source], move));
+        SetExplorerTransfer(new(WorkspaceFolderPath, [source], cut, move));
         StatusText = cut ? $"Cut {item.Name}. Paste into a workspace folder to move it." :
             $"Copied {item.Name} for pasting saved bytes inside this workspace.";
         return true;
     }
 
-    internal bool StageExplorerCopySelection(IReadOnlyList<FileExplorerItemViewModel> selected)
+    internal bool StageExplorerTransferSelection(IReadOnlyList<FileExplorerItemViewModel> selected, bool cut = false)
     {
         if (_documentFileOperationInProgress || selected.Count == 0) return false;
         var items = selected.DistinctBy(item => item.FullPath, ExplorerPathComparer).ToArray();
@@ -40,15 +41,17 @@ public sealed partial class MainWindowViewModel
         {
             if (CaptureExplorerTransferSource(item) is not { } source) return false;
             if (HasSelectedAncestor(item.FullPath)) continue;
-            if (sources.Count == ExplorerCopyLimit)
+            if (sources.Count == ExplorerTransferLimit)
             {
-                StatusText = $"Copy up to {ExplorerCopyLimit} top-level Explorer items at a time.";
+                StatusText = $"{(cut ? "Cut" : "Copy")} up to {ExplorerTransferLimit} top-level Explorer items at a time.";
                 return false;
             }
             sources.Add(source);
         }
-        SetExplorerTransfer(new(WorkspaceFolderPath, sources.ToArray(), null));
-        StatusText = $"Copied {sources.Count} {(sources.Count == 1 ? "item" : "items")} for pasting saved bytes inside this workspace.";
+        SetExplorerTransfer(new(WorkspaceFolderPath, sources.ToArray(), cut));
+        var count = $"{sources.Count} {(sources.Count == 1 ? "item" : "items")}";
+        StatusText = cut ? $"Cut {count}. Paste into a workspace folder to move {(sources.Count == 1 ? "it" : "them")}."
+            : $"Copied {count} for pasting saved bytes inside this workspace.";
         return true;
 
         bool HasSelectedAncestor(string path)
@@ -67,10 +70,10 @@ public sealed partial class MainWindowViewModel
 
     internal void ClearExplorerTransfer()
     {
-        if (_explorerCopyCancellation is { IsCancellationRequested: false } copying)
+        if (_explorerTransferCancellation is { IsCancellationRequested: false } pending)
         {
-            copying.Cancel();
-            if (!_isDisposing) StatusText = "Copy cancellation requested.";
+            pending.Cancel();
+            if (!_isDisposing) StatusText = HasExplorerCut ? "Move cancellation requested." : "Copy cancellation requested.";
         }
         SetExplorerTransfer(null);
     }
@@ -81,6 +84,7 @@ public sealed partial class MainWindowViewModel
             return;
         _explorerTransfer = transfer;
         OnPropertyChanged(nameof(HasExplorerTransfer));
+        OnPropertyChanged(nameof(HasExplorerCut));
         OnPropertyChanged(nameof(ExplorerTransferLabel));
         OnPropertyChanged(nameof(ExplorerTransferName));
         OnPropertyChanged(nameof(ExplorerTransferHint));
@@ -109,7 +113,7 @@ public sealed partial class MainWindowViewModel
             {
                 ClearExplorerTransfer();
                 StatusText = transfer.Sources.Length == 1 ? "The staged Explorer item changed. Select it and cut or copy again." :
-                    "The staged Explorer selection changed. Select the items and copy them again.";
+                    "The staged Explorer selection changed. Select the items and cut or copy again.";
                 return;
             }
             if (_documentFileOperationInProgress)
@@ -118,14 +122,16 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            var error = transfer.Move is { } move ? await move(folder) : transfer.Sources is [var source]
+            var error = transfer.SingleMove is { } move ? await move(folder)
+                : transfer.IsCut ? await MoveExplorerBatchAsync(transfer, folder, parent, DestinationIsCurrent, mayRevealCopy)
+                : transfer.Sources is [var source]
                 ? await CopyExplorerEntryAsync(transfer, source, parent, mayRevealCopy)
                 : await CopyExplorerBatchAsync(transfer, folder, parent, DestinationIsCurrent, mayRevealCopy);
             if (_isDisposing || transfer.Root != WorkspaceFolderPath || !ReferenceEquals(_explorerTransfer, transfer))
                 return;
             if (error is not null)
                 StatusText = error;
-            else if (transfer.Move is not null)
+            else if (transfer.IsCut)
                 ClearExplorerTransfer();
         }
 
@@ -149,7 +155,7 @@ public sealed partial class MainWindowViewModel
         var request = Volatile.Read(ref _workspaceOpenRequest);
         string? error = null;
         using var cancellation = new CancellationTokenSource();
-        _explorerCopyCancellation = cancellation;
+        _explorerTransferCancellation = cancellation;
         try
         {
             StatusText = $"Copying {source.Item.Name}...";
@@ -177,7 +183,7 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            if (ReferenceEquals(_explorerCopyCancellation, cancellation)) _explorerCopyCancellation = null;
+            if (ReferenceEquals(_explorerTransferCancellation, cancellation)) _explorerTransferCancellation = null;
         }
         return error;
     }
@@ -191,7 +197,8 @@ public sealed partial class MainWindowViewModel
             ? _workspaceFileService.CopyWorkspaceDirectoryAsync(root, source.SourceParts[..^1], parent, source.SourceParts[^1], name, token)
             : _workspaceFileService.CopyWorkspaceFileAsync(root, source.SourceParts[..^1], parent, source.SourceParts[^1], name, token);
 
-    private sealed record ExplorerTransfer(string Root, ExplorerTransferSource[] Sources, Func<string, Task<string?>>? Move);
+    private sealed record ExplorerTransfer(string Root, ExplorerTransferSource[] Sources, bool IsCut,
+        Func<string, Task<string?>>? SingleMove = null);
     private sealed record ExplorerTransferSource(FileExplorerItemViewModel Item, string[] SourceParts, Func<bool> IsCurrent);
 
     private sealed record ExplorerCopyReveal(string Path, bool IsDirectory, string[] DestinationParent, long SelectionRevision,

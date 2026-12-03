@@ -41,7 +41,7 @@ public sealed partial class MainWindowViewModel
                 }).ToArray(), points.Count(point => !point.IsWorkspaceOwned || point.HasCustomAction));
         }).Where(plan => plan.Targets.Length != 0 || plan.ConsoleCount != 0).ToArray();
 
-    private async Task<string> CompleteExplorerRelocationAsync(ExplorerRelocation relocation, ExplorerBreakpointPlan[] plans)
+    private async Task<ExplorerRelocationSummary> CompleteExplorerRelocationAsync(ExplorerRelocation relocation, ExplorerBreakpointPlan[] plans)
     {
         var text = new Dictionary<string, string?>(ExplorerPathComparer);
         var moved = 0;
@@ -142,11 +142,7 @@ public sealed partial class MainWindowViewModel
             QueueBreakpointWorkspaceWrite();
         }
 
-        var message = moved == 0 ? "" : $" Moved {moved} workspace breakpoint{(moved == 1 ? "" : "s")}.";
-        if (unbound > 0) message += $" {unbound} {(unbound == 1 ? "needs" : "need")} source rebind.";
-        if (left > 0) message += $" {left} workspace breakpoint{(left == 1 ? "" : "s")} could not move.";
-        if (console > 0) message += " Console-authored breakpoints stay at their original paths.";
-        return message;
+        return new(moved, unbound, left, console);
 
         async Task<bool> MatchesSavedSourceAsync(ExplorerBreakpointTarget target)
         {
@@ -168,6 +164,18 @@ public sealed partial class MainWindowViewModel
             }
             return string.Equals(saved, actual, StringComparison.Ordinal);
         }
+    }
+
+    private readonly record struct ExplorerRelocationSummary(int Moved, int Unbound, int Left, int Console)
+    {
+        public static ExplorerRelocationSummary operator +(ExplorerRelocationSummary first, ExplorerRelocationSummary second) =>
+            new(first.Moved + second.Moved, first.Unbound + second.Unbound, first.Left + second.Left, first.Console + second.Console);
+
+        internal string Message =>
+            (Moved == 0 ? "" : $" Moved {Moved} workspace breakpoint{(Moved == 1 ? "" : "s")}.") +
+            (Unbound == 0 ? "" : $" {Unbound} {(Unbound == 1 ? "needs" : "need")} source rebind.") +
+            (Left == 0 ? "" : $" {Left} workspace breakpoint{(Left == 1 ? "" : "s")} could not move.") +
+            (Console == 0 ? "" : " Console-authored breakpoints stay at their original paths.");
     }
 
     private bool RemapUnopenedBreakpointSlots(ExplorerRelocation relocation)

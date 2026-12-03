@@ -108,19 +108,14 @@
     <Panel Margin="4,0">
     <Grid RowDefinitions="Auto,*" IsVisible="{Binding !ShowDocumentMap}">
       <Border BorderBrush="#273342" BorderThickness="0,0,0,1" Padding="5,3,3,4">
-        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
+        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="4">
           <TextBlock x:Name="ExplorerHeading" Text="Explorer"
                      Foreground="#DBE5EF"
                      FontWeight="SemiBold"
                      FontSize="12"
                      TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center"/>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
-            <Button x:Name="ShowDocumentMapButton" Classes="workbench icon" Click="OnShowDocumentMapClick"
-                    Background="Transparent" BorderBrush="Transparent"
-                    AutomationProperties.Name="Document Outline" ToolTip.Tip="Document Outline (Ctrl/Cmd+Shift+U)">
-              <PathIcon Data="{StaticResource OutlineIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
-            </Button>
+                     VerticalAlignment="Center" ToolTip.Tip="{Binding $self.Text}"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1">
             <Button x:Name="ExplorerQuickOpenButton" Classes="workbench icon"
                     Background="Transparent" BorderBrush="Transparent"
                     AutomationProperties.Name="Quick Open workspace file" IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"
@@ -177,13 +172,34 @@
                       ToolTip.Tip="New Folder in workspace root">
                 <PathIcon Data="{StaticResource ExplorerNewFolderIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
               </Button>
+              <Button x:Name="ShowDocumentMapButton" Classes="workbench icon" Click="OnShowDocumentMapClick"
+                      Background="Transparent" BorderBrush="Transparent"
+                      AutomationProperties.Name="Document Outline" ToolTip.Tip="Document Outline (Ctrl/Cmd+Shift+U)">
+                <PathIcon Data="{StaticResource OutlineIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+              </Button>
             </StackPanel>
           </Grid>
           <Border Grid.Row="2" Grid.ColumnSpan="2" x:Name="ExplorerTransferBar"
-                  IsVisible="{Binding HasExplorerTransfer}" Background="#162333" BorderBrush="#36516A" BorderThickness="1"
+                  IsVisible="{Binding HasExplorerTransfer}" Classes.cut="{Binding HasExplorerCut}" BorderThickness="1"
                   CornerRadius="3" Margin="0,3,0,0" Padding="4,1" ToolTip.Tip="{Binding ExplorerTransferHint}">
+            <Border.Styles>
+              <Style Selector="Border#ExplorerTransferBar">
+                <Setter Property="Background" Value="#162333"/>
+                <Setter Property="BorderBrush" Value="#36516A"/>
+              </Style>
+              <Style Selector="Border#ExplorerTransferBar.cut">
+                <Setter Property="Background" Value="#292318"/>
+                <Setter Property="BorderBrush" Value="#695536"/>
+              </Style>
+              <Style Selector="Border#ExplorerTransferBar TextBlock.transfer-label">
+                <Setter Property="Foreground" Value="#9FD5FA"/>
+              </Style>
+              <Style Selector="Border#ExplorerTransferBar.cut TextBlock.transfer-label">
+                <Setter Property="Foreground" Value="#FFD18A"/>
+              </Style>
+            </Border.Styles>
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
-              <TextBlock FontWeight="SemiBold" FontSize="10" Foreground="#9FD5FA" VerticalAlignment="Center"
+              <TextBlock Classes="transfer-label" FontWeight="SemiBold" FontSize="10" VerticalAlignment="Center"
                          Text="{Binding ExplorerTransferLabel}"/>
               <TextBlock Grid.Column="1" FontSize="11" TextTrimming="LeadingCharacterEllipsis" VerticalAlignment="Center"
                          Text="{Binding ExplorerTransferName}"/>
@@ -193,7 +209,7 @@
                 <PathIcon Data="{StaticResource ExplorerPasteIcon}" Width="12" Height="12"/>
               </Button>
               <Button Grid.Column="3" Classes="workbench icon" Width="20" Padding="2"
-                      AutomationProperties.Name="Clear staged Explorer items" ToolTip.Tip="Clear staged items or cancel an active copy"
+                      AutomationProperties.Name="Clear staged Explorer items" ToolTip.Tip="Clear staged items or cancel an active transfer"
                       Click="OnClearExplorerTransferClick" GettingFocus="OnExplorerActionGettingFocus">
                 <PathIcon Data="{StaticResource ExplorerClearIcon}" Width="11" Height="11"/>
               </Button>
@@ -207,7 +223,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Ctrl/Cmd+click toggles selection and Shift+click or Shift+Up/Down selects a range. Enter opens selected files. Ctrl/Cmd+C stages items to copy; select one destination and press Ctrl/Cmd+V. Ctrl/Cmd+Shift+C copies paths. Use single selection to drag, rename, cut or move to Trash."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Ctrl/Cmd+click toggles selection and Shift+click or Shift+Up/Down selects a range. Enter opens selected files. Ctrl/Cmd+C copies and Ctrl/Cmd+X cuts items; select one destination and press Ctrl/Cmd+V. Ctrl/Cmd+Shift+C copies paths. Use single selection to drag, rename or move to Trash."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 SelectionMode="Multiple"
                 ItemsSource="{Binding FileExplorerItems}"
@@ -282,17 +298,20 @@
         <TextBlock Text="Use New Script or New Folder to get started."
                    IsVisible="{Binding #ExplorerWorkspaceRoot.IsVisible}"
                    FontSize="11" Foreground="#9AA9BA" TextWrapping="Wrap"/>
-        <Button x:Name="ExplorerOpenFolderButton"
-                Classes="workbench toolbar"
-                HorizontalAlignment="Left"
-                Click="OnOpenFolderClick"
-                AutomationProperties.Name="Open folder"
-                ToolTip.Tip="Open folder (Ctrl+Shift+O)">
-          <StackPanel Orientation="Horizontal" Spacing="5">
-            <PathIcon Width="12" Height="12" Foreground="#CFB17C" Data="{StaticResource ExplorerFolderIcon}"/>
-            <TextBlock Text="Open Folder"/>
-          </StackPanel>
-        </Button>
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <Button x:Name="ExplorerOpenFolderButton" Classes="workbench toolbar" Click="OnOpenFolderClick"
+                  AutomationProperties.Name="Open folder" ToolTip.Tip="Open folder (Ctrl+Shift+O)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <PathIcon Width="12" Height="12" Foreground="#CFB17C" Data="{StaticResource ExplorerFolderIcon}"/>
+              <TextBlock Text="Open Folder"/>
+            </StackPanel>
+          </Button>
+          <Button Classes="workbench icon" IsVisible="{Binding !#ExplorerWorkspaceRoot.IsVisible}" Click="OnShowDocumentMapClick"
+                  Background="Transparent" BorderBrush="Transparent" AutomationProperties.Name="Document Outline"
+                  ToolTip.Tip="Document Outline (Ctrl/Cmd+Shift+U)">
+            <PathIcon Data="{StaticResource OutlineIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
+          </Button>
+        </StackPanel>
       </StackPanel>
     </Grid>
     <Grid RowDefinitions="Auto,*" IsVisible="{Binding ShowDocumentMap}">

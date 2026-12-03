@@ -15,7 +15,7 @@ public sealed partial class MainWindowViewModel
     private Task RefreshFileExplorerAsync(CancellationToken cancellationToken) => RefreshFileExplorerAsync(cancellationToken, null);
 
     private async Task RefreshFileExplorerAsync(CancellationToken cancellationToken, ExplorerRelocation? move,
-        ExplorerAutomaticRefresh? automatic = null, ExplorerCopyReveal? copy = null)
+        ExplorerAutomaticRefresh? automatic = null, ExplorerCopyReveal? copy = null, ExplorerMoveBatchReveal? batch = null)
     {
         if (!CanRefreshFileExplorer())
         {
@@ -26,11 +26,13 @@ public sealed partial class MainWindowViewModel
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var treeRevision = _workspaceTreeRevision;
         var refreshRevision = ++_explorerRefreshRevision;
+        var moves = batch?.Moves ?? (move is null ? [] : [move]);
+        var firstMove = moves.FirstOrDefault();
         var knownDirectories = automatic?.Directories ?? EnumerateFileExplorerItems(FileExplorerItems)
             .Where(item => item.IsDirectory && (item.IsExpanded || item.ChildrenLoaded ||
                 item.LoadState is FileExplorerLoadState.Loading or FileExplorerLoadState.Error))
-            .Select(item => move?.Map(item.FullPath) ?? item.FullPath).ToHashSet(ExplorerPathComparer);
-        if ((move?.DestinationParent ?? copy?.DestinationParent) is { } destinationParent)
+            .Select(item => Map(item.FullPath)).ToHashSet(ExplorerPathComparer);
+        if ((firstMove?.DestinationParent ?? copy?.DestinationParent) is { } destinationParent)
         {
             var directory = root;
             foreach (var part in destinationParent)
@@ -52,16 +54,18 @@ public sealed partial class MainWindowViewModel
                 }
 
                 var selection = SelectedFileExplorerItem;
-                var revealMove = move is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == move.SelectionRevision;
+                var selectedMove = selection is null ? null : moves.FirstOrDefault(entry => entry.Contains(selection.FullPath));
+                var revealMove = firstMove is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == firstMove.SelectionRevision &&
+                    batch?.MayReveal() != false;
                 var revealCopy = copy is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == copy.SelectionRevision &&
                     copy.MayReveal?.Invoke() != false;
-                var useDestination = revealMove && (selection is null || !move!.Contains(selection.FullPath));
-                var targetPath = revealCopy ? copy!.Path : useDestination ? move!.To :
-                    selection is null ? null : move?.Map(selection.FullPath) ?? selection.FullPath;
-                var targetIsDirectory = revealCopy ? copy!.IsDirectory : useDestination ? move!.IsDirectory : selection?.IsDirectory;
-                var expanded = move is null ? null : EnumerateFileExplorerItems(FileExplorerItems)
-                    .Where(item => item.IsDirectory && item.IsExpanded && move.Contains(item.FullPath))
-                    .Select(item => move.Map(item.FullPath)).ToHashSet(ExplorerPathComparer);
+                var useDestination = revealMove && selectedMove is null;
+                var targetPath = revealCopy ? copy!.Path : useDestination ? firstMove!.To :
+                    selection is null ? null : selectedMove?.Map(selection.FullPath) ?? selection.FullPath;
+                var targetIsDirectory = revealCopy ? copy!.IsDirectory : useDestination ? firstMove!.IsDirectory : selection?.IsDirectory;
+                var expanded = firstMove is null ? null : EnumerateFileExplorerItems(FileExplorerItems)
+                    .Where(item => item.IsDirectory && item.IsExpanded && moves.Any(entry => entry.Contains(item.FullPath)))
+                    .Select(item => Map(item.FullPath)).ToHashSet(ExplorerPathComparer);
                 // A reveal still resolving old row references must not select a removed row.
                 var revealRevision = ++_fileExplorerRevealRevision;
                 ReconcileExplorerDirectory(FileExplorerItems, snapshot.Listings[root], snapshot.Listings);
@@ -110,7 +114,7 @@ public sealed partial class MainWindowViewModel
                 };
                 if (automatic is null)
                 {
-                    var fileAction = move is null ? copy?.Status : MovedStatus(move);
+                    var fileAction = GetFileAction();
                     StatusText = fileAction is null ? refreshed : fileAction + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
                 }
                 SyncExplorerWatches();
@@ -125,7 +129,7 @@ public sealed partial class MainWindowViewModel
             {
                 if (automatic is null && IsCurrent())
                 {
-                    var fileAction = move is null ? copy?.Status : MovedStatus(move);
+                    var fileAction = GetFileAction();
                     StatusText = (fileAction is null ? "" : fileAction + " ") + $"Could not refresh Explorer: {error.Message}";
                 }
             });
@@ -134,6 +138,10 @@ public sealed partial class MainWindowViewModel
         bool IsCurrent() => !_isDisposing && !cancellationToken.IsCancellationRequested && root == WorkspaceFolderPath &&
             treeRevision == _workspaceTreeRevision && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) &&
             (automatic is null || refreshRevision == _explorerRefreshRevision && automatic.IsCurrent());
+
+        string Map(string path) => moves.FirstOrDefault(entry => entry.Contains(path))?.Map(path) ?? path;
+
+        string? GetFileAction() => batch?.Status ?? (move is null ? copy?.Status : MovedStatus(move));
 
         string MovedStatus(ExplorerRelocation relocation) => $"Moved {Path.GetFileName(relocation.From)} to " +
             $"{(relocation.DestinationParent.Length == 0 ? "workspace root" : Path.GetRelativePath(root, Path.GetDirectoryName(relocation.To)!))}." +

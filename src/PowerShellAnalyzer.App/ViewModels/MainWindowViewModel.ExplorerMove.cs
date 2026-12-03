@@ -91,7 +91,7 @@ public sealed partial class MainWindowViewModel
                     {
                         RefreshFileExplorerCommand.Cancel();
                         _fileExplorerRevealRevision++;
-                        await RefreshFileExplorerAsync(CancellationToken.None, relocation with { BreakpointNote = breakpointNote });
+                        await RefreshFileExplorerAsync(CancellationToken.None, relocation with { BreakpointNote = breakpointNote.Message });
                     }
                 }
                 finally

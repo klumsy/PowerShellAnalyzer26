@@ -66,7 +66,7 @@ public partial class WorkbenchSidebarView
             return false;
 
         var command = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
-        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && owner.IsExplorerCopyRunning)
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && owner.IsExplorerTransferRunning)
         {
             owner.ClearExplorerTransfer();
             return e.Handled = true;
@@ -109,24 +109,24 @@ public partial class WorkbenchSidebarView
             return e.Handled = OpenExplorerRowMenu(row, item, owner, fromPointer: false);
 
         var open = e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None };
-        var stageCopy = command && e.Key == Key.C;
+        var stage = command && e.Key is Key.C or Key.X;
         var copyPath = e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or
             (KeyModifiers.Meta | KeyModifiers.Shift);
-        if (open || stageCopy || copyPath)
+        if (open || stage || copyPath)
         {
             e.Handled = true;
             if (CaptureExplorerSelection(owner) is { } selection)
             {
                 if (open)
                     await owner.OpenExplorerSelectionAsync(selection.Items, item, selection.IsCurrent);
-                else if (stageCopy)
-                    owner.StageExplorerCopySelection(selection.Items);
+                else if (stage)
+                    owner.StageExplorerTransferSelection(selection.Items, cut: e.Key == Key.X);
                 else if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
                     await CopyExplorerSelectionPathsAsync(owner, selection, clipboard, relative: false);
             }
             return true;
         }
-        if (command && e.Key is Key.X or Key.V or Key.Enter || e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } ||
+        if (command && e.Key is Key.V or Key.Enter || e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } ||
             e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers)
         {
             owner.StatusText = "Select one Explorer item for this action.";
@@ -152,24 +152,29 @@ public partial class WorkbenchSidebarView
             if (IsCurrent())
                 await owner.OpenExplorerSelectionAsync(selection.Items, item, selection.IsCurrent);
         };
-        var copySelection = new MenuItem
-        {
-            Header = "Copy Selected Items",
-            InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
-        };
-        copySelection.Click += (_, _) =>
-        {
-            if (IsCurrent()) owner.StageExplorerCopySelection(selection.Items);
-        };
         var clear = new MenuItem { Header = "Clear Multi-Selection", InputGesture = new KeyGesture(Key.Escape) };
         clear.Click += (_, _) =>
         {
             if (IsCurrent()) SidebarExplorerTree.SelectedItem = item;
         };
-        ShowExplorerRowMenu(row, menu, [open, copySelection, CopyPathAction(false), CopyPathAction(true), new Separator(), clear]);
+        ShowExplorerRowMenu(row, menu, [open, StageAction(true), StageAction(false), CopyPathAction(false), CopyPathAction(true), new Separator(), clear]);
         return true;
 
         bool IsCurrent() => ReferenceEquals(_explorerRowMenu, menu) && ReferenceEquals(row.DataContext, item) && selection.IsCurrent();
+
+        MenuItem StageAction(bool cut)
+        {
+            var action = new MenuItem
+            {
+                Header = cut ? "Cut Selected Items" : "Copy Selected Items",
+                InputGesture = new KeyGesture(cut ? Key.X : Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+            };
+            action.Click += (_, _) =>
+            {
+                if (IsCurrent()) owner.StageExplorerTransferSelection(selection.Items, cut);
+            };
+            return action;
+        }
 
         MenuItem CopyPathAction(bool relative)
         {

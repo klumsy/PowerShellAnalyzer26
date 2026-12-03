@@ -23,7 +23,7 @@ public sealed partial class MainWindowViewModel
         var selection = _fileExplorerSelectionRevision;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         using var cancellation = new CancellationTokenSource();
-        _explorerCopyCancellation = cancellation;
+        _explorerTransferCancellation = cancellation;
         var copied = 0;
         string? issue = null;
         try
@@ -100,7 +100,7 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            if (ReferenceEquals(_explorerCopyCancellation, cancellation)) _explorerCopyCancellation = null;
+            if (ReferenceEquals(_explorerTransferCancellation, cancellation)) _explorerTransferCancellation = null;
         }
         return copied == 0 && !cancellation.IsCancellationRequested ? issue : null;
 
