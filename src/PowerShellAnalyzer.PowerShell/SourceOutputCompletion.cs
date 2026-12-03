@@ -17,7 +17,8 @@ internal static partial class SourceOutputCompletion
         Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
-        StockProducerWitness watchStockProducer, DataWorkspaceContext dataWorkspace,
+        StockProducerWitness watchStockProducer, Func<IDefinitionDiskWitness, IReadOnlyList<string>, IDefinitionDiskWitness?> watchNotes,
+        DataWorkspaceContext dataWorkspace,
         CancellationToken token)
     {
         var original = request?.Caller.Text ?? source;
@@ -60,40 +61,63 @@ internal static partial class SourceOutputCompletion
         var literalPipe = slot.Producer.Parent is PipelineAst p &&
             (ReferenceEquals(LiteralDataPipelineProducer(p), slot.Producer) || LiteralRecordPipelineInput(p) is not null);
         var filePipe = slot.Producer.Parent is PipelineAst fileSource && ReferenceEquals(WorkspaceJsonPipelineProducer(fileSource), slot.Producer);
-        var declaration = mightBeLocal && preamble is null && !literalPipe && !filePipe
+        var assigned = slot.LiteralAssignment;
+        var declaration = assigned is null && mightBeLocal && preamble is null && !literalPipe && !filePipe
             && slot.Producer.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } bare
             ? ReadDraftDeclaration(script, slot, bare, tokens, errors, witnessDraftBinding, editor, token) : null;
         // Existing SDK inference (and custom completion) wins for same-buffer declarations.
         var local = declaration is not null;
         if (declaration?.Shape is Shape.Clr && readNative().Length > 0) return null;
-        var json = declaration is null && mightBeJson && preamble is null
+        var json = assigned is null && declaration is null && mightBeJson && preamble is null
             ? ReadLiteralJsonDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token) : null;
         declaration ??= json;
-        var csv = declaration is null && mightBeCsv && preamble is null
+        var csv = assigned is null && declaration is null && mightBeCsv && preamble is null
             ? ReadCsvDeclaration(script, slot, name, tokens, errors, request, findConsumer, watchStockProducer, dataWorkspace, token) : null;
         declaration ??= csv;
-        var dataFile = declaration is null && mightBeDataFile && preamble is null && request is not null
+        var dataFile = assigned is null && declaration is null && mightBeDataFile && preamble is null && request is not null
             ? ReadWorkspaceDataDeclaration(script, slot, tokens, errors, request, findConsumer, watchStockProducer, dataWorkspace, token) : null;
         declaration ??= dataFile;
-        if (declaration is null && mightBeLocal && preamble is null && literalPipe)
+        if (assigned is null && declaration is null && mightBeLocal && preamble is null && literalPipe)
             declaration = ReadLiteralRecordDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token);
-        if (declaration is null && mightBeExternal && !literalPipe && !filePipe && request is not null)
+        if (assigned is null && declaration is null && mightBeExternal && !literalPipe && !filePipe && request is not null)
             declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Variables);
+        if (assigned is not null)
+            declaration = preamble is null && ReadAssignedLiteral(script, assigned, token) is { } input
+                ? new(new Shape.Record(input.Record, input.MaxRecords) { ExactRows = input.ExactRows }, "draft variable",
+                    new HashSet<string>(Names), watchStockProducer([], slot.Variables, null)) : null;
         if (declaration is null) return null;
         var witness = declaration.Witness;
         var shape = declaration.Shape;
         var groupedOutput = false;
         var projectedOutput = false;
         var mappedOutput = false;
+        var addedNotes = new HashSet<string>(Names);
+        // Filtering or sorting retires exact positions, but every surviving row still comes from this set.
+        var possibleNoteInputs = (shape as Shape.Record)?.ExactRows;
         foreach (var stage in slot.Stages)
         {
             if (shape is Shape.GroupLookup || stage.InvocationOperator != TokenKind.Unknown || stage.Redirections.Count != 0 ||
                 stage.GetCommandName() is not { } nameOfStage ||
                 findConsumer(nameOfStage, IsSourceCommand) is not CmdletInfo stock)
                 return null;
-            if (shape is Shape.Record recordShape && TryGroupStage(stock.ImplementingType, stage, recordShape) is { } group)
+            var isMutation = slot.Mutations?.Contains(stage) == true;
+            if (stock.ImplementingType == typeof(AddMemberCommand))
+            {
+                if (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
+                    shape is not Shape.Record { MaxRecords: > 0 } noteInput || possibleNoteInputs is not { } rows ||
+                    ReadNoteArguments(stage) is not { } note ||
+                    note.PassThru == isMutation || !isMutation && note.Input is not null ||
+                    ReadNotes(note, token) is not { } notes || SourceRecordOutput.AddStoredNotes(rows, notes, note.Force) is not { } updated)
+                    return null;
+                shape = noteInput with { Fields = updated.Record, ExactRows = noteInput.ExactRows is null ? null : updated.ExactRows };
+                possibleNoteInputs = updated.ExactRows;
+                addedNotes.UnionWith(notes.Members.Keys);
+            }
+            else if (isMutation) return null;
+            else if (shape is Shape.Record recordShape && TryGroupStage(stock.ImplementingType, stage, recordShape) is { } group)
             {
                 shape = group;
+                possibleNoteInputs = null;
                 groupedOutput = true;
             }
             else if (shape is Shape.Record input && stock.ImplementingType == typeof(SelectObjectCommand))
@@ -101,6 +125,7 @@ internal static partial class SourceOutputCompletion
                 if (!CalculatedPipelineCompletion.TryReadSelectArguments(stage, out var arguments) ||
                     ApplyRecordSelection(input, arguments) is not { } selected) return null;
                 shape = selected with { ExactRows = null };
+                if (arguments is not { Properties: null, Exclude: null, Expand: null }) possibleNoteInputs = null;
                 projectedOutput |= arguments.Properties is not null || arguments.Exclude is not null ||
                     arguments.Expand is not null && !groupedOutput;
             }
@@ -110,6 +135,7 @@ internal static partial class SourceOutputCompletion
                 if (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
                     SourceRecordOutput.ReadMappedRecord(map, mapInput.Fields, token) is not { } mapped) return null;
                 shape = mapInput with { Fields = mapped, ExactRows = null };
+                possibleNoteInputs = null;
                 mappedOutput = true;
             }
             else if (!CalculatedPipelineCompletion.IsPassThrough(stock.ImplementingType, stage))
@@ -122,6 +148,11 @@ internal static partial class SourceOutputCompletion
                 shape = passThrough with { ExactRows = null };
             }
             witness = watchConsumer(witness, nameOfStage, stock.ImplementingType);
+        }
+        if (addedNotes.Count > 0)
+        {
+            if (watchNotes(witness, addedNotes.ToArray()) is not { } bound) return null;
+            witness = bound;
         }
         if (slot.Consumer is { } consumer)
         {
@@ -146,7 +177,7 @@ internal static partial class SourceOutputCompletion
         if (shape is Shape.Record(var record, var maxRecords))
         {
             if (maxRecords <= 0) return null;
-            if ((groupedOutput || projectedOutput || mappedOutput || json is not null || csv is not null || dataFile is not null) &&
+            if ((groupedOutput || projectedOutput || mappedOutput || addedNotes.Count > 0 || json is not null || csv is not null || dataFile is not null) &&
                 slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || (record.CaseSensitive || dataFile is not null && record.IsDictionary) &&
                     !IsMaterializedArray(slot.Producer) && (maxRecords == 1 || slot.Stages.Length != 0)))
@@ -156,7 +187,7 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     IsMaterializedArray(slot.Producer) || maxRecords != 1))
                 return null;
-            var origin = mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
+            var origin = addedNotes.Count > 0 ? "Note property output" : mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
                 projectedOutput ? "Projected record output" : "Source record output";
             return ReadFieldCandidates(record, origin);
         }
@@ -197,7 +228,7 @@ internal static partial class SourceOutputCompletion
                     field : IndexKeyCompletion.QuoteKey(field);
                 var comparison = fields.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
                 var index = rows.FindIndex(row => row.Kind == CompletionKind.Property && row.ListItemText.Equals(field, comparison));
-                if (index >= 0 && rows[index].CompletionText == insertion) continue;
+                if (index >= 0 && rows[index].CompletionText == insertion && addedNotes.Count == 0) continue;
                 var candidate = new CompletionItem(insertion, field, $"{origin}: {declaration.Path}\n{field}",
                     slot.Start, slot.Length, CompletionKind.Property) { SourceDiskWitness = witness };
                 // The SDK can return a matching property with an unescaped quote in its insertion.
@@ -277,19 +308,18 @@ internal static partial class SourceOutputCompletion
             if (ReferenceEquals(receiver, current) && receiver is VariableExpressionAst iterationItem &&
                 access is MemberExpressionAst loopMember && FindForEachInput(loopMember, iterationItem, hasLiveVariable) is { } loop)
                 return new(loop.Producer, start, length, prefix, null, loop.Stages, quoted,
-                    loop.SourceVariable, RootPath(), IterationVariable: iterationItem.VariablePath);
+                    loop.SourceVariable, RootPath(), IterationVariable: iterationItem.VariablePath,
+                    LiteralAssignment: loop.Literal, Mutations: loop.Mutations);
 
-            var expression = receiver is VariableExpressionAst variable
-                ? CalculatedPipelineCompletion.FindAssignedPipeline(scopeProbe, variable, hasLiveVariable)
-                : CalculatedPipelineCompletion.ResultPipeline(receiver);
+            if (receiver is VariableExpressionAst variable && ReadAssignedOutput(scopeProbe, variable, [], hasLiveVariable) is { } assigned)
+                return FromAssignment(assigned, start, length, prefix, null, quoted, RootPath(), ResultIndex(current));
+
+            var expression = receiver is VariableExpressionAst ? null : CalculatedPipelineCompletion.ResultPipeline(receiver);
             if (expression is not null && FromPipeline(expression, expression.PipelineElements.Count) is { } output)
                 return new(output.Producer, start, length, prefix, null, output.Stages, quoted,
-                    (receiver as VariableExpressionAst)?.VariablePath, RootPath(),
-                    ResultIndex(current));
-            if (expression is not null && receiver is not VariableExpressionAst &&
-                FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, access) is { } stored)
-                return new(stored.Producer, start, length, prefix, null, stored.Stages, quoted,
-                    stored.Source, RootPath(), ResultIndex(current));
+                    Path: RootPath(), RootIndex: ResultIndex(current));
+            if (expression is not null && FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, scopeProbe) is { } stored)
+                return FromAssignment(stored, start, length, prefix, null, quoted, RootPath(), ResultIndex(current));
 
             switch (current)
             {
@@ -407,20 +437,23 @@ internal static partial class SourceOutputCompletion
         if (FromPipeline(pipeline, end) is { } output)
             return new(output.Producer, start, length, prefix, consumer, output.Stages, quoted);
         return FromAssignedInput(pipeline, end, hasLiveVariable) is { } input
-            ? new(input.Producer, start, length, prefix, consumer, input.Stages, quoted, input.Source)
+            ? FromAssignment(input, start, length, prefix, consumer, quoted)
             : null;
     }
 
-    private static (CommandAst Producer, CommandAst[] Stages, VariablePath Source)? FromAssignedInput(
+    private static Slot FromAssignment(AssignedOutput input, int start, int length, string prefix,
+        CalculatedPipelineCompletion.Consumer? consumer, bool quoted, IReadOnlyList<PathStep>? path = null, int? index = null) =>
+        new(input.Producer, start, length, prefix, consumer, input.Stages, quoted, input.Source, path, index,
+            LiteralAssignment: input.Literal, Mutations: input.Mutations);
+
+    private static AssignedOutput? FromAssignedInput(
         PipelineAst pipeline, int end, Func<VariablePath, bool> hasLiveVariable, Ast? scopeProbe = null)
     {
         if (pipeline.PipelineElements[0] is not CommandExpressionAst
                 { Redirections.Count: 0, Expression: VariableExpressionAst receiver } ||
-            CalculatedPipelineCompletion.FindAssignedPipeline(scopeProbe ?? receiver, receiver, hasLiveVariable) is not { } assigned ||
-            FromPipeline(assigned, assigned.PipelineElements.Count) is not { } upstream ||
             ReadStages(pipeline, end) is not { } downstream)
             return null;
-        return (upstream.Producer, [.. upstream.Stages, .. downstream], receiver.VariablePath);
+        return ReadAssignedOutput(scopeProbe ?? receiver, receiver, downstream, hasLiveVariable);
     }
 
     private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end)
@@ -508,7 +541,8 @@ internal static partial class SourceOutputCompletion
         IDefinitionDiskWitness Witness);
     private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
         CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null,
-        VariablePath? IterationVariable = null, bool IndexKey = false)
+        VariablePath? IterationVariable = null, bool IndexKey = false, AssignmentStatementAst? LiteralAssignment = null,
+        CommandAst[]? Mutations = null)
     {
         internal IReadOnlyList<VariablePath> Variables => (Receiver, IterationVariable) switch
         {

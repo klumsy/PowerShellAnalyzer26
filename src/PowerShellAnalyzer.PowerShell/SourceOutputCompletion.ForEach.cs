@@ -10,7 +10,8 @@ internal static partial class SourceOutputCompletion
         "_", "PSItem", "foreach", "switch", "input", "PSScriptRoot"
     };
 
-    private static (CommandAst Producer, CommandAst[] Stages, VariablePath? SourceVariable)? FindForEachInput(
+    private static (CommandAst Producer, CommandAst[] Stages, VariablePath? SourceVariable,
+        AssignmentStatementAst? Literal, CommandAst[]? Mutations)? FindForEachInput(
         MemberExpressionAst access, VariableExpressionAst item, Func<VariablePath, bool> hasLiveVariable)
     {
         if (item.Splatted || !item.VariablePath.IsUnqualified || !CommandSignatureContext.IsBareName(item.VariablePath.UserPath))
@@ -27,7 +28,8 @@ internal static partial class SourceOutputCompletion
         }
         return null;
 
-        (CommandAst, CommandAst[], VariablePath?)? ReadForEachInput(ForEachStatementAst loop, StatementBlockAst body, StatementAst use)
+        (CommandAst, CommandAst[], VariablePath?, AssignmentStatementAst?, CommandAst[]?)? ReadForEachInput(
+            ForEachStatementAst loop, StatementBlockAst body, StatementAst use)
         {
             if (!IsOrdinaryForEach(loop) || !SameItem(loop.Variable) || hasLiveVariable(item.VariablePath) ||
                 DraftMethodReceiver.FindBody(loop) is not { } scope || body.Traps is { Count: > 0 } ||
@@ -43,10 +45,10 @@ internal static partial class SourceOutputCompletion
 
             if (GetForEachInputPipeline(loop) is not { } input) return null;
             if (FromPipeline(input, input.PipelineElements.Count) is { } producer)
-                return (producer.Producer, producer.Stages, null);
+                return (producer.Producer, producer.Stages, null, null, null);
             if (input.PipelineElements[0] is CommandExpressionAst { Expression: VariableExpressionAst collection } &&
                 !SameItem(collection) && FromAssignedInput(input, input.PipelineElements.Count, hasLiveVariable, loop) is { } saved)
-                return (saved.Producer, saved.Stages, saved.Source);
+                return (saved.Producer, saved.Stages, saved.Source, saved.Literal, saved.Mutations);
             return null;
         }
 

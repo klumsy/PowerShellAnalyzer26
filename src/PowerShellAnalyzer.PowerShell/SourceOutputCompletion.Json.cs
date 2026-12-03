@@ -24,7 +24,7 @@ internal static partial class SourceOutputCompletion
             SourceRecordOutput.ReadJson(argument.Text, argument.AsHashtable, token) is not { } output)
             return null;
 
-        return new(new Shape.Record(output.Record, output.MaxRecords), "literal ConvertFrom-Json",
+        return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows }, "literal ConvertFrom-Json",
             new HashSet<string>(Names), watchBinding([new(name.Value, typeof(ConvertFromJsonCommand))], slot.Variables, null));
     }
 

@@ -71,6 +71,32 @@ public sealed partial class PowerShellSession
                 ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is CmdletInfo { ImplementingType: var actual } &&
                 actual == expected ? name : null, token).ConfigureAwait(false) is not null);
 
+    private IDefinitionDiskWitness? TryWitnessStoredNotes(IDefinitionDiskWitness source, IReadOnlyList<string> names) =>
+        HasPlainRecordTypeData(names) ? new OutputTypeWitness(source, async token =>
+            await ConfirmDefinitionAsync(_ => HasPlainRecordTypeData(names) ? names : null, token).ConfigureAwait(false) is not null) : null;
+
+    private bool HasPlainRecordTypeData(IReadOnlyList<string> names)
+    {
+        if (!HasNoModuleInvocationDefaults()) return false;
+        // Check ETS metadata without constructing or reading a script object. A live update can
+        // introduce a property that the draft cannot replace, even with -Force.
+        using var query = System.Management.Automation.PowerShell.Create();
+        query.Runspace = _runspace;
+        query.AddCommand(new CmdletInfo("Get-TypeData", typeof(Microsoft.PowerShell.Commands.GetTypeDataCommand)))
+            .AddParameter("TypeName", new[] { "System.Management.Automation.PSCustomObject", "System.Object" });
+        try
+        {
+            var types = RunWithoutBreakpoints(() => query.Invoke<TypeData>());
+            return !query.HadErrors && types.All(type => type.TypeAdapter is null &&
+                !type.Members.Keys.Intersect(names, StringComparer.OrdinalIgnoreCase).Any() &&
+                !type.Members.Values.Any(member => member is ScriptPropertyData or CodePropertyData or AliasPropertyData));
+        }
+        catch (RuntimeException)
+        {
+            return false;
+        }
+    }
+
     private SplatKeyCompletion.WorkspaceParameters? ReadWorkspaceSplatParameters(WorkspaceCompletionRequest proof,
         int initializerOffset, Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm,
         CancellationToken token)

@@ -1801,7 +1801,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 if (HasNoModuleInvocationDefaults() && SourceOutputCompletion.TryComplete(scriptText, cursorIndex, workspace, editor,
                         (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
                         HasLiveDraftVariable, WitnessDraftOutputBinding, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
-                        FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding,
+                        FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding, TryWitnessStoredNotes,
                         new(ReadRequirementDirectory, CanUseWorkspaceDataPath), cancellationToken) is { } outputMembers)
                     return outputMembers;
                 if (conditionalKeys is not null)

@@ -40,7 +40,8 @@ internal static partial class SourceOutputCompletion
             findCommand(name.Value, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo first ||
             VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, first.ImplementingType) is null ||
             !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
-            SourceRecordOutput.ReadLiteralInput(source.Literal, token) is not { } output)
+            SourceRecordOutput.ReadLiteralInput(source.Literal, token,
+                allowEmptyRecords: first.ImplementingType == typeof(Microsoft.PowerShell.Commands.AddMemberCommand)) is not { } output)
             return null;
         return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows },
             "literal PowerShell records", new HashSet<string>(Names),

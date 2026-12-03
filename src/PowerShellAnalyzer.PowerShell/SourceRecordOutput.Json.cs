@@ -13,16 +13,18 @@ internal static partial class SourceRecordOutput
         {
             using var parsed = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 12 });
             if (parsed.RootElement.ValueKind == JsonValueKind.Object)
-                return ReadValue(parsed.RootElement) is Fields record ? new(record, 1) : null;
+                return ReadValue(parsed.RootElement) is Fields record ? new(record, 1) { ExactRows = [record] } : null;
             if (parsed.RootElement.ValueKind != JsonValueKind.Array || parsed.RootElement.GetArrayLength() is < 1 or > 32)
                 return null;
             Fields? common = null;
+            var exact = new List<Fields>();
             foreach (var row in parsed.RootElement.EnumerateArray())
             {
                 if (ReadValue(row) is not Fields fields) return null;
+                exact.Add(fields);
                 common = common is null ? fields : (Fields)Common(common, fields);
             }
-            return new(common!, parsed.RootElement.GetArrayLength());
+            return new(common!, exact.Count) { ExactRows = exact };
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or EncoderFallbackException)
         {

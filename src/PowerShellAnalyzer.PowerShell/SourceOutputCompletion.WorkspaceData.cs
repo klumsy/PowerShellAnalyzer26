@@ -78,7 +78,7 @@ internal static partial class SourceOutputCompletion
         var binding = watchBinding(json ? [new(loaderName, typeof(GetContentCommand)), new(producerName, producerType)] :
             [new(producerName, producerType)], slot.Variables, data);
         var label = $"{(json ? "JSON" : "PowerShell data")} {Path.GetRelativePath(workspace.WorkspaceRoot, data.FullPath)}";
-        return new(new Shape.Record(output.Record, output.MaxRecords), label, new HashSet<string>(Names),
+        return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows }, label, new HashSet<string>(Names),
             new DataFileWitness(data, file.Version, binding));
     }
 

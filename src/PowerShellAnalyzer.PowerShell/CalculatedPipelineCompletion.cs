@@ -146,6 +146,19 @@ internal static class CalculatedPipelineCompletion
     };
 
     internal static PipelineAst? FindAssignedPipeline(Ast access, VariableExpressionAst receiver, Func<VariablePath, bool>? hasLiveVariable)
+        => FindPriorAssignment(access, receiver, hasLiveVariable) is { } assignment ? AssignedPipeline(assignment) : null;
+
+    internal static PipelineAst? AssignedPipeline(AssignmentStatementAst assignment) => assignment.Right switch
+    {
+        PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var initializer }] }
+            => ResultPipeline(initializer),
+        PipelineAst pipeline => pipeline,
+        CommandExpressionAst { Redirections.Count: 0, Expression: var initializer } => ResultPipeline(initializer),
+        _ => null
+    };
+
+    internal static AssignmentStatementAst? FindPriorAssignment(Ast access, VariableExpressionAst receiver,
+        Func<VariablePath, bool>? hasLiveVariable, Func<StatementAst, bool>? allowsIntermediate = null)
     {
         if (!receiver.VariablePath.IsUnqualified || receiver.Splatted || hasLiveVariable is null || hasLiveVariable(receiver.VariablePath) ||
             DraftMethodReceiver.FindBody(access) is not { } scope || scope.Scope.DynamicParamBlock is not null ||
@@ -166,19 +179,12 @@ internal static class CalculatedPipelineCompletion
             if (statement is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst target } assigned &&
                 SameVariable(target))
             {
-                if (!target.VariablePath.IsUnqualified) return null;
-                return assigned.Right switch
-                {
-                    PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var initializer }] }
-                        => ResultPipeline(initializer),
-                    PipelineAst pipeline => pipeline,
-                    CommandExpressionAst { Redirections.Count: 0, Expression: var initializer } => ResultPipeline(initializer),
-                    _ => null
-                };
+                return target.VariablePath.IsUnqualified ? assigned : null;
             }
 
             // An intervening call, control flow or member write can change the receiver or its field set.
-            if (statement is not FunctionDefinitionAst { IsWorkflow: false } && !WorkspaceModuleExports.IsLiteralInitializer(statement))
+            if (statement is not FunctionDefinitionAst { IsWorkflow: false } && !WorkspaceModuleExports.IsLiteralInitializer(statement) &&
+                allowsIntermediate?.Invoke(statement) != true)
                 return null;
         }
         return null;

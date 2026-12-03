@@ -1,4 +1,6 @@
+using System.Management.Automation;
 using System.Management.Automation.Language;
+using System.Reflection;
 
 namespace PowerShellAnalyzer.PowerShell;
 
@@ -7,6 +9,8 @@ internal static partial class SourceRecordOutput
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly HashSet<string> Reserved = new(
         ["PSBase", "PSAdapted", "PSExtended", "PSObject", "PSTypeNames", "PSTypeName"], Names);
+    private static readonly HashSet<string> AdaptedRecordNames = typeof(PSCustomObject)
+        .GetMembers(BindingFlags.Public | BindingFlags.Instance).Select(member => member.Name).ToHashSet(Names);
 
     internal abstract record Value;
     internal sealed record Fields(IReadOnlyDictionary<string, Value> Members, bool IsDictionary = false, bool CaseSensitive = false) : Value;
@@ -50,10 +54,35 @@ internal static partial class SourceRecordOutput
         return value is Fields fields ? new(fields, 1) : null;
     }
 
-    internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token)
+    internal static Value? ReadStoredLiteral(ExpressionAst expression, CancellationToken token) =>
+        new RecordValueReader(token, literalsOnly: true).ReadValue(expression, 0);
+
+    internal static Output? AddStoredNotes(IReadOnlyList<Fields> rows, Fields notes, bool force)
     {
-        var value = new RecordValueReader(token, literalsOnly: true).ReadValue(expression, 0);
-        if (value is Fields { IsDictionary: false, Members.Count: > 0 } record)
+        if (rows.Count is < 1 or > 32 || notes.Members.Keys.Any(name =>
+                !IsStoredFieldName(name) || !force && AdaptedRecordNames.Contains(name))) return null;
+        var updated = new List<Fields>(rows.Count);
+        Fields? common = null;
+        foreach (var row in rows)
+        {
+            if (row.IsDictionary || row.CaseSensitive) return null;
+            var fields = new Dictionary<string, Value>(row.Members, Names);
+            foreach (var (name, value) in notes.Members)
+            {
+                if (force) fields.Remove(name);
+                if (!fields.TryAdd(name, value)) return null;
+            }
+            var record = new Fields(fields);
+            updated.Add(record);
+            common = common is null ? record : (Fields)Common(common, record);
+        }
+        return new(common!, updated.Count) { ExactRows = updated };
+    }
+
+    internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token, bool allowEmptyRecords = false)
+    {
+        var value = ReadStoredLiteral(expression, token);
+        if (value is Fields { IsDictionary: false } record && (allowEmptyRecords || record.Members.Count > 0))
             return new(record, 1) { ExactRows = [record] };
         if (value is not Items { Elements.Count: > 0 } rows) return null;
         Fields? common = null;
@@ -63,7 +92,7 @@ internal static partial class SourceRecordOutput
             if (row is not Fields { IsDictionary: false } fields) return null;
             exact.Add(fields);
             common = common is null ? fields : Common(common, fields) as Fields;
-            if (common is not { Members.Count: > 0 }) return null;
+            if (common is null || !allowEmptyRecords && common.Members.Count == 0) return null;
         }
         return common is null ? null : new(common, exact.Count) { ExactRows = exact };
     }
