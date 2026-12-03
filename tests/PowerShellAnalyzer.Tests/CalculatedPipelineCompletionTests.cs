@@ -439,13 +439,7 @@ public sealed class CalculatedPipelineCompletionTests
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var session = Assert.IsType<PowerShellSession>(runspace.Session);
         await LoadAsync(session);
-        using (var engine = System.Management.Automation.PowerShell.Create())
-        {
-            engine.Runspace = session.NativeRunspace;
-            engine.AddScript("Set-Alias psa-filter Where-Object -Scope Global");
-            engine.Invoke();
-            Assert.False(engine.HadErrors);
-        }
+        await RunFixtureCommandAsync(session, "Set-Alias psa-filter Where-Object -Scope Global");
 
         var (source, caret) = Unmark("""
             #region @1 Filter projected invoice totals
@@ -465,13 +459,8 @@ public sealed class CalculatedPipelineCompletionTests
         Assert.Equal("'Psa Invoice Total'", Assert.Single(editor.VisibleCompletionItems));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-multistage-projected-property.png", shell.ContentRoot)));
 
-        using (var engine = System.Management.Automation.PowerShell.Create())
-        {
-            engine.Runspace = session.NativeRunspace;
-            engine.AddScript("Set-Alias psa-filter Out-String -Scope Global");
-            engine.Invoke();
-            Assert.False(engine.HadErrors);
-        }
+        await RunFixtureCommandAsync(session, "Set-Alias psa-filter Out-String -Scope Global");
+        Assert.True(editor.IsCompletionWindowOpen);
         AcceptTab(shell);
         await UiTestHost.WaitForAsync(() => !editor.IsCompletionWindowOpen);
         Assert.Equal(source, document.Text);
@@ -496,12 +485,17 @@ public sealed class CalculatedPipelineCompletionTests
 
     private static async Task LoadAsync(PowerShellSession session)
     {
-        var events = await session.ExecuteAsync(new ExecutionRequest(Setup), Token);
+        await RunFixtureCommandAsync(session, Setup);
+        await session.GetPromptTextAsync(Token);
+    }
+
+    private static async Task RunFixtureCommandAsync(PowerShellSession session, string command)
+    {
+        var events = await session.ExecuteAsync(new ExecutionRequest(command), Token);
         await foreach (var item in events.ReadAllAsync(Token))
         {
             Assert.IsNotType<ErrorReceivedEvent>(item);
         }
-        await session.GetPromptTextAsync(Token);
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;

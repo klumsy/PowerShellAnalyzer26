@@ -72,30 +72,32 @@ internal static partial class SourceOutputCompletion
         if (declaration is null) return null;
         var witness = declaration.Witness;
         var shape = declaration.Shape;
-        var singleResultStage = false;
         var groupedOutput = false;
+        var projectedOutput = false;
         foreach (var stage in slot.Stages)
         {
             if (stage.InvocationOperator != TokenKind.Unknown || stage.Redirections.Count != 0 ||
                 stage.GetCommandName() is not { } nameOfStage ||
                 findConsumer(nameOfStage, IsSourceCommand) is not CmdletInfo stock)
                 return null;
-            if (shape is Shape.Record recordShape && TryGroupStage(stock.ImplementingType, stage, recordShape, singleResultStage) is { } group)
+            if (shape is Shape.Record recordShape && TryGroupStage(stock.ImplementingType, stage, recordShape) is { } group)
             {
                 shape = group;
                 groupedOutput = true;
             }
-            else if (shape is Shape.Record grouped && TryExpandGroupStage(stock.ImplementingType, stage, grouped) is { } expanded)
+            else if (shape is Shape.Record input && stock.ImplementingType == typeof(SelectObjectCommand))
             {
-                shape = expanded;
-                singleResultStage = expanded.MaxRecords == 1;
+                if (!CalculatedPipelineCompletion.TryReadSelectArguments(stage, out var arguments) ||
+                    ApplyRecordSelection(input, arguments) is not { } selected) return null;
+                shape = selected;
+                projectedOutput |= arguments.Properties is not null || arguments.Exclude is not null ||
+                    arguments.Expand is not null && !groupedOutput;
             }
             else if (!CalculatedPipelineCompletion.IsPassThrough(stock.ImplementingType, stage))
             {
                 return null;
             }
             witness = watchConsumer(witness, nameOfStage, stock.ImplementingType);
-            singleResultStage |= stock.ImplementingType == typeof(SelectObjectCommand) && IsSingleRecordLimit(stage);
         }
         if (slot.Consumer is { } consumer)
         {
@@ -110,14 +112,15 @@ internal static partial class SourceOutputCompletion
 
         if (shape is Shape.Record(var record, var maxRecords))
         {
-            if ((groupedOutput || json is not null || csv is not null) && slot.RootIndex is { } recordIndex &&
-                (recordIndex >= (singleResultStage ? 1 : maxRecords) || record.CaseSensitive &&
+            if (maxRecords <= 0) return null;
+            if ((groupedOutput || projectedOutput || json is not null || csv is not null) && slot.RootIndex is { } recordIndex &&
+                (recordIndex >= maxRecords || record.CaseSensitive &&
                     !IsMaterializedArray(slot.Producer) && (maxRecords == 1 || slot.Stages.Length != 0)))
                 return null;
             // Member enumeration can change the meaning of later map/array indexes.
             if (slot.Path is { Count: > 0 } && slot.Consumer?.IsMember != true && slot.IterationVariable is null &&
-                (slot.RootIndex is { } rootIndex ? rootIndex >= (singleResultStage ? 1 : maxRecords) :
-                    IsMaterializedArray(slot.Producer) || maxRecords != 1 && !singleResultStage))
+                (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
+                    IsMaterializedArray(slot.Producer) || maxRecords != 1))
                 return null;
             if (ResolvePath(record, slot.Path) is not SourceRecordOutput.Fields fields) return null;
             // Native rows remain first for a draft. Never ask native completion to load a workspace module.
@@ -133,7 +136,7 @@ internal static partial class SourceOutputCompletion
                 var index = rows.FindIndex(row => row.Kind == CompletionKind.Property && Names.Equals(row.ListItemText, field));
                 if (index >= 0 && rows[index].CompletionText == insertion) continue;
                 var candidate = new CompletionItem(insertion, field,
-                    $"{(groupedOutput ? "Grouped record output" : "Source record output")}: {declaration.Path}\n{field}",
+                    $"{(groupedOutput ? "Grouped record output" : projectedOutput ? "Projected record output" : "Source record output")}: {declaration.Path}\n{field}",
                     slot.Start, slot.Length, CompletionKind.Property) { SourceDiskWitness = witness };
                 // The SDK can return a matching property with an unescaped quote in its insertion.
                 if (index >= 0) rows[index] = candidate;
@@ -162,17 +165,6 @@ internal static partial class SourceOutputCompletion
 
         bool IsSourceCommand(string candidate) => declaration.PossibleShadows.Contains(Unqualified(candidate)) ||
             HasSourceFunction(script, candidate);
-    }
-
-    private static bool IsSingleRecordLimit(CommandAst stage)
-    {
-        var parameter = stage.CommandElements switch
-        {
-            [_, CommandParameterAst { Argument: ConstantExpressionAst { Value: 1 } } attached] => attached,
-            [_, CommandParameterAst { Argument: null } separate, ConstantExpressionAst { Value: 1 }] => separate,
-            _ => null
-        };
-        return parameter is not null && (Names.Equals(parameter.ParameterName, "First") || Names.Equals(parameter.ParameterName, "Last"));
     }
 
     private static bool IsMaterializedArray(CommandAst producer) =>
@@ -281,20 +273,22 @@ internal static partial class SourceOutputCompletion
         if (path is null) return value;
         foreach (var step in path)
         {
-            value = (value, step) switch
-            {
-                (SourceRecordOutput.Fields fields, { Name: { } name }) when !step.IsIndex || fields.IsDictionary
-                    => fields.Members.GetValueOrDefault(name),
-                (SourceRecordOutput.Items sequence, { Name: null, Index: var index }) when index < sequence.Elements.Count
-                    => sequence.Elements[index],
-                (SourceRecordOutput.GroupMembers sequence, { Name: null, Index: var index }) when index < sequence.MaxRecords
-                    => sequence.Element,
-                _ => null
-            };
+            value = ResolvePathStep(value, step);
             if (value is null) return null;
         }
         return value;
     }
+
+    private static SourceRecordOutput.Value? ResolvePathStep(SourceRecordOutput.Value? value, PathStep step) => (value, step) switch
+    {
+        (SourceRecordOutput.Fields fields, { Name: { } name }) when !step.IsIndex || fields.IsDictionary
+            => fields.Members.GetValueOrDefault(name),
+        (SourceRecordOutput.Items sequence, { Name: null, Index: var index }) when index < sequence.Elements.Count
+            => sequence.Elements[index],
+        (SourceRecordOutput.GroupMembers sequence, { Name: null, Index: var index }) when index < sequence.MaxRecords
+            => sequence.Element,
+        _ => null
+    };
 
     private static Slot? FindProperty(ScriptBlockAst script, string text, int caret, Func<VariablePath, bool> hasLiveVariable)
     {

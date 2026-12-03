@@ -16,6 +16,9 @@ internal static partial class SourceRecordOutput
     private sealed record Opaque : Value;
     internal static readonly Value Unknown = new Opaque();
 
+    internal static bool IsStoredFieldName(string name) =>
+        !string.IsNullOrWhiteSpace(name) && name.Length <= 256 && !name.Any(char.IsControl) && !Reserved.Contains(name);
+
     internal static Output? Read(ScriptBlockAst body, CancellationToken token)
     {
         if (!body.Extent.Text.Contains("pscustomobject", StringComparison.OrdinalIgnoreCase) ||
@@ -187,9 +190,7 @@ internal static partial class SourceRecordOutput
             var members = new Dictionary<string, Value>(Names);
             foreach (var (key, item) in table.KeyValuePairs)
             {
-                if (key is not StringConstantExpressionAst literal ||
-                    string.IsNullOrWhiteSpace(literal.Value) || literal.Value.Length > 256 ||
-                    literal.Value.Any(char.IsControl) || Reserved.Contains(literal.Value) ||
+                if (key is not StringConstantExpressionAst literal || !IsStoredFieldName(literal.Value) ||
                     Expression(item) is not { } fieldValue || ReadValue(fieldValue, depth + 1) is not { } value ||
                     !members.TryAdd(literal.Value, value))
                     return null;
@@ -206,7 +207,7 @@ internal static partial class SourceRecordOutput
     };
 
     // Keep a nested branch only when all possible result records agree on its shape.
-    private static Value Common(Value first, Value next) => (first, next) switch
+    internal static Value Common(Value first, Value next) => (first, next) switch
     {
         (Fields left, Fields right) when left.IsDictionary == right.IsDictionary && left.CaseSensitive == right.CaseSensitive => new Fields(
                 left.Members.Where(field => right.Members.ContainsKey(field.Key))

@@ -328,7 +328,8 @@ internal static class CalculatedPipelineCompletion
 
     private static ProjectedField[]? ReadProjection(CommandAst command)
     {
-        if (!TryReadSelectArguments(command, out var properties) || properties is null) return null;
+        if (!TryReadSelectArguments(command, out var arguments) ||
+            arguments is not { Properties: { } properties, Exclude: null, Expand: null }) return null;
 
         var names = new HashSet<string>(Names);
         var fields = new List<ProjectedField>();
@@ -337,7 +338,7 @@ internal static class CalculatedPipelineCompletion
         {
             var name = selector switch
             {
-                HashtableAst table => ReadCalculatedName(table),
+                HashtableAst table => ReadCalculatedSelector(table)?.Name,
                 StringConstantExpressionAst literal => literal.Value,
                 _ => null
             };
@@ -387,9 +388,11 @@ internal static class CalculatedPipelineCompletion
         return false;
     }
 
-    private static bool TryReadSelectArguments(CommandAst command, out ExpressionAst? properties)
+    internal static bool TryReadSelectArguments(CommandAst command, out SelectArguments arguments)
     {
-        properties = null;
+        arguments = default;
+        ExpressionAst? properties = null, exclude = null, expand = null;
+        int? first = null, last = null;
         var elements = command.CommandElements;
         var seen = new HashSet<string>(Names);
         for (var index = 1; index < elements.Count; index++)
@@ -403,30 +406,39 @@ internal static class CalculatedPipelineCompletion
 
             if (!seen.Add(parameter.ParameterName)) return false;
             var name = parameter.ParameterName.ToUpperInvariant();
-            if (name is "UNIQUE" or "WAIT")
+            if (name is "UNIQUE" or "WAIT" or "CASEINSENSITIVE")
             {
                 if (parameter.Argument is not null) return false;
                 continue;
             }
-            if (name is not ("PROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST")) return false;
+            if (name is not ("PROPERTY" or "EXCLUDEPROPERTY" or "EXPANDPROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST")) return false;
             var value = parameter.Argument;
             if (value is null)
             {
                 if (++index >= elements.Count || elements[index] is CommandParameterAst || elements[index] is not ExpressionAst expression) return false;
                 value = expression;
             }
-            if (name == "PROPERTY")
+            switch (name)
             {
-                if (properties is not null) return false;
-                properties = value;
+                case "PROPERTY" when properties is null: properties = value; break;
+                case "PROPERTY": return false;
+                case "EXCLUDEPROPERTY": exclude = value; break;
+                case "EXPANDPROPERTY": expand = value; break;
+                default:
+                    if (value is not ConstantExpressionAst { Value: int and >= 0 and var count }) return false;
+                    if (name == "FIRST") first = count;
+                    if (name == "LAST") last = count;
+                    break;
             }
-            else if (value is not ConstantExpressionAst { Value: int and >= 0 }) return false;
         }
+        if (seen.Contains("SkipLast") && (first is not null || last is not null || seen.Contains("Wait"))) return false;
+        arguments = new(properties, exclude, expand, first is null && last is null ? null :
+            (int)Math.Min(int.MaxValue, (long)(first ?? 0) + (last ?? 0)));
         return true;
     }
 
     internal static bool IsPassThrough(Type type, CommandAst command) => type == typeof(SelectObjectCommand)
-        ? TryReadSelectArguments(command, out var properties) && properties is null
+        ? TryReadSelectArguments(command, out var arguments) && arguments is { Properties: null, Exclude: null, Expand: null }
         : (type == typeof(WhereObjectCommand) || type == typeof(SortObjectCommand)) && CanPassThroughSyntax(command);
 
     private static bool CanPassThroughSyntax(CommandAst command) => !HasExplicitInput(command) && command.CommandElements.Skip(1).All(element => element switch
@@ -465,12 +477,11 @@ internal static class CalculatedPipelineCompletion
         _ => false
     });
 
-    private static string? ReadCalculatedName(HashtableAst table)
+    internal static (string Name, ExpressionAst Expression)? ReadCalculatedSelector(HashtableAst table)
     {
-        // Bind only documented full or conventional single-letter keys. The
-        // expression node establishes the selector shape; never inspect its value or run it.
+        // Bind only documented full or conventional single-letter keys.
         string? label = null;
-        var expression = false;
+        ExpressionAst? expression = null;
         if (table.KeyValuePairs.Count != 2)
         {
             return null;
@@ -487,14 +498,14 @@ internal static class CalculatedPipelineCompletion
                 case "N" or "NAME" or "L" or "LABEL" when label is null && item.Expression is StringConstantExpressionAst name:
                     label = name.Value;
                     break;
-                case "E" or "EXPRESSION" when !expression && item.Expression is ScriptBlockExpressionAst or StringConstantExpressionAst:
-                    expression = true;
+                case "E" or "EXPRESSION" when expression is null && item.Expression is ScriptBlockExpressionAst or StringConstantExpressionAst:
+                    expression = item.Expression;
                     break;
                 default:
                     return null;
             }
         }
-        return expression ? label : null;
+        return expression is null || label is null ? null : (label, expression);
     }
 
     internal static bool IsIdentifier(string value) =>
@@ -503,6 +514,7 @@ internal static class CalculatedPipelineCompletion
 
     internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember, bool IsRecordMap = false);
     internal sealed record StageBinding(string Name, Type ImplementingType);
+    internal readonly record struct SelectArguments(ExpressionAst? Properties, ExpressionAst? Exclude, ExpressionAst? Expand, int? RowLimit);
     private sealed record ShapeSlot(ScriptBlockAst Script, StringConstantExpressionAst Target, string Prefix, int Start, int Length, bool IsQuoted);
     private sealed record ProjectedField(string Name, bool IsCalculated);
     private sealed record ShapeStage(string Name, CommandAst Command, ProjectedField[]? Fields, bool FromAssignment, bool IsRecordMap);
