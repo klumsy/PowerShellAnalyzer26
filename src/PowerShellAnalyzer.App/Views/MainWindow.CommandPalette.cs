@@ -109,6 +109,7 @@ public partial class MainWindow
         Add(SaveConsoleTranscriptMenuItem, "Run", "export console text log");
         Add(RunDocumentMenuItem, "Run", "execute script editor", requiresUnchangedDraft: true);
         Add(RunCommandMenuItem, "Run", "execute repl console", requiresUnchangedDraft: true);
+        Add(StopAllRunspacesMenuItem, "Run", "cancel interrupt running commands pipelines runspaces");
         Add(ParseNowMenuItem, "Run", "parse script syntax");
         Add(ExportGroupedResultsMenuItem, "Results", "download table export csv");
         Add(PreviewResultsHtmlMenuItem, "Results", "report browser table");

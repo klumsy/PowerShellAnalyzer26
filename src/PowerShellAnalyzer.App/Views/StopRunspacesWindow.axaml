@@ -1,0 +1,49 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.StopRunspacesWindow"
+        Title="Stop All Runs" Width="528" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="18,15" Spacing="11">
+    <StackPanel Spacing="3">
+      <TextBlock Text="WORKBENCH / RUNSPACES" FontSize="10" FontWeight="Bold" Foreground="#AFC7E0"/>
+      <TextBlock x:Name="StopReviewHeading" FontSize="19" FontWeight="SemiBold"/>
+      <TextBlock Text="Only the executions listed below can be stopped. If a run has ended or changed, it will be skipped."
+                 Foreground="#AEBBCD" TextWrapping="Wrap"/>
+    </StackPanel>
+
+    <Border Background="#0E1621" BorderBrush="#32445B" BorderThickness="1" CornerRadius="5" ClipToBounds="True">
+      <Grid RowDefinitions="Auto,*">
+        <Border Padding="10,6" Background="#192333" BorderBrush="#32445B" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="190,120,*" ColumnSpacing="8">
+            <TextBlock Text="Runspace" FontWeight="SemiBold" Foreground="#DCE8F5"/>
+            <TextBlock Grid.Column="1" Text="Activity" FontWeight="SemiBold" Foreground="#DCE8F5"/>
+            <TextBlock Grid.Column="2" Text="At review" FontWeight="SemiBold" Foreground="#DCE8F5"/>
+          </Grid>
+        </Border>
+        <ScrollViewer Grid.Row="1" MaxHeight="196" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ItemsControl x:Name="ReviewedRunspaceList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ReviewedRunspace">
+                <Border Padding="10,7" BorderBrush="#263246" BorderThickness="0,0,0,1">
+                  <Grid ColumnDefinitions="190,120,*" ColumnSpacing="8">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Name}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Activity}" Foreground="#BBCBDE"/>
+                    <TextBlock Grid.Column="2" Text="{Binding State}" Foreground="#FFCE94"/>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+
+    <TextBlock Text="Leaves runspace tabs, existing output, startup profiles, and debugger sessions alone. Stopping a command does not undo its effects."
+               Foreground="#AEBBCD" TextWrapping="Wrap" FontSize="11"/>
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button x:Name="CancelRunspaceStops" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+      <Button x:Name="ConfirmRunspaceStops" Content="Stop Reviewed Runs" Background="#873743" Foreground="#FFFFFF" Click="OnStopClick"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

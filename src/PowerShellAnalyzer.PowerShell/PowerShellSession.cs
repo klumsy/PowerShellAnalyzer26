@@ -51,6 +51,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private DebugStopInfo? _currentDebugStopInfo;
     private DebugStopInfo? _completionDebugStop;
     private volatile System.Management.Automation.PowerShell? _activePowerShell;
+    private Guid? _activeForegroundExecutionId;
     private int _executionRequests;
     private long _executionRequestVersion;
     private System.Management.Automation.PowerShell? _pipelineStopRequested;
@@ -322,6 +323,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
             _activeEventWriter = events;
             _activePowerShell = powerShell;
+            _activeForegroundExecutionId = ownedInvocation is null && pickerAttach is null && request is
+                { StartInDebugger: false, StepAtEntry: false, DebugLaunchId: null, DebugSelection: null }
+                ? request.ForegroundExecutionId : null;
             _activeDebugLaunchId = request.DebugLaunchId;
             _hostInteraction = hostInteraction;
             _activeExecutionWrapper = wrapper;
@@ -576,6 +580,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     // Retire the invocation before resetting stepping so a delayed pause worker
                     // cannot re-arm it between here and the next execution.
                     _activePowerShell = null;
+                    _activeForegroundExecutionId = null;
                     _activeDebugLaunchId = null;
                     _hostInteraction?.Retire();
                     _hostInteraction = null;

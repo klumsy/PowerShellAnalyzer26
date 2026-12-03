@@ -233,6 +233,8 @@
                           ToggleType="CheckBox" IsChecked="{Binding AutoParse, Mode=TwoWay}"/>
                 <MenuItem Header="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}"
                           Command="{Binding StopCommand}" InputGesture="Shift+F5"/>
+                <MenuItem x:Name="StopAllRunspacesMenuItem" Header="Stop All..." Click="OnStopAllRunspacesClick"
+                          IsEnabled="{Binding CanReviewStopAllRunspaces}"/>
             </MenuItem>
             <MenuItem Header="_Edit">
                 <MenuItem Header="Undo" Click="OnUndoMenuItemClick" InputGesture="Ctrl+Z"/>

@@ -1699,6 +1699,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         if (!startupProfile) runspace.LastExecutionScriptText = request.ScriptText;
         var consoleColumns = request.StartInDebugger || request.LocalRunspaceAttach is not null ? null : runspace.ConsoleColumnsForExecution;
+        var reviewableRun = !startupProfile && debugEntry is null && request is
+            { StartInDebugger: false, StepAtEntry: false, LocalRunspaceAttach: null, DebugSelection: null }
+            ? new ReviewableRun(Guid.NewGuid(), request.Kind) : null;
         var deliveryId = runspace.ReserveExecutionRequest();
         if (_pendingDebugRestart is not null && restarting is null)
         {
@@ -1715,7 +1718,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             request with
             {
                 AllowHostInteraction = true, DebugLaunchId = restartableDelivery?.LaunchId,
-                CaptureOutputHistory = !startupProfile, ConsoleOutputColumns = consoleColumns
+                CaptureOutputHistory = !startupProfile, ConsoleOutputColumns = consoleColumns,
+                ForegroundExecutionId = reviewableRun?.Id
             },
             restarting?.Cancellation.Token ?? default)
             .ConfigureAwait(false);
@@ -1730,12 +1734,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             // Invocation is serialized by the runspace, but the old event reader may still be draining.
             runspace.RestartableDebugDelivery?.Completion.TrySetResult(false);
             runspace.ExecutionDeliveryId = deliveryId;
+            runspace.ReviewableExecution = reviewableRun;
             runspace.RestartableDebugDelivery = restartableDelivery;
             runspace.PendingHostPrompt = null;
             runspace.ResetInspectorDebuggerReveal();
             BeginTranscriptCommandBlock(runspace, startupProfile ? "Runspace startup profile" : request.ScriptText);
             if (savedHistoryPolicy is { } policy) SaveSubmittedCommand(runspace, request.ScriptText, policy);
             runspace.IsBusy = true;
+            OnPropertyChanged(nameof(CanReviewStopAllRunspaces));
             runspace.StatusText = $"Running {request.DisplayName ?? request.Kind.ToString()}...";
             if (ReferenceEquals(SelectedRunspace, runspace)) StatusText = runspace.StatusText;
             if (submittedDraft is not null && runspace.CommandText == submittedDraft)
@@ -2103,6 +2109,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
                 PublishRichOutputPresentation(runspace, forceChart: true);
                 ClearDebuggerSourceStop(runspace);
+                runspace.ReviewableExecution = null;
                 runspace.IsBusy = false;
                 runspace.IsDebuggerPausePending = false;
                 runspace.IsDebuggerStopped = false;
@@ -2914,6 +2921,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         PreviousBookmarkCommand.NotifyCanExecuteChanged();
         TogglePropertyPaneCommand.NotifyCanExecuteChanged();
         StopCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanReviewStopAllRunspaces));
         RefreshProvidersCommand.NotifyCanExecuteChanged();
         LoadHelpCommand.NotifyCanExecuteChanged();
         OpenHelpOnlineCommand.NotifyCanExecuteChanged();
