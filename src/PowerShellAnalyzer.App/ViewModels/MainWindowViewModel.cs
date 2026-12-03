@@ -959,7 +959,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.ActiveResultGroupKeys)
-                or nameof(RunspaceTabViewModel.ActiveResultSort))
+                or nameof(RunspaceTabViewModel.ActiveResultSort) or nameof(RunspaceTabViewModel.GroupOrder))
             {
                 if (_resultPresentationSync.Contains(runspace))
                 {
@@ -3948,6 +3948,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.ResultSummaryText = showingGroupDetail
                 ? $"Selected group: {selectedGroupCount} of {totalCount} row{(totalCount == 1 ? string.Empty : "s")}. '{groupLabel}'."
                 : $"{totalCount} row{(totalCount == 1 ? string.Empty : "s")} across {groupCount} group{(groupCount == 1 ? string.Empty : "s")}. {groupingLabel}.";
+        }
+
+        if (runspace.ShowGroupedResults && runspace.CachedResultProjection is { } table &&
+            runspace.EffectiveGroupOrder(table.Columns) is { } groupOrder)
+        {
+            runspace.ResultSummaryText += $" Groups: {groupOrder.Description}.";
         }
 
         if (runspace.SelectedResultExplorerMode == ResultExplorerMode.Hierarchical)

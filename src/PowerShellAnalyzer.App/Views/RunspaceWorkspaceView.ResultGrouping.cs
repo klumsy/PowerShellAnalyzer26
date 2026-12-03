@@ -16,6 +16,7 @@ public partial class RunspaceWorkspaceView
     private CancellationTokenSource? _resultGroupHistory;
     private bool _refreshingResultGroupFlyout;
     private long _resultGroupFocusVersion;
+    private bool _openingResultGroupOrder;
 
     private void ConfigureResultGroupFocus() => ResultGroupFlyoutContent.AddHandler(GotFocusEvent,
         (_, _) => _resultGroupFocusVersion++, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -107,9 +108,48 @@ public partial class RunspaceWorkspaceView
         ResultGroupKeyRemove.IsEnabled = index >= 0 && index < count;
         ResultGroupClearSecondary.IsEnabled = count > 1;
         ResultGroupKeyAdd.IsEnabled = ResultThenGroupByComboBox.IsEnabled && ResultThenGroupByComboBox.SelectedItem is string;
+        ResultGroupOrderButton.IsEnabled = count > 0 && _viewModel?.CanFilterGroupedResults(owner) == true;
+        ToolTip.SetTip(ResultGroupOrderButton, owner.GroupOrder?.Description ?? "Group key (default)");
         var roots = owner.GroupedResultsTreeSource?.Items;
         ResultExpandAllGroups.IsEnabled = roots?.Any(node => CanChangeGroupDisclosure(node, true)) == true;
         ResultCollapseAllGroups.IsEnabled = roots?.Any(node => CanChangeGroupDisclosure(node, false)) == true;
+    }
+
+    private async void OnResultGroupOrderClick(object? sender, RoutedEventArgs e)
+    {
+        if (_openingResultGroupOrder || CurrentResultGroupOwner is not { CachedResultProjection: { } table } owner ||
+            !owner.IsResultGroupingActive || _viewModel is not { } vm || !vm.CanFilterGroupedResults(owner) ||
+            TopLevel.GetTopLevel(this) is not Window window) return;
+
+        var history = owner.ResultHistory;
+        var token = history.Token;
+        var source = owner.GroupedResultsTreeSource;
+        var original = owner.GroupOrder;
+        _openingResultGroupOrder = true;
+        ResultGroupKeysButton.Flyout?.Hide();
+        try
+        {
+            var measures = await Task.Run(() =>
+            {
+                var found = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var row in table.Rows)
+                {
+                    token.ThrowIfCancellationRequested();
+                    found.UnionWith(row.CapturedNumericColumns);
+                }
+                return table.Columns.Where(found.Contains).Select(key => new ResultSummaryColumn(key, ResultTableColumn.Label(key))).ToArray();
+            }, token);
+            if (!IsCurrent()) return;
+            var review = new ResultGroupOrderWindow(original, measures);
+            if (await review.ShowDialog<bool>(window) && IsCurrent()) owner.GroupOrder = review.Order;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { _openingResultGroupOrder = false; }
+
+        bool IsCurrent() => window.IsVisible && ReferenceEquals(_trackedRunspace, owner) && ReferenceEquals(owner.ResultHistory, history) &&
+            !history.IsCancellationRequested && ReferenceEquals(owner.GroupedResultsTreeSource, source) &&
+            ReferenceEquals(owner.CachedResultProjection, table) && owner.GroupOrder == original &&
+            owner.IsResultGroupingActive && vm.CanFilterGroupedResults(owner);
     }
 
     private void OnResultGroupDisclosureClick(object? sender, RoutedEventArgs e)

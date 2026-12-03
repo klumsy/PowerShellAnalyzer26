@@ -1,0 +1,47 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.ResultGroupOrderWindow"
+        Title="Group Order" Width="455" MinWidth="390" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" RequestedThemeVariant="Dark" ShowInTaskbar="False"
+        Background="#10151D" Foreground="#E6EDF7">
+  <StackPanel Margin="15" Spacing="10" KeyboardNavigation.TabNavigation="Cycle">
+    <StackPanel Spacing="3">
+      <TextBlock Text="RESULTS / GROUP ORDER" Foreground="#9CD2FA" FontWeight="SemiBold" FontSize="10"/>
+      <TextBlock Text="Rank groups" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock Text="Rank groups at each level using captured rows that match the current filter. Rows inside a group keep their own sort order."
+                 FontSize="12" Foreground="#B6C9DD" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Grid ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="7" ColumnSpacing="8">
+      <TextBlock Text="Order by" VerticalAlignment="Center"/>
+      <ComboBox x:Name="GroupOrderMode" Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="0"
+                Classes="workbench-input" SelectionChanged="OnOrderChanged" AutomationProperties.Name="Group order mode">
+        <ComboBoxItem Content="Group key (default)"/>
+        <ComboBoxItem Content="Row count"/>
+        <ComboBoxItem Content="Sum of a column"/>
+        <ComboBoxItem Content="Average of a column"/>
+      </ComboBox>
+      <TextBlock x:Name="GroupOrderMeasureLabel" Grid.Row="1" Text="Measure" VerticalAlignment="Center"/>
+      <ComboBox x:Name="GroupOrderMeasure" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="0"
+                Classes="workbench-input" MaxDropDownHeight="220" SelectionChanged="OnOrderChanged"
+                PlaceholderText="Choose a captured numeric column" AutomationProperties.Name="Group order measure">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:ResultSummaryColumn">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"/>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBlock x:Name="GroupOrderDirectionLabel" Grid.Row="2" Text="Direction" VerticalAlignment="Center"/>
+      <ComboBox x:Name="GroupOrderDirection" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="0"
+                Classes="workbench-input" AutomationProperties.Name="Group order direction" SelectionChanged="OnOrderChanged">
+        <ComboBoxItem Content="Highest first"/>
+        <ComboBoxItem Content="Lowest first"/>
+      </ComboBox>
+    </Grid>
+    <TextBlock x:Name="GroupOrderCoverage" FontSize="11" Foreground="#B6C9DD" TextWrapping="Wrap"/>
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="7">
+      <Button Grid.Column="1" x:Name="CancelGroupOrder" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancel"/>
+      <Button Grid.Column="2" x:Name="ApplyGroupOrder" Classes="workbench toolbar" Content="Apply" Click="OnApply"/>
+    </Grid>
+  </StackPanel>
+</Window>

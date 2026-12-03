@@ -35,7 +35,7 @@ public sealed partial class RunspaceTabViewModel
                 _groupedResultColumnWidths.GetValueOrDefault(name);
             return new ResultsLayoutColumn(name, displayed.Contains(name),
                 width.IsAbsolute && double.IsFinite(width.Value) && width.Value > 0 ? Math.Min(width.Value, ResultsLayout.WidthLimit) : null);
-        }).ToArray(), ActiveResultGroupKeys.ToArray(), ActiveResultSort.ToArray());
+        }).ToArray(), ActiveResultGroupKeys.ToArray(), ActiveResultSort.ToArray()) { GroupOrder = EffectiveGroupOrder(ordered) };
     }
 
     internal void ApplyResultsLayoutColumns(IReadOnlyList<ResultsLayoutColumn> columns)

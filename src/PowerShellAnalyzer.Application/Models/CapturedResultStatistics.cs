@@ -46,8 +46,22 @@ public sealed class CapturedResultAccumulator
     }
 
     public CapturedResultStatistics Summarize() => _numbers == 0 ? new(_rows, 0, null, null, null, null)
-        : new(_rows, _numbers, _sum.Format(_floating), (_sum with { Denominator = _sum.Denominator * _numbers }).Format(_floating),
+        : new(_rows, _numbers, FormatMetric(average: false), FormatMetric(average: true),
             FormatNumber(_minimum), FormatNumber(_maximum));
+
+    public ResultStatistic? FormatMetric(bool average) => _numbers == 0 ? null : Metric(average).Format(_floating);
+
+    public int CompareMetric(CapturedResultAccumulator other, bool average, bool descending)
+    {
+        // Groups without a captured finite number stay last in either direction.
+        if (_numbers == 0 || other._numbers == 0) return (_numbers == 0).CompareTo(other._numbers == 0);
+        var left = Metric(average);
+        var right = other.Metric(average);
+        var comparison = (left.Numerator * right.Denominator).CompareTo(right.Numerator * left.Denominator);
+        return descending ? -comparison : comparison;
+    }
+
+    private Fraction Metric(bool average) => average ? _sum with { Denominator = _sum.Denominator * _numbers } : _sum;
 
     private void RecordRange(ResultNumberSortKey minimum, ResultNumberSortKey maximum)
     {

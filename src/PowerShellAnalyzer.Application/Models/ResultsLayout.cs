@@ -1,8 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record ResultsLayout(IReadOnlyList<ResultsLayoutColumn> Columns,
     IReadOnlyList<string> GroupBy, IReadOnlyList<ResultSortCriterion> SortBy)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResultGroupOrder? GroupOrder { get; init; }
+
     public const int ColumnLimit = 24;
     public const int GroupLimit = 4;
     public const int NameLimit = 256;

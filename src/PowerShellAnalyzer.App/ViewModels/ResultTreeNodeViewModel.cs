@@ -37,6 +37,8 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
     public bool IsGroup { get; }
     public int? GroupItemCount => Group?.Count;
     public string? GroupItemCountLabel => Group?.ItemCountLabel;
+    internal string? GroupMeasureColumn { get; init; }
+    internal string? GroupMeasureText { get; init; }
 
     internal ResultGroupPath? GroupPath { get; init; }
     internal ResultGroupViewModel? Group { get; init; }
@@ -50,7 +52,7 @@ public sealed class ResultTreeNodeViewModel : ViewModelBase
         {
             return string.Equals(columnName, firstColumnName, StringComparison.Ordinal)
                 ? DisplayLabel
-                : string.Empty;
+                : columnName == GroupMeasureColumn ? GroupMeasureText ?? string.Empty : string.Empty;
         }
 
         return Row[columnName];

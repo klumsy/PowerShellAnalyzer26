@@ -161,3 +161,15 @@ $relay
 [pscustomobject]@{ Station = 'South crane'; Zone = 'South'; Team = 'Ops'; Status = 'Ready'; Watts = [decimal]12.5; Incidents = 1 }
 [pscustomobject]@{ Station = 'Old pier'; Zone = 'South'; Team = 'Ops'; Status = 'Archived'; Watts = [decimal]89; Incidents = 9 }
 #endregion
+
+#region @9 Rank Captured Groups
+# Results Explorer: group by Zone and choose Group keys > Group order.
+# Pick Sum of a column, Watts, Highest first. Coastal starts first; filter on
+# Live to put Harbor first. The text value in Unscored does not count as a number.
+[pscustomobject]@{ Zone = 'Coastal'; Station = 'Alder Bay'; Watts = 22; State = 'Live' }
+[pscustomobject]@{ Zone = 'Coastal'; Station = 'Bower Point'; Watts = 80; State = 'Retired' }
+[pscustomobject]@{ Zone = 'Harbor'; Station = 'Shipyard'; Watts = 41; State = 'Live' }
+[pscustomobject]@{ Zone = 'Harbor'; Station = 'North Pier'; Watts = 30; State = 'Live' }
+[pscustomobject]@{ Zone = 'Inland'; Station = 'Helm Ridge'; Watts = 12; State = 'Live' }
+[pscustomobject]@{ Zone = 'Unscored'; Station = 'Legacy Dock'; Watts = '950'; State = 'Live' }
+#endregion

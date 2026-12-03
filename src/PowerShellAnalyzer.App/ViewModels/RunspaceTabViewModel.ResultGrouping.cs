@@ -8,6 +8,17 @@ public sealed partial class RunspaceTabViewModel
     private string[] _authoredResultGroupKeys = [TypeResultGrouping];
     private string[] _activeResultGroupKeys = [TypeResultGrouping];
     private bool _updatingResultGroupingOptions;
+    private ResultGroupOrder? _groupOrder;
+
+    internal ResultGroupOrder? GroupOrder
+    {
+        get => _groupOrder;
+        set => SetProperty(ref _groupOrder, value);
+    }
+
+    internal ResultGroupOrder? EffectiveGroupOrder(IReadOnlyList<string> columns) => IsResultGroupingActive &&
+        GroupOrder is { } order && (!order.UsesMeasure || order.Column is { } key && columns.Contains(key, StringComparer.Ordinal))
+            ? order : null;
 
     internal IReadOnlyList<string> AuthoredResultGroupKeys => _authoredResultGroupKeys;
     internal IReadOnlyList<string> ActiveResultGroupKeys => _activeResultGroupKeys;

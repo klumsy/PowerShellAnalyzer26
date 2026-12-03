@@ -999,6 +999,8 @@
                         </Grid>
                         <Button x:Name="ResultGroupClearSecondary" Classes="compact" Content="Clear secondary keys"
                                 Click="OnResultGroupClearClick"/>
+                        <Button x:Name="ResultGroupOrderButton" Classes="compact" Content="Group order..."
+                                Click="OnResultGroupOrderClick"/>
                         <Separator Margin="0,2"/>
                         <UniformGrid Columns="2">
                           <Button x:Name="ResultExpandAllGroups" Classes="compact" Content="Expand all groups"

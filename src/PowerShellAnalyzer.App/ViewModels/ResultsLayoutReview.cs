@@ -19,14 +19,17 @@ public sealed class ResultsLayoutReview
         var sort = incoming.SortBy.Where(key => existing.Contains(key.Column)).ToArray();
         var nextGroup = group.Length == 0 && incoming.GroupBy.Count > 0 ? before.GroupBy : group;
         var nextSort = sort.Length == 0 ? before.SortBy : sort;
-        After = new([.. matches, .. extra], nextGroup, nextSort);
+        var missingMeasure = incoming.GroupOrder?.Column is { } measure && !existing.Contains(measure);
+        var groupOrder = nextGroup.Count == 0 ? null : missingMeasure ? before.GroupOrder : incoming.GroupOrder;
+        After = new([.. matches, .. extra], nextGroup, nextSort) { GroupOrder = groupOrder };
         Columns = [.. matches.Select(column => Row(column, "Apply")),
             .. extra.Select(column => Row(column, "Keep")),
             .. missing.Select(column => new ColumnRow(ResultTableColumn.Label(column.Key), "-", "-", "Unavailable"))];
         Summary = $"{matches.Length} matching / {missing.Length} unavailable" + (extra.Length > 0 ? $" / {extra.Length} kept" : "");
         Grouping = nextGroup.Count == 0 ? "None" : Describe(nextGroup.Select(key => ResultTableColumn.Label(key)));
+        if (groupOrder is not null) Grouping += $" | {groupOrder.Description}";
         Sorting = Describe(nextSort.Select(key => $"{ResultTableColumn.Label(key.Column)} {(key.Descending ? "desc" : "asc")}"));
-        var skippedRules = incoming.GroupBy.Count - group.Length + incoming.SortBy.Count - sort.Length;
+        var skippedRules = incoming.GroupBy.Count - group.Length + incoming.SortBy.Count - sort.Length + (missingMeasure ? 1 : 0);
         Notice = matches.Length == 0 || incoming.Columns.Any(column => column.Key != ResultTableColumn.OutputClassKey) &&
             matches.All(column => column.Key == ResultTableColumn.OutputClassKey)
             ? "No saved result properties match this output."

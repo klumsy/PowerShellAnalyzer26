@@ -11,6 +11,33 @@ public sealed class ResultsLayoutTests
         ["(Type)", "Delay"], [new("Delay", true), new("Station")]);
 
     [Fact]
+    public async Task VersionTwoRestoresGroupOrderAndSkipsAMissingMeasure()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-rank-layout-test-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var store = new JsonResultsLayoutStore();
+            var path = Path.Combine(folder.FullName, "ranked.psa-layout.json");
+            var order = new ResultGroupOrder(ResultGroupOrderKind.Average, true, "Delay");
+            await store.WriteNewAsync(path, Saved with { GroupOrder = order }, token);
+            Assert.Contains("\"version\": 2", await File.ReadAllTextAsync(path, token));
+            var actual = await store.ReadAsync(path, token);
+            Assert.Equal(order, actual.GroupOrder);
+            Assert.Equal(order, new ResultsLayoutReview(actual, Saved, "ranked", "runspace1").After.GroupOrder);
+
+            var noMetric = new ResultsLayout([new("Station", true, null), new("Type", true, null)], ["Station"], [new("Station")]);
+            var review = new ResultsLayoutReview(actual, noMetric, "ranked", "runspace2");
+            Assert.True(review.CanApply);
+            Assert.Null(review.After.GroupOrder);
+            Assert.Contains("will be skipped", review.Notice);
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.WriteNewAsync(Path.Combine(folder.FullName, "invalid.json"),
+                Saved with { GroupOrder = order with { Column = "Unknown" } }, token));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task RoundTripsLayoutIncludingReservedPropertiesAndNeverOverwrites()
     {
         var folder = Directory.CreateTempSubdirectory("psa-layout-test-");

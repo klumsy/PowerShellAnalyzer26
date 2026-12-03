@@ -69,13 +69,16 @@ public sealed partial class MainWindowViewModel
     private static GroupedResultLayoutInput CaptureGroupedLayout(RunspaceTabViewModel runspace, ResultTableProjection table,
         GroupedResultFilter? filter) => new(table, runspace.ActiveResultSort,
             runspace.ActiveResultGroupKeys.Select(RunspaceTabViewModel.ResultGroupColumnKey).ToArray(), filter,
-            runspace.GetDisplayedGroupedResultColumns().FirstOrDefault() ?? table.Columns.FirstOrDefault() ?? "Result");
+            runspace.GetDisplayedGroupedResultColumns().FirstOrDefault() ?? table.Columns.FirstOrDefault() ?? "Result",
+            runspace.EffectiveGroupOrder(table.Columns));
 
     private static bool SameArrangement(GroupedResultLayoutInput left, GroupedResultLayoutInput right) =>
-        ReferenceEquals(left.Filter, right.Filter) && left.Sort.SequenceEqual(right.Sort) && left.GroupColumns.SequenceEqual(right.GroupColumns);
+        ReferenceEquals(left.Filter, right.Filter) && left.GroupOrder == right.GroupOrder &&
+        left.Sort.SequenceEqual(right.Sort) && left.GroupColumns.SequenceEqual(right.GroupColumns);
 
     private static bool IsCurrentGroupedArrangement(RunspaceTabViewModel runspace, GroupedResultLayoutInput input) =>
-        ReferenceEquals(runspace.GroupedFilter, input.Filter) && runspace.ActiveResultSort.SequenceEqual(input.Sort) &&
+        ReferenceEquals(runspace.GroupedFilter, input.Filter) && runspace.EffectiveGroupOrder(input.Table.Columns) == input.GroupOrder &&
+        runspace.ActiveResultSort.SequenceEqual(input.Sort) &&
         runspace.ActiveResultGroupKeys.Select(RunspaceTabViewModel.ResultGroupColumnKey).SequenceEqual(input.GroupColumns);
 
     private void ApplyGroupedLayout(RunspaceTabViewModel runspace, ResultTableProjection table, GroupedResultLayout layout)

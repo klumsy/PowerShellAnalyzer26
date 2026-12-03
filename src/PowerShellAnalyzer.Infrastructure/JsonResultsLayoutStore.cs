@@ -9,7 +9,8 @@ namespace PowerShellAnalyzer.Infrastructure;
 public sealed class JsonResultsLayoutStore : IResultsLayoutStore
 {
     private const string Format = "PowerShellAnalyzer.ResultsLayout";
-    private const int Version = 1;
+    private const int KeyOrderVersion = 1;
+    private const int AggregateOrderVersion = 2;
     private const int ByteLimit = 128 * 1024;
     private static readonly UnicodeEncoding StrictUtf16 = new(false, false, true);
     private static readonly JsonSerializerOptions Options = new()
@@ -33,7 +34,8 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
         var bytes = new byte[(int)length + 1];
         var count = await stream.ReadAtLeastAsync(bytes.AsMemory(), bytes.Length, false, cancellationToken).ConfigureAwait(false);
         if (count != length) throw new IOException("The results layout changed while it was being read.");
-        if (JsonSerializer.Deserialize<Envelope>(bytes.AsSpan(0, count), Options) is not { Format: Format, Version: Version, Layout: { } layout })
+        if (JsonSerializer.Deserialize<Envelope>(bytes.AsSpan(0, count), Options) is not { Format: Format, Layout: { } layout } file ||
+            file.Version != VersionOf(layout))
             throw new InvalidDataException("Unknown results layout format or version.");
         Validate(layout);
         return layout;
@@ -43,7 +45,7 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
     {
         Validate(layout);
         var destination = LocalPath(path);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(Format, Version, layout), Options);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(Format, VersionOf(layout), layout), Options);
         if (bytes.Length > ByteLimit) throw new InvalidDataException("The results layout exceeds 128 KB.");
 
         var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".results-layout-{Guid.NewGuid():N}.tmp");
@@ -75,6 +77,8 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
     private static string LocalPath(string path) =>
         Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : throw new IOException("Choose a local layout file.");
 
+    private static int VersionOf(ResultsLayout layout) => layout.GroupOrder is null ? KeyOrderVersion : AggregateOrderVersion;
+
     private static void Validate(ResultsLayout layout)
     {
         if (layout.Columns is not { Count: > 0 and <= ResultsLayout.ColumnLimit } ||
@@ -96,6 +100,9 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
             layout.SortBy.Any(key => key.Column is null || !columns.Contains(key.Column)) ||
             layout.SortBy.Select(key => key.Column).Distinct(StringComparer.Ordinal).Count() != layout.SortBy.Count)
             throw new InvalidDataException("A grouping or sort rule does not name a unique column in this layout.");
+        if (layout.GroupOrder is { } order && (layout.GroupBy.Count == 0 || !Enum.IsDefined(order.Kind) ||
+            (order.UsesMeasure ? order.Column is null || !columns.Contains(order.Column) : order.Column is not null)))
+            throw new InvalidDataException("The group order needs a valid grouping, mode, and measure column.");
     }
 
     private static bool IsColumnKey(string? key)
