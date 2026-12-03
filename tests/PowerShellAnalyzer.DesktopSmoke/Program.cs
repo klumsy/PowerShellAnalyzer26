@@ -29,14 +29,14 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is not [var directory])
+        if (args is not [_] and not [_, "--workbench-parity"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory>");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity]");
             return 2;
         }
 
         var contentRoot = Directory.GetCurrentDirectory();
-        var reportDirectory = Directory.CreateDirectory(directory).FullName;
+        var reportDirectory = Directory.CreateDirectory(args[0]).FullName;
         using var scratch = new TemporaryProfile();
         Environment.SetEnvironmentVariable("PSA_PROFILE_ROOT", Path.Combine(scratch.Path, "Profile"));
         if (OperatingSystem.IsWindows())
@@ -49,7 +49,7 @@ internal static class Program
         }).Build();
         host.Start();
         WorkbenchApp.Services = host.Services;
-        var run = new SmokeRun(reportDirectory, scratch.Path);
+        var run = new SmokeRun(reportDirectory, scratch.Path, args.Length == 2);
         return AppBuilder.Configure(() => new SmokeApp(run)).UsePlatformDetect().WithInterFont()
             .StartWithClassicDesktopLifetime([], ShutdownMode.OnExplicitShutdown);
     }
@@ -98,7 +98,7 @@ internal sealed class SmokeApp(SmokeRun run) : WorkbenchApp
     }
 }
 
-internal sealed partial class SmokeRun(string reportDirectory, string scratch)
+internal sealed partial class SmokeRun(string reportDirectory, string scratch, bool workbenchParity)
 {
     private const string InitialOutput = "psa-native-42-Core-FileSystem";
     private const string HtmlDom = "document.getElementById('psa-native-reading')?.textContent ?? ''";
@@ -114,12 +114,21 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch)
     {
         try
         {
+            _report["Scenario"] = workbenchParity ? "Workbench parity" : "Full desktop smoke";
             Stage("Native workbench");
             var vm = (MainWindowViewModel)window.DataContext!;
             await WaitUntilAsync(() => window.IsVisible && window.TryGetPlatformHandle() is { Handle: var windowHandle } &&
                 windowHandle != IntPtr.Zero && vm.SelectedRunspace is not null);
             _report["NativeHost"] = window.TryGetPlatformHandle()?.HandleDescriptor ?? throw new InvalidOperationException("No platform handle");
             var runspace = vm.SelectedRunspace!;
+            if (workbenchParity)
+            {
+                _report["Input"] = "Avalonia routed keys, automation peers and tree selection; not OS keyboard injection";
+                await VerifyWorkbenchParityAsync(window, vm, runspace);
+                _report["Status"] = "Passed";
+                Stage("Complete");
+                return 0;
+            }
             var input = FindById<TextBox>(window, "PsaConsoleInput");
             var run = FindById<Button>(window, "PsaConsoleRun");
             var inputValue = Peer<IValueProvider>(input);

@@ -53,6 +53,14 @@ dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestRes
 
 The runner opens a test window, uses a temporary workbench profile, and closes the window at completion. It does not inject system keystrokes or use the clipboard. It uses Avalonia automation peers, routed keys for completion, and the workbench's debugger keybindings. Check the process exit code and `desktop-smoke.json` together. The PNGs capture the workbench's Avalonia surfaces; the HTML assertions read the native WebView DOM directly.
 
+To check editor and data exploration without running any debugger or WebView stages:
+
+```sh
+dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/workbench-parity --workbench-parity
+```
+
+This exercises completion, signature help and Go to Definition through a versioned nested module before import; re-ranks live groups after filtering in Results Explorer; and edits a nested dictionary in Properties without re-running the pipeline or modifying an unrelated object. It validates native window handles and records screenshots and assertions in the given directory.
+
 ## Run The Linux Keyboard Replay
 
 On Linux, install the application's desktop runtime dependencies and the `xvfb`, `openbox`, `xdotool`, `wmctrl`, `xclip`, and `scrot` tools from your distribution. Point the replay at the executable from a local publish or an extracted, trusted release ZIP. The example is for x64; use `linux-arm64` for an ARM64 host.

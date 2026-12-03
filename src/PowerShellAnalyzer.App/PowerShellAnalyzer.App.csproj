@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PowerShellAnalyzer.Tests" />
+    <InternalsVisibleTo Include="PowerShellAnalyzer.DesktopSmoke" />
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets\**" />
     <Content Include="../../snippets/**/*.json"
