@@ -42,7 +42,7 @@ public sealed class TracepointManagerUiTests
         var error = dialog.FindControl<TextBlock>("TracepointError")!;
         Assert.Equal("runspace1 / trace.ps1:12", dialog.FindControl<TextBlock>("TracepointLocation")!.Text);
         Assert.Equal("Message (optional)", Peer(message).GetLabeledBy()?.GetName());
-        Assert.Equal("Variable names (optional)", Peer(variables).GetLabeledBy()?.GetName());
+        Assert.Equal("Captures (optional)", Peer(variables).GetLabeledBy()?.GetName());
         Assert.False(remove.IsVisible);
 
         const string literal = "item=$item; {nothing expands}";
@@ -57,14 +57,14 @@ public sealed class TracepointManagerUiTests
         Assert.Contains("between commas", Peer(error).GetName(), StringComparison.Ordinal);
         Assert.Empty(session.Requests);
 
-        session.NextError = new ArgumentException("Use a variable name, not a property access.");
+        session.NextError = new ArgumentException("Use a stored path, not a method call.");
         variables.SelectAll();
-        dialog.KeyTextInput("item.Length");
+        dialog.KeyTextInput("item.ToString()");
         Press(dialog, Key.Enter, PhysicalKey.Enter);
-        await UiTestHost.WaitForAsync(() => error.Text == "Use a variable name, not a property access." && variables.IsFocused);
+        await UiTestHost.WaitForAsync(() => error.Text == "Use a stored path, not a method call." && variables.IsFocused);
         Assert.True(dialog.IsVisible);
         Assert.Equal(literal, message.Text);
-        Assert.Equal("item.Length", variables.Text);
+        Assert.Equal("item.ToString()", variables.Text);
         Assert.Null(breakpoint.Tracepoint);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "tracepoint-editor-validation.png", shell.ContentRoot)));
 

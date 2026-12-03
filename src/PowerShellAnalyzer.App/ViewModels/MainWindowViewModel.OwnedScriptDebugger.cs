@@ -136,6 +136,6 @@ public sealed partial class MainWindowViewModel
     private static bool SameOwnedBreakpointPlan(BreakpointInfo first, BreakpointInfo second) =>
         (first with { Tracepoint = null }) == (second with { Tracepoint = null }) &&
         (first.Tracepoint is { } a && second.Tracepoint is { } b
-            ? a.Message == b.Message && a.Variables.SequenceEqual(b.Variables, StringComparer.Ordinal)
+            ? a.SameDefinition(b)
             : first.Tracepoint is null && second.Tracepoint is null);
 }

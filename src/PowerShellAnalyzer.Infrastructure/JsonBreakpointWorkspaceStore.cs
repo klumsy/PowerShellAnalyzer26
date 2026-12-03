@@ -262,7 +262,8 @@ public sealed class JsonBreakpointWorkspaceStore : IBreakpointWorkspaceStore
 
     private static bool IsTracepoint(TracepointInfo? tracepoint) =>
         tracepoint is null || (IsText(tracepoint.Message, 512) && tracepoint.Variables is { Count: <= 16 } &&
-            tracepoint.Variables.All(name => IsIdentifier(name, 128)));
+            tracepoint.Variables.All(name => IsIdentifier(name, 128)) &&
+            (!tracepoint.UseCapturePlaceholders || TracepointMessageTemplate.TryCreate(tracepoint.Message, tracepoint.Variables.Count, out _, out _)));
 
     private static bool IsAnchor(SavedBreakpointAnchor? anchor) =>
         anchor is null || (IsHash(anchor.StatementHash) && IsHash(anchor.SourceHash) &&

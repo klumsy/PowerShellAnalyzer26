@@ -497,9 +497,16 @@
                         AutomationProperties.Name="Values for the selected private trace hit"
                         AutomationProperties.HelpText="Press Ctrl/Cmd+C to copy the captured value, or add Shift to copy its details.">
                 <DataGrid.Columns>
-                  <DataGridTextColumn x:DataType="models:TracepointValue" Header="Name" Width="*" Binding="{Binding Name}"/>
-                  <DataGridTextColumn x:DataType="models:TracepointValue" Header="Type" Width="*" Binding="{Binding TypeName}"/>
-                  <DataGridTemplateColumn x:DataType="models:TracepointValue" Header="Value" Width="1.4*">
+                  <DataGridTemplateColumn Header="Capture" Width="1.4*">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate x:DataType="models:TracepointValue">
+                        <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0"
+                                   ToolTip.Tip="{Binding Name}"/>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn x:DataType="models:TracepointValue" Header="Type" Width="0.8*" Binding="{Binding TypeName}"/>
+                  <DataGridTemplateColumn x:DataType="models:TracepointValue" Header="Value" Width="1.2*">
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate x:DataType="models:TracepointValue">
                         <TextBlock Text="{Binding DisplayValue}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0">

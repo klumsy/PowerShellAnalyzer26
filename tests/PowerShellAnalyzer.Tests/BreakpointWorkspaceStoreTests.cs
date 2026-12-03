@@ -35,7 +35,7 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
         var store = provider.GetRequiredService<IBreakpointWorkspaceStore>();
         Assert.Same(store, provider.GetRequiredService<IBreakpointWorkspaceStore>());
         var anchor = new SavedBreakpointAnchor(new string('A', 64), null, new string('b', 64), new string('C', 64));
-        var tracepoint = new TracepointInfo("capture {0}", ["$_", "item"]);
+        var tracepoint = new TracepointInfo("capture {0}", ["$_", "$item.Samples[0]"]) { UseCapturePlaceholders = true };
         SavedWorkspaceBreakpoint[] entries =
         [
             LineBreakpoint with { Condition = "$item -eq 3", Anchor = anchor, HitFilter = new(BreakpointHitMode.Multiple, 3) },
@@ -53,6 +53,7 @@ public sealed class BreakpointWorkspaceStoreTests : IDisposable
         Assert.Equal(entries[1] with { Tracepoint = null }, loaded[1] with { Tracepoint = null });
         Assert.Equal(tracepoint.Message, loaded[1].Tracepoint!.Message);
         Assert.Equal(tracepoint.Variables, loaded[1].Tracepoint!.Variables);
+        Assert.True(loaded[1].Tracepoint!.UseCapturePlaceholders);
         Assert.Equal(entries[2], loaded[2]);
         Assert.Equal(entries[3], loaded[3]);
 

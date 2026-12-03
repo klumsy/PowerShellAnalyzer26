@@ -309,7 +309,9 @@ public sealed class TraceResultsUiTests
         var scripts = Path.Combine(shell.ContentRoot, "scripts");
         var path = Path.Combine(scripts, "97-Tracepoints-Demo.ps1");
         await shell.ViewModel.OpenFolderAsync(scripts);
-        const int traceLine = 9;
+        var lines = await File.ReadAllLinesAsync(path, TestContext.Current.CancellationToken);
+        var traceLine = Assert.Single(lines.Select((text, index) => (text, Line: index + 1)),
+            candidate => candidate.text.Trim() == "[pscustomobject]@{").Line;
         await ConfigureTracepointAsync(shell, path, traceLine, "Station scan", ["station", "latencyMs", "state"], useDialog: true);
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         await shell.ViewModel.DebugDocumentCommand.ExecuteAsync(null);

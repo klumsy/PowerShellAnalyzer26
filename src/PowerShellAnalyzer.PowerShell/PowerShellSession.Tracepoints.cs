@@ -10,7 +10,7 @@ public sealed partial class PowerShellSession
     private const int TracepointHitLimit = 1000;
     private const int TracepointVariableLimit = 16;
     private const int TracepointNameLimit = 128;
-    private const int TracepointTextLimit = 512;
+    private const int TracepointTextLimit = TracepointMessageTemplate.MaxLength;
     private readonly ConditionalWeakTable<ScriptBlock, TracepointRegistration> _tracepointActions = new();
     private int _tracepointHits;
 
@@ -48,8 +48,7 @@ public sealed partial class PowerShellSession
         }
 
         var definition = PrepareTracepoint(tracepoint);
-        if (previous is not null && previous.Info.Message == definition.Info.Message &&
-            previous.Info.Variables.SequenceEqual(definition.Info.Variables))
+        if (previous is not null && previous.Info.SameDefinition(definition.Info))
         {
             return true;
         }
@@ -71,26 +70,32 @@ public sealed partial class PowerShellSession
         var variableCount = tracepoint.Variables.Count;
         if (variableCount > TracepointVariableLimit)
         {
-            throw new ArgumentException($"A tracepoint can capture at most {TracepointVariableLimit} variables.", nameof(tracepoint));
+            throw new ArgumentException($"A tracepoint can capture at most {TracepointVariableLimit} variables or stored paths.", nameof(tracepoint));
         }
 
         var names = new string[variableCount];
-        var lookupNames = new string[variableCount];
+        var paths = new TracepointCapturePath[variableCount];
         for (var index = 0; index < variableCount; index++)
         {
             var name = tracepoint.Variables[index];
-            if (string.IsNullOrWhiteSpace(name) || name.Length > TracepointNameLimit)
+            if (string.IsNullOrWhiteSpace(name) || name.Length > TracepointNameLimit || name.Any(char.IsControl))
             {
                 throw new ArgumentException(
-                    $"Enter a variable name of 1 to {TracepointNameLimit} characters for capture {index + 1}.", nameof(tracepoint));
+                    $"Enter a variable or stored path of 1 to {TracepointNameLimit} characters for capture {index + 1}.", nameof(tracepoint));
             }
 
-            var normalized = NormalizeVariableBreakpointTarget(name);
             names[index] = name;
-            lookupNames[index] = normalized.Equals("PSItem", StringComparison.OrdinalIgnoreCase) ? "_" : normalized;
+            paths[index] = TracepointCapturePath.Parse(name) ?? throw new ArgumentException(
+                $"Capture {index + 1} must be an unqualified variable or stored path, such as $item.Tags['state'] or $samples[0].", nameof(tracepoint));
         }
 
-        return new TracepointDefinition(new TracepointInfo(tracepoint.Message, Array.AsReadOnly(names)), lookupNames);
+        TracepointMessageTemplate? template = null;
+        if (tracepoint.UseCapturePlaceholders && !TracepointMessageTemplate.TryCreate(tracepoint.Message, variableCount, out template, out var error))
+        {
+            throw new ArgumentException(error, nameof(tracepoint));
+        }
+
+        return new TracepointDefinition(tracepoint with { Variables = Array.AsReadOnly(names) }, paths, template);
     }
 
     private static ScriptBlock CreateTracepointAction()
@@ -210,17 +215,19 @@ public sealed partial class PowerShellSession
     private static TracepointValue[] ReadTracepointValues(TracepointRegistration registration, CallStackFrame frame,
         SessionState? hitSessionState, bool? executionStatus, IReadOnlyDictionary<string, PSVariable>? exactScopeVariables = null)
     {
-        var values = new TracepointValue[registration.LookupNames.Length];
+        var paths = registration.Definition.Paths;
+        var values = new TracepointValue[paths.Length];
         if (values.Length != 0)
         {
             var frameVariables = frame.GetFrameVariables();
             for (var index = 0; index < values.Length; index++)
             {
                 var name = registration.Info.Variables[index];
-                var lookup = registration.LookupNames[index];
+                var path = paths[index];
+                var lookup = path.Root;
                 if (lookup == "?")
                 {
-                    values[index] = executionStatus is { } status
+                    values[index] = executionStatus is { } status && path.Accesses.Length == 0
                         ? new TracepointValue(name, "System.Boolean", status.ToString(), true)
                         : new TracepointValue(name, string.Empty, "<unavailable>", false);
                     continue;
@@ -241,13 +248,13 @@ public sealed partial class PowerShellSession
                     variable = hitSessionState?.PSVariable.Get(lookup);
                 }
 
-                if (variable is null || !IsStoredDebuggerVariable(variable))
+                if (variable is null || !IsStoredDebuggerVariable(variable) || !path.TryRead(variable.Value, out var value))
                 {
                     values[index] = new TracepointValue(name, string.Empty, "<unavailable>", false);
                     continue;
                 }
 
-                var (typeName, display) = DebuggerLocalPreview.Describe(variable.Value);
+                var (typeName, display) = DebuggerLocalPreview.Describe(value);
                 values[index] = new TracepointValue(name, LimitTracepointText(typeName),
                     display is null ? "<type only>" : LimitTracepointText(display), true);
             }
@@ -265,8 +272,9 @@ public sealed partial class PowerShellSession
             WriteEvent(writer, new TracepointLimitReachedEvent(TracepointHitLimit, timestamp));
             return;
         }
+        var message = registration.Definition.Template?.Render(values) ?? registration.Info.Message;
         WriteEvent(writer, new TracepointHitEvent(new TracepointHit(breakpoint.Id, breakpoint.HitCount,
-            breakpoint.Script, breakpoint.Line, registration.Info.Message, Array.AsReadOnly(values))
+            breakpoint.Script, breakpoint.Line, message, Array.AsReadOnly(values))
         {
             OwnedVisit = registration.Owned is { } binding ? ++binding.TraceVisitCount : null
         }, timestamp));
@@ -288,7 +296,7 @@ public sealed partial class PowerShellSession
         return text[..length];
     }
 
-    private sealed record TracepointDefinition(TracepointInfo Info, string[] LookupNames);
+    private sealed record TracepointDefinition(TracepointInfo Info, TracepointCapturePath[] Paths, TracepointMessageTemplate? Template);
 
     private sealed record PendingSteppedTrace(OwnedScriptBreakpointBinding Binding, TracepointRegistration Registration,
         TracepointValue[] Values);
@@ -296,7 +304,6 @@ public sealed partial class PowerShellSession
     private sealed record TracepointRegistration(int BreakpointId, TracepointDefinition Definition, OwnedScriptBreakpointBinding? Owned)
     {
         public TracepointInfo Info => Definition.Info;
-        public string[] LookupNames => Definition.LookupNames;
     }
 
     // Public only so the native action can call it. The weak mapping adds no runspace commands or variables.

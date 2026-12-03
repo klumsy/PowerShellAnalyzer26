@@ -5,7 +5,9 @@ function Invoke-StationScan {
     $latencyMs = [int]$Probe.LatencyMs
     $state = if ($latencyMs -gt 100) { 'Degraded' } else { 'Healthy' }
 
-    # TRACEPOINT: set F9 on the next line, then configure station, latencyMs, state.
+    # TRACEPOINT: on the next line, press Alt+F9 and add a tracepoint.
+    # Captures: $Probe.Station, $Probe.LatencyMs, state
+    # Message: {0} | {1} ms | {2}  (check Insert captures into message)
     [pscustomobject]@{
         Station = $station
         LatencyMs = $latencyMs

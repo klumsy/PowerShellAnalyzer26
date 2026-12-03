@@ -116,14 +116,21 @@
           <DataGrid Grid.Row="1" x:Name="TraceValuesGrid" Classes="compact-grid trace-grid"
                     IsVisible="{Binding SelectedTraceCapture.HasValues, FallbackValue=False}"
                     ItemsSource="{Binding SelectedTraceCapture.Values}"
-                    AutomationProperties.Name="Captured variable values" HeadersVisibility="Column"
+                    AutomationProperties.Name="Captured values" HeadersVisibility="Column"
                     AutomationProperties.HelpText="Press Ctrl/Cmd+C to copy the captured value, or add Shift to copy its details."
                     ClipboardCopyMode="None"
                     IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False">
             <DataGrid.Columns>
-              <DataGridTextColumn x:DataType="models:TracepointValue" Header="Variable" Width="*" MinWidth="64" Binding="{Binding Name}"/>
-              <DataGridTextColumn x:DataType="models:TracepointValue" Header="Value" Width="1.25*" MinWidth="70" Binding="{Binding DisplayValue}"/>
-              <DataGridTemplateColumn Header="Type" Width="*" MinWidth="58">
+              <DataGridTemplateColumn Header="Capture" Width="1.6*" MinWidth="64">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="models:TracepointValue">
+                    <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="7,0,3,0"
+                               ToolTip.Tip="{Binding Name}"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn x:DataType="models:TracepointValue" Header="Value" Width="1.05*" MinWidth="70" Binding="{Binding DisplayValue}"/>
+              <DataGridTemplateColumn Header="Type" Width="0.7*" MinWidth="58">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:DataType="models:TracepointValue">
                     <TextBlock Classes="trace-meta" Margin="7,0,3,0" VerticalAlignment="Center"
@@ -137,7 +144,7 @@
           <Panel Grid.Row="1" Margin="8" IsVisible="{Binding !SelectedTraceCapture.HasValues, FallbackValue=True}">
             <TextBlock Classes="trace-meta" Text="Select a trace hit to see its values."
                        IsVisible="{Binding SelectedTraceCapture, Converter={x:Static ObjectConverters.IsNull}}"/>
-            <TextBlock Classes="trace-meta" Text="No variable values were requested for this hit."
+            <TextBlock Classes="trace-meta" Text="No values were requested for this hit."
                        IsVisible="{Binding SelectedTraceCapture, Converter={x:Static ObjectConverters.IsNotNull}}"/>
           </Panel>
         </Grid>

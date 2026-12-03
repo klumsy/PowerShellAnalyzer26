@@ -7,6 +7,56 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class TracepointIntegrationTests
 {
     [Fact]
+    public async Task StoredPathTemplatesLogValuesWithoutStoppingOrInvokingGetters()
+    {
+        using var files = new ScriptFiles();
+        using var timeout = CreateTimeout();
+        var ct = timeout.Token;
+        await using var session = new PowerShellSession("tracepoint-stored-paths");
+        var text = """
+            $global:traceGetterCalls = 0
+            foreach ($visit in 1..2) {
+                $probe = [pscustomobject]@{
+                    Data = @(@{ 'west, spare' = [pscustomobject]@{ Reading = $visit }; "station's label" = 'Harbor' })
+                }
+                Add-Member -InputObject $probe -MemberType ScriptProperty -Name Deferred -Value {
+                    $global:traceGetterCalls++; throw 'getter ran'
+                }
+                Write-Output "sample:$visit"
+            }
+            "getters:$global:traceGetterCalls"
+            """;
+        var script = files.Write("stored-paths.ps1", text);
+        var line = text.AsSpan(0, text.IndexOf("Write-Output", StringComparison.Ordinal)).Count('\n') + 1;
+        var point = await session.AddLineBreakpointAsync(script, line, ct);
+        string[] names = ["$probe.Data[0]['west, spare'].Reading", "probe.Data[-1]['station''s label']", "$probe.Deferred", "$probe.Missing"];
+        var config = new TracepointInfo("{{relay}} {1}:{0} {2} {3}", names);
+        Assert.True(await session.SetLineBreakpointTracepointAsync(point.Id, config, ct));
+        Assert.True(await session.SetLineBreakpointTracepointAsync(point.Id, config with { UseCapturePlaceholders = true }, ct));
+        var saved = Assert.Single(session.GetBreakpointSnapshot()).Tracepoint;
+        Assert.True(saved!.UseCapturePlaceholders);
+
+        foreach (var invalid in new[] { "$probe.ToString()", "$probe.Data[$visit]", "$global:traceGetterCalls", "$($probe)" })
+            await Assert.ThrowsAsync<ArgumentException>(() => session.SetLineBreakpointTracepointAsync(point.Id, config with { Variables = [invalid] }, ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => session.SetLineBreakpointTracepointAsync(point.Id,
+            config with { Message = "{99}", UseCapturePlaceholders = true }, ct));
+        Assert.Same(saved, Assert.Single(session.GetBreakpointSnapshot()).Tracepoint);
+
+        var events = await ReadToEndAsync(await session.ExecuteAsync(RunFile(script), ct), ct);
+        Assert.DoesNotContain(events, item => item is DebuggerStoppedEvent or ErrorReceivedEvent);
+        Assert.Equal(new object[] { "sample:1", "sample:2", "getters:0" }, GetSummary(events).OutputObjects);
+        var hits = events.OfType<TracepointHitEvent>().Select(item => item.Hit).ToArray();
+        Assert.Equal(new[] { "{relay} Harbor:1 <unavailable> <unavailable>", "{relay} Harbor:2 <unavailable> <unavailable>" }, hits.Select(hit => hit.Message));
+        Assert.All(hits, hit =>
+        {
+            Assert.Equal((point.Id, script, line), (hit.BreakpointId, hit.Path, hit.Line));
+            Assert.Equal(names, hit.Values.Select(value => value.Name));
+            Assert.True(hit.Values[0].IsAvailable && hit.Values[1].IsAvailable);
+            Assert.False(hit.Values[2].IsAvailable || hit.Values[3].IsAvailable);
+        });
+    }
+
+    [Fact]
     public async Task ATracepointRelocatedByTheNativeDebuggerDoesNotReportTheRequestedLine()
     {
         using var files = new ScriptFiles();

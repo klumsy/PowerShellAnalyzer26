@@ -8,21 +8,28 @@
   <StackPanel Margin="14" Spacing="10">
     <StackPanel Spacing="4">
       <TextBlock x:Name="TracepointLocation" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-      <TextBlock Text="Log each hit without pausing. The message is literal text; variables are captured by name, not evaluated as expressions."
+      <TextBlock Text="Log each hit without pausing. Captures read stored values only; commands and property getters never run."
                  TextWrapping="Wrap" FontSize="12"/>
     </StackPanel>
     <StackPanel Spacing="4">
       <TextBlock x:Name="TracepointMessageLabel" Text="Message (optional)"/>
       <TextBox x:Name="TracepointMessageInput" Classes="workbench-input"
                AutomationProperties.LabeledBy="{Binding #TracepointMessageLabel}"
-               AutomationProperties.HelpText="Literal text to log. No substitutions are made."/>
+               AutomationProperties.HelpText="Literal text unless Insert Captures is checked."/>
     </StackPanel>
     <StackPanel Spacing="4">
-      <TextBlock x:Name="TracepointVariablesLabel" Text="Variable names (optional)"/>
-      <TextBox x:Name="TracepointVariablesInput" Classes="workbench-input" PlaceholderText="item, count"
+      <TextBlock x:Name="TracepointVariablesLabel" Text="Captures (optional)"/>
+      <TextBox x:Name="TracepointVariablesInput" Classes="workbench-input" PlaceholderText="$probe.Station, $samples[0]"
+               TextWrapping="Wrap" MaxHeight="76"
                AutomationProperties.LabeledBy="{Binding #TracepointVariablesLabel}"
-               AutomationProperties.HelpText="Separate unqualified variable names with commas, for example: item, count."/>
-      <TextBlock Text="Separate unqualified variable names with commas." FontSize="11" TextWrapping="Wrap"/>
+               AutomationProperties.HelpText="Separate variables or stored paths with commas. A comma inside a quoted key is part of that key."/>
+      <TextBlock Text="Separate captures with commas. Use literal indexes or quoted keys." FontSize="11" TextWrapping="Wrap"/>
+    </StackPanel>
+    <StackPanel Spacing="3">
+      <CheckBox x:Name="TracepointUsePlaceholders" Content="Insert captures into message"
+                AutomationProperties.HelpText="Use {0} for the first capture, {1} for the second. Double braces to log literal braces."/>
+      <TextBlock Text="Use {0} for the first capture and {1} for the second. Double braces for literal braces."
+                 IsVisible="{Binding #TracepointUsePlaceholders.IsChecked}" FontSize="11" TextWrapping="Wrap"/>
     </StackPanel>
     <TextBlock x:Name="TracepointError" Foreground="#FCA5A5" IsVisible="False" TextWrapping="Wrap"
                AutomationProperties.LiveSetting="Assertive"/>

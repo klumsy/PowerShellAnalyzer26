@@ -895,6 +895,35 @@ public sealed class OwnedDebugInvocationIntegrationTests
     }
 
     [Fact]
+    public async Task OwnedStoredPathTemplatesUseTheBeforeStatementValueWhenStepping()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("$row = [pscustomobject]@{ Count = 41 }\n$row.Count = 42\n$row.Count\n");
+        await using var owner = new PowerShellSession("owned-template-trace");
+        var config = new TracepointInfo("Count: {0}", ["$row.Count"]) { UseCapturePlaceholders = true };
+        var invocation = Assert.IsType<OwnedDebugInvocation>(owner.PrepareOwnedDebugInvocation(script.Path, script.Text,
+            [new(2, Tracepoint: config), new(3, Tracepoint: config)]));
+        var lease = Acquire(owner, invocation);
+        var reader = await owner.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.StepInto));
+        var stop = await ReadStopAsync(reader, token, noTraceHits: true);
+        Assert.Equal(2, stop.Line);
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.Continue));
+
+        var hits = new List<TracepointHit>();
+        await foreach (var item in reader.ReadAllAsync(token))
+        {
+            Assert.IsNotType<DebuggerStoppedEvent>(item);
+            Assert.IsNotType<ErrorReceivedEvent>(item);
+            if (item is TracepointHitEvent trace) hits.Add(trace.Hit);
+        }
+        Assert.Equal(new[] { (2, "Count: 41", 0), (3, "Count: 42", 1) }, hits.Select(hit => (hit.Line, hit.Message, hit.HitCount)));
+        Assert.All(hits, hit => Assert.Equal(1, hit.OwnedVisit));
+    }
+
+    [Fact]
     public async Task SteppedAndNativeVisitsToTheSameOwnedTracepointStayDistinct()
     {
         using var deadline = Deadline();

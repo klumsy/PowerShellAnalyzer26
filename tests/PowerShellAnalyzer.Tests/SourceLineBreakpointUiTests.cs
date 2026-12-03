@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.App.ViewModels;
@@ -16,6 +17,74 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class SourceLineBreakpointUiTests
 {
+    [AvaloniaFact]
+    public async Task TracepointEditorKeepsQuotedCommasAndRendersALiveCaptureMessage()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var scratch = Directory.CreateTempSubdirectory("psa-template-trace-");
+        try
+        {
+            const string source = """
+                #region @1 Inspect relay samples
+                $station = [pscustomobject]@{ Name = 'North relay' }
+                foreach ($reading in 84, 112) {
+                    $data = @{ 'primary, west' = $reading }
+                    Write-Output "Sample $reading ms"
+                }
+                #endregion
+                """;
+            var path = Path.Combine(scratch.FullName, "RelaySamples.ps1");
+            await File.WriteAllTextAsync(path, source, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(scratch.FullName);
+            var window = shell.Window;
+            window.Width = 1160;
+            window.Height = 770;
+            await shell.ViewModel.OpenDocumentFromPathAsync(path, token);
+            var runspace = Assert.Single(shell.ViewModel.Runspaces);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+            Assert.True(editor.TextArea.Focus());
+            editor.CaretOffset = editor.Document.GetLineByNumber(5).Offset;
+            Press(window, Key.F9, RawInputModifiers.Alt);
+            var gutter = Gutter(editor);
+            await UiTestHost.WaitForAsync(() => gutter.ContextMenu?.IsOpen == true);
+            Choose(gutter.ContextMenu!, "SourceAddTracepoint");
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<TracepointWindow>().Any(candidate => candidate.IsVisible));
+            var dialog = Assert.Single(window.OwnedWindows.OfType<TracepointWindow>(), candidate => candidate.IsVisible);
+            var message = Find<TextBox>(dialog, "TracepointMessageInput");
+            var captures = Find<TextBox>(dialog, "TracepointVariablesInput");
+            var template = Find<CheckBox>(dialog, "TracepointUsePlaceholders");
+            var apply = Find<Button>(dialog, "ApplyTracepointButton");
+            captures.Text = "$station.Name, $data['primary, west']";
+            template.IsChecked = true;
+            message.Text = "{0}: {2} ms";
+            Click(apply);
+            await UiTestHost.WaitForAsync(() => Find<TextBlock>(dialog, "TracepointError").IsVisible && message.IsFocused);
+            Assert.Empty(runspace.Session.GetBreakpointSnapshot());
+            message.Text = "{0}: {1} ms";
+            Click(apply);
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible && runspace.Breakpoints.Count == 1);
+            var definition = Assert.Single(runspace.Breakpoints).Tracepoint;
+            Assert.True(definition!.UseCapturePlaceholders);
+            Assert.Equal(new[] { "$station.Name", "$data['primary, west']" }, definition.Variables);
+
+            await shell.ViewModel.DebugDocumentCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.TraceCaptures.Count == 2);
+            Assert.False(runspace.IsDebuggerStopped);
+            Assert.Equal(new[] { "North relay: 84 ms", "North relay: 112 ms" }, runspace.TraceCaptures.Select(hit => hit.Description));
+            Assert.Equal(new object[] { "Sample 84 ms", "Sample 112 ms" }, runspace.ResultRows);
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+            runspace.IsTraceResultsMode = true;
+            runspace.SelectedTraceCapture = runspace.TraceCaptures[1];
+            const string capturedPath = "$data['primary, west']";
+            await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<DataGrid>()
+                .Any(values => values is { Name: "TraceValuesGrid", IsEffectivelyVisible: true } &&
+                    values.GetVisualDescendants().OfType<TextBlock>()
+                        .Any(cell => cell.Text == capturedPath && Equals(ToolTip.GetTip(cell), capturedPath))));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "tracepoint-stored-path-captures.png", shell.ContentRoot)));
+        }
+        finally { scratch.Delete(recursive: true); }
+    }
+
     [AvaloniaFact]
     public async Task SourceMenuCreatesEditsAndTogglesExactRulesOnTheSameLine()
     {
@@ -157,7 +226,7 @@ public sealed class SourceLineBreakpointUiTests
         await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<TracepointWindow>().Any(candidate => candidate.IsVisible));
         dialog = Assert.Single(window.OwnedWindows.OfType<TracepointWindow>(), candidate => candidate.IsVisible);
         var variables = Find<TextBox>(dialog, "TracepointVariablesInput");
-        variables.Text = "reading.Length";
+        variables.Text = "reading.ToString()";
         Click(Find<Button>(dialog, "ApplyTracepointButton"));
         await UiTestHost.WaitForAsync(() => Find<TextBlock>(dialog, "TracepointError").IsVisible);
         Assert.Empty(runspace.Session.GetBreakpointSnapshot());

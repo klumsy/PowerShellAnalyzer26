@@ -7,6 +7,6 @@ Use **Debug > Breakpoints > Sets** to reuse a debugger setup in another idle run
 3. In the destination runspace, open the matching workspace folder and choose **Import Set**. Review the file paths, targets, and rules. The review explains why a point was skipped.
 4. Choose **Import Disabled**. Review the imported rules and enable only the points you intend to use.
 
-Sets contain app-owned definitions, not hit counts, captured values, or runspace names. Source targets are stored as workspace-relative paths. Conditions and trace messages are exported as written, so check that text before sharing a set.
+Sets contain app-owned definitions, not hit counts, captured values, or runspace names. Source targets are stored as workspace-relative paths. Conditions, trace messages, capture paths, and whether message placeholders are enabled are exported as configured. Check that text before sharing a set.
 
 Script-scoped points require a matching saved file under the workspace folder. Changed or missing source, linked files, and existing targets are skipped. A change to a reviewed target before confirmation cancels the whole import. Console-authored actions and unverified or unsaved source bindings are not exported.

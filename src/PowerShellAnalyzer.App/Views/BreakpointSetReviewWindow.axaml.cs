@@ -41,7 +41,7 @@ public partial class BreakpointSetReviewWindow : Window
             _ => $"Command {entry.Target}"
         };
         if (entry.Kind != BreakpointKind.Line && entry.RelativePath is { } scope) target += $" | {scope}";
-        var rule = entry.Tracepoint is { } trace ? $"Trace: {trace.Message}\nCapture: {string.Join(", ", trace.Variables)}" :
+        var rule = entry.Tracepoint is { } trace ? $"{(trace.UseCapturePlaceholders ? "Trace template" : "Trace")}: {trace.Message}\nCapture: {string.Join(", ", trace.Variables)}" :
             string.Join("\n", new[] { entry.Condition is { } condition ? $"Condition: {condition}" : null,
                 entry.HitFilter is { } hits ? $"Hits: {hits.Mode} {hits.Count}" : null }.Where(value => value is not null));
         return new(target, row.Reason is null ? "Ready" : "Skipped", row.Reason ?? (rule.Length > 0 ? rule : "No action rule"));

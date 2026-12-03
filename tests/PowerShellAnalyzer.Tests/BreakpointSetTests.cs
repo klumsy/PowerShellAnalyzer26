@@ -24,7 +24,8 @@ public sealed class BreakpointSetTests
         var managedLine = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Line,
             sourceScript, 2, 0, true, Condition: "$marker -eq 3", HitFilter: HitRule), 2, token);
         var trace = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Line,
-            sourceScript, 2, 0, true, Tracepoint: new("Completed dispatch", ["marker"])), 2, token);
+            sourceScript, 2, 0, true, Tracepoint: new TracepointInfo("Completed dispatch {0}", ["$marker.Detail"])
+            { UseCapturePlaceholders = true }), 2, token);
         var managedName = await source.RestoreWorkspaceBreakpointAsync(new("source", BreakpointKind.Variable, null, 0, 0,
             true, "marker", VariableBreakpointAccess.Read, "$marker -eq 3", HitFilter: HitRule), cancellationToken: token);
         var existing = await source.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", cancellationToken: token);
@@ -39,8 +40,9 @@ public sealed class BreakpointSetTests
         await store.WriteNewAsync(files.SetPath, exported.Entries, token);
         var importedFile = await store.ReadAsync(files.SetPath, token);
         Assert.Equal(exported.Entries.Take(3), importedFile.Take(3));
-        Assert.Equal("Completed dispatch", importedFile[3].Tracepoint?.Message);
-        Assert.Equal("marker", Assert.Single(importedFile[3].Tracepoint!.Variables));
+        Assert.Equal("Completed dispatch {0}", importedFile[3].Tracepoint?.Message);
+        Assert.Equal("$marker.Detail", Assert.Single(importedFile[3].Tracepoint!.Variables));
+        Assert.True(importedFile[3].Tracepoint!.UseCapturePlaceholders);
         Assert.DoesNotContain(files.Root, await File.ReadAllTextAsync(files.SetPath, token));
         var old = await destination.AddNamedBreakpointAsync(BreakpointKind.Command, "Write-Output", cancellationToken: token);
         var admission = Assert.IsAssignableFrom<BreakpointEditContext>(destination.CaptureBreakpointEditContext(null));
@@ -63,7 +65,8 @@ public sealed class BreakpointSetTests
         Assert.Equal((VariableBreakpointAccess.Read, "$marker -eq 3", HitRule),
             (importedName.Point.Access, importedName.Point.Condition, importedName.Point.HitFilter));
         var importedTrace = Assert.Single(imported, row => row.Point.Tracepoint is not null);
-        Assert.Equal((2, "Completed dispatch"), (importedTrace.Point.Line, importedTrace.Point.Tracepoint!.Message));
+        Assert.Equal((2, "Completed dispatch {0}"), (importedTrace.Point.Line, importedTrace.Point.Tracepoint!.Message));
+        Assert.True(importedTrace.Point.Tracepoint!.UseCapturePlaceholders);
         Assert.Equal((destinationScript, 2, "$marker -eq 3", HitRule), (line.Point.Path, line.Point.Line, line.Point.Condition, line.Point.HitFilter));
         Assert.True(Assert.Single(destination.GetBreakpointSnapshot(), point => point.Id == old.Id).Enabled);
 
