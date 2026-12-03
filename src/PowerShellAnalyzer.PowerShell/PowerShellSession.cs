@@ -1781,7 +1781,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 if (HasNoModuleInvocationDefaults() && SourceOutputCompletion.TryComplete(scriptText, cursorIndex, workspace, editor,
                         (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
                         HasLiveDraftVariable, WitnessDraftOutputBinding, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
-                        FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding, cancellationToken) is { } outputMembers)
+                        FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding,
+                        new(ReadRequirementDirectory, CanUseWorkspaceCsvPath), cancellationToken) is { } outputMembers)
                     return outputMembers;
 
                 var baseline = editor ? ReadNativeEditor() : Complete(scriptText, cursorIndex);
@@ -1844,9 +1845,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     !receivers.Any(HasLiveDraftVariable) ? name : null,
                     token).ConfigureAwait(false) is not null);
 
-            IDefinitionDiskWitness WitnessStockOutputBinding(string name, Type expected, IReadOnlyList<VariablePath> receivers) =>
+            IDefinitionDiskWitness WitnessStockOutputBinding(string name, Type expected, IReadOnlyList<VariablePath> receivers,
+                SourceOutputCompletion.WorkspaceCsvPath? path) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
                     HasNoModuleInvocationDefaults() && !receivers.Any(HasLiveDraftVariable) &&
+                    (path is null || CanUseWorkspaceCsvPath(path)) &&
                     ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is CmdletInfo { ImplementingType: var actual } &&
                     actual == expected ? name : null, token).ConfigureAwait(false) is not null);
 

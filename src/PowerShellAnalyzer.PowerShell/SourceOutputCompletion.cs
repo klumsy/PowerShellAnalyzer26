@@ -17,25 +17,27 @@ internal static partial class SourceOutputCompletion
         Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
-        Func<string, Type, IReadOnlyList<VariablePath>, IDefinitionDiskWitness> watchStockProducer,
+        StockProducerWitness watchStockProducer, CsvWorkspaceContext csvWorkspace,
         CancellationToken token)
     {
         var original = request?.Caller.Text ?? source;
         var mightBeLocal = original.Contains("pscustomobject", StringComparison.OrdinalIgnoreCase) ||
             editor && original.Contains("OutputType", StringComparison.OrdinalIgnoreCase);
         var mightBeJson = original.Contains(JsonConverterName, StringComparison.OrdinalIgnoreCase);
+        var mightBeCsv = original.Contains(CsvConverterName, StringComparison.OrdinalIgnoreCase) ||
+            request is not null && original.Contains(CsvImporterName, StringComparison.OrdinalIgnoreCase);
         var mightBeExternal = request is not null && (WorkspaceScriptInvocation.MightCallScript(original) ||
             PowerShellScriptParseService.MightImportWorkspaceModule(original) ||
             original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase));
         if (original.Length > 65_536 || caret <= 0 || caret > original.Length ||
-            !mightBeLocal && !mightBeExternal && !mightBeJson ||
+            !mightBeLocal && !mightBeExternal && !mightBeJson && !mightBeCsv ||
             !original.AsSpan(0, caret).ContainsAny('.', '|'))
             return null;
 
         var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(original);
         var text = preamble?.Text ?? original;
         token.ThrowIfCancellationRequested();
-        var script = ParseOutputSource(text, mightBeJson, out var tokens, out var errors);
+        var script = ParseOutputSource(text, mightBeJson || mightBeCsv, out var tokens, out var errors);
         var inserted = errors is [{ ErrorId: "MissingPropertyName", Extent: { } missing }] &&
             missing.StartOffset == caret && missing.EndOffset == caret;
         if (inserted)
@@ -43,7 +45,7 @@ internal static partial class SourceOutputCompletion
             // The binding proof needs a complete AST. The placeholder is strictly after the producer.
             text = text.Insert(caret, EmptyMember);
             original = original.Insert(caret, EmptyMember);
-            script = ParseOutputSource(text, mightBeJson, out tokens, out errors);
+            script = ParseOutputSource(text, mightBeJson || mightBeCsv, out tokens, out errors);
         }
         if (script is null || errors.Length != 0 ||
             (FindMember(script, text, caret, inserted, hasLiveVariable) ?? FindProperty(script, text, caret, hasLiveVariable)) is not { } slot ||
@@ -52,7 +54,7 @@ internal static partial class SourceOutputCompletion
             name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(slot.Producer))
             return null;
 
-        var literalPipe = slot.Producer.Parent is PipelineAst p && ReferenceEquals(LiteralJsonPipelineProducer(p), slot.Producer);
+        var literalPipe = slot.Producer.Parent is PipelineAst p && ReferenceEquals(LiteralDataPipelineProducer(p), slot.Producer);
         var declaration = mightBeLocal && preamble is null && !literalPipe
             && slot.Producer.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } bare
             ? ReadDraftDeclaration(script, slot, bare, tokens, errors, witnessDraftBinding, editor, token) : null;
@@ -62,6 +64,9 @@ internal static partial class SourceOutputCompletion
         var json = declaration is null && mightBeJson && preamble is null
             ? ReadLiteralJsonDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token) : null;
         declaration ??= json;
+        var csv = declaration is null && mightBeCsv && preamble is null
+            ? ReadCsvDeclaration(script, slot, name, tokens, errors, request, findConsumer, watchStockProducer, csvWorkspace, token) : null;
+        declaration ??= csv;
         if (declaration is null && mightBeExternal && !literalPipe && request is not null)
             declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Variables);
         if (declaration is null) return null;
@@ -90,7 +95,7 @@ internal static partial class SourceOutputCompletion
 
         if (declaration.Shape is Shape.Record(var record, var maxRecords))
         {
-            if (json is not null && slot.RootIndex is { } recordIndex &&
+            if ((json is not null || csv is not null) && slot.RootIndex is { } recordIndex &&
                 (recordIndex >= (singleResultStage ? 1 : maxRecords) || record.CaseSensitive &&
                     !IsMaterializedArray(slot.Producer) && (maxRecords == 1 || slot.Stages.Length != 0)))
                 return null;
@@ -320,7 +325,7 @@ internal static partial class SourceOutputCompletion
 
     private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end)
     {
-        var start = LiteralJsonPipelineProducer(pipeline) is null ? 0 : 1;
+        var start = LiteralDataPipelineProducer(pipeline) is null ? 0 : 1;
         return end > start && pipeline.PipelineElements[start] is CommandAst producer &&
             ReadStages(pipeline, end, start) is { } stages ? (producer, stages) : null;
     }
@@ -330,11 +335,11 @@ internal static partial class SourceOutputCompletion
             .All(stage => stage is CommandAst)
             ? pipeline.PipelineElements.Skip(start + 1).Take(end - start - 1).Cast<CommandAst>().ToArray() : null;
 
-    internal static StatementAst? FindProducerStatement(PipelineAst pipeline, NamedBlockAst block, bool allowLiteralJsonInput = false)
+    internal static StatementAst? FindProducerStatement(PipelineAst pipeline, NamedBlockAst block, bool allowLiteralDataInput = false)
     {
         if (ReferenceEquals(pipeline.Parent, block)) return pipeline;
         if (pipeline.PipelineElements[0] is not CommandAst &&
-            (!allowLiteralJsonInput || LiteralJsonPipelineProducer(pipeline) is null)) return null;
+            (!allowLiteralDataInput || LiteralDataPipelineProducer(pipeline) is null)) return null;
         if (FindDirectForEachProducer(pipeline, block) is { } loop) return loop;
         if (pipeline.Parent is AssignmentStatementAst
             {

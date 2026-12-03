@@ -29,7 +29,7 @@ public sealed class LiteralJsonCompletionTests
     [InlineData("#requires -Modules Sample\nConvertFrom-Json '[1,2]'", false)]
     public void InertLiteralProofNeverMasksPossibleAssemblyOrModuleDiscovery(string text, bool parses)
     {
-        Assert.Equal(parses, SourceOutputCompletion.CanParseWithInertJsonLiteral(text));
+        Assert.Equal(parses, SourceOutputCompletion.CanParseWithInertRecordLiteral(text));
     }
 
     [Theory]

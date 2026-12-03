@@ -35,7 +35,7 @@ internal static class DiskSiblingSource
         }
     }
 
-    public static Snapshot? Read(string path, CancellationToken cancellationToken)
+    public static Snapshot? Read(string path, CancellationToken cancellationToken, bool allowBomUnicode = false)
     {
         try
         {
@@ -66,17 +66,30 @@ internal static class DiskSiblingSource
             }
 
             var bytes = buffer.AsSpan(0, length);
-            if (bytes.StartsWith(Encoding.UTF8.Preamble))
-            {
-                bytes = bytes[Encoding.UTF8.Preamble.Length..];
-            }
-            var text = StrictUtf8.GetString(bytes);
+            var text = Decode(bytes, allowBomUnicode);
             return text.Contains('\0') ? null : new(text, before);
         }
         catch (Exception error) when (IsUnavailable(error))
         {
             return null;
         }
+    }
+
+    private static string Decode(ReadOnlySpan<byte> bytes, bool allowBomUnicode)
+    {
+        if (bytes.StartsWith(Encoding.UTF8.Preamble)) return StrictUtf8.GetString(bytes[Encoding.UTF8.Preamble.Length..]);
+        if (allowBomUnicode)
+        {
+            // Data readers may honor Unicode BOMs; script proofs keep their existing UTF-8 contract.
+            switch (bytes)
+            {
+                case [0xFF, 0xFE, 0, 0, ..]: return new UTF32Encoding(false, false, true).GetString(bytes[4..]);
+                case [0, 0, 0xFE, 0xFF, ..]: return new UTF32Encoding(true, false, true).GetString(bytes[4..]);
+                case [0xFF, 0xFE, ..]: return new UnicodeEncoding(false, false, true).GetString(bytes[2..]);
+                case [0xFE, 0xFF, ..]: return new UnicodeEncoding(true, false, true).GetString(bytes[2..]);
+            }
+        }
+        return StrictUtf8.GetString(bytes);
     }
 
     public static bool IsCurrent(string path, Stamp version, CancellationToken cancellationToken)
