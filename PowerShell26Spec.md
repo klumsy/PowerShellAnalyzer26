@@ -11,6 +11,7 @@
  - Add a collapsible file explorer pane on the left of the document workspace, similar in spirit to VS Code's "Open Folder" flow. It must support opening a folder, browsing expandable/collapsible directories, clicking files to load them into editor tabs, and showing which open files have unsaved changes.
  - Add document/file workflow commands for open file, open folder, save, and save as, with menu integration and modern cross-platform shortcuts.
  - IntelliSense acceptance criteria must cover not only cmdlet names and parameters, but also variables, aliases, PowerShell object members, and .NET static and instance methods/properties/fields/events surfaced through PowerShell completion.
+ - Further PowerShell Desired State Configuration (DSC) support, including DSC-specific IntelliSense, is out of scope for rewrite parity. Keep existing parser safeguards and capability-gated tests; DSC support or a supported DSC test environment is not a release requirement.
  - DON'T TRY to implement python/ironpython, thats one thing to skip
  - The way you implement a Pushpay Host and deal with Runspaces is DIFFERENT with current APIs than the old ones used, follow the new pattern
  - Runspace execution, completion, formatting, help, provider queries, and debugger work must stay off the UI thread and be isolated behind services/events so the Avalonia UI is not tightly bound to PowerShell runtime state.
