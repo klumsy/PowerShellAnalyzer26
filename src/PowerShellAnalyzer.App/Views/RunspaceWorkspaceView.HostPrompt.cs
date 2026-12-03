@@ -15,6 +15,7 @@ public partial class RunspaceWorkspaceView
 
     private void ConfigureHostPrompt()
     {
+        SizeChanged += (_, args) => RunspaceHostPrompt.SetChoiceSearchSurfaceHeight(args.NewSize.Height);
         RunspaceHostPrompt.SubmitPrompt = (prompt, response) =>
             GetPromptOwner(prompt)?.Session.TryReplyToHostPrompt(prompt.Id, response) == true;
         RunspaceHostPrompt.StopPromptAsync = prompt =>

@@ -38,9 +38,10 @@ public partial class HostPromptCard : UserControl
     {
         _shown = prompt;
         _submitted = false;
+        var searchable = UsesSearchableChoices(prompt);
         ClearDraft();
         HostPromptChoices.IsDropDownOpen = false;
-        HostPromptChoices.ItemsSource = prompt?.Choices;
+        HostPromptChoices.ItemsSource = searchable ? null : prompt?.Choices;
         // A suggested default is not a selection.
         HostPromptChoices.SelectedIndex = -1;
         HostPromptChoices.PlaceholderText = prompt?.DefaultChoice is { } suggested
@@ -64,16 +65,17 @@ public partial class HostPromptCard : UserControl
         HostCredentialUserName.Text = credentialDetails?.UserName ?? string.Empty;
 
         SetStructuredFields(structured ? prompt!.Fields : []);
-        SetMultipleChoices(multiple ? prompt : null);
+        SetMultipleChoices(multiple && !searchable ? prompt : null);
+        SetSearchableChoices(searchable ? prompt : null);
         SetRawKeyInput(prompt?.RawKey);
-        PromptFields.IsVisible = !structured && !multiple && !raw;
+        PromptFields.IsVisible = !structured && !multiple && !raw && !searchable;
         HostPromptSend.IsVisible = !raw;
 
         // Keep actions below multi-field prompts, outside the structured field scroller.
         Grid.SetColumnSpan(PromptFields, credential ? 3 : 1);
-        Grid.SetRow(HostPromptSend, credential || structured || multiple ? 1 : 0);
-        Grid.SetRow(HostPromptStop, credential || structured || multiple ? 1 : 0);
-        PromptEntry.RowSpacing = credential || structured || multiple ? 3 : 0;
+        Grid.SetRow(HostPromptSend, credential || structured || multiple || searchable ? 1 : 0);
+        Grid.SetRow(HostPromptStop, credential || structured || multiple || searchable ? 1 : 0);
+        PromptEntry.RowSpacing = credential || structured || multiple || searchable ? 3 : 0;
         IsVisible = prompt is not null;
         UpdatePromptActions();
     }
@@ -95,7 +97,7 @@ public partial class HostPromptCard : UserControl
 
     internal void FocusInput()
     {
-        Control input = _shown?.Kind switch
+        Control input = _choiceSearchDraft is not null ? HostChoiceSearchQuery : _shown?.Kind switch
         {
             HostPromptKind.Structured => FirstStructuredInput,
             HostPromptKind.Choice => HostPromptChoices,
@@ -111,14 +113,16 @@ public partial class HostPromptCard : UserControl
     {
         HostPromptSend.IsEnabled = !_submitted && (_shown?.Kind switch
         {
-            HostPromptKind.Choice => HostPromptChoices.SelectedItem is HostPromptChoice,
+            HostPromptKind.Choice => _choiceSearchDraft is { } search
+                ? search.Picked.Count != 0 : HostPromptChoices.SelectedItem is HostPromptChoice,
             HostPromptKind.Structured => _structuredRows.All(row => row.HasAnswer),
             HostPromptKind.RawKey => false,
             null => false,
             _ => true
         });
         HostPromptStop.IsEnabled = _shown is not null && !_submitted;
-        UpdateMultipleChoiceActions();
+        if (_choiceSearchDraft is not null) UpdateChoiceSearchActions();
+        else UpdateMultipleChoiceActions();
     }
 
     private void AttachEnterTracking()
@@ -184,6 +188,7 @@ public partial class HostPromptCard : UserControl
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)
     {
         var multiple = _shown?.Kind == HostPromptKind.MultipleChoice;
+        if (_choiceSearchDraft is not null && NavigateChoiceSearch(e)) return;
         if (multiple && NavigateMultipleChoices(e)) return;
         if (e.Key != Key.Enter)
         {
@@ -196,7 +201,7 @@ public partial class HostPromptCard : UserControl
             return;
         }
 
-        if (multiple && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        if ((multiple || _choiceSearchDraft is not null) && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
         {
             e.Handled = true;
             Send();
@@ -205,6 +210,12 @@ public partial class HostPromptCard : UserControl
 
         if (e.KeyModifiers != KeyModifiers.None)
         {
+            return;
+        }
+
+        if (_choiceSearchDraft is not null && HandleChoiceSearchEnter())
+        {
+            e.Handled = true;
             return;
         }
 
@@ -246,7 +257,14 @@ public partial class HostPromptCard : UserControl
             return;
         }
 
-        if (prompt.Kind == HostPromptKind.Structured)
+        if (_choiceSearchDraft is { } search)
+        {
+            HostPromptResponse response = prompt.Kind == HostPromptKind.MultipleChoice
+                ? new HostPromptResponse.MultipleChoice(search.Picked.ToArray())
+                : new HostPromptResponse.Choice(search.Picked.Single());
+            _submitted = SubmitPrompt?.Invoke(prompt, response) == true;
+        }
+        else if (prompt.Kind == HostPromptKind.Structured)
         {
             SendStructuredPrompt(prompt);
         }

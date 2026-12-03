@@ -68,9 +68,15 @@ public partial class HostPromptCard
     }
 
     private void OnMultipleChoiceDefaults(object? sender, RoutedEventArgs e) =>
-        SetMultipleChoiceSelection(_shown?.DefaultChoices ?? []);
+        SetChoiceDefaultsOrClear(_shown?.DefaultChoices ?? []);
 
-    private void OnMultipleChoiceClear(object? sender, RoutedEventArgs e) => SetMultipleChoiceSelection([]);
+    private void OnMultipleChoiceClear(object? sender, RoutedEventArgs e) => SetChoiceDefaultsOrClear([]);
+
+    private void SetChoiceDefaultsOrClear(IReadOnlyList<int> choices)
+    {
+        if (_choiceSearchDraft is not null) SetSearchableChoiceSelection(choices);
+        else SetMultipleChoiceSelection(choices);
+    }
 
     private void SetMultipleChoiceSelection(IReadOnlyList<int> choices)
     {

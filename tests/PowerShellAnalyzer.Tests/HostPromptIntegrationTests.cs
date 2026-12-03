@@ -76,6 +76,81 @@ public sealed class HostPromptIntegrationTests
         "selected:$($picked -join ',')"
         """;
 
+    internal const string LongChoiceFixture = """
+        $choices = [System.Management.Automation.Host.ChoiceDescription[]]@(
+            foreach ($i in 1..512) {
+                $helpText = if ($i -eq 512) { 'Outer relay commissioning' } else { 'Station calibration' }
+                [System.Management.Automation.Host.ChoiceDescription]::new(('Station {0:D3}' -f $i), $helpText)
+            }
+        )
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LongChoiceListsPreserveNativeChoiceIndices(bool multiple)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("long-choice");
+        var args = multiple ? "[int[]](3,0)" : "0";
+        var script = LongChoiceFixture + "\n" + "$picked = @($Host.UI.PromptForChoice('Station survey', 'Choose stations.', $choices, " + args + ")); ($picked -join ',')";
+        var run = await StartAsync(session, script, timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(512, prompt.Choices.Count);
+        Assert.Equal(new HostPromptChoice(511, "Station 512", "Outer relay commissioning"), prompt.Choices[^1]);
+        HostPromptResponse reply = multiple ? new HostPromptResponse.MultipleChoice([3, 0, 511]) : new HostPromptResponse.Choice(511);
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, reply));
+        var summary = await run.CompleteAsync();
+        Assert.Empty(summary.Errors);
+        Assert.Equal([multiple ? "3,0,511" : "511"], summary.OutputObjects);
+    }
+
+    [Theory]
+    [InlineData(false, 2048)]
+    [InlineData(true, 2049)]
+    public async Task LongChoiceCapacityIsBoundedWithoutTruncatingValidOptions(bool tooMany, int count)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("long-choice-capacity");
+        var source = LongChoiceFixture.Replace("1..512", $"1..{count}", StringComparison.Ordinal);
+        var run = await StartAsync(session, source + "\n$Host.UI.PromptForChoice('Capacity', 'Select one', $choices, -1)", timeout.Token);
+        if (tooMany)
+        {
+            var refused = await run.CompleteAsync();
+            Assert.NotEmpty(refused.Errors);
+            Assert.DoesNotContain(run.Events, item => item is HostPromptRequestedEvent);
+            return;
+        }
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(count, prompt.Choices.Count);
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Choice(count - 1)));
+        var result = await run.CompleteAsync();
+        Assert.Empty(result.Errors);
+        Assert.Equal(count - 1, Assert.Single(result.OutputObjects));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task SearchableChoicesDemoReturnsTheChosenStationRecords(int region)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("searchable-choices-demo");
+        var file = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "62b-Searchable-Choices-Demo.ps1");
+        var source = await File.ReadAllTextAsync(file, timeout.Token);
+        var start = source.IndexOf($"#region @{region}", StringComparison.Ordinal);
+        var end = source.IndexOf("#endregion", start, StringComparison.Ordinal);
+        var run = await StartAsync(session, source[start..end], timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(192, prompt.Choices.Count);
+        HostPromptResponse answer = region == 1 ? new HostPromptResponse.Choice(191) : new HostPromptResponse.MultipleChoice([191, 0]);
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, answer));
+        var summary = await run.CompleteAsync();
+        Assert.Empty(summary.Errors);
+        var indices = summary.OutputObjects.Select(item => Assert.IsType<System.Management.Automation.PSObject>(item).Properties["ChoiceIndex"].Value);
+        Assert.Equal(region == 1 ? [191] : [191, 0], indices);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

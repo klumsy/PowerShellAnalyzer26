@@ -8,7 +8,7 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    private const int MaximumHostChoices = 64;
+    private const int MaximumHostChoices = 2048;
     private HostInteraction? _hostInteraction;
 
     private sealed class HostInteraction(ExecutionEventStream writer, CancellationToken cancellation, OwnedDebugLease? lease)

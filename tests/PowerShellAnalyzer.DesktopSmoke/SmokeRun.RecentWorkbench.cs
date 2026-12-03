@@ -113,10 +113,51 @@ internal sealed partial class SmokeRun
         _report["QuickHistory"] = new { Recalled = "station history ridge", DraftRestored = true, Submitted = false };
 
         await VerifyRecentEditingToolsAsync(window, model, runspace);
+        await VerifySearchableHostChoicesAsync(window, model, runspace);
         if (OperatingSystem.IsWindows()) await VerifyWindowsFolderSearchAsync(window, model);
         await VerifyWorkbenchProvidersAsync(model, runspace);
         await VerifyMountedProviderAddressAsync(window, model, runspace, submit);
         await VerifyWorkbenchHtmlAsync(window, model, runspace, submit);
+    }
+
+    private async Task VerifySearchableHostChoicesAsync(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace)
+    {
+        Stage("Filter a 512-choice PowerShell prompt and keep hidden selections");
+        owner.SelectedRunspace = runspace;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Console;
+        var input = FindById<TextBox>(window, "PsaConsoleInput");
+        Peer<IValueProvider>(input).SetValue("""
+            $options = [System.Management.Automation.Host.ChoiceDescription[]]@(
+                foreach ($i in 1..512) {
+                    $helpText = if ($i -eq 512) { 'Outer relay commissioning' } else { 'Routine survey' }
+                    [System.Management.Automation.Host.ChoiceDescription]::new(('Station {0:D3}' -f $i), $helpText)
+                }
+            )
+            $reply = @($Host.UI.PromptForChoice('Station survey', 'Choose stations.', $options, [int[]](3,0)))
+            'picked:' + ($reply -join ',')
+            """);
+        Invoke(FindById<Button>(window, "PsaConsoleRun"));
+        await WaitUntilAsync(() => runspace.PendingHostPrompt?.Choices.Count == 512 &&
+            window.GetVisualDescendants().OfType<TextBox>().Any(control => control.Name == "HostChoiceSearchQuery" && control.IsEffectivelyVisible));
+        var search = FindByName<TextBox>(window, "HostChoiceSearchQuery");
+        var list = FindByName<ListBox>(window, "HostChoiceSearchResults");
+        var count = FindByName<TextBlock>(window, "HostChoiceSearchStatus");
+        await WaitUntilAsync(() => search.IsFocused && list.Items.Count == 512 &&
+            list.GetVisualDescendants().OfType<ListBoxItem>().Any(row => row.Bounds.Height > 0));
+        var realized = list.GetVisualDescendants().OfType<ListBoxItem>().Count();
+        Require(realized < 32, "The choice picker realized the entire list.");
+        Peer<IValueProvider>(search).SetValue("outer relay");
+        await WaitUntilAsync(() => list.Items.Count == 1 && count.Text == "2 picked / 2 hidden");
+        Press(search, Key.Down, PhysicalKey.ArrowDown);
+        await WaitUntilAsync(() => list.IsKeyboardFocusWithin);
+        Press((InputElement)window.FocusManager!.GetFocusedElement()!, Key.Space, PhysicalKey.Space);
+        await WaitUntilAsync(() => count.Text == "3 picked / 2 hidden");
+        Require(runspace.IsBusy && runspace.PendingHostPrompt is not null, "Filtering or choosing submitted the prompt.");
+        await CaptureAsync(window, "native-searchable-host-choices.png");
+        Press((InputElement)window.FocusManager.GetFocusedElement()!, Key.Enter, PhysicalKey.Enter, KeyModifiers.Control);
+        await WaitUntilAsync(() => !runspace.IsBusy && runspace.ResultRows.Contains("picked:3,0,511"));
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.Enter, PhysicalKey = PhysicalKey.Enter });
+        _report["SearchableHostChoices"] = new { Choices = 512, Realized = realized, HiddenRetained = 2, Reply = new[] { 3, 0, 511 } };
     }
 
     private async Task VerifyWorkbenchProvidersAsync(MainWindowViewModel model, RunspaceTabViewModel runspace)
