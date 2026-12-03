@@ -15,6 +15,19 @@ public sealed class ParagraphExecutionService : IParagraphExecutionService
         CancellationToken cancellationToken = default) =>
         Task.Run(() => Resolve(source, caretLine, currentLayout, cancellationToken), cancellationToken);
 
+    public Task<ScriptSelectionRange?> SelectAsync(string source, int caretLine, ScriptParagraphLayout? currentLayout,
+        CancellationToken cancellationToken = default) => Task.Run<ScriptSelectionRange?>(() =>
+        {
+            if (string.IsNullOrWhiteSpace(source)) return null;
+            if (currentLayout is null)
+            {
+                if (ScriptStructureSelection.Parse(source, cancellationToken, out var tokens, out var errors) is not { } script)
+                    return null;
+                currentLayout = ProjectLayout(script, tokens, errors);
+            }
+            return FindRange(source, caretLine, currentLayout, cancellationToken)?.Range;
+        }, cancellationToken);
+
     internal static ScriptParagraphLayout ProjectLayout(ScriptBlockAst script, Token[] tokens, ParseError[] errors)
     {
         var statements = new List<ScriptLineSpan>();
@@ -115,6 +128,38 @@ public sealed class ParagraphExecutionService : IParagraphExecutionService
             layout = ProjectLayout(script, tokens, errors);
         }
 
+        if (FindRange(source, caretLine, layout, token) is not { } paragraph) return default;
+        var selected = paragraph.Lines;
+        bool Intersects(ScriptLineSpan span) => span.First <= selected.Last && span.Last >= selected.First;
+        if (layout.Errors.Any(Intersects)) return new(ParagraphResolutionKind.Invalid);
+        if (!layout.Statements.Any(Intersects)) return default;
+
+        var (startOffset, endOffset) = paragraph.Range;
+        var text = source[startOffset..endOffset];
+        if (layout is not NativeParagraphLayout native)
+        {
+            return new(ParagraphResolutionKind.Ready, text);
+        }
+        bool Selected(Ast node) => node.Extent.StartOffset >= startOffset && node.Extent.EndOffset <= endOffset;
+        var included = native.Script.EndBlock!.Statements.Where(Selected).ToArray();
+        if (included.Length == 0 || !StartsWithContextualCommand(included[0])) return new(ParagraphResolutionKind.Ready, text);
+
+        // The parser can reinterpret a leading ordinary command as a named script block after extraction.
+        var isolated = PowerShellScriptParseService.ParseGuardedEditorSource(text, out _, out var sliceErrors);
+        if (isolated is { ParamBlock: null, EndBlock.Unnamed: true } && sliceErrors.Length == 0)
+        {
+            return new(ParagraphResolutionKind.Ready, text);
+        }
+
+        var body = new StatementBlockAst(native.Script.Extent, included.Select(statement => (StatementAst)statement.Copy()),
+            native.Script.EndBlock.Traps?.Where(Selected).Select(trap => (TrapStatementAst)trap.Copy()));
+        var copied = new ScriptBlockAst(native.Script.Extent, paramBlock: null, body, isFilter: false);
+        return new(ParagraphResolutionKind.Ready, text, new NativeParagraphInvocationPlan(text, copied));
+    }
+
+    private static (ScriptLineSpan Lines, ScriptSelectionRange Range)? FindRange(string source, int caretLine,
+        ScriptParagraphLayout layout, CancellationToken token)
+    {
         var lines = GetLines(source, token);
         var boundaries = new int[lines.Count + 1];
         foreach (var span in layout.Statements.Concat(layout.MultilineComments))
@@ -139,7 +184,7 @@ public sealed class ParagraphExecutionService : IParagraphExecutionService
             depth += boundaries[line];
             var (start, end) = lines[line];
             if (depth > 0 || !source.AsSpan(start, end - start).IsWhiteSpace()) continue;
-            if (line == index) return default;
+            if (line == index) return null;
             if (line < index) first = line + 1;
             else
             {
@@ -148,32 +193,7 @@ public sealed class ParagraphExecutionService : IParagraphExecutionService
             }
         }
 
-        var selected = new ScriptLineSpan(first + 1, last + 1);
-        bool Intersects(ScriptLineSpan span) => span.First <= selected.Last && span.Last >= selected.First;
-        if (layout.Errors.Any(Intersects)) return new(ParagraphResolutionKind.Invalid);
-        if (!layout.Statements.Any(Intersects)) return default;
-
-        var (startOffset, endOffset) = (lines[first].Start, lines[last].End);
-        var text = source[startOffset..endOffset];
-        if (layout is not NativeParagraphLayout native)
-        {
-            return new(ParagraphResolutionKind.Ready, text);
-        }
-        bool Selected(Ast node) => node.Extent.StartOffset >= startOffset && node.Extent.EndOffset <= endOffset;
-        var included = native.Script.EndBlock!.Statements.Where(Selected).ToArray();
-        if (included.Length == 0 || !StartsWithContextualCommand(included[0])) return new(ParagraphResolutionKind.Ready, text);
-
-        // The parser can reinterpret a leading ordinary command as a named script block after extraction.
-        var isolated = PowerShellScriptParseService.ParseGuardedEditorSource(text, out _, out var sliceErrors);
-        if (isolated is { ParamBlock: null, EndBlock.Unnamed: true } && sliceErrors.Length == 0)
-        {
-            return new(ParagraphResolutionKind.Ready, text);
-        }
-
-        var body = new StatementBlockAst(native.Script.Extent, included.Select(statement => (StatementAst)statement.Copy()),
-            native.Script.EndBlock.Traps?.Where(Selected).Select(trap => (TrapStatementAst)trap.Copy()));
-        var copied = new ScriptBlockAst(native.Script.Extent, paramBlock: null, body, isFilter: false);
-        return new(ParagraphResolutionKind.Ready, text, new NativeParagraphInvocationPlan(text, copied));
+        return (new(first + 1, last + 1), new(lines[first].Start, lines[last].End));
     }
 
     private static List<(int Start, int End)> GetLines(string source, CancellationToken token)

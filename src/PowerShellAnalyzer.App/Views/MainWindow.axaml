@@ -228,6 +228,9 @@
                 <MenuItem Header="Copy" Click="OnCopyMenuItemClick" InputGesture="Ctrl+C"/>
                 <MenuItem Header="Paste" Click="OnPasteMenuItemClick" InputGesture="Ctrl+V"/>
                 <MenuItem Header="Select All" Click="OnSelectAllMenuItemClick" InputGesture="Ctrl+A"/>
+                <MenuItem x:Name="SelectParagraphMenuItem" Header="Select Paragraph" Click="OnSelectParagraphClick" InputGesture="Ctrl+Shift+A"/>
+                <MenuItem x:Name="ExpandSelectionMenuItem" Header="Expand Selection" Click="OnExpandSelectionClick" InputGesture="{x:Static views:MainWindow.ExpandSelectionGesture}"/>
+                <MenuItem x:Name="ShrinkSelectionMenuItem" Header="Shrink Selection" Click="OnShrinkSelectionClick" InputGesture="{x:Static views:MainWindow.ShrinkSelectionGesture}"/>
                 <MenuItem x:Name="SplitEditorMenuItem" Header="Split Editor / Close Split" Click="OnSplitEditorClick"
                           InputGesture="Ctrl+Alt+Oem5" IsEnabled="{Binding !!SelectedDocument}"/>
                 <Separator/>

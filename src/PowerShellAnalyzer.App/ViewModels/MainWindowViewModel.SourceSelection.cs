@@ -13,6 +13,13 @@ public sealed partial class MainWindowViewModel
 
     private bool CanRunCurrentInlineSource() => SelectedDocument is { } document && CanRunInlineSource(document);
 
+    internal Task<ScriptSelectionRange?> SelectParagraphAsync(DocumentTabViewModel document, string text, int line, CancellationToken token) =>
+        _paragraphExecutionService.SelectAsync(text, line,
+            document.Outline is { } outline && outline.Revision == document.TextRevision && document.Text == text ? outline.ParagraphLayout : null, token);
+
+    internal Task<IReadOnlyList<ScriptSelectionRange>> ExpandSourceSelectionAsync(string text, ScriptSelectionRange seed, CancellationToken token) =>
+        _scriptParseService.GetSelectionExpansionAsync(text, seed, token);
+
     internal Task RunSelectedTextAsync(DocumentTabViewModel document, string sourceText, int start, int length, int firstLine, int lastLine)
     {
         if (!CanRunInlineSource(document) || !string.Equals(sourceText, document.Text, StringComparison.Ordinal) ||

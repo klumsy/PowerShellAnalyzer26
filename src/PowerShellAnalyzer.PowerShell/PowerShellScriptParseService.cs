@@ -134,6 +134,9 @@ public sealed class PowerShellScriptParseService : IScriptParseService
     public Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.Run(() => DelimiterMatching.Find(scriptText, caretOffset, cancellationToken), cancellationToken);
 
+    public Task<IReadOnlyList<ScriptSelectionRange>> GetSelectionExpansionAsync(string source, ScriptSelectionRange seed,
+        CancellationToken cancellationToken = default) => Task.Run(() => ScriptStructureSelection.Expand(source, seed, cancellationToken), cancellationToken);
+
     public Task<ScriptFormatResult> FormatEditorSourceAsync(string source, ScriptFormatSelection? selection,
         CancellationToken cancellationToken = default) => Task.Run(() => ScriptWhitespaceFormatter.Format(source, selection, cancellationToken), cancellationToken);
 

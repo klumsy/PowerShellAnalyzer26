@@ -920,6 +920,18 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private void OnSelectMatchingDelimitersMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Dispatcher.UIThread.Post(() => _ = DocumentArea.NavigateActiveEditorDelimiterAsync(select: true), DispatcherPriority.Input);
 
+    private void OnSelectParagraphClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        SelectActiveEditorSource(StructuralSelectionAction.Paragraph);
+
+    private void OnExpandSelectionClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        SelectActiveEditorSource(StructuralSelectionAction.Expand);
+
+    private void OnShrinkSelectionClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        SelectActiveEditorSource(StructuralSelectionAction.Shrink);
+
+    private void SelectActiveEditorSource(StructuralSelectionAction action) =>
+        Dispatcher.UIThread.Post(() => _ = DocumentArea.GetActiveEditorView()?.SelectStructuralSourceAsync(action), DispatcherPriority.Input);
+
     private async Task OpenContextHelpAsync(MainWindowViewModel viewModel)
     {
         var source = DocumentArea.ActiveEditorHasFocus()

@@ -14,7 +14,7 @@ internal static class SyntaxOnlyDependencyPreamble
 
     internal sealed record UsingDependency(int Start, int End, ExpressionAst? Module);
 
-    internal sealed record SyntaxScan(string Text, Token[] Tokens, ParseError[] Errors);
+    internal sealed record SyntaxScan(string Text, ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
 
     internal static SyntaxScan? ReadSyntaxOnly(string source, CancellationToken token)
     {
@@ -27,8 +27,8 @@ internal static class SyntaxOnlyDependencyPreamble
         if (!hasRequires && usings is null) return null;
         if (usings?.Dependencies.Any(span => source.AsSpan(span.Start, span.End - span.Start)
                 .Contains(Requires, StringComparison.OrdinalIgnoreCase)) == true) return null;
-        if (PowerShellScriptParseService.ParsePassiveEditorText(masked, out var tokens, out var errors) is null) return null;
-        if (!hasRequires) return new(masked, tokens, errors);
+        if (PowerShellScriptParseService.ParsePassiveEditorText(masked, out var tokens, out var errors) is not { } script) return null;
+        if (!hasRequires) return new(masked, script, tokens, errors);
         var requirements = 0;
         foreach (var comment in tokens)
         {
@@ -39,7 +39,7 @@ internal static class SyntaxOnlyDependencyPreamble
             if (!span.StartsWith(Requires, StringComparison.OrdinalIgnoreCase)) continue;
             if (++requirements > MaximumDirectives || span.Length > MaximumDirectiveLength || !IsLiteralRequirement(span)) return null;
         }
-        return new(masked, tokens, errors);
+        return new(masked, script, tokens, errors);
     }
 
     internal static UsingScan? ReadUsingPreamble(string source, CancellationToken token = default)

@@ -55,6 +55,7 @@ public partial class DocumentEditorView : UserControl
     {
         InitializeComponent();
         WireEditor();
+        WireStructuralSelection();
         WireEditorMenu();
         WireDataTips();
         WireEditorWatchPins();
@@ -658,7 +659,7 @@ public partial class DocumentEditorView : UserControl
             return;
         }
         TrackCompletionBackspace(e);
-        if (TryHandleDelimiterKey(e) || TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDefinitionKey(e) ||
+        if (TryHandleStructuralSelectionKey(e) || TryHandleDelimiterKey(e) || TryHandleOutlineKey(e) || TryHandleSnippetKey(e) || TryHandleDefinitionKey(e) ||
             TryHandleCommentHelpKey(e) || TryHandleSignatureHelpKey(e))
         {
             return;
