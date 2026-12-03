@@ -15,6 +15,54 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class DirtyDocumentUiTests
 {
     [AvaloniaFact]
+    public async Task WorkspaceSessionRestoresPinnedTabOrderAndTheExactActiveTab()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("psa-session-tab-order-");
+        try
+        {
+            var profile = directory.CreateSubdirectory("Profile").FullName;
+            var project = directory.CreateSubdirectory("Scripts").FullName;
+            var names = new[] { "Routes.ps1", "Alerts.ps1", "Telemetry.ps1", "Reports.ps1" };
+            foreach (var name in names)
+                await File.WriteAllTextAsync(Path.Combine(project, name), $"# {name}", token);
+
+            await using (var shell = await UiTestHost.LaunchMainWindowAsync(profile,
+                workspaceSessionPersistence: WorkspaceSessionPersistence.Enabled))
+            {
+                var vm = shell.ViewModel;
+                foreach (var name in names)
+                    await vm.OpenDocumentFromPathAsync(Path.Combine(project, name), token);
+                var routes = Assert.Single(vm.Documents, tab => tab.Title == names[0]);
+                var alerts = Assert.Single(vm.Documents, tab => tab.Title == names[1]);
+                var telemetry = Assert.Single(vm.Documents, tab => tab.Title == names[2]);
+                var reports = Assert.Single(vm.Documents, tab => tab.Title == names[3]);
+                Assert.True(vm.TryToggleDocumentPin(telemetry));
+                Assert.True(vm.TryToggleDocumentPin(alerts));
+                Assert.True(vm.TryMoveDocumentTab(alerts, telemetry, after: false));
+                Assert.True(vm.TryMoveDocumentTab(reports, routes, after: false));
+                vm.SelectedDocument = routes;
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+                Assert.True(RequestPlatformClose(shell.Window));
+                await UiTestHost.WaitForAsync(() => !shell.Window.IsVisible);
+            }
+
+            await using var restored = await UiTestHost.LaunchMainWindowAsync(profile,
+                workspaceSessionPersistence: WorkspaceSessionPersistence.Enabled);
+            var actual = restored.ViewModel;
+            await UiTestHost.WaitForAsync(() => actual.StatusText.StartsWith("Restored", StringComparison.Ordinal));
+            Assert.Equal([names[1], names[2], names[3], names[0]], actual.Documents.Select(tab => tab.Title));
+            Assert.Equal([true, true, false, false], actual.Documents.Select(tab => tab.IsPinned));
+            Assert.Same(actual.Documents[^1], actual.SelectedDocument);
+            Assert.Equal($"# {names[0]}", actual.SelectedDocument!.Text);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task WorkspaceSessionReopensTabsAndKeepsDraftsWithoutRebindingChangedFiles()
     {
         var token = TestContext.Current.CancellationToken;

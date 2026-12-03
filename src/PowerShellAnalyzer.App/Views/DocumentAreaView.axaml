@@ -23,6 +23,9 @@
                               HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
                   <ItemsPresenter x:Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}"/>
                 </ScrollViewer>
+                <Canvas IsHitTestVisible="False" ClipToBounds="True">
+                  <Border x:Name="DocumentTabDropMarker" IsVisible="False" Width="2" CornerRadius="1" Background="#9CD2FA"/>
+                </Canvas>
                 <Button x:Name="DocumentTabOverflow" Grid.Column="1" Classes="workbench icon"
                         Padding="0" Width="24" VerticalAlignment="Center" IsVisible="False"
                         HorizontalContentAlignment="Center" Content="…"
@@ -73,6 +76,10 @@
                   ToolTip.Tip="{Binding StateSummary}">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                  <PathIcon Name="DocumentTabPinMark" Width="9" Height="10" Foreground="#9CD2FA"
+                            Data="M3,1 H11 V3 H10 V7 L13,9 V10 H8 V15 H6 V10 H1 V9 L4,7 V3 H3 Z"
+                            IsVisible="{Binding IsPinned}" ToolTip.Tip="Pinned tab"
+                            AutomationProperties.Name="Pinned tab"/>
                   <PathIcon Name="DocumentDiskChangeMark" Width="9" Height="9" Foreground="#F2BC73"
                             Data="F1 M1,1 H8 V8 H1 Z M2.4,2.4 V6.6 H6.6 V2.4 Z"
                             IsVisible="{Binding HasExternalDiskState}" AutomationProperties.Name="{Binding DiskStateMessage}"/>
@@ -93,6 +100,7 @@
                          AutomationProperties.Name="Unsaved changes" ToolTip.Tip="Unsaved changes"/>
                 <Button Name="DocumentCloseButton" Classes="workbench icon" MinWidth="16" MinHeight="16"
                         Padding="0" VerticalAlignment="Center" Background="Transparent" Content="×"
+                        IsVisible="{Binding !IsPinned}"
                         AutomationProperties.Name="{Binding Title, StringFormat='Close {0}'}" ToolTip.Tip="Close file (Ctrl+W)"
                         Click="OnDocumentCloseClick"/>
               </StackPanel>

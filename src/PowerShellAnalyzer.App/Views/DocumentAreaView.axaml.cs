@@ -29,6 +29,7 @@ public partial class DocumentAreaView : UserControl
     {
         InitializeComponent();
         DocumentTabs.ContextRequested += OnDocumentContextRequested;
+        ConfigureDocumentTabArrangement();
         DocumentTabs.TemplateApplied += OnDocumentTabsTemplateApplied;
         DocumentTabs.SelectionChanged += (_, e) =>
         {
@@ -41,6 +42,7 @@ public partial class DocumentAreaView : UserControl
 
     private void OnDocumentTabsTemplateApplied(object? sender, TemplateAppliedEventArgs e)
     {
+        EndDocumentTabDrag();
         if (_tabViewport is not null)
         {
             _tabViewport.ScrollChanged -= OnDocumentTabScrollChanged;
@@ -50,6 +52,7 @@ public partial class DocumentAreaView : UserControl
         _tabViewport = e.NameScope.Get<ScrollViewer>("DocumentTabViewport");
         _tabOverflow = e.NameScope.Get<Button>("DocumentTabOverflow");
         _splitButton = e.NameScope.Get<Button>("DocumentSplitButton");
+        _tabDropMarker = e.NameScope.Get<Border>("DocumentTabDropMarker");
         UpdateSplitButton();
         // MenuFlyout's presenter retains the backing list it first sees.
         var items = new AvaloniaList<MenuItem> { ResetBehavior = ResetBehavior.Remove };
@@ -62,6 +65,7 @@ public partial class DocumentAreaView : UserControl
 
     private void OnDocumentTabScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        if (_tabDrag is { Active: true } && e.OffsetDelta.X != 0) UpdateDocumentTabDropHint();
         if (e.ExtentDelta.X != 0 || e.ViewportDelta.X != 0)
         {
             QueueDocumentTabReveal();
@@ -79,7 +83,7 @@ public partial class DocumentAreaView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             _tabRevealQueued = false;
-            if (_tabStrip is null || _tabViewport is null || _tabOverflow is null ||
+            if (_tabDrag is { Active: true } || _tabStrip is null || _tabViewport is null || _tabOverflow is null ||
                 _tabViewport.Viewport.Width <= 0)
             {
                 return;
@@ -109,7 +113,7 @@ public partial class DocumentAreaView : UserControl
         {
             var item = new MenuItem
             {
-                Header = document.IsDirty ? $"{document.Title} (unsaved)" : document.TabTitleLabel,
+                Header = document.IsDirty ? $"{document.TabTitleLabel} (unsaved)" : document.TabTitleLabel,
                 ToggleType = MenuItemToggleType.Radio,
                 IsChecked = ReferenceEquals(document, viewModel.SelectedDocument)
             };
@@ -142,6 +146,12 @@ public partial class DocumentAreaView : UserControl
         }
 
         e.Handled = true;
+        OpenDocumentTabMenu(tab, document, viewModel);
+    }
+
+    private void OpenDocumentTabMenu(TabItem tab, DocumentTabViewModel document, MainWindowViewModel viewModel)
+    {
+        if (tab.ContextMenu?.IsOpen == true || !viewModel.Documents.Contains(document)) return;
         var menu = new ContextMenu();
         if (document.IsPreview)
         {
@@ -171,6 +181,7 @@ public partial class DocumentAreaView : UserControl
             menu.Items.Add(compare);
             menu.Items.Add(new Separator());
         }
+        AddDocumentArrangementActions(menu, tab, document, viewModel);
         menu.Items.Add(new MenuItem { Header = "Close File", Command = viewModel.CloseDocumentCommand, CommandParameter = document });
         menu.Items.Add(new MenuItem { Header = "Close Other Files", Command = viewModel.CloseOtherDocumentsCommand, CommandParameter = document });
         menu.Closed += (_, _) => tab.ClearValue(ContextMenuProperty);

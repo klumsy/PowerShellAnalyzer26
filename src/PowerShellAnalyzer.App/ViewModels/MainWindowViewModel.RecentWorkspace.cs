@@ -146,7 +146,12 @@ public sealed partial class MainWindowViewModel
                         SelectedDocument == origin && origin?.TextRevision == documentRevision && origin?.CaretOffset == originCaret,
                     onSelected: document =>
                     {
-                        if (!ReferenceEquals(alreadyOpen, document)) RestoreClosedEditorCaret(document, entry);
+                        if (!ReferenceEquals(alreadyOpen, document))
+                        {
+                            if (entry.Pinned && Documents.IndexOf(document) is >= 0 and var index)
+                                SetDocumentPin(document, index, true);
+                            RestoreClosedEditorCaret(document, entry);
+                        }
                         SourceNavigationRequested?.Invoke(new(document, document.CaretOffset));
                     }, recordSourceJump: true);
             }
@@ -163,7 +168,7 @@ public sealed partial class MainWindowViewModel
     {
         if (document.IsPreview || RecentWorkspacePath.Normalize(document.SourcePath) is not { } path) return;
         ForgetClosedEditor(path);
-        _closedEditors.Insert(0, new(path, document.CaretLine, document.CaretColumn));
+        _closedEditors.Insert(0, new(path, document.CaretLine, document.CaretColumn, document.IsPinned));
         if (_closedEditors.Count > RecentWorkspacePath.FileLimit) _closedEditors.RemoveAt(_closedEditors.Count - 1);
         if (!_recentPaths.Any(row => !row.IsFolder && RecentWorkspacePath.PathComparer.Equals(row.Path, path)))
             RememberWorkspacePath(path, isFolder: false);
@@ -202,5 +207,5 @@ public sealed partial class MainWindowViewModel
     private static bool SameRecentPath(RecentWorkspacePath left, RecentWorkspacePath right) =>
         left.IsFolder == right.IsFolder && RecentWorkspacePath.PathComparer.Equals(left.Path, right.Path);
 
-    private sealed record ClosedEditor(string Path, int Line, int Column);
+    private sealed record ClosedEditor(string Path, int Line, int Column, bool Pinned);
 }

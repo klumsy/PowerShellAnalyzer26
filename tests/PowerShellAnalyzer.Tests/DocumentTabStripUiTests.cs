@@ -214,6 +214,139 @@ public sealed class DocumentTabStripUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task PinPromotesPreviewAndBulkCloseKeepsPinnedEdits()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var tabs = new TabStrip(window);
+        AddDocuments(vm, 3);
+        var first = vm.Documents[0];
+        var second = vm.Documents[1];
+        var preview = vm.Documents[2];
+        var active = vm.Documents[3];
+        preview.IsPreview = true;
+        await UiTestHost.WaitForAsync(() => tabs.Headers.Length == 4 && tabs.IsRevealed(active));
+
+        var header = tabs.Header(preview);
+        var point = RelativeTo(Find<Control>(header, "DocumentTabTitle"), window).Center;
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => header.ContextMenu is { IsOpen: true });
+        var pin = header.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Pin Tab"));
+        await UiTestHost.WaitForAsync(() => pin.Bounds.Width > 0);
+        Click(TopLevel.GetTopLevel(pin)!, pin);
+        await UiTestHost.WaitForAsync(() => preview.IsPinned && tabs.IsRevealed(active));
+        Assert.Equal([preview, first, second, active], vm.Documents);
+        Assert.False(preview.IsPreview);
+        Assert.Same(active, vm.SelectedDocument);
+        Assert.True(Find<Control>(tabs.Header(preview), "DocumentTabPinMark").IsEffectivelyVisible);
+        Assert.False(Find<Button>(tabs.Header(preview), "DocumentCloseButton").IsEffectivelyVisible);
+
+        Assert.True(vm.TryToggleDocumentPin(second));
+        preview.Text += "\n# Keep pinned edits";
+        await vm.CloseOtherDocumentsCommand.ExecuteAsync(active);
+        Assert.Equal([preview, second, active], vm.Documents);
+        Assert.True(preview.IsDirty);
+        Assert.Same(active, vm.SelectedDocument);
+        Assert.True(vm.TryToggleDocumentPin(preview));
+        Assert.Equal([second, preview, active], vm.Documents);
+        await vm.CloseDocumentCommand.ExecuteAsync(second);
+        Assert.Equal([preview, active], vm.Documents);
+    }
+
+    [AvaloniaFact]
+    public async Task DragAndKeyboardReorderTabsWithoutChangingTheActiveBuffer()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var tabs = new TabStrip(window);
+        AddDocuments(vm, 3);
+        var pinned = vm.Documents[0];
+        var first = vm.Documents[1];
+        var active = vm.Documents[2];
+        var last = vm.Documents[3];
+        Assert.True(vm.TryToggleDocumentPin(pinned));
+        vm.SelectedDocument = active;
+        active.Text = "# Deployment checks\nGet-Process | Select-Object -First 5\n";
+        active.CaretOffset = 8;
+        var command = Find<TextBox>(window, "CommandBox");
+        command.Text = "Get-Location";
+        await UiTestHost.WaitForAsync(() => tabs.Headers.Length == 4 && tabs.IsRevealed(active));
+        var originalText = active.Text;
+        var marker = Find<Control>(window, "DocumentTabDropMarker");
+
+        StartDrag();
+        var blocked = RelativeTo(tabs.Header(pinned), window).Center;
+        window.MouseMove(blocked, RawInputModifiers.LeftMouseButton);
+        Assert.False(marker.IsVisible);
+        var target = RelativeTo(tabs.Header(last), window);
+        var end = new Point(target.Right - 4, target.Center.Y);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        await UiTestHost.WaitForAsync(() => marker.IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "document-tab-arrangement.png", shell.ContentRoot)));
+        KeyPress(window, Key.Escape, PhysicalKey.Escape);
+        window.MouseUp(end, MouseButton.Left);
+        Assert.False(marker.IsVisible);
+        Assert.Equal([pinned, first, active, last], vm.Documents);
+
+        StartDrag();
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        await UiTestHost.WaitForAsync(() => marker.IsEffectivelyVisible);
+        window.MouseUp(end, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(active));
+        Assert.Equal([pinned, first, last, active], vm.Documents);
+
+        Assert.True(tabs.Header(active).Focus());
+        var modifiers = RawInputModifiers.Control | RawInputModifiers.Shift;
+        KeyPress(window, Key.PageUp, PhysicalKey.PageUp, modifiers);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(active) && tabs.Header(active).IsFocused);
+        Assert.Equal([pinned, first, active, last], vm.Documents);
+        KeyPress(window, Key.PageUp, PhysicalKey.PageUp, modifiers);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(active) && tabs.Header(active).IsFocused);
+        KeyPress(window, Key.PageUp, PhysicalKey.PageUp, modifiers);
+        Assert.Equal([pinned, active, first, last], vm.Documents);
+        Assert.Same(active, tabs.Control.SelectedItem);
+        Assert.Same(active, vm.SelectedDocument);
+        Assert.Equal(originalText, active.Text);
+        Assert.Equal(8, active.CaretOffset);
+        Assert.Equal("Get-Location", command.Text);
+
+        void StartDrag()
+        {
+            var origin = RelativeTo(Find<Control>(tabs.Header(active), "DocumentTabTitle"), window).Center;
+            window.MouseDown(origin, MouseButton.Left);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TabDragScrollsOverflowAndCancelsOutsideTheStrip()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var tabs = new TabStrip(window);
+        window.Width = 800;
+        AddDocuments(vm, 10);
+        var order = vm.Documents.ToArray();
+        vm.SelectedDocument = order[0];
+        await UiTestHost.WaitForAsync(() => tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(order[0]));
+        var origin = RelativeTo(Find<Control>(tabs.Header(order[0]), "DocumentTabTitle"), window).Center;
+        var bounds = RelativeTo(tabs.Viewport, window);
+        var edge = new Point(bounds.Right - 5, bounds.Center.Y);
+        window.MouseDown(origin, MouseButton.Left);
+        window.MouseMove(edge, RawInputModifiers.LeftMouseButton);
+        await UiTestHost.WaitForAsync(() => tabs.Viewport.Offset.X >= 44);
+        var outside = new Point(edge.X, bounds.Bottom + 35);
+        window.MouseMove(outside, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(outside, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => tabs.IsRevealed(order[0]));
+        Assert.False(Find<Control>(window, "DocumentTabDropMarker").IsVisible);
+        Assert.Equal(order, vm.Documents);
+    }
+
     private static void AddDocuments(MainWindowViewModel viewModel, int count)
     {
         for (var i = 0; i < count; i++)

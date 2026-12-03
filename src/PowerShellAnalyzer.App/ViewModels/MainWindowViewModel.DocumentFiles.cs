@@ -182,7 +182,7 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            var others = Documents.Where(document => !ReferenceEquals(document, keep)).ToArray();
+            var others = Documents.Where(document => !ReferenceEquals(document, keep) && !document.IsPinned).ToArray();
             foreach (var document in others)
             {
                 if (!await TryCloseDocumentAsync(document))
@@ -192,7 +192,7 @@ public sealed partial class MainWindowViewModel
             }
 
             StatusText = others.Length == 0
-                ? $"Only {keep.Title} is open."
+                ? "No other unpinned documents to close."
                 : $"Closed {others.Length} other document{(others.Length == 1 ? string.Empty : "s")}.";
         });
 

@@ -128,6 +128,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
         NavigateSourceBackCommand = new RelayCommand(() => NavigateSourceHistory(forward: false), () => _canNavigateSourceBack);
         NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
+        TrackDocumentTabOrder();
         Documents.CollectionChanged += OnSourceNavigationDocumentsChanged;
         Documents.CollectionChanged += OnOpenDiskDocumentsChanged;
         CloseSelectedDocumentCommand = new AsyncRelayCommand(() => CloseDocumentAsync(SelectedDocument), CanCloseSelectedDocument);
@@ -392,6 +393,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         get => _selectedDocument;
         set
         {
+            if (_movingDocumentTab) return;
             var previousDocument = _selectedDocument;
             if (SetProperty(ref _selectedDocument, value))
             {

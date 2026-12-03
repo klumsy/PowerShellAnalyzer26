@@ -19,4 +19,8 @@ public sealed record WorkspaceSession(string? Folder, bool ExplorerVisible, IRea
 }
 
 public sealed record WorkspaceSessionTab(string Title, string? Path, int Caret, string? Draft, string? SavedTextHash,
-    string? RecoveredFromPath = null);
+    string? RecoveredFromPath = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsPinned { get; init; }
+}

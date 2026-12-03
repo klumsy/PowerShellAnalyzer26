@@ -21,6 +21,7 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 ## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
+- Right-click a document tab and choose **Pin Tab** to keep it on the left and protect it from **Close Other Files**. Drag to reorder within the pinned or unpinned group, or use **Cmd/Ctrl+Shift+Page Up/Page Down** on a focused tab. The workspace saves the tab order and pins on a normal quit and in crash checkpoints when recovery is enabled.
 - Choose **Edit > Split Editor** or the split icon next to the document tabs to work in two parts of the same draft. Drag the divider to resize. Each pane has its own scroll position and caret, while text, undo, breakpoints, and saving are shared. Run Selection and Debug Selection use the active pane.
 - The workspace restores Explorer and Inspector widths and visibility, the editor/output balance, and the split-editor layout after a normal quit. On narrow windows the second editor tucks away until it fits again. **File > Reset Layout** restores the defaults.
 - Select several Explorer rows with **Cmd/Ctrl+click**, **Shift+click**, or **Shift+Up/Down**. **Enter** opens up to 24 selected text files without replacing existing drafts. Use **Cmd/Ctrl+Shift+C** to copy their paths, or the context menu to copy workspace-relative paths. Drag, rename, and **Move to Folder** are single-item actions.

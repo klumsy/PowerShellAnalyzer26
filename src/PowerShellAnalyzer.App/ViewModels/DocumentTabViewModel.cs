@@ -90,7 +90,23 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     public string DisplayTitle => IsDirty ? $"{Title}*" : Title;
-    public string TabTitleLabel => IsPreview ? $"{Title} (preview)" : Title;
+    public string TabTitleLabel => IsPinned ? $"{Title} (pinned)" : IsPreview ? $"{Title} (preview)" : Title;
+
+    private bool _isPinned;
+
+    public bool IsPinned
+    {
+        get => _isPinned;
+        internal set
+        {
+            if (value) KeepOpen();
+            if (SetProperty(ref _isPinned, value))
+            {
+                OnPropertyChanged(nameof(TabTitleLabel));
+                OnPropertyChanged(nameof(StateSummary));
+            }
+        }
+    }
 
     private bool _isPreview;
 
@@ -404,6 +420,10 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             if (IsPreview)
             {
                 states.Add("Preview. Double-click the tab or choose Keep Open to retain it.");
+            }
+            if (IsPinned)
+            {
+                states.Add("Pinned. Close explicitly from the tab menu or with Ctrl+W.");
             }
             if (IsDirty)
             {

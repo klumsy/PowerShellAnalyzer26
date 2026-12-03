@@ -13,6 +13,7 @@ public sealed class WorkspaceCrashRecoveryProcessTests
     private const string InitialSource = "'last saved'";
     private const string AfterCrash = "'newer on disk'";
     private const string Draft = "# Work in progress\nGet-Process | Sort-Object CPU -Descending";
+    private const string NotesFile = "ReleaseNotes.ps1";
 
     [AvaloniaFact]
     public async Task RestoresTheLastCheckpointAfterKillingAnActualWorkbenchProcess()
@@ -24,6 +25,7 @@ public sealed class WorkspaceCrashRecoveryProcessTests
             var project = root.CreateSubdirectory("Scripts").FullName;
             var source = Path.Combine(project, "Report.ps1");
             await File.WriteAllTextAsync(source, InitialSource, token);
+            await File.WriteAllTextAsync(Path.Combine(project, NotesFile), "# Release notes", token);
             var notes = Directory.CreateDirectory(Path.Combine(project, "Notes"));
             var explorerSelection = Path.Combine(notes.FullName, "Next task.ps1");
             await File.WriteAllTextAsync(explorerSelection, "throw 'do not open or run'", token);
@@ -65,7 +67,12 @@ public sealed class WorkspaceCrashRecoveryProcessTests
             reopened.Window.Height = 700;
             await UiTestHost.WaitForAsync(() => vm.StatusText.Contains("after an unexpected exit", StringComparison.Ordinal));
             Assert.True(vm.WorkspaceCrashRecoveryEnabled);
-            var restored = Assert.Single(vm.Documents);
+            Assert.Equal(2, vm.Documents.Count);
+            Assert.Equal(NotesFile, vm.Documents[0].Title);
+            Assert.True(vm.Documents[0].IsPinned);
+            var restored = vm.Documents[1];
+            Assert.Same(restored, vm.SelectedDocument);
+            Assert.False(restored.IsPinned);
             Assert.Equal(Draft, restored.Text);
             Assert.Equal(8, restored.CaretOffset);
             Assert.True(restored.IsDirty);
@@ -97,8 +104,11 @@ public sealed class WorkspaceCrashRecoveryProcessTests
         vm.AutoParse = false;
         var folder = Path.Combine(root, "Scripts");
         await vm.OpenFolderAsync(folder, token);
+        await vm.OpenDocumentFromPathAsync(Path.Combine(folder, NotesFile), token);
+        var notes = vm.SelectedDocument!;
         await vm.OpenDocumentFromPathAsync(Path.Combine(folder, "Report.ps1"), token);
         var document = vm.SelectedDocument!;
+        Assert.True(vm.TryToggleDocumentPin(document));
         await vm.ToggleWorkspaceCrashRecoveryCommand.ExecuteAsync(null);
         Assert.True(vm.WorkspaceCrashRecoveryEnabled);
         var branch = Assert.Single(vm.FileExplorerItems, row => row.Name == "Notes");
@@ -110,23 +120,28 @@ public sealed class WorkspaceCrashRecoveryProcessTests
         var store = shell.Host.Services.GetRequiredService<IWorkspaceSessionStore>();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
-        WorkspaceSession committed;
-        while (true)
-        {
-            var checkpoint = await store.LoadAsync(root, deadline.Token);
-            if (checkpoint is { IsCrashCheckpoint: true, Explorer.Selected: "Notes/Next task.ps1" } &&
-                checkpoint.Tabs.Any(tab => tab.Draft == Draft && tab.Caret == 8))
-            {
-                committed = checkpoint;
-                break;
-            }
-            await Task.Delay(80, deadline.Token);
-        }
+        await WaitForCheckpointAsync(session => session.Tabs is [{ IsPinned: true, Draft: Draft, Caret: 8 }, { Title: NotesFile }]);
+        Assert.True(vm.TryToggleDocumentPin(document));
+        Assert.True(vm.TryMoveDocumentTab(document, notes, after: true));
+        await WaitForCheckpointAsync(session => session.Tabs is [{ Title: NotesFile, IsPinned: false }, { IsPinned: false, Draft: Draft, Caret: 8 }]);
+        Assert.True(vm.TryToggleDocumentPin(notes));
+        var committed = await WaitForCheckpointAsync(session => session.Tabs is [{ Title: NotesFile, IsPinned: true }, { IsPinned: false, Draft: Draft, Caret: 8 }]);
         // Simulate termination after the next write was prepared but before publication.
         using var unpublished = await store.PrepareAsync(root,
-            committed with { Tabs = [Assert.Single(committed.Tabs) with { Draft = "'not committed'" }] }, deadline.Token);
+            committed with { Tabs = [committed.Tabs[1] with { Draft = "'not committed'" }], ActiveTab = 0 }, deadline.Token);
         await File.WriteAllTextAsync(Path.Combine(root, "checkpoint-ready"), "ready", token);
         await Task.Delay(TimeSpan.FromSeconds(40), token);
         Assert.Fail("The parent did not interrupt the child process.");
+
+        async Task<WorkspaceSession> WaitForCheckpointAsync(Func<WorkspaceSession, bool> matches)
+        {
+            while (true)
+            {
+                var checkpoint = await store.LoadAsync(root, deadline.Token);
+                if (checkpoint is { IsCrashCheckpoint: true, Explorer.Selected: "Notes/Next task.ps1" } && matches(checkpoint))
+                    return checkpoint;
+                await Task.Delay(80, deadline.Token);
+            }
+        }
     }
 }
