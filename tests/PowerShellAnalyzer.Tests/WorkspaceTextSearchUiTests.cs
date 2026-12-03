@@ -26,6 +26,9 @@ public sealed class WorkspaceTextSearchUiTests
             await File.WriteAllTextAsync(first, "# disk content", token);
             await File.WriteAllTextAsync(second, "# Config\r\n$node = 'North Beacon'\r\n", token);
             await File.WriteAllTextAsync(clean, "# Orchard", token);
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "00-Notes.md"), "# Beacon", token);
+            var archived = folder.CreateSubdirectory("archive");
+            await File.WriteAllTextAsync(Path.Combine(archived.FullName, "Old.ps1"), "# Beacon", token);
             await using var shell = await UiTestHost.LaunchMainWindowAsync();
             var vm = shell.ViewModel;
             var window = shell.Window;
@@ -48,13 +51,28 @@ public sealed class WorkspaceTextSearchUiTests
             await UiTestHost.WaitForAsync(() => (search = window.OwnedWindows.SingleOrDefault(child => child.Title == "Find in Files"))?.IsVisible == true);
             Assert.NotNull(search);
             var query = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchQuery");
+            var files = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchFiles");
             var results = UiTestHost.FindRequiredDescendant<ListBox>(search, "WorkspaceSearchResults");
             await UiTestHost.WaitForAsync(() => query.IsKeyboardFocusWithin);
             search.KeyTextInput("beacon");
+            Assert.True(files.Focus());
+            const string patterns = "*.ps1; !archive/**";
+            search.KeyTextInput(patterns);
             KeyInput(search, Key.Enter, PhysicalKey.Enter);
             await UiTestHost.WaitForAsync(() => results.ItemCount == 2 && results.SelectedIndex == 0);
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(search, "workspace-find-in-files-700.png", shell.ContentRoot)));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(search, "workspace-find-in-files-path-filter.png", shell.ContentRoot)));
 
+            var clear = UiTestHost.FindRequiredDescendant<Button>(search, "WorkspaceSearchClearFiles");
+            Assert.True(clear.Focus());
+            KeyInput(search, Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => files.IsFocused && !clear.IsEffectivelyVisible && results.ItemCount == 0);
+            KeyInput(search, Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => results.ItemCount == 4);
+            search.KeyTextInput(patterns);
+            KeyInput(search, Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => results.ItemCount == 2 && results.SelectedIndex == 0);
+
+            Assert.True(query.Focus());
             KeyInput(search, Key.Down, PhysicalKey.ArrowDown);
             Assert.Equal(1, results.SelectedIndex);
             search.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
@@ -106,9 +124,15 @@ public sealed class WorkspaceTextSearchUiTests
 
             Submit("older");
             var older = Assert.Single(delayed.Requests);
-            Submit("newer");
+            var paths = UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchFiles");
+            paths.Text = "../outside/**";
             Assert.True(older.Token.IsCancellationRequested);
+            Assert.False(UiTestHost.FindRequiredDescendant<Button>(search, "WorkspaceSearchButton").IsEnabled);
+            paths.Text = "*.ps1; !archive/**";
+            Submit("newer");
             var newer = delayed.Requests[1];
+            Assert.True(newer.Files?.IncludesFile("Target.ps1"));
+            Assert.False(newer.Files?.IncludesFile("archive/Target.ps1"));
             newer.Complete();
             await UiTestHost.WaitForAsync(() => results.Items.Cast<WorkspaceTextMatch>().SingleOrDefault()?.MatchedText == "newer");
             older.Complete();
@@ -209,9 +233,9 @@ public sealed class WorkspaceTextSearchUiTests
         public List<Request> Requests { get; } = [];
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase, IReadOnlyList<WorkspaceTextBuffer> openBuffers,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null)
         {
-            var request = new Request(root, query, cancellationToken);
+            var request = new Request(root, query, cancellationToken, files);
             Requests.Add(request);
             return request.Completion.Task;
         }
@@ -219,7 +243,7 @@ public sealed class WorkspaceTextSearchUiTests
         public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("A canceled search must not open a result.");
 
-        public sealed record Request(string Root, string Query, CancellationToken Token)
+        public sealed record Request(string Root, string Query, CancellationToken Token, WorkspaceSearchPathFilter? Files)
         {
             public TaskCompletionSource<WorkspaceTextSearchResults> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 

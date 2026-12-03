@@ -4,7 +4,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 {
-    private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> _find;
+    private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, WorkspaceSearchPathFilter?, Task<WorkspaceTextSearchResults>> _find;
     private readonly Func<bool> _isCurrent;
     private readonly Func<IReadOnlyList<WorkspaceTextBuffer>> _captureOpenBuffers;
     private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? _open;
@@ -12,6 +12,9 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private CancellationTokenSource? _search;
     private CancellationTokenSource? _opening;
     private string _query = string.Empty;
+    private string _filePatterns = string.Empty;
+    private WorkspaceSearchPathFilter? _fileFilter;
+    private string? _fileFilterError;
     private bool _matchCase;
     private bool _hasSearched;
     private string _status;
@@ -20,7 +23,8 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private IReadOnlyList<WorkspaceTextMatch> _matches = [];
 
     internal WorkspaceTextSearchViewModel(string root, string? folder,
-        Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, Task<WorkspaceTextSearchResults>> find, Func<bool> isCurrent,
+        Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, WorkspaceSearchPathFilter?, Task<WorkspaceTextSearchResults>> find,
+        Func<bool> isCurrent,
         Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers,
         Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? open,
         Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<string?>>? preview)
@@ -62,6 +66,18 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
             if (SetProperty(ref _matchCase, value)) ResetSearch();
         }
     }
+    public string FilePatterns
+    {
+        get => _filePatterns;
+        set
+        {
+            if (!SetProperty(ref _filePatterns, value ?? string.Empty)) return;
+            WorkspaceSearchPathFilter.TryParse(_filePatterns, out _fileFilter, out _fileFilterError);
+            OnPropertyChanged(nameof(HasFilePatterns));
+            ResetSearch();
+        }
+    }
+    public bool HasFilePatterns => FilePatterns.Length != 0;
     public WorkspaceTextMatch? SelectedMatch
     {
         get => _selectedMatch;
@@ -94,7 +110,8 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         get => _status;
         private set => SetProperty(ref _status, value);
     }
-    public bool CanSearch => _opening is null && _search is null && Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
+    public bool CanSearch => _fileFilterError is null && _opening is null && _search is null &&
+        Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
     public bool CanOpen => _opening is null && SelectedMatch is { } match && ContainsExactMatch(match);
     internal bool HasSearched => _hasSearched;
     internal bool IsCurrent => _isCurrent();
@@ -113,7 +130,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanSearch));
         try
         {
-            var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token);
+            var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token, _fileFilter);
             if (Ready())
             {
                 Matches = result.Matches;
@@ -212,7 +229,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         _hasSearched = false;
         SelectedMatch = null;
         Matches = [];
-        Status = $"Press Enter or Search to scan the {ScopeKind}.";
+        Status = _fileFilterError ?? $"Press Enter or Search to scan the {ScopeKind}.";
         OnPropertyChanged(nameof(CanSearch));
     }
 

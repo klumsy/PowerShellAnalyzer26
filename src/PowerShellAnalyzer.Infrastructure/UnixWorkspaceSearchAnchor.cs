@@ -128,7 +128,7 @@ internal sealed class UnixWorkspaceSearchAnchor(
     }
 
     internal WorkspaceFileSnapshot Scan(string folder, Func<string, bool> includeDirectory, Func<string, bool> includeFile,
-        CancellationToken token)
+        CancellationToken token, Func<string, bool, bool>? includePath = null)
     {
         var files = new List<WorkspaceFileMatch>();
         var pending = new Queue<string>();
@@ -147,6 +147,8 @@ internal sealed class UnixWorkspaceSearchAnchor(
                     if (++entries > WorkspaceFileDiscovery.MaxEntries || files.Count == WorkspaceFileDiscovery.MaxFiles)
                         return new(files, true, skipped);
                     var child = Path.Combine(relative, name);
+                    if (includePath?.Invoke(child[(folder.Length + 1)..], kind == DirectoryEntry) == false)
+                        continue;
                     if (kind == DirectoryEntry && includeDirectory(name))
                     {
                         if (folders < WorkspaceFileDiscovery.MaxFolders)

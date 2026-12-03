@@ -8,6 +8,46 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceTextSearchTests
 {
     [Fact]
+    public async Task FilePatternsExcludeSourcesBeforeResultAndReadLimitsAndFilterOpenBuffers()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = new SearchFiles();
+        var excluded = files.Write("scripts/archive/Old.ps1", string.Concat(Enumerable.Repeat("needle\n", 300)));
+        files.Write("scripts/archive/Large.ps1", new string('x', 512 * 1024 + 1));
+        var draft = files.Write("scripts/current/Live.PS1", "# saved");
+        var disk = files.Write("scripts/Root.ps1", "# needle");
+        files.Write("scripts/notes.md", "# needle");
+        files.Write("other/match.ps1", "# needle");
+        var service = new WorkspaceTextSearch();
+        Assert.True(WorkspaceSearchPathFilter.TryParse("scripts/**/*.ps1; !scripts/archive/**", out var workspaceFilter, out _));
+        var open = new[] { new WorkspaceTextBuffer(draft, "# draft needle", true, "# saved"),
+            new WorkspaceTextBuffer(excluded, "# excluded open needle", true) };
+        var result = await service.FindAsync(files.Root, "needle", true, open, token, workspaceFilter);
+        AssertFiltered(result);
+
+        if (HasAnchoredFolderSearch)
+        {
+            using var anchor = await service.CaptureFolderSearchRootAsync(files.Root, token);
+            Assert.NotNull(anchor);
+            Assert.True(WorkspaceSearchPathFilter.TryParse("**/*.ps1; !archive/**", out var scopeFilter, out _));
+            var scoped = await anchor.FindAsync(Path.Combine(files.Root, "scripts"), "needle", true, open, token, scopeFilter);
+            AssertFiltered(scoped);
+            Assert.Equal(new[] { "current/Live.PS1", "Root.ps1" }, scoped.Matches.Select(match => match.RelativePath));
+            Assert.All(scoped.Matches, match => Assert.NotNull(match.Identity));
+        }
+
+        void AssertFiltered(WorkspaceTextSearchResults found)
+        {
+            Assert.False(found.ResultLimitReached);
+            Assert.False(found.ScanLimitReached);
+            Assert.Equal(0, found.SkippedItems);
+            Assert.Collection(found.Matches,
+                match => Assert.Equal((draft, true), (match.FullPath, match.FromDraft)),
+                match => Assert.Equal((disk, false), (match.FullPath, match.FromDraft)));
+        }
+    }
+
+    [Fact]
     public async Task SearchUsesLiteralTextAndOriginalMixedLineLocations()
     {
         var token = TestContext.Current.CancellationToken;

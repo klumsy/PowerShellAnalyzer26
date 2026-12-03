@@ -38,7 +38,8 @@ public partial class WorkspaceTextSearchWindow : Window
             return;
         }
 
-        if (!WorkspaceSearchQuery.IsKeyboardFocusWithin && !WorkspaceSearchResults.IsKeyboardFocusWithin) return;
+        var inFiles = WorkspaceSearchFiles.IsFocused;
+        if (!inFiles && !WorkspaceSearchQuery.IsKeyboardFocusWithin && !WorkspaceSearchResults.IsKeyboardFocusWithin) return;
         if (e.Key is Key.Up or Key.Down)
         {
             e.Handled = true;
@@ -53,15 +54,21 @@ public partial class WorkspaceTextSearchWindow : Window
         else if (e.Key == Key.Enter)
         {
             e.Handled = true;
-            if (viewModel.HasSearched && viewModel.CanOpen)
+            if (!inFiles && viewModel.HasSearched && viewModel.CanOpen)
             {
                 await OpenSelectionAsync();
             }
-            else if (WorkspaceSearchQuery.IsKeyboardFocusWithin)
+            else if (inFiles || WorkspaceSearchQuery.IsKeyboardFocusWithin)
             {
                 await viewModel.SearchAsync(_lifetime.Token);
             }
         }
+    }
+
+    private void OnClearFilePatternsClick(object? sender, RoutedEventArgs e)
+    {
+        WorkspaceSearchFiles.Focus(NavigationMethod.Tab);
+        WorkspaceSearchFiles.Clear();
     }
 
     private async void OnSearchClick(object? sender, RoutedEventArgs e)

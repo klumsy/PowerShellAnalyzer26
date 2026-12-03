@@ -25,9 +25,9 @@ public sealed partial class MainWindowViewModel
             (anchor is null || ReferenceEquals(_folderSearchRoot, anchor)) && isOriginCurrent();
 
         Task<WorkspaceTextSearchResults> FindAsync(string query, bool matchCase, IReadOnlyList<WorkspaceTextBuffer> buffers,
-            CancellationToken token) => anchor is null
-            ? _workspaceTextSearch.FindAsync(root, query, matchCase, buffers, token)
-            : anchor.FindAsync(scopePath!, query, matchCase, buffers, token);
+            CancellationToken token, WorkspaceSearchPathFilter? files) => anchor is null
+            ? _workspaceTextSearch.FindAsync(root, query, matchCase, buffers, token, files)
+            : anchor.FindAsync(scopePath!, query, matchCase, buffers, token, files);
 
         IReadOnlyList<WorkspaceTextBuffer> CaptureOpenBuffers()
         {

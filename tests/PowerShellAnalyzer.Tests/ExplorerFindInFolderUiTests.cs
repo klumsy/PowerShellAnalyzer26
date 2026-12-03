@@ -26,6 +26,7 @@ public sealed class ExplorerFindInFolderUiTests
         using var files = new Folders();
         var draftPath = files.Write("scripts/target/match.ps1", "# on disk");
         var nested = files.Write("scripts/target/nested/match.ps1", "# header\r\n# disk needle");
+        files.Write("scripts/target/nested/ignored.ps1", "# excluded needle");
         var sibling = files.Write("scripts/target-neighbor/match.ps1", "# sibling needle");
         files.Write("scripts/match.ps1", "# parent needle");
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -50,6 +51,7 @@ public sealed class ExplorerFindInFolderUiTests
         var search = await OpenFolderSearchAsync(host, row, pointer);
         Assert.Equal(folder, Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext).ScopePath);
         var list = Results(search);
+        UiTestHost.FindRequiredDescendant<TextBox>(search, "WorkspaceSearchFiles").Text = "*.ps1; !nested/ignored.ps1";
         Submit(search, "needle");
         await UiTestHost.WaitForAsync(() => list.ItemCount == 2 && list.SelectedIndex == 0);
         Assert.Collection(list.Items.Cast<WorkspaceTextMatch>(),
@@ -705,7 +707,7 @@ public sealed class ExplorerFindInFolderUiTests
         public List<Read> Reads { get; } = [];
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
             throw new InvalidOperationException("Folder search must use its captured root.");
 
         public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) =>
@@ -717,7 +719,7 @@ public sealed class ExplorerFindInFolderUiTests
         private sealed class Anchored(GatedSearch owner, string root, string file) : IWorkspaceFolderSearchRoot
         {
             public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
-                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken)
+                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null)
             {
                 var scan = new Scan(root, folder, cancellationToken, file, query);
                 owner.Scans.Add(scan);
@@ -757,7 +759,8 @@ public sealed class ExplorerFindInFolderUiTests
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) => throw new NotSupportedException();
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
+            throw new NotSupportedException();
 
         public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -767,8 +770,8 @@ public sealed class ExplorerFindInFolderUiTests
         private sealed class DelayedAnchor(RetainedReplySearch owner, IWorkspaceFolderSearchRoot anchor) : IWorkspaceFolderSearchRoot
         {
             public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
-                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken) =>
-                anchor.FindAsync(folder, query, matchCase, openBuffers, cancellationToken);
+                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
+                anchor.FindAsync(folder, query, matchCase, openBuffers, cancellationToken, files);
 
             public async Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken cancellationToken)
             {
