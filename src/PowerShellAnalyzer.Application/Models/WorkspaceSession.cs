@@ -29,6 +29,26 @@ public sealed record WorkspaceSessionTab(string Title, string? Path, int Caret, 
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkspaceTabBookmarks? Bookmarks { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceTabFolds? Folds { get; init; }
+}
+
+public sealed record WorkspaceFoldAnchor(int Offset, ScriptFoldKind Kind);
+
+public sealed record WorkspaceTabFolds(string SourceHash, IReadOnlyList<WorkspaceFoldAnchor> Primary,
+    IReadOnlyList<WorkspaceFoldAnchor> Secondary)
+{
+    public const int MaxPerPane = 96;
+    public const int MaxPerSession = 1536;
+
+    public bool IsUsable() => SourceHash is { Length: 64 } && SourceHash.All(Uri.IsHexDigit) &&
+        IsPaneValid(Primary) && IsPaneValid(Secondary) && Primary.Count + Secondary.Count > 0;
+
+    private static bool IsPaneValid(IReadOnlyList<WorkspaceFoldAnchor>? entries) =>
+        entries is { Count: <= MaxPerPane } &&
+        entries.All(entry => entry is not null && entry.Offset is >= 0 and < WorkspaceSession.MaxDocumentCharacters &&
+            Enum.IsDefined(entry.Kind)) && entries.Distinct().Count() == entries.Count;
 }
 
 public sealed record WorkspaceTabBookmarks(string SourceHash, IReadOnlyList<int> Lines)

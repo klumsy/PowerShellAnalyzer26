@@ -16,6 +16,7 @@ public sealed partial class MainWindowViewModel
     private bool _applyingWorkbenchLayout;
 
     internal Func<WorkbenchLayout>? ReadWorkbenchLayout { get; set; }
+    internal Action? RefreshEditorOutlineViewState { get; set; }
     internal event Action<WorkbenchLayout>? RestoreWorkbenchLayoutRequested;
 
     internal void NoteWorkbenchLayoutChange()
@@ -33,9 +34,10 @@ public sealed partial class MainWindowViewModel
     {
         if (!OwnsWorkspaceSession) return null;
 
+        RefreshEditorOutlineViewState?.Invoke();
         var tabs = Documents.Select(document => new TabWitness(document, document.TextRevision, document.SourcePathRevision,
             document.CaretOffset, document.IsDirty, document.IsPreview, document.IsPinned, document.DiskBaseline,
-            document.BookmarkLines.ToArray())).ToArray();
+            document.BookmarkLines.ToArray(), document.PrimaryOutlineViewState, document.SecondaryOutlineViewState)).ToArray();
         var selected = SelectedDocument;
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
@@ -46,6 +48,7 @@ public sealed partial class MainWindowViewModel
         var layout = ReadWorkbenchLayout?.Invoke();
         var crashRecovery = WorkspaceCrashRecoveryEnabled;
         var snapshots = new List<WorkspaceSessionTab>();
+        var remainingFolds = WorkspaceTabFolds.MaxPerSession;
         var active = -1;
         foreach (var tab in tabs)
         {
@@ -61,23 +64,30 @@ public sealed partial class MainWindowViewModel
             {
                 IsPinned = tab.Pinned,
                 Encoding = tab.Baseline.Encoding,
-                Bookmarks = retained || !tab.Dirty ? CaptureTabBookmarks(document.Text, tab.Bookmarks) : null
+                Bookmarks = retained || !tab.Dirty ? CaptureTabBookmarks(document.Text, tab.Bookmarks) : null,
+                Folds = retained || !tab.Dirty
+                    ? CaptureTabFolds(document.Text, tab.TextRevision, tab.PrimaryFolds, tab.SecondaryFolds, ref remainingFolds) : null
             });
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
             new WorkspaceSession(folder, explorerVisible, snapshots, active, crashRecovery) { Layout = layout, Explorer = explorer }, CancellationToken.None);
         return new(checkpoint, IsCurrent);
 
-        bool IsCurrent() =>
-            !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
-            explorerSelectionRevision == _fileExplorerSelectionRevision && explorerDisclosureRevision == _explorerSessionDisclosureRevision &&
-            crashRecovery == WorkspaceCrashRecoveryEnabled && layout == ReadWorkbenchLayout?.Invoke() &&
-            folderRevision == Volatile.Read(ref _workspaceOpenRequest) && folder == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
-            tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
-            tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
-                tab.Document.IsDirty == tab.Dirty && tab.Document.IsPreview == tab.Preview && tab.Document.IsPinned == tab.Pinned &&
-                tab.Document.CaretOffset == tab.Caret && ReferenceEquals(tab.Document.DiskBaseline, tab.Baseline) &&
-                tab.Bookmarks.SequenceEqual(tab.Document.BookmarkLines));
+        bool IsCurrent()
+        {
+            RefreshEditorOutlineViewState?.Invoke();
+            return !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
+                explorerSelectionRevision == _fileExplorerSelectionRevision && explorerDisclosureRevision == _explorerSessionDisclosureRevision &&
+                crashRecovery == WorkspaceCrashRecoveryEnabled && layout == ReadWorkbenchLayout?.Invoke() &&
+                folderRevision == Volatile.Read(ref _workspaceOpenRequest) && folder == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
+                tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
+                tabs.All(tab => tab.Document.TextRevision == tab.TextRevision && tab.Document.SourcePathRevision == tab.PathRevision &&
+                    tab.Document.IsDirty == tab.Dirty && tab.Document.IsPreview == tab.Preview && tab.Document.IsPinned == tab.Pinned &&
+                    tab.Document.CaretOffset == tab.Caret && ReferenceEquals(tab.Document.DiskBaseline, tab.Baseline) &&
+                    tab.Bookmarks.SequenceEqual(tab.Document.BookmarkLines) &&
+                    ReferenceEquals(tab.PrimaryFolds, tab.Document.PrimaryOutlineViewState) &&
+                    ReferenceEquals(tab.SecondaryFolds, tab.Document.SecondaryOutlineViewState));
+        }
     }
 
     private async Task<string?> RestoreWorkspaceSessionAsync()
@@ -166,6 +176,7 @@ public sealed partial class MainWindowViewModel
                         recovered++;
                     }
                     RestoreTabBookmarks(document, tab.Entry.Bookmarks);
+                    RestoreTabFolds(document, tab.Entry.Folds);
                     RestoreCaret(document, tab.Entry.Caret);
                     Documents.Insert(document.IsPinned ? Documents.TakeWhile(open => open.IsPinned).Count() : Documents.Count, document);
                     added++;
@@ -271,7 +282,8 @@ public sealed partial class MainWindowViewModel
 
     private sealed record RestoredTab(WorkspaceSessionTab Entry, WorkspaceDocumentText? Disk, string? Path, bool IsActive);
     private sealed record TabWitness(DocumentTabViewModel Document, long TextRevision, long PathRevision, int Caret, bool Dirty,
-        bool Preview, bool Pinned, DocumentDiskBaseline Baseline, int[] Bookmarks);
+        bool Preview, bool Pinned, DocumentDiskBaseline Baseline, int[] Bookmarks,
+        DocumentOutlineViewState? PrimaryFolds, DocumentOutlineViewState? SecondaryFolds);
 }
 
 internal sealed record PreparedWorkspaceClose(IWorkspaceSessionCheckpoint Checkpoint, Func<bool> IsCurrent) : IDisposable

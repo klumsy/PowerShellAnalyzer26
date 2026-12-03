@@ -142,6 +142,7 @@ public partial class DocumentEditorView : UserControl
             _markerMargin.ClearRetiredHover();
             _markerMargin.InvalidateVisual();
             UpdateCaretMarkerDescription();
+            StashOutlineViewState();
         };
 
         InstallOutlining();

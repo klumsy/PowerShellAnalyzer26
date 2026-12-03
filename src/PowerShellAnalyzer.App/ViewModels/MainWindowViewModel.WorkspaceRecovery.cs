@@ -144,7 +144,8 @@ public sealed partial class MainWindowViewModel
         if (args.PropertyName is nameof(DocumentTabViewModel.Text) or nameof(DocumentTabViewModel.IsDirty) or nameof(DocumentTabViewModel.DiskBaseline) or
             nameof(DocumentTabViewModel.SourcePath) or nameof(DocumentTabViewModel.Title) or
             nameof(DocumentTabViewModel.CaretOffset) or nameof(DocumentTabViewModel.IsPreview) or nameof(DocumentTabViewModel.IsPinned) or
-            nameof(DocumentTabViewModel.HasBookmarks))
+            nameof(DocumentTabViewModel.HasBookmarks) or nameof(DocumentTabViewModel.PrimaryOutlineViewState) or
+            nameof(DocumentTabViewModel.SecondaryOutlineViewState))
             QueueRecoveryCheckpoint();
     }
 
@@ -238,6 +239,7 @@ public sealed partial class MainWindowViewModel
 
     private RecoveryState CaptureRecoveryState(DocumentTabViewModel? discard = null, bool removeTab = false)
     {
+        RefreshEditorOutlineViewState?.Invoke();
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         return new(folder, IsFileExplorerVisible, ReadWorkbenchLayout?.Invoke(), CaptureExplorerSession(folder),
             Documents.Where(document => !document.IsPreview && !(removeTab && ReferenceEquals(document, discard)))
@@ -245,13 +247,16 @@ public sealed partial class MainWindowViewModel
                     document.Title, document.SourcePath, document.CaretOffset,
                     document.IsDirty && !ReferenceEquals(document, discard) ? document.Text : null,
                     document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument), document.IsPinned,
-                    document.DiskBaseline.Encoding, !ReferenceEquals(document, discard) ? document.BookmarkLines.ToArray() : [])).ToArray());
+                    document.DiskBaseline.Encoding, !ReferenceEquals(document, discard) ? document.BookmarkLines.ToArray() : [],
+                    document.TextRevision, !ReferenceEquals(document, discard) ? document.PrimaryOutlineViewState : null,
+                    !ReferenceEquals(document, discard) ? document.SecondaryOutlineViewState : null)).ToArray());
     }
 
     private static WorkspaceSession BuildRecoverySession(RecoveryState captured, bool enabled)
     {
         var retained = new List<(RecoveryTab Tab, WorkspaceSessionTab Stored)>();
         var remaining = WorkspaceSession.MaxTotalDraftCharacters;
+        var remainingFolds = WorkspaceTabFolds.MaxPerSession;
         var omitted = 0;
         // Keep dirty tabs before clean ones and start with the active dirty tab.
         foreach (var tab in captured.Tabs.OrderByDescending(tab => enabled && tab.Draft is not null).ThenByDescending(tab => tab.Active))
@@ -285,7 +290,9 @@ public sealed partial class MainWindowViewModel
             {
                 IsPinned = tab.Pinned,
                 Encoding = tab.Encoding,
-                Bookmarks = draft == tab.Draft ? CaptureTabBookmarks(draft ?? tab.Baseline, tab.Bookmarks) : null
+                Bookmarks = draft == tab.Draft ? CaptureTabBookmarks(draft ?? tab.Baseline, tab.Bookmarks) : null,
+                Folds = draft == tab.Draft
+                    ? CaptureTabFolds(draft ?? tab.Baseline, tab.Revision, tab.PrimaryFolds, tab.SecondaryFolds, ref remainingFolds) : null
             }));
         }
         retained.Sort((left, right) => left.Tab.Index.CompareTo(right.Tab.Index));
@@ -307,7 +314,8 @@ public sealed partial class MainWindowViewModel
     private sealed record RecoveryState(string? Folder, bool ExplorerVisible, WorkbenchLayout? Layout, WorkspaceExplorerState? Explorer,
         RecoveryTab[] Tabs);
     private sealed record RecoveryTab(int Index, string Title, string? Path, int Caret, string? Draft, string Baseline,
-        string? RecoveredFrom, bool Active, bool Pinned, WorkspaceTextEncoding? Encoding, int[] Bookmarks);
+        string? RecoveredFrom, bool Active, bool Pinned, WorkspaceTextEncoding? Encoding, int[] Bookmarks, long Revision,
+        DocumentOutlineViewState? PrimaryFolds, DocumentOutlineViewState? SecondaryFolds);
     private sealed class RecoveryPause(Action resume) : IDisposable
     {
         private Action? _resume = resume;

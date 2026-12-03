@@ -205,6 +205,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.SourceNavigationRequested += OnSourceNavigationRequested;
         viewModel.RestoreWorkbenchLayoutRequested += RestoreWorkbenchLayout;
         viewModel.ReadWorkbenchLayout = CaptureWorkbenchLayout;
+        viewModel.RefreshEditorOutlineViewState = DocumentArea.StashEditorOutlines;
         viewModel.DocumentFileInteraction = this;
         viewModel.ResultsExportInteraction = this;
     }
@@ -226,6 +227,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         viewModel.SourceNavigationRequested -= OnSourceNavigationRequested;
         viewModel.RestoreWorkbenchLayoutRequested -= RestoreWorkbenchLayout;
         if (viewModel.ReadWorkbenchLayout == CaptureWorkbenchLayout) viewModel.ReadWorkbenchLayout = null;
+        if (viewModel.RefreshEditorOutlineViewState == DocumentArea.StashEditorOutlines) viewModel.RefreshEditorOutlineViewState = null;
         if (ReferenceEquals(viewModel.DocumentFileInteraction, this))
         {
             viewModel.DocumentFileInteraction = null;

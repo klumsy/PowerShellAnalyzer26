@@ -30,21 +30,21 @@ public partial class DocumentEditorView
 
     internal void ResetOutline()
     {
+        _restoreOutlineViewState = true;
         _foldingManager?.Clear();
         _unresolvedCollapses.Clear();
-        _restoreOutlineViewState = true;
     }
 
-    private void StashOutlineViewState()
+    internal void StashOutlineViewState()
     {
-        if (!IsSecondaryPane && !_restoreOutlineViewState && _foldingManager is { } manager &&
+        if (!_restoreOutlineViewState && _foldingManager is { } manager &&
             _attachedDocument is { } document && Editor.Text == document.Text)
         {
             var collapsed = manager.AllFoldings.Where(static section => section.IsFolded)
                 .Select(section => (section.StartOffset, (ScriptFoldKind)section.Tag!)).ToHashSet();
             collapsed.UnionWith(_unresolvedCollapses.Where(item => !item.Start.IsDeleted)
                 .Select(item => (item.Start.Offset, item.Kind)));
-            document.OutlineViewState = new(document.TextRevision, collapsed);
+            document.SetOutlineViewState(IsSecondaryPane, collapsed);
         }
     }
 
@@ -62,7 +62,7 @@ public partial class DocumentEditorView
             .ToLookup(item => (item.Start.Offset, item.Kind));
         var retained = new HashSet<FoldingSection>();
         var restored = new HashSet<TextAnchor>();
-        var stashed = _restoreOutlineViewState && document.OutlineViewState is { } state && state.Revision == outline.Revision
+        var stashed = _restoreOutlineViewState && document.GetOutlineViewState(IsSecondaryPane) is { } state && state.Revision == outline.Revision
             ? state.Collapsed.ToHashSet() : null;
         _restoreOutlineViewState = false;
 
@@ -83,7 +83,9 @@ public partial class DocumentEditorView
                 }
                 else if (stashed?.Remove(key) == true)
                 {
-                    section.IsFolded = Editor.CaretOffset <= fold.StartOffset || Editor.CaretOffset >= fold.EndOffset;
+                    var containsCaret = Editor.CaretOffset > fold.StartOffset && Editor.CaretOffset < fold.EndOffset;
+                    if (containsCaret && !IsActivePane) MoveCaretOutOfFold(section);
+                    section.IsFolded = !containsCaret || !IsActivePane;
                 }
             }
             else
@@ -121,6 +123,7 @@ public partial class DocumentEditorView
                 RememberUnresolvedCollapse(offset, kind);
             }
         }
+        StashOutlineViewState();
     }
 
     private void RememberUnresolvedCollapse(int offset, ScriptFoldKind kind)
@@ -158,6 +161,7 @@ public partial class DocumentEditorView
             {
                 section.IsFolded = false;
             }
+            StashOutlineViewState();
             return true;
         }
 
@@ -176,6 +180,7 @@ public partial class DocumentEditorView
             {
                 section.IsFolded = true;
             }
+            StashOutlineViewState();
             return true;
         }
 
@@ -194,6 +199,7 @@ public partial class DocumentEditorView
             MoveCaretOutOfFold(target);
         }
         target.IsFolded = !target.IsFolded;
+        StashOutlineViewState();
         return true;
     }
 

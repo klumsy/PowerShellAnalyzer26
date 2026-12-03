@@ -108,6 +108,29 @@ public sealed class WorkspaceSessionStoreTests
     }
 
     [Theory]
+    [InlineData("null")]
+    [InlineData("""[{"offset":-1,"kind":0}]""")]
+    [InlineData("""[{"offset":1,"kind":999}]""")]
+    [InlineData("""[{"offset":1,"kind":0},{"offset":1,"kind":0}]""")]
+    public async Task InvalidFoldHintsDoNotBlockDraftRecovery(string anchors)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-invalid-fold-session-");
+        try
+        {
+            var path = Path.Combine(root.CreateSubdirectory("Workspace").FullName, "session.json");
+            var hash = new string('A', 64);
+            await File.WriteAllTextAsync(path,
+                $$$"""{"version":1,"session":{"folder":null,"explorerVisible":true,"tabs":[{"title":"Draft.ps1","path":null,"caret":0,"draft":"kept","savedTextHash":null,"folds":{"sourceHash":"{{{hash}}}","primary":{{{anchors}}},"secondary":[]}}],"activeTab":0}}""", token);
+            var session = Assert.IsType<WorkspaceSession>(await new JsonWorkspaceSessionStore().LoadAsync(root.FullName, token));
+            var tab = Assert.Single(session.Tabs);
+            Assert.Equal("kept", tab.Draft);
+            Assert.Null(tab.Folds);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
     [InlineData("""{"sidebarWidth":999999,"inspectorWidth":240,"runspaceFraction":0.5,"inspectorVisible":true,"centerMode":0,"editorSplit":false,"primaryEditorFraction":0.5}""")]
     [InlineData("""{"sidebarWidth":"wrong type","unexpected":1}""")]
     [InlineData("""{"sidebarWidth":236,"inspectorWidth":240,"runspaceFraction":0.5,"inspectorVisible":true,"centerMode":99,"editorSplit":false,"primaryEditorFraction":0.5}""")]

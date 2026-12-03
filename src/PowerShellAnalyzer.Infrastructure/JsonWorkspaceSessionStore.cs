@@ -18,7 +18,7 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8,
-        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter(), new BookmarkStateConverter() }
+        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter(), new BookmarkStateConverter(), new FoldStateConverter() }
     };
 
     public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
@@ -249,6 +249,33 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         public override void Write(Utf8JsonWriter writer, WorkspaceTabBookmarks value, JsonSerializerOptions options)
         {
             if (value.IsUsable()) JsonSerializer.Serialize(writer, value, BookmarkOptions);
+            else writer.WriteNullValue();
+        }
+    }
+
+    private sealed class FoldStateConverter : JsonConverter<WorkspaceTabFolds>
+    {
+        private static readonly JsonSerializerOptions FoldOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+
+        public override WorkspaceTabFolds? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<WorkspaceTabFolds>(FoldOptions) is { } folds && folds.IsUsable()
+                    ? folds : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        public override void Write(Utf8JsonWriter writer, WorkspaceTabFolds value, JsonSerializerOptions options)
+        {
+            if (value.IsUsable()) JsonSerializer.Serialize(writer, value, FoldOptions);
             else writer.WriteNullValue();
         }
     }

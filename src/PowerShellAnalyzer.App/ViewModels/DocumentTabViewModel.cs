@@ -217,7 +217,24 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     internal DocumentOutline? Outline => _outline;
 
-    internal DocumentOutlineViewState? OutlineViewState { get; set; }
+    private DocumentOutlineViewState? _primaryOutlineViewState;
+    private DocumentOutlineViewState? _secondaryOutlineViewState;
+
+    internal DocumentOutlineViewState? GetOutlineViewState(bool secondary) =>
+        secondary ? _secondaryOutlineViewState : _primaryOutlineViewState;
+
+    internal DocumentOutlineViewState? PrimaryOutlineViewState => _primaryOutlineViewState;
+    internal DocumentOutlineViewState? SecondaryOutlineViewState => _secondaryOutlineViewState;
+
+    internal void SetOutlineViewState(bool secondary, IReadOnlySet<(int Offset, ScriptFoldKind Kind)> collapsed)
+    {
+        ref var state = ref (secondary ? ref _secondaryOutlineViewState : ref _primaryOutlineViewState);
+        if (collapsed.Count == 0 && state is null ||
+            state is { } current && current.Revision == TextRevision && current.Collapsed.SetEquals(collapsed))
+            return;
+        state = collapsed.Count != 0 ? new(TextRevision, collapsed) : null;
+        OnPropertyChanged(secondary ? nameof(SecondaryOutlineViewState) : nameof(PrimaryOutlineViewState));
+    }
 
     internal void SetOutline(ScriptParseResult result) => SetProperty(ref _outline,
         new DocumentOutline(TextRevision, result.Folds, result.HasIncompleteInput, result.ParagraphLayout), nameof(Outline));

@@ -34,6 +34,7 @@ public sealed partial class MainWindowViewModel
                     document.SetParseFeedback("Auto Parse off. Press F8 to parse.", []);
                 }
             }
+            QueueRestoredOutline();
         }
     }
 
@@ -66,6 +67,7 @@ public sealed partial class MainWindowViewModel
         }
         if (e.PropertyName == nameof(DocumentTabViewModel.Text) && sender is DocumentTabViewModel document)
         {
+            if (ReferenceEquals(SelectedDocument, document)) CancelRestoredOutline();
             document.AwaitingFirstRestoredParse = false;
             QueueAutoParse(document);
         }
@@ -110,6 +112,7 @@ public sealed partial class MainWindowViewModel
 
     private Task StartDocumentParse(DocumentTabViewModel document, bool automatic)
     {
+        if (ReferenceEquals(SelectedDocument, document)) CancelRestoredOutline();
         document.AwaitingFirstRestoredParse = false;
         CancelDocumentParse(document);
         var request = new ParseRequest(document.Text, document.TextRevision, automatic);
@@ -202,6 +205,7 @@ public sealed partial class MainWindowViewModel
 
     private void StopDocumentParsing()
     {
+        CancelRestoredOutline();
         Documents.CollectionChanged -= OnParseDocumentsChanged;
         foreach (var document in _documentParses.Keys.ToArray())
         {

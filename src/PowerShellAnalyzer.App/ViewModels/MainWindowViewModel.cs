@@ -416,6 +416,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _fileExplorerRevealRevision++;
                 RefreshSourceNavigationState();
                 QueueDocumentMap();
+                QueueRestoredOutline();
                 OnDebuggerDocumentChanged();
                 if (_selectedRunspace is not null)
                 {

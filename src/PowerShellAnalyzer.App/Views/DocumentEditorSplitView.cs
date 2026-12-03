@@ -56,6 +56,12 @@ public sealed class DocumentEditorSplitView : Grid
     internal bool IsSyncingBuffer => _primary.IsSyncingBuffer;
     internal void ResetSecondaryOutline() => _secondary?.ResetOutline();
 
+    internal void StashPaneOutlines()
+    {
+        _primary.StashOutlineViewState();
+        _secondary?.StashOutlineViewState();
+    }
+
     public EditorAppearance Appearance
     {
         get => GetValue(AppearanceProperty);
@@ -90,6 +96,9 @@ public sealed class DocumentEditorSplitView : Grid
 
     private void BindPanes()
     {
+        // Swapping the primary document also clears the second pane's folding manager.
+        if (_secondary is { } second && !ReferenceEquals(second.DataContext, DataContext))
+            second.StashOutlineViewState();
         _primary.DataContext = DataContext;
         if (_secondary is not null) _secondary.DataContext = DataContext;
     }

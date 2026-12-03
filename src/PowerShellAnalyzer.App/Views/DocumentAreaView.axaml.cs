@@ -382,6 +382,12 @@ public partial class DocumentAreaView : UserControl
     private DocumentEditorSplitView? GetEditorSplitHost() => this.GetVisualDescendants()
         .OfType<DocumentEditorSplitView>().FirstOrDefault(view => view.IsEffectivelyVisible);
 
+    internal void StashEditorOutlines()
+    {
+        foreach (var split in this.GetVisualDescendants().OfType<DocumentEditorSplitView>())
+            split.StashPaneOutlines();
+    }
+
     private void OnDocumentSplitClick(object? sender, RoutedEventArgs e) =>
         SetEditorSplit(!IsEditorSplit, focusEditor: true);
 
