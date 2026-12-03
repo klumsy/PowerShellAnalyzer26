@@ -25,13 +25,19 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     internal bool UsesFileBaseNames { get; private set; }
     internal bool UsedNamedLookup => _namedReads.Count != 0;
     internal bool UsesNestedManifests => _modules.Values.Any(module => module.Nested.Length > 0);
+    internal bool UsesCommandPrefixes { get; private set; }
     internal IReadOnlyList<ModuleIdentity> GetDependencyGraph(bool scriptRequirement) => scriptRequirement || UsedNamedLookup ||
         UsesNestedManifests || _modules.Values.Any(module => module.Required.Length > 0)
         ? _modules.Values.Select(module => module.Identity).ToArray() : [];
     private int _readCharacters;
 
     internal sealed record Export(string Name, string Module, string RelativePath, FunctionDefinitionAst Function, bool LiteralValues,
-        WorkspaceScriptSnapshot Source, bool FromDraft, int NameOffset);
+        WorkspaceScriptSnapshot Source, bool FromDraft, int NameOffset)
+    {
+        internal bool IsAlias { get; init; }
+        internal bool IsPrefixed { get; init; }
+        internal bool CanQualify => !IsPrefixed || !IsAlias;
+    }
 
     internal sealed record ModuleIdentity(string Name, string Path, string ScriptPath, Version Version, Guid Guid);
     internal sealed record UsingTypeSource(ModuleIdentity Identity, IReadOnlyList<TypeDefinitionAst> Types);
@@ -39,9 +45,10 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     private sealed record Definition(FunctionDefinitionAst Function, int Offset, WorkspaceScriptSnapshot Source,
         bool FromDraft, bool LiteralValues);
     private sealed record Manifest(string? Root, Requirement[] Nested, string[]? Functions, string[]? Aliases,
-        Requirement[] Required, Version Version, Guid Guid);
+        Requirement[] Required, Version Version, Guid Guid, string? DefaultPrefix);
     private sealed record Module(ModuleIdentity Identity, Export[] Exports, Module[] Required, Module[] Nested,
-        TypeDefinitionAst[] RootTypes, IReadOnlyDictionary<string, Definition> Functions, IReadOnlyDictionary<string, string> Aliases)
+        TypeDefinitionAst[] RootTypes, IReadOnlyDictionary<string, Definition> Functions, IReadOnlyDictionary<string, string> Aliases,
+        string? DefaultPrefix)
     {
         internal int Depth { get; } = Required.Concat(Nested).Select(child => child.Depth + 1).DefaultIfEmpty().Max();
     }
@@ -100,11 +107,12 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             Paths.Equals(Path.GetFullPath(relative, workspace), path);
     }
 
-    public IReadOnlyList<Export>? Read(string workspace, string path) => ReadModule(workspace, path, depth: 0) is { } module
-        ? ReadClosure(module) : null;
+    public IReadOnlyList<Export>? Read(string workspace, string path, string? prefix = null) => ReadModule(workspace, path, depth: 0) is { } module
+        ? ReadClosure(module, prefix) : null;
 
-    internal IReadOnlyList<Export>? ReadScriptRequirement(string workspace, string? currentDirectory, Requirement requirement) =>
-        ReadRequirement(workspace, currentDirectory, requirement, depth: 0) is { } module ? ReadClosure(module) : null;
+    internal IReadOnlyList<Export>? ReadScriptRequirement(string workspace, string? currentDirectory, Requirement requirement,
+        string? prefix = null) =>
+        ReadRequirement(workspace, currentDirectory, requirement, depth: 0) is { } module ? ReadClosure(module, prefix) : null;
 
     internal UsingTypeSource? ReadUsingTypes(string workspace, string? directory, Requirement import)
     {
@@ -127,20 +135,30 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         return module;
     }
 
-    private static IReadOnlyList<Export> ReadClosure(Module module)
+    private IReadOnlyList<Export> ReadClosure(Module module, string? prefix)
     {
         var visited = new HashSet<string>(Paths);
         var exports = new List<Export>();
-        Collect(module);
+        Collect(module, prefix);
         return exports;
 
-        void Collect(Module entry)
+        void Collect(Module entry, string? overridePrefix = null)
         {
             if (!visited.Add(entry.Identity.Path)) return;
             foreach (var dependency in entry.Required) Collect(dependency);
-            exports.AddRange(entry.Exports);
+            var effectivePrefix = overridePrefix is { Length: > 0 } ? overridePrefix : entry.DefaultPrefix;
+            UsesCommandPrefixes |= effectivePrefix is { Length: > 0 };
+            exports.AddRange(WithPrefix(entry.Exports, effectivePrefix));
         }
     }
+
+    internal static bool IsLiteralPrefix(string value) => value.Length <= 64 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    private static IEnumerable<Export> WithPrefix(IReadOnlyList<Export> exports, string? prefix) => string.IsNullOrEmpty(prefix)
+        ? exports : exports.Select(export => export with { Name = PrefixName(export.Name, prefix), IsPrefixed = true });
+
+    private static string PrefixName(string name, string prefix) => name.IndexOf('-') is > 0 and var hyphen
+        ? string.Concat(name.AsSpan(0, hyphen + 1), prefix, name.AsSpan(hyphen + 1)) : prefix + name;
 
     private Module? ReadModule(string workspace, string path, int depth)
     {
@@ -178,7 +196,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             foreach (var requirement in manifest.Required)
             {
                 if (ReadRequirement(workspace, directory, requirement, depth + 1) is not { } dependency ||
-                    !modulePaths.Add(dependency.Identity.Path) || dependency.Exports.Any(ShadowsLoader))
+                    !modulePaths.Add(dependency.Identity.Path) || WithPrefix(dependency.Exports, dependency.DefaultPrefix).Any(ShadowsLoader))
                     return null;
                 required.Add(dependency);
             }
@@ -191,7 +209,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                     return null;
                 if (pathToChild.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (ReadModule(workspace, pathToChild, depth + 1) is not { } child || !requirement.Matches(child.Identity))
+                    if (ReadModule(workspace, pathToChild, depth + 1) is not { } child || !requirement.Matches(child.Identity) ||
+                        child.DefaultPrefix is { Length: > 0 })
                         return null;
                     nested.Add(child);
                     Merge(child.Functions, child.Aliases);
@@ -228,10 +247,10 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             // An alias is a name binding, not a stored reference to the child AST.
             // It can call a replacement function, or no longer resolve at all.
             if (!aliases.ContainsKey(target) && definitions.TryGetValue(target, out var definition))
-                result.Add(Project(name, definition));
+                result.Add(Project(name, definition) with { IsAlias = true });
         }
         return new(new(module, path, scriptPath, manifest?.Version ?? new Version(0, 0), manifest?.Guid ?? Guid.Empty),
-            result.ToArray(), required.ToArray(), nested.ToArray(), rootTypes.ToArray(), definitions, aliases);
+            result.ToArray(), required.ToArray(), nested.ToArray(), rootTypes.ToArray(), definitions, aliases, manifest?.DefaultPrefix);
 
         void Merge(IReadOnlyDictionary<string, Definition> functions, IReadOnlyDictionary<string, string> aliasBindings)
         {
@@ -431,7 +450,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     {
         if (ParseScript(source, out _, out _) is not { EndBlock.Statements: [var only] } ||
             GetExpression(only) is not HashtableAst table) return null;
-        string? root = null;
+        string? root = null, defaultPrefix = null;
         string[]? functions = null, aliases = null;
         Requirement[] nested = [], required = [];
         Version? version = null;
@@ -478,7 +497,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             }
             else if (Names.Equals(key.Value, "DefaultCommandPrefix"))
             {
-                if (value is not StringConstantExpressionAst { Value.Length: 0 }) return null;
+                if (value is not StringConstantExpressionAst prefix || !IsLiteralPrefix(prefix.Value)) return null;
+                defaultPrefix = prefix.Value;
             }
             else if (IsDependencyKey(key.Value))
             {
@@ -487,7 +507,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             else if (!IsLiteralData(value)) return null;
         }
         return version is null || string.IsNullOrEmpty(root) && nested.Length == 0 && required.Length == 0
-            ? null : new(root, nested, functions, aliases, required, version, guid);
+            ? null : new(root, nested, functions, aliases, required, version, guid, defaultPrefix);
     }
 
     private static bool IsDependencyKey(string key) => new[] { "RequiredAssemblies",

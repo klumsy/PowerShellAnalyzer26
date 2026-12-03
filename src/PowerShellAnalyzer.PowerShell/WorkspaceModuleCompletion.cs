@@ -111,40 +111,56 @@ internal static class WorkspaceModuleCompletion
         var qualified = (commandSlot ? slot!.Prefix : name.Value).Contains('\\');
         string EffectiveName(WorkspaceModuleExports.Export export) => qualified ? $"{export.Module}\\{export.Name}" : export.Name;
         var seen = baseline.Select(row => row.CompletionText).ToHashSet(Names);
-        var additions = new List<CompletionItem>();
+        var additions = new List<(CompletionItem Item, string? PendingCommand)>();
         var matched = false;
-        foreach (var group in imports.Exports.GroupBy(EffectiveName, Names))
+        var liveMatch = false;
+        foreach (var group in imports.Exports.Where(export => !qualified || export.CanQualify).GroupBy(EffectiveName, Names))
         {
             if (group.Take(2).ToArray() is not [var export] || !(slot?.Matches(group.Key) ?? Names.Equals(name.Value, group.Key)) ||
-                imports.LocalNames.Contains(group.Key) || seen.Contains(group.Key) || hasLiveCommand(group.Key))
+                imports.LocalNames.Contains(group.Key) || seen.Contains(group.Key))
                 continue;
+            if (hasLiveCommand(group.Key))
+            {
+                liveMatch = true;
+                continue;
+            }
 
             matched = true;
+            var pendingCommand = export.IsPrefixed ? group.Key : null;
             if (commandSlot)
-                Add(group.Key, group.Key, $"Exported by {export.Module} ({export.RelativePath})", CompletionKind.Command);
+                Add(group.Key, group.Key, $"Exported by {export.Module} ({export.RelativePath})", CompletionKind.Command, pendingCommand);
             else if (slot is not null)
             {
                 foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(export.Function, slot, token,
                     allowLiteralValidateSet: export.LiteralValues))
-                    Add("-" + parameter, parameter, $"Declared parameter of {group.Key} in {export.RelativePath}", CompletionKind.ParameterName);
+                    Add("-" + parameter, parameter, $"Declared parameter of {group.Key} in {export.RelativePath}", CompletionKind.ParameterName,
+                        pendingCommand);
             }
             else if (value is not null && export.LiteralValues)
-                additions.AddRange(DotSourcedLiteralValues.ProjectValues(invocation, value, export.Function, export.RelativePath, baseline, token));
+                additions.AddRange(DotSourcedLiteralValues.ProjectValues(invocation, value, export.Function, export.RelativePath, baseline, token)
+                    .Select(item => (item, pendingCommand)));
         }
 
-        if ((!matched || !namedOnly && additions.Count == 0) || !imports.Reader.IsCurrent())
+        // Do not let native qualified completion auto-load an unprefixed copy for a name this import does not expose.
+        var qualifier = qualified ? (commandSlot ? slot!.Prefix : name.Value).Split('\\')[0] : null;
+        var ownsQualifiedPrefix = namedOnly && !liveMatch && qualifier is not null &&
+            imports.Exports.Any(export => export.IsPrefixed && Names.Equals(qualifier, export.Module));
+        if (!matched && !ownsQualifiedPrefix || !namedOnly && additions.Count == 0 || !imports.Reader.IsCurrent())
             return baseline;
 
         namedMatch = namedOnly;
         if (namedOnly && commandSlot && !qualified) unqualifiedSlot = slot;
-        var witness = CreateWitness(imports, requirements);
-        return [.. baseline, .. additions.Select(item => item with { SourceDiskWitness = witness })];
+        var files = imports.Reader.CreateWitness();
+        return [.. baseline, .. additions.Select(entry => entry.Item with
+        {
+            SourceDiskWitness = CreateWitness(imports, requirements, entry.PendingCommand, files)
+        })];
 
-        void Add(string text, string label, string detail, CompletionKind kind)
+        void Add(string text, string label, string detail, CompletionKind kind, string? pendingCommand)
         {
             if (seen.Add(text))
-                additions.Add(new(text, label, detail, slot!.Extent.StartOffset,
-                    slot.Extent.EndOffset - slot.Extent.StartOffset, kind));
+                additions.Add((new(text, label, detail, slot!.Extent.StartOffset,
+                    slot.Extent.EndOffset - slot.Extent.StartOffset, kind), pendingCommand));
         }
     }
 
@@ -184,22 +200,25 @@ internal static class WorkspaceModuleCompletion
             scope.LocalNames.Contains(name.Value))
             return null;
         var qualified = name.Value.Contains('\\');
-        return scope.Exports.Where(export => Names.Equals(name.Value, qualified ? $"{export.Module}\\{export.Name}" : export.Name))
+        return scope.Exports.Where(export => (!qualified || export.CanQualify) &&
+                Names.Equals(name.Value, qualified ? $"{export.Module}\\{export.Name}" : export.Name))
             .Take(2).ToArray() is [var match] && scope.Reader.IsCurrent()
-            ? new(name.Value, match, scope.NativeBindings, CreateWitness(scope, requirements),
+            ? new(name.Value, match, scope.NativeBindings, CreateWitness(scope, requirements, match.IsPrefixed ? name.Value : null),
                 resultProducer ? scope.Exports.Select(export => export.Name).ToHashSet(Names) : null) : null;
     }
 
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
         IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory, string? NamedModulePath,
-        IReadOnlyList<ModuleTypeBinding>? TypeBindings = null, bool HasRelativeImport = false);
+        IReadOnlyList<ModuleTypeBinding>? TypeBindings = null, bool HasRelativeImport = false, string? PendingCommand = null);
 
     internal sealed record ModuleTypeBinding(string ModulePath, IReadOnlyDictionary<string, string> Declarations);
 
-    private static IDefinitionDiskWitness CreateWitness(ImportScope scope, RequirementContext? context)
+    private static IDefinitionDiskWitness CreateWitness(ImportScope scope, RequirementContext? context, string? pendingCommand = null,
+        IDefinitionDiskWitness? files = null)
     {
-        var files = scope.Reader.CreateWitness();
-        return scope.NeedsNativeRecheck && context is not null ? new RequirementWitness(files, scope.NativeBindings, context.ConfirmAsync) : files;
+        files ??= scope.Reader.CreateWitness();
+        return scope.NeedsNativeRecheck && context is not null
+            ? new RequirementWitness(files, scope.NativeBindings with { PendingCommand = pendingCommand }, context.ConfirmAsync) : files;
     }
 
     internal static IDefinitionDiskWitness WitnessNativeBindings(WorkspaceModuleExports reader, ModuleBindings bindings,
@@ -262,8 +281,8 @@ internal static class WorkspaceModuleCompletion
             return null;
 
         var directory = Path.GetDirectoryName(callerPath)!;
-        var imports = new List<string>();
-        var namedImports = new List<WorkspaceModuleExports.Requirement>();
+        var imports = new List<(string Path, string? Prefix)>();
+        var namedImports = new List<(WorkspaceModuleExports.Requirement Requirement, string? Prefix)>();
         IReadOnlyList<WorkspaceModuleExports.Requirement> usingImports = ReferenceEquals(body.Scope, script) ? preamble?.Imports ?? [] : [];
         if (usingImports.Count > MaxImports || usingImports.Any(module => module.IsName) && context?.ModulePath is null) return null;
         var hasVersionedUsing = usingImports.Any(module => module.HasModuleSpecification);
@@ -302,22 +321,24 @@ internal static class WorkspaceModuleCompletion
             if (reader.ReadScriptRequirement(workspace, usingDirectory, requirement) is not { } members) return null;
             exports.AddRange(members);
         }
-        foreach (var requirement in required.Concat(namedImports).Distinct())
+        foreach (var (requirement, prefix) in required.Select(requirement => (requirement, (string?)null)).Concat(namedImports).Distinct())
         {
-            if (reader.ReadScriptRequirement(workspace, requiredDirectory, requirement) is not { } members) return null;
+            if (reader.ReadScriptRequirement(workspace, requiredDirectory, requirement, prefix) is not { } members) return null;
             exports.AddRange(members);
         }
-        foreach (var path in imports.Distinct(OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal))
+        foreach (var group in imports.GroupBy(import => import.Path, OperatingSystem.IsWindows() ? Names : StringComparer.Ordinal))
         {
-            if (reader.Read(workspace, path) is not { } members) return null;
+            if (group.Select(import => import.Prefix).Distinct(Names).Take(2).ToArray() is not [var prefix] ||
+                reader.Read(workspace, group.Key, prefix) is not { } members) return null;
             exports.AddRange(members);
         }
         if (reader.LoaderCommands.Any(localNames.Contains)) return null;
-        var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport || hasJoinedImport || hasVersionedUsing);
+        var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsesCommandPrefixes);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        var useVerifiedCompletion = hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests;
+        var useVerifiedCompletion = hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests ||
+            reader.UsesCommandPrefixes;
         var usesPathJoin = importers.Any(name => Names.Equals(name[(name.LastIndexOf('\\') + 1)..], WorkspaceModuleFolderLoad.JoinPath));
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
@@ -400,46 +421,53 @@ internal static class WorkspaceModuleCompletion
 
         bool TryAddImportStatement(CommandAst import)
         {
-            if (GetJoinedImport(import) is { } joined) return TryAddJoinedImport(joined);
-            if (GetRelativeImport(import) is { } path) return TryAddImport(path);
-            if (GetCurrentDirectoryImport(import) is { } relative) return TryAddCurrentDirectoryImport(relative);
-            return GetNamedImport(import) is { } named && TryAddNamed(named);
+            if (ReadImportArguments(import) is not { } arguments) return false;
+            if (!arguments.FullyQualified)
+            {
+                if (WorkspaceModuleFolderLoad.ReadJoinedPath(arguments.Name) is { } joined && IsModulePath(joined.Relative))
+                    return TryAddJoinedImport(joined, arguments.Prefix);
+                if (GetRelativeImport(arguments.Name) is { } path) return TryAddImport(path, arguments.Prefix);
+                if (arguments.Name is StringConstantExpressionAst literal && WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal) &&
+                    WorkspaceRelativePath.IsExplicit(literal.Value) && IsModulePath(literal.Value))
+                    return TryAddCurrentDirectoryImport(literal.Value, arguments.Prefix);
+            }
+            return GetNamedImport(arguments) is { } named && TryAddNamed(named, arguments.Prefix);
         }
 
-        bool TryAddJoinedImport(WorkspaceModuleFolderLoad.JoinedPath joined)
+        bool TryAddJoinedImport(WorkspaceModuleFolderLoad.JoinedPath joined, string? prefix)
         {
             // In a nested caller the enclosing script can introduce a shadow before entry.
             if (localNames.Contains(joined.Command) || Names.Equals(joined.Command, WorkspaceModuleFolderLoad.JoinPath) &&
                 !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst function &&
                     Names.Equals(CommandSignatureContext.UnqualifiedName(function), WorkspaceModuleFolderLoad.JoinPath), true) is not null ||
-                !TryAddImport(joined.Relative, joined: true)) return false;
+                !TryAddImport(joined.Relative, prefix, joined: true)) return false;
             importers.Add(joined.Command);
             hasJoinedImport = true;
             return true;
         }
 
-        bool TryAddImport(string relative, bool joined = false)
+        bool TryAddImport(string relative, string? prefix, bool joined = false)
         {
             if (usingImports.Count + imports.Count + namedImports.Count == MaxImports ||
                 WorkspaceModuleExports.ResolvePath(workspace, directory, relative) is not { } path ||
                 joined && path.IndexOfAny(['[', ']', '*', '?', '`']) >= 0)
                 return false;
-            imports.Add(path);
+            imports.Add((path, prefix));
             return true;
         }
 
-        bool TryAddNamed(WorkspaceModuleExports.Requirement named)
+        bool TryAddNamed(WorkspaceModuleExports.Requirement named, string? prefix)
         {
             if (usingImports.Count + imports.Count + namedImports.Count == MaxImports || context?.ModulePath is null) return false;
-            namedImports.Add(named);
+            namedImports.Add((named, prefix));
             return true;
         }
 
-        bool TryAddCurrentDirectoryImport(string relative)
+        bool TryAddCurrentDirectoryImport(string relative, string? prefix)
         {
             if (!ReferenceEquals(body.Scope, script) || usingImports.Count + imports.Count + namedImports.Count == MaxImports ||
                 WorkspaceRelativePath.Resolve(workspace, context?.Directory, relative, token) is not { } path) return false;
-            imports.Add(path);
+            imports.Add((path, prefix));
             hasRelativeImport = true;
             return true;
         }
@@ -453,53 +481,58 @@ internal static class WorkspaceModuleCompletion
     internal static bool MightImportFromCurrentDirectory(string source) =>
         WorkspaceRelativePath.MightAppear(source) && source.Contains(ImportCommand, StringComparison.OrdinalIgnoreCase);
 
-    private static string? GetCurrentDirectoryImport(CommandAst command)
-    {
-        return GetPathArgument(command) is StringConstantExpressionAst literal &&
-            WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal) && WorkspaceRelativePath.IsExplicit(literal.Value) &&
-            IsModulePath(literal.Value) ? literal.Value : null;
-    }
-
-    private static WorkspaceModuleFolderLoad.JoinedPath? GetJoinedImport(CommandAst command) =>
-        WorkspaceModuleFolderLoad.ReadJoinedPath(GetPathArgument(command)) is { } joined && IsModulePath(joined.Relative)
-            ? joined : null;
-
     private static bool IsModulePath(string path) => path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase);
 
-    private static ExpressionAst? GetPathArgument(CommandAst command)
+    private sealed record ImportArguments(ExpressionAst Name, bool FullyQualified, string? Prefix);
+
+    private static ImportArguments? ReadImportArguments(CommandAst command)
     {
-        var arguments = command.CommandElements;
-        var index = arguments.Count > 1 && arguments[1] is CommandParameterAst { Argument: null } flag &&
-            Names.Equals(flag.ParameterName, "Name") ? 2 : 1;
-        return index < arguments.Count && (arguments.Count == index + 1 ||
-            arguments.Count == index + 2 && arguments[^1] is CommandParameterAst { Argument: null } force && Names.Equals(force.ParameterName, "Force"))
-            ? arguments[index] as ExpressionAst : null;
+        ExpressionAst? module = null;
+        string? prefix = null;
+        var fullyQualified = false;
+        var force = false;
+        var elements = command.CommandElements;
+        for (var index = 1; index < elements.Count; index++)
+        {
+            if (elements[index] is not CommandParameterAst parameter)
+            {
+                if (module is not null || elements[index] is not ExpressionAst positional) return null;
+                module = positional;
+                continue;
+            }
+            if (Names.Equals(parameter.ParameterName, "Force") && parameter.Argument is null && !force)
+            {
+                force = true;
+                continue;
+            }
+            var argument = parameter.Argument ?? (++index < elements.Count ? elements[index] as ExpressionAst : null);
+            if (argument is null) return null;
+            if (module is null && (Names.Equals(parameter.ParameterName, "Name") || Names.Equals(parameter.ParameterName, "FullyQualifiedName")))
+            {
+                module = argument;
+                fullyQualified = Names.Equals(parameter.ParameterName, "FullyQualifiedName");
+            }
+            else if (prefix is null && Names.Equals(parameter.ParameterName, "Prefix") &&
+                     argument is StringConstantExpressionAst literal && WorkspaceModuleExports.IsLiteralPrefix(literal.Value))
+                prefix = literal.Value;
+            else return null;
+        }
+        return module is null ? null : new(module, fullyQualified, prefix);
     }
 
-    private static WorkspaceModuleExports.Requirement? GetNamedImport(CommandAst command)
+    private static WorkspaceModuleExports.Requirement? GetNamedImport(ImportArguments arguments)
     {
-        var arguments = command.CommandElements;
-        var index = 1;
-        var fullName = false;
-        if (arguments.Count > index && arguments[index] is CommandParameterAst { Argument: null } parameter)
-        {
-            fullName = Names.Equals(parameter.ParameterName, "FullyQualifiedName");
-            if (!fullName && !Names.Equals(parameter.ParameterName, "Name")) return null;
-            index++;
-        }
-        if (index >= arguments.Count || (arguments.Count != index + 1 && !(arguments.Count == index + 2 &&
-            arguments[^1] is CommandParameterAst { Argument: null } force && Names.Equals(force.ParameterName, "Force")))) return null;
-        if (fullName)
-            return arguments[index] is HashtableAst table && WorkspaceModuleExports.ReadRequirements(table) is [{ IsName: true } spec]
+        if (arguments.FullyQualified)
+            return arguments.Name is HashtableAst table && WorkspaceModuleExports.ReadRequirements(table) is [{ IsName: true } spec]
                 ? spec : null;
-        return arguments[index] is StringConstantExpressionAst literal && WorkspaceNamedModuleLookup.IsName(literal.Value)
+        return arguments.Name is StringConstantExpressionAst literal && WorkspaceNamedModuleLookup.IsName(literal.Value)
             ? new(literal.Value, null, null, null, null) : null;
     }
 
-    private static string? GetRelativeImport(CommandAst command)
+    private static string? GetRelativeImport(ExpressionAst argument)
     {
-        if (GetPathArgument(command) is not ExpandableStringExpressionAst
+        if (argument is not ExpandableStringExpressionAst
             {
                 StringConstantType: StringConstantType.DoubleQuoted,
                 NestedExpressions: [VariableExpressionAst { VariablePath.IsUnqualified: true } root]

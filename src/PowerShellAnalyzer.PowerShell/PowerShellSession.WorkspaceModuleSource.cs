@@ -137,6 +137,7 @@ public sealed partial class PowerShellSession
         if (bindings.RequiredDirectory is { } requiredDirectory && !string.Equals(requiredDirectory, ReadRequirementDirectory(),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
         if (bindings.NamedModulePath is { } path && WorkspaceNamedModuleLookup.ReadModulePath() != path) return false;
+        if (bindings.PendingCommand is { } pending && HasEditorCompletionCommand(commands, pending)) return false;
         if ((bindings.HasRelativeImport || bindings.DependencyGraph.Count > 0) && !HasNoModuleInvocationDefaults() ||
             bindings.DependencyGraph.Count > 0 && !ConfirmWorkspaceModuleIdentities(bindings, token))
             return false;
