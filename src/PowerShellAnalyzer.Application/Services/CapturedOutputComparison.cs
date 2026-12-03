@@ -36,24 +36,31 @@ public static class CapturedOutputComparison
         Keys(current).Intersect(Keys(baseline), Names).Order(Names).ToArray();
 
     public static IReadOnlyList<ComparedOutputRow> Compare(Side baseline, Side current, string? matchKey, CancellationToken token) =>
-        string.IsNullOrEmpty(matchKey) ? ComparePositions(baseline, current, token) : CompareKeys(baseline, current, matchKey, token);
+        PairRows(baseline.Capture.Objects, current.Capture.Objects, baseline.HasAllRows, current.HasAllRows, matchKey,
+            row => row.Number, ReadKey, CompareRow, token);
 
-    private static IReadOnlyList<ComparedOutputRow> ComparePositions(Side baseline, Side current, CancellationToken token)
+    internal static IReadOnlyList<ComparedOutputRow> PairRows<T>(IReadOnlyList<T> baseline, IReadOnlyList<T> current,
+        bool baselineComplete, bool currentComplete, string? matchKey, Func<T, int> number, Func<T, string, CapturedOutputScalar?> readKey,
+        Func<string, T?, T?, bool, bool, CancellationToken, ComparedOutputRow> compare, CancellationToken token) where T : class
     {
-        var left = baseline.Capture.Objects.ToDictionary(row => row.Number);
-        var right = current.Capture.Objects.ToDictionary(row => row.Number);
-        return left.Keys.Union(right.Keys).Order().Select(number =>
+        if (!string.IsNullOrEmpty(matchKey))
+            return CompareKeys(baseline, current, baselineComplete, currentComplete, matchKey, number, readKey, compare, token);
+        var left = baseline.ToDictionary(number);
+        var right = current.ToDictionary(number);
+        return left.Keys.Union(right.Keys).Order().Select(position =>
         {
             token.ThrowIfCancellationRequested();
-            return CompareRow($"#{number}", left.GetValueOrDefault(number), right.GetValueOrDefault(number),
-                baseline.HasAllRows, current.HasAllRows, token);
+            return compare($"#{position}", left.GetValueOrDefault(position), right.GetValueOrDefault(position),
+                baselineComplete, currentComplete, token);
         }).ToArray();
     }
 
-    private static IReadOnlyList<ComparedOutputRow> CompareKeys(Side baseline, Side current, string name, CancellationToken token)
+    private static IReadOnlyList<ComparedOutputRow> CompareKeys<T>(IReadOnlyList<T> baseline, IReadOnlyList<T> current,
+        bool baselineComplete, bool currentComplete, string name, Func<T, int> number, Func<T, string, CapturedOutputScalar?> readKey,
+        Func<string, T?, T?, bool, bool, CancellationToken, ComparedOutputRow> compare, CancellationToken token) where T : class
     {
-        var left = Index(baseline, name, token);
-        var right = Index(current, name, token);
+        var left = Index(baseline, name, readKey, token);
+        var right = Index(current, name, readKey, token);
         var result = new List<ComparedOutputRow>();
         foreach (var key in right.Keys.Keys.Union(left.Keys.Keys))
         {
@@ -63,18 +70,18 @@ public static class CapturedOutputComparison
             var label = $"{key.Text}  [{key.TypeLabel}]";
             if (before.Count > 1 || after.Count > 1)
             {
-                result.Add(new(label, Status.Unavailable, RowNumbers(before), RowNumbers(after),
+                result.Add(new(label, Status.Unavailable, RowNumbers(before, number), RowNumbers(after, number),
                     "Duplicate typed key in the captured rows; no pairing was guessed.", []));
                 continue;
             }
-            result.Add(CompareRow(label, before.FirstOrDefault(), after.FirstOrDefault(),
-                baseline.HasAllRows && left.Unknown.Count == 0, current.HasAllRows && right.Unknown.Count == 0, token));
+            result.Add(compare(label, before.FirstOrDefault(), after.FirstOrDefault(),
+                baselineComplete && left.Unknown.Count == 0, currentComplete && right.Unknown.Count == 0, token));
         }
 
         foreach (var row in right.Unknown)
-            result.Add(new($"#{row.Number}", Status.Unavailable, "", $"#{row.Number}", $"Current row has no comparable {name} key.", []));
+            result.Add(new($"#{number(row)}", Status.Unavailable, "", $"#{number(row)}", $"Current row has no comparable {name} key.", []));
         foreach (var row in left.Unknown)
-            result.Add(new($"#{row.Number}", Status.Unavailable, $"#{row.Number}", "", $"Baseline row has no comparable {name} key.", []));
+            result.Add(new($"#{number(row)}", Status.Unavailable, $"#{number(row)}", "", $"Baseline row has no comparable {name} key.", []));
         return result.ToArray();
     }
 
@@ -141,16 +148,19 @@ public static class CapturedOutputComparison
         side.Capture.Objects.SelectMany(row => row.ComparableShape?.Fields ?? [])
             .Where(field => field.Scalar is { TypeName: not "null" }).Select(field => field.Name);
 
-    private static (Dictionary<CapturedOutputScalar, List<CapturedPipelineObject>> Keys, List<CapturedPipelineObject> Unknown)
-        Index(Side side, string name, CancellationToken token)
+    private static CapturedOutputScalar? ReadKey(CapturedPipelineObject row, string name) =>
+        row.ComparableShape?.Fields.Where(field => Names.Equals(field.Name, name)).Take(2).ToArray() is
+            [{ Scalar: { TypeName: not "null" } scalar }] ? scalar : null;
+
+    private static (Dictionary<CapturedOutputScalar, List<T>> Keys, List<T> Unknown)
+        Index<T>(IReadOnlyList<T> rows, string name, Func<T, string, CapturedOutputScalar?> readKey, CancellationToken token)
     {
-        var keys = new Dictionary<CapturedOutputScalar, List<CapturedPipelineObject>>();
-        var unknown = new List<CapturedPipelineObject>();
-        foreach (var row in side.Capture.Objects)
+        var keys = new Dictionary<CapturedOutputScalar, List<T>>();
+        var unknown = new List<T>();
+        foreach (var row in rows)
         {
             token.ThrowIfCancellationRequested();
-            var candidates = row.ComparableShape?.Fields.Where(field => Names.Equals(field.Name, name)).Take(2).ToArray();
-            if (candidates is not [ { Scalar: { TypeName: not "null" } scalar } ])
+            if (readKey(row, name) is not { } scalar)
             {
                 unknown.Add(row);
                 continue;
@@ -161,9 +171,9 @@ public static class CapturedOutputComparison
         return (keys, unknown);
     }
 
-    private static string RowNumbers(IReadOnlyList<CapturedPipelineObject> rows) => rows.Count switch
+    private static string RowNumbers<T>(IReadOnlyList<T> rows, Func<T, int> number) => rows.Count switch
     {
-        0 => "", 1 => $"#{rows[0].Number}", _ => $"{rows.Count} rows"
+        0 => "", 1 => $"#{number(rows[0])}", _ => $"{rows.Count} rows"
     };
 
     private static string StatusLabel(Status difference) => difference == Status.SameCaptured ? "Same captured" : difference.ToString();

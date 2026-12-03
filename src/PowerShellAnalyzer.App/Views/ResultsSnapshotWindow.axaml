@@ -10,8 +10,15 @@
         <TextBlock x:Name="SnapshotSummary" Foreground="#AEBBCD" TextWrapping="Wrap"/>
         <TextBlock x:Name="SnapshotNotice" Text="Some values were redacted, unavailable, or outside capture limits."
                    IsVisible="False" Foreground="#D9BF87" FontSize="11" TextWrapping="Wrap"/>
+        <TextBlock x:Name="SnapshotCompareNotice" IsVisible="False" Foreground="#D9BF87" FontSize="11"
+                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
-      <Button Grid.Column="1" Content="Close" Classes="workbench toolbar" VerticalAlignment="Top" Click="OnCloseClick"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+        <Button x:Name="SnapshotCompare" Content="Compare With..." Classes="workbench toolbar"
+                AutomationProperties.Name="Compare with another results snapshot"
+                IsEnabled="False" Click="OnCompareClick"/>
+        <Button Content="Close" Classes="workbench toolbar" Click="OnCloseClick"/>
+      </StackPanel>
     </Grid>
     <Border Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <TreeDataGrid x:Name="SnapshotGrid" CanUserResizeColumns="True" CanUserSortColumns="False"

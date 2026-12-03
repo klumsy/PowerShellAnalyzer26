@@ -1,3 +1,4 @@
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -18,22 +19,36 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
     private CapturedOutputComparison.ComparedOutputRow? _selectedRow;
     private string _summary = "";
     private string _coverage = "";
+    private readonly bool _savedSnapshots;
 
     internal OutputHistoryComparisonViewModel(IReadOnlyList<RecordedPipelineOutput> runs, RecordedPipelineOutput? selected)
     {
         Runs = runs.Select(run => new RunChoice(run)).ToArray();
         _current = Runs.FirstOrDefault(choice => ReferenceEquals(choice.Run, selected)) ?? Runs.FirstOrDefault();
-        _baseline = Runs.FirstOrDefault(choice => choice.Run.Number < _current?.Run.Number) ??
+        _baseline = Runs.FirstOrDefault(choice => choice.Run?.Number < _current?.Run?.Number) ??
             Runs.FirstOrDefault(choice => !ReferenceEquals(choice, _current));
     }
 
+    internal OutputHistoryComparisonViewModel(string baselineFile, ResultSnapshot baseline, string currentFile, ResultSnapshot current)
+    {
+        _savedSnapshots = true;
+        _baseline = new RunChoice(baselineFile, baseline);
+        _current = new RunChoice(currentFile, current);
+        Runs = [_baseline, _current];
+    }
+
+    public string Title => _savedSnapshots ? "Compare Results Snapshots" : "Compare Pipeline Runs";
+    public string BaselinePickerName => _savedSnapshots ? "Baseline results snapshot" : "Baseline recorded run";
+    public string CurrentPickerName => _savedSnapshots ? "Current results snapshot" : "Current recorded run";
+    private string ChooseMessage => _savedSnapshots ? "Choose two different snapshots." : "Choose two different runs.";
     public IReadOnlyList<RunChoice> Runs { get; }
     public IReadOnlyList<MatchChoice> MatchChoices => _choices;
     public IReadOnlyList<CapturedOutputComparison.ComparedOutputRow> Rows => _rows;
     public string Summary => _summary;
     public string Coverage => _coverage;
     public string EmptyMessage => _pending is not null ? "Comparing captured output..." :
-        _result.Count > 0 ? "No rows differ in the captured fields. Turn on Show Same to inspect them." : "Choose two different runs.";
+        _result.Count > 0 ? "No rows differ in the captured fields. Turn on Show Same to inspect them." :
+        _savedSnapshots ? "No captured rows to display." : ChooseMessage;
     public bool HasNoRows => Rows.Count == 0;
     public bool CanChooseMatch => _pending is null && MatchChoices.Count > 1;
     public bool CanSwap => _baseline is not null && _current is not null && !ReferenceEquals(_baseline, _current);
@@ -68,11 +83,18 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         set
         {
             if (!_applying && (value is null || Rows.Contains(value)) && SetProperty(ref _selectedRow, value))
+            {
                 OnPropertyChanged(nameof(RowDetails));
+                OnPropertyChanged(nameof(SelectedFields));
+            }
         }
     }
 
     public string RowDetails => SelectedRow is { } row ? $"{row.Identity}  /  {row.Detail}" : "Select a row to inspect its captured fields.";
+    public IReadOnlyList<CapturedOutputComparison.ComparedOutputField> SelectedFields =>
+        SelectedRow is not { } row ? [] : _savedSnapshots && !ShowSame
+            ? row.Fields.Where(entry => entry.Difference != CapturedOutputComparison.Status.SameCaptured).ToArray()
+            : row.Fields;
 
     internal void Swap()
     {
@@ -93,7 +115,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         if (_disposed) return;
         _pending?.Cancel();
         _pending = null;
-        _summary = "Choose two different runs.";
+        _summary = ChooseMessage;
         _coverage = "";
         _result = [];
         OnPropertyChanged(nameof(CanSwap));
@@ -112,24 +134,38 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         Filter();
         try
         {
-            var left = Side(baseline.Run);
-            var right = Side(current.Run);
             var result = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                var choices = CapturedOutputComparison.MatchKeys(left, right).Select(name => new MatchChoice(name, name))
-                    .Prepend(Position).ToArray();
-                var match = choices.FirstOrDefault(item => string.Equals(item.PropertyName, selectedKey, StringComparison.OrdinalIgnoreCase))
-                    ?? Position;
-                return (choices, match, rows: CapturedOutputComparison.Compare(left, right, match.PropertyName, token));
+                if (baseline.Snapshot is { } old && current.Snapshot is { } next)
+                {
+                    var (options, choice) = Choose(SavedResultsComparison.MatchKeys(old, next));
+                    var coverage = old.HasOmissions || next.HasOmissions
+                        ? "Partial snapshot: clipped and unavailable values are not compared. Missing nested data does not prove addition or removal."
+                        : "Saved data only. Records match by property name; dictionary keys use stored type and spelling; sequences use position.";
+                    return (choices: options, match: choice, rows: SavedResultsComparison.Compare(old, next, choice.PropertyName, token), coverage);
+                }
+
+                var left = Side(baseline.Run!);
+                var right = Side(current.Run!);
+                var (choices, match) = Choose(CapturedOutputComparison.MatchKeys(left, right));
+                return (choices, match, rows: CapturedOutputComparison.Compare(left, right, match.PropertyName, token),
+                    coverage: left.HasAllRows && right.HasAllRows ? "Stored scalar fields only. Nested, deferred and redacted values aren't compared."
+                        : "Partial capture: matching uses recorded rows. Absence on a partial side isn't proven.");
+
+                (MatchChoice[] Choices, MatchChoice Selection) Choose(IEnumerable<string> keys)
+                {
+                    var choices = keys.Select(name => new MatchChoice(name, name)).Prepend(Position).ToArray();
+                    return (choices, choices.FirstOrDefault(item => string.Equals(item.PropertyName, selectedKey, StringComparison.OrdinalIgnoreCase))
+                        ?? Position);
+                }
             }, token);
             if (_disposed || !ReferenceEquals(_pending, request)) return;
             SetChoices(result.choices, result.match);
             _result = result.rows;
             _summary = $"{Count(CapturedOutputComparison.Status.Added)} added  /  {Count(CapturedOutputComparison.Status.Removed)} removed" +
                 $"  /  {Count(CapturedOutputComparison.Status.Changed)} changed  /  {Count(CapturedOutputComparison.Status.Unavailable)} unavailable";
-            _coverage = left.HasAllRows && right.HasAllRows ? "Stored scalar fields only. Nested, deferred and redacted values aren't compared."
-                : "Partial capture: matching uses recorded rows. Absence on a partial side isn't proven.";
+            _coverage = result.coverage;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)
@@ -172,6 +208,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
             OnPropertyChanged(nameof(Rows));
             OnPropertyChanged(nameof(SelectedRow));
             OnPropertyChanged(nameof(RowDetails));
+            OnPropertyChanged(nameof(SelectedFields));
             OnPropertyChanged(nameof(Summary));
             OnPropertyChanged(nameof(Coverage));
             OnPropertyChanged(nameof(EmptyMessage));
@@ -191,10 +228,26 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         pending?.Cancel();
     }
 
-    public sealed record RunChoice(RecordedPipelineOutput Run)
+    public sealed class RunChoice
     {
-        public string Label => $"Run #{Run.Number}  /  {Run.CaptureLabel}";
-        public string Description => $"{Run.TimeLabel}  /  {Run.StatusLabel}: {Run.Caption}";
+        internal RunChoice(RecordedPipelineOutput run)
+        {
+            Run = run;
+            Label = $"Run #{run.Number}  /  {run.CaptureLabel}";
+            Description = $"{run.TimeLabel}  /  {run.StatusLabel}: {run.Caption}";
+        }
+
+        internal RunChoice(string path, ResultSnapshot snapshot)
+        {
+            Snapshot = snapshot;
+            Label = Path.GetFileName(path);
+            Description = $"{path}\n{snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} saved rows  /  {snapshot.CapturedAt.ToLocalTime():g}";
+        }
+
+        public RecordedPipelineOutput? Run { get; }
+        internal ResultSnapshot? Snapshot { get; }
+        public string Label { get; }
+        public string Description { get; }
     }
 
     public sealed record MatchChoice(string Label, string? PropertyName);

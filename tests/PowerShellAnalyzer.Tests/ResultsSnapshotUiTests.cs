@@ -4,6 +4,8 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
 
@@ -113,6 +115,132 @@ public sealed class ResultsSnapshotUiTests
         finally { folder.Delete(recursive: true); }
     }
 
+    [AvaloniaFact]
+    public async Task ComparesTwoRealExportsAfterRelaunchUsingTypedKeysAndNestedFields()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-results-snapshot-compare-");
+        try
+        {
+            var beforePath = Path.Combine(folder.FullName, "survey-before.psa-results.json");
+            var afterPath = Path.Combine(folder.FullName, "survey-after.psa-results.json");
+            var savePath = beforePath;
+            var openPath = beforePath;
+            var openedFrom = new List<Window>();
+            var picker = new SnapshotPicker
+            {
+                SelectSave = () => Task.FromResult<string?>(savePath),
+                SelectOpen = owner =>
+                {
+                    openedFrom.Add(owner);
+                    return Task.FromResult<string?>(openPath);
+                }
+            };
+            await using (var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker))
+            {
+                await SaveAsync(shell.ViewModel, """
+                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 24); State = 'Scheduled' } }
+                    [pscustomobject]@{ Station = 'Harbor'; Survey = [ordered]@{ Readings = @(20); State = 'Ready' } }
+                    [pscustomobject]@{ Station = 'Retired'; Survey = [ordered]@{ Readings = @(7); State = 'Closed' } }
+                    """);
+                savePath = afterPath;
+                await SaveAsync(shell.ViewModel, """
+                    [pscustomobject]@{ Station = 'Harbor'; Survey = [ordered]@{ State = 'Ready'; Readings = @(20) } }
+                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 31); State = 'Ready' } }
+                    [pscustomobject]@{ Station = 'Orchard'; Survey = [ordered]@{ Readings = @(9); State = 'New' } }
+                    """);
+            }
+
+            await using var reopened = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var main = reopened.Window;
+            var runspace = Assert.Single(reopened.ViewModel.Runspaces);
+            var initial = runspace.LatestExecutionRequestId;
+            runspace.CommandText = "# unsent draft";
+            main.FindControl<MenuItem>("OpenResultsSnapshotMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await UiTestHost.WaitForAsync(() => main.OwnedWindows.OfType<ResultsSnapshotWindow>().Any(viewer => viewer.IsVisible));
+            var viewer = Assert.Single(main.OwnedWindows.OfType<ResultsSnapshotWindow>());
+            var compare = viewer.FindControl<Button>("SnapshotCompare")!;
+            await UiTestHost.WaitForAsync(() => compare.Bounds.Width > 0);
+            openPath = Path.Combine(folder.FullName, "missing.psa-results.json");
+            Click(compare);
+            var notice = viewer.FindControl<TextBlock>("SnapshotCompareNotice")!;
+            await UiTestHost.WaitForAsync(() => notice.IsVisible && compare.IsEffectivelyEnabled);
+            Assert.Contains("Could not compare", notice.Text, StringComparison.Ordinal);
+            Assert.Empty(viewer.OwnedWindows);
+
+            openPath = afterPath;
+            Click(compare);
+            await UiTestHost.WaitForAsync(() => viewer.OwnedWindows.OfType<OutputHistoryComparisonWindow>().Any(dialog => dialog.IsVisible));
+            var dialog = Assert.Single(viewer.OwnedWindows.OfType<OutputHistoryComparisonWindow>());
+            var view = Assert.IsType<OutputHistoryComparisonViewModel>(dialog.DataContext);
+            Assert.Equal("Compare Results Snapshots", dialog.Title);
+            Assert.Equal(Path.GetFileName(beforePath), view.Baseline!.Label);
+            Assert.Equal(Path.GetFileName(afterPath), view.Current!.Label);
+            await UiTestHost.WaitForAsync(() => view.CanChooseMatch && view.Rows.Count == 3);
+            dialog.FindControl<ComboBox>("CompareMatchPicker")!.SelectedItem =
+                Assert.Single(view.MatchChoices, option => option.PropertyName == "Station");
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.IsAdded) && view.Rows.Any(row => row.IsRemoved));
+            var ridge = Assert.Single(view.Rows, row => row.IsChanged);
+            var grid = dialog.FindControl<DataGrid>("CompareRows")!;
+            grid.SelectedItem = ridge;
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(view.SelectedRow, ridge) && view.SelectedFields.Count == 2);
+            Assert.Contains(view.SelectedFields, detail => detail.Name == "$.Survey[\"Readings\"][1]" &&
+                detail.BeforeText == "24" && detail.AfterText == "31");
+            Assert.DoesNotContain(view.Rows, row => row.Identity == "Harbor  [String]");
+            Assert.Equal(("#1", "#2"), (ridge.BeforeRow, ridge.AfterRow));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-snapshot-comparison.png", reopened.ContentRoot)));
+
+            Click(dialog.FindControl<CheckBox>("CompareShowSame")!);
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Harbor  [String]") && view.SelectedFields.Count > 2);
+            Click(dialog.FindControl<Button>("CompareSwap")!);
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.IsRemoved && row.Identity == "Orchard  [String]"));
+            Assert.Equal([main, viewer, viewer], openedFrom);
+            Assert.Empty(runspace.ResultRows);
+            Assert.Equal(initial, runspace.LatestExecutionRequestId);
+            Assert.Equal("# unsent draft", runspace.CommandText);
+            dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => viewer.IsVisible && compare.IsFocused);
+            viewer.Close();
+
+            static async Task SaveAsync(MainWindowViewModel model, string source)
+            {
+                var runspace = model.SelectedRunspace!;
+                runspace.CommandText = source;
+                await model.RunCommandCommand.ExecuteAsync(null);
+                await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 3);
+                await model.SaveResultsSnapshotCommand.ExecuteAsync(null);
+                Assert.StartsWith("Saved 3 of 3 outputs", model.StatusText);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ClosingSnapshotViewerRetiresAnOutstandingComparisonPicker()
+    {
+        var reply = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var picker = new SnapshotPicker { SelectOpen = _ => reply.Task };
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var viewer = new ResultsSnapshotWindow("baseline.psa-results.json", new(DateTimeOffset.UtcNow, 1,
+            [new("0", "Int32", "1", ResultSnapshotKind.Scalar, [])], false), picker,
+            (_, _) =>
+            {
+                reads++;
+                throw new InvalidOperationException("A retired picker must not read the file.");
+            });
+        viewer.Show(shell.Window);
+        var compare = viewer.FindControl<Button>("SnapshotCompare")!;
+        await UiTestHost.WaitForAsync(() => compare.Bounds.Width > 0);
+        Click(compare);
+        Assert.False(compare.IsEnabled);
+        viewer.Close();
+        reply.SetResult("candidate.psa-results.json");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        await UiTestHost.WaitForAsync(() => !shell.Window.OwnedWindows.Contains(viewer));
+        Assert.Equal(0, reads);
+        Assert.False(viewer.FindControl<TextBlock>("SnapshotCompareNotice")!.IsVisible);
+    }
+
     private static void Click(Control control)
     {
         var top = TopLevel.GetTopLevel(control)!;
@@ -125,6 +253,7 @@ public sealed class ResultsSnapshotUiTests
     {
         public Func<Task<string?>>? SelectSave { get; init; }
         public string? OpenPath { get; init; }
+        public Func<Window, Task<string?>>? SelectOpen { get; init; }
         public bool SaveRequested { get; private set; }
         public Task<string?> PickFileAsync(Window owner) => Task.FromResult<string?>(null);
         public Task<string?> PickFolderAsync(Window owner) => Task.FromResult<string?>(null);
@@ -133,7 +262,7 @@ public sealed class ResultsSnapshotUiTests
         public Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName)
         {
             if (suggestedName is null)
-                return Task.FromResult(OpenPath);
+                return SelectOpen?.Invoke(owner) ?? Task.FromResult(OpenPath);
             Assert.EndsWith(".psa-results.json", suggestedName);
             SaveRequested = true;
             return SelectSave?.Invoke() ?? Task.FromResult<string?>(null);

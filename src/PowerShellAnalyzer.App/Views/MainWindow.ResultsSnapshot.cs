@@ -34,7 +34,7 @@ public partial class MainWindow
                 return;
             var snapshot = await owner.ReadResultsSnapshotAsync(path, request.Token);
             if (IsCurrent())
-                new ResultsSnapshotWindow(Path.GetFileName(path), snapshot).Show(this);
+                new ResultsSnapshotWindow(path, snapshot, _workspacePicker, owner.ReadResultsSnapshotAsync).Show(this);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException

@@ -4,7 +4,7 @@
         xmlns:cmp="using:PowerShellAnalyzer.Application.Services"
         x:Class="PowerShellAnalyzer.App.Views.OutputHistoryComparisonWindow"
         x:DataType="vm:OutputHistoryComparisonViewModel"
-        Title="Compare Pipeline Runs" Width="860" Height="545" MinWidth="620" MinHeight="410"
+        Title="{Binding Title}" Width="860" Height="545" MinWidth="620" MinHeight="410"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
         Background="#10151D" Foreground="#E6EDF7">
   <Window.Styles>
@@ -52,7 +52,7 @@
     <Grid ColumnDefinitions="*,Auto,*,Auto" ColumnSpacing="8">
       <StackPanel Spacing="2">
         <TextBlock Text="Baseline" Classes="compare-caption"/>
-        <ComboBox x:Name="CompareBaselinePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Baseline recorded run"
+        <ComboBox x:Name="CompareBaselinePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding BaselinePickerName}"
                   SelectedItem="{Binding Baseline, Mode=TwoWay}" ItemsSource="{Binding Runs}" ToolTip.Tip="{Binding Baseline.Description}">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="vm:OutputHistoryComparisonViewModel+RunChoice">
@@ -65,7 +65,7 @@
               IsEnabled="{Binding CanSwap}" Click="OnSwapClick" AutomationProperties.Name="Swap baseline and current"/>
       <StackPanel Grid.Column="2" Spacing="2">
         <TextBlock Text="Current" Classes="compare-caption"/>
-        <ComboBox x:Name="CompareCurrentPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Current recorded run"
+        <ComboBox x:Name="CompareCurrentPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding CurrentPickerName}"
                   SelectedItem="{Binding Current, Mode=TwoWay}" ItemsSource="{Binding Runs}" ToolTip.Tip="{Binding Current.Description}">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="vm:OutputHistoryComparisonViewModel+RunChoice">
@@ -126,12 +126,19 @@
       <Grid RowDefinitions="Auto,*">
         <TextBlock Text="{Binding RowDetails}" Margin="8,5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                    ToolTip.Tip="{Binding RowDetails}"/>
-        <DataGrid Grid.Row="1" x:Name="CompareFields" Classes="compare-table" ItemsSource="{Binding SelectedRow.Fields}" IsReadOnly="True"
+        <DataGrid Grid.Row="1" x:Name="CompareFields" Classes="compare-table" ItemsSource="{Binding SelectedFields}" IsReadOnly="True"
                   AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
                   HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="35"
                   AutomationProperties.Name="Captured fields for selected row">
           <DataGrid.Columns>
-            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="Field" Binding="{Binding Name}" Width="0.8*"/>
+            <DataGridTemplateColumn Header="Field / Path" Width="1.2*">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="cmp:CapturedOutputComparison+ComparedOutputField">
+                  <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Name}" FontFamily="monospace"
+                             Margin="8,0" VerticalAlignment="Center"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
             <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="State" Binding="{Binding State}" Width="108"/>
             <DataGridTemplateColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="Baseline value" Width="1.2*">
               <DataGridTemplateColumn.CellTemplate>

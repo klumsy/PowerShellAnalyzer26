@@ -42,8 +42,8 @@ public sealed class OutputHistoryComparisonUiTests
         var view = Assert.IsType<OutputHistoryComparisonViewModel>(dialog.DataContext);
         var picker = dialog.FindControl<ComboBox>("CompareMatchPicker")!;
         await UiTestHost.WaitForAsync(() => picker.IsEnabled && view.Rows.Count == 3);
-        Assert.Equal(1, view.Baseline!.Run.Number);
-        Assert.Equal(2, view.Current!.Run.Number);
+        Assert.Equal(1, view.Baseline!.Run!.Number);
+        Assert.Equal(2, view.Current!.Run!.Number);
         Assert.All(view.Rows, row => Assert.True(row.IsChanged));
 
         picker.SelectedItem = Assert.Single(view.MatchChoices, item => item.PropertyName == "Id");
@@ -66,7 +66,7 @@ public sealed class OutputHistoryComparisonUiTests
         await UiTestHost.CaptureAsync(dialog, "output-history-keyed-comparison.png", shell.ContentRoot);
         Click(dialog, dialog.FindControl<Button>("CompareSwap")!);
         await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.IsRemoved && row.Identity == "Orchard  [String]"));
-        Assert.Equal((2L, 1L), (view.Baseline!.Run.Number, view.Current!.Run.Number));
+        Assert.Equal((2L, 1L), (view.Baseline!.Run!.Number, view.Current!.Run!.Number));
         Assert.Equal("Dunes  [String]", Assert.Single(view.Rows, row => row.IsAdded).Identity);
 
         Assert.Equal(originalRows, first.ResultRows.ToArray());
