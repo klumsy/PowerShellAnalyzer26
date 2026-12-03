@@ -33,9 +33,9 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and
-            not [_, "--runspace-tools"] and not [_, "--compact-workbench"])
+            not [_, "--runspace-tools"] and not [_, "--compact-workbench"] and not [_, "--html-native"] and not [_, "--html-fallback"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback]");
             return 2;
         }
 
@@ -129,6 +129,8 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--workspace-files" => "Workspace file lifecycle",
                 "--runspace-tools" => "Runspace and editor authoring tools",
                 "--compact-workbench" => "Compact Explorer, Results and Properties workbench",
+                "--html-native" => "Native HTML preview",
+                "--html-fallback" => "Structured HTML preview without a web view",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -144,6 +146,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 else if (scenario == "--workspace-files") await VerifyWorkspaceFilesAsync(window, vm, runspace);
                 else if (scenario == "--runspace-tools") await VerifyRunspaceToolsAsync(window, vm, runspace);
                 else if (scenario == "--compact-workbench") await VerifyCompactWorkbenchAsync(window, vm, runspace);
+                else if (scenario is "--html-native" or "--html-fallback") await VerifyHtmlPreviewAsync(window, vm, runspace, scenario == "--html-native");
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");
@@ -499,10 +502,12 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
         NativeWebView? native = null;
         await WaitUntilAsync(() =>
         {
-            native = window.GetVisualDescendants().OfType<NativeWebView>().FirstOrDefault(web => web.IsEffectivelyVisible);
+            native = window.GetVisualDescendants().OfType<NativeWebView>().FirstOrDefault(web => web.IsEffectivelyVisible ||
+                web.AdapterInfo is DetailedWebViewAdapterInfo { UnavailableReason: not null });
             if (native?.AdapterInfo is DetailedWebViewAdapterInfo { UnavailableReason: not null } adapter)
                 throw new InvalidOperationException($"Native WebView unavailable: {adapter.UnavailableReason}");
-            return native?.TryGetPlatformHandle() is { Handle: var handle } && handle != IntPtr.Zero;
+            // Offscreen adapters can render and run scripts without a native child window.
+            return native is { Bounds.Width: > 0, Bounds.Height: > 0 } && native.TryGetPlatformHandle() is not null;
         });
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < TimeSpan.FromSeconds(10))
@@ -511,6 +516,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
             if (content?.Trim('"') == expected)
             {
                 _report["WebView"] = native.TryGetPlatformHandle()?.HandleDescriptor ?? "Native view";
+                _report["WebViewAdapter"] = native.AdapterInfo?.ToString() ?? "Unknown";
                 return;
             }
             await Task.Delay(50);

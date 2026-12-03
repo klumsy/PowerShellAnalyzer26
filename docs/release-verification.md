@@ -102,3 +102,17 @@ bash eng/linux/test-native-keyboard.sh artifacts/linux-x64/PowerShellAnalyzer.Ap
 The report directory must be new. The replay starts its own X11 display and window manager, with a disposable app profile and clipboard. It sends OS-level input through X11 and checks IntelliSense insertion, F6/F7, all nine region shortcuts, exact selection execution, editor and command focus, and Quick Command History. History checks Escape restores the selection and draft, and holding Enter recalls a command without running it. By default it also checks F9/F5/F10/Continue; append `--workbench-only` to skip the debugger stages.
 
 Run the same replay against the extracted Linux release ZIP to check the packaged app. Logs, proof files, and screenshots stay under the report directory. Record whether the executable ran natively or under translation. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
+
+## Check Linux HTML Rendering
+
+Use an isolated Linux desktop or Xvfb session with an unprivileged user. Install the [Avalonia WebKit prerequisites](https://docs.avaloniaui.net/docs/app-development/embedding-web-content#platform-prerequisites) for the native run. For a separate fallback run, use a clean image with no WebKit runtime; do not remove libraries from your regular desktop.
+
+```sh
+dotnet publish tests/PowerShellAnalyzer.DesktopSmoke -c Release -r linux-x64 --self-contained true -o artifacts/html-smoke
+PSModulePath="$PWD/artifacts/linux-x64/Modules" \
+  artifacts/html-smoke/PowerShellAnalyzer.DesktopSmoke TestResults/linux-html-native --html-native
+PSModulePath="$PWD/artifacts/linux-x64/Modules" \
+  artifacts/html-smoke/PowerShellAnalyzer.DesktopSmoke TestResults/linux-html-fallback --html-fallback
+```
+
+Use `linux-arm64` when verifying an ARM64 build. For a packaged replay, point `PSModulePath` at the extracted archive's `Modules` and compare the harness's App, Application, Infrastructure, and PowerShell assemblies to those in the archive. The native run checks the actual browser DOM and computed CSS, not just a populated HTML tab. The fallback run requires visible structured heading and table controls. Both check replacing a report, restoring separate reports across runspaces, and rendering a streamed `ConvertTo-Html` table. The replay does not use the debugger, clipboard, or system input injection. Check `desktop-smoke.json`, the process exit code, and the PNGs together. A bitmap of Avalonia may omit content on a backend that paints in a separate native child window.
