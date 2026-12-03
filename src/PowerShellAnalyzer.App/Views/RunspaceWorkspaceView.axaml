@@ -355,6 +355,12 @@
       <Setter Property="Padding" Value="3,1"/>
       <Setter Property="Margin" Value="0,0,2,0"/>
     </Style>
+    <Style Selector="Button#ProviderChildFilterButton">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Grid#ProviderDetailsPane.show-child-filter Button#ProviderChildFilterButton">
+      <Setter Property="IsVisible" Value="True"/>
+    </Style>
     <!-- The metadata columns always overflow here. Keep their scrollbar off the child rows. -->
     <Style Selector="Grid#ProviderDetailsPane.compact-actions DataGrid#ProviderChildGrid /template/ DataGridRowsPresenter#PART_RowsPresenter">
       <Setter Property="Margin" Value="0,0,0,16"/>
@@ -1454,11 +1460,29 @@
                   </DataGrid>
                 </TabItem>
                 <TabItem Header="Children">
-                  <DataGrid x:Name="ProviderChildGrid" Classes="compact-grid explorer-grid"
+                  <Grid RowDefinitions="Auto,*">
+                    <Grid x:Name="ProviderChildFilterBar" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="3"
+                          Margin="0,0,0,3" IsVisible="{Binding SelectedRunspace.IsProviderChildFilterOpen}">
+                      <TextBox x:Name="ProviderChildFilterInput" Classes="workbench-input" MinWidth="0" MinHeight="22"
+                               Padding="4,1" MaxLength="160" PlaceholderText="Filter children"
+                               AutomationProperties.Name="Filter provider children"
+                               AutomationProperties.HelpText="Matches loaded names and kinds. Down or Enter focuses a match. Escape clears the filter."
+                               Text="{Binding SelectedRunspace.ProviderChildFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                      <TextBlock Grid.Column="1" x:Name="ProviderChildFilterCount" Classes="explorer-meta"
+                                 VerticalAlignment="Center" MaxWidth="46" TextTrimming="CharacterEllipsis"
+                                 Text="{Binding SelectedRunspace.ProviderChildFilterCount}"
+                                 ToolTip.Tip="{Binding SelectedRunspace.ProviderChildFilterCount, StringFormat='Matching / loaded children: {0}'}"
+                                 AutomationProperties.LiveSetting="Polite"/>
+                      <Button Grid.Column="2" x:Name="ProviderChildFilterClose" Classes="workbench compact"
+                              Width="21" MinWidth="21" MinHeight="22" Padding="4,1"
+                              AutomationProperties.Name="Clear provider child filter" ToolTip.Tip="Clear and close (Escape)"
+                              Click="OnCloseProviderChildFilterClick">
+                        <PathIcon Width="9" Height="9" Data="M0,1 L1,0 L4.5,3.5 L8,0 L9,1 L5.5,4.5 L9,8 L8,9 L4.5,5.5 L1,9 L0,8 L3.5,4.5 Z"/>
+                      </Button>
+                    </Grid>
+                  <DataGrid Grid.Row="1" x:Name="ProviderChildGrid" Classes="compact-grid explorer-grid"
                             AutomationProperties.Name="Provider children"
-                            AutomationProperties.HelpText="Select a row to inspect it. Press Enter to browse or open it. Right-click or press Shift+F10 to copy or set the runspace location. Sort using column headers."
-                            ItemsSource="{Binding SelectedRunspace.ProviderChildren}"
-                            SelectedItem="{Binding SelectedRunspace.SelectedProviderChild}"
+                            AutomationProperties.HelpText="Ctrl/Cmd+F filters loaded children. Select a row to inspect it. Press Enter to browse or open it. Right-click or press Shift+F10 for row actions. Sort using column headers."
                             AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
                             ClipboardCopyMode="None"
                             CanUserSortColumns="True" HeadersVisibility="Column" ColumnHeaderHeight="22"
@@ -1477,21 +1501,21 @@
                           </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                       </DataGridTemplateColumn>
-                      <DataGridTemplateColumn Header="Bytes" SortMemberPath="SizeBytes" Width="72">
+                      <DataGridTemplateColumn Header="Bytes" SortMemberPath="SizeBytes" Width="60">
                         <DataGridTemplateColumn.CellTemplate>
                           <DataTemplate x:DataType="vm:ProviderItemViewModel">
                             <TextBlock Classes="provider-detail-cell" Text="{Binding SizeDisplay}" HorizontalAlignment="Right"/>
                           </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                       </DataGridTemplateColumn>
-                      <DataGridTemplateColumn Header="Modified" SortMemberPath="LastModifiedUtc" Width="122">
+                      <DataGridTemplateColumn Header="Modified" SortMemberPath="LastModifiedUtc" Width="107">
                         <DataGridTemplateColumn.CellTemplate>
                           <DataTemplate x:DataType="vm:ProviderItemViewModel">
                             <TextBlock Classes="provider-detail-cell" Text="{Binding LastModifiedDisplay}"/>
                           </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                       </DataGridTemplateColumn>
-                      <DataGridTemplateColumn Header="Kind" SortMemberPath="ItemKind" Width="74">
+                      <DataGridTemplateColumn Header="Kind" SortMemberPath="ItemKind" Width="68">
                         <DataGridTemplateColumn.CellTemplate>
                           <DataTemplate x:DataType="vm:ProviderItemViewModel">
                             <TextBlock Classes="provider-detail-cell" Text="{Binding ItemKind}"/>
@@ -1500,8 +1524,20 @@
                       </DataGridTemplateColumn>
                     </DataGrid.Columns>
                   </DataGrid>
+                    <TextBlock Grid.Row="1" Classes="explorer-meta" Text="No matching children"
+                               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="3,27,3,0"
+                               TextWrapping="Wrap" TextAlignment="Center" IsHitTestVisible="False"
+                               IsVisible="{Binding SelectedRunspace.HasNoProviderChildMatches}"/>
+                  </Grid>
                 </TabItem>
               </TabControl>
+              <Button Grid.Row="1" x:Name="ProviderChildFilterButton" Classes="workbench compact"
+                      HorizontalAlignment="Right" VerticalAlignment="Top" Width="23" MinHeight="20" Padding="4,1"
+                      AutomationProperties.Name="Show provider child filter" ToolTip.Tip="Filter loaded children (Ctrl/Cmd+F)"
+                      IsEnabled="{Binding SelectedRunspace.SelectedProvider.IsContainer, FallbackValue=False}"
+                      Click="OnOpenProviderChildFilterClick">
+                <PathIcon Width="12" Height="12" Data="{StaticResource ResultsFilterGlyph}"/>
+              </Button>
             </Grid>
           </Grid>
         </TabItem>

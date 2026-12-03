@@ -590,7 +590,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
         if (e.Key == Key.F && (InspectorPropertiesView.TryHandleFilterShortcut() ||
             InspectorDebuggerView.TryFocusDebuggerLocalFilter() || InspectorDebuggerView.TryFocusWatchFilter() ||
-            RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind() || RunspaceWorkspace.TryFocusConsoleFind()))
+            RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind() ||
+            RunspaceWorkspace.TryFocusProviderChildFilter() || RunspaceWorkspace.TryFocusConsoleFind()))
         {
             e.Handled = true;
             return;

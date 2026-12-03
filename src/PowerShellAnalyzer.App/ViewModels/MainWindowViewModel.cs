@@ -871,6 +871,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 }
                 runspace.SelectedProviderChild = null;
                 runspace.ProviderChildren.Clear();
+                runspace.CloseProviderChildFilter();
                 _ = LoadProviderChildrenAsync(runspace);
                 UpdateProviderInspector(runspace);
                 UpdateCommandStates();
@@ -3866,7 +3867,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     private static ProviderItemViewModel? ProviderActionTarget(RunspaceTabViewModel runspace) =>
-        runspace.SelectedProviderChild is { } child && runspace.ProviderChildren.Contains(child) ? child : runspace.SelectedProvider;
+        runspace.SelectedProviderChild is { } child && runspace.HasVisibleProviderChild(child) ? child : runspace.SelectedProvider;
 
     private void UpdateProviderInspectionTarget(RunspaceTabViewModel runspace)
     {
@@ -3883,7 +3884,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     internal async Task ActivateProviderChildAsync(ProviderItemViewModel child)
     {
-        if (SelectedRunspace is not { } runspace || !runspace.ProviderChildren.Contains(child))
+        if (SelectedRunspace is not { } runspace || !runspace.HasVisibleProviderChild(child))
         {
             return;
         }

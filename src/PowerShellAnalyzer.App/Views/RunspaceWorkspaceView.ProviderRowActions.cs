@@ -105,14 +105,14 @@ public partial class RunspaceWorkspaceView
             return new ProviderRowTarget(grid, row, runspace, source, item, indexed.ModelIndexPath);
         }
 
-        if (!ReferenceEquals(grid, ProviderChildGrid) || !ReferenceEquals(ProviderChildGrid.ItemsSource, runspace.ProviderChildren))
+        if (!ReferenceEquals(grid, ProviderChildGrid) || !ReferenceEquals(ProviderChildGrid.ItemsSource, runspace.ProviderChildrenView))
         {
             return null;
         }
 
         var childRow = origin.FindAncestorOfType<DataGridRow>(includeSelf: true);
         if (childRow is { IsEffectivelyVisible: true, DataContext: ProviderItemViewModel { IsPlaceholder: false } child } &&
-            ReferenceEquals(childRow.FindAncestorOfType<DataGrid>(), grid) && runspace.ProviderChildren.Contains(child))
+            ReferenceEquals(childRow.FindAncestorOfType<DataGrid>(), grid) && runspace.HasVisibleProviderChild(child))
         {
             return new ProviderRowTarget(grid, childRow, runspace, source, child);
         }
@@ -120,7 +120,7 @@ public partial class RunspaceWorkspaceView
         // DataGrid can itself hold focus while its current cell belongs to the selected row.
         if (fromKeyboard && ReferenceEquals(origin, grid) &&
             ProviderChildGrid.SelectedItem is ProviderItemViewModel { IsPlaceholder: false } selected &&
-            runspace.ProviderChildren.Contains(selected))
+            runspace.HasVisibleProviderChild(selected))
         {
             var anchor = grid.GetVisualDescendants().OfType<DataGridRow>()
                 .FirstOrDefault(candidate => candidate.IsEffectivelyVisible && ReferenceEquals(candidate.DataContext, selected));
@@ -140,8 +140,8 @@ public partial class RunspaceWorkspaceView
         (target.TreePath is { } path
             ? target.Source.Rows.ModelIndexToRowIndex(path) >= 0 &&
               target.Source.TryGetModelAt(path, out var item) && ReferenceEquals(item, target.Item)
-            : ReferenceEquals(ProviderChildGrid.ItemsSource, target.Runspace.ProviderChildren) &&
-              target.Runspace.ProviderChildren.Contains(target.Item));
+            : ReferenceEquals(ProviderChildGrid.ItemsSource, target.Runspace.ProviderChildrenView) &&
+              target.Runspace.HasVisibleProviderChild(target.Item));
 
     private static string? ProviderDefaultCopyText(ProviderRowTarget target) => target.TreePath is not null
         ? target.Item.LiteralProviderPath
@@ -167,6 +167,19 @@ public partial class RunspaceWorkspaceView
         }
 
         _providerRowMenu = menu;
+        if (target.Runspace.SelectedProvider is { IsContainer: true } container &&
+            (target.TreePath is null || ReferenceEquals(target.Item, container)))
+        {
+            var filter = new MenuItem { Header = "Filter Children", StaysOpenOnClick = true };
+            filter.Click += (_, _) =>
+            {
+                if (!ReferenceEquals(_providerRowMenu, menu) || !menu.IsOpen) return;
+                var current = IsCurrentProviderRow(target) && ReferenceEquals(target.Runspace.SelectedProvider, container);
+                menu.Close();
+                if (current) OpenProviderChildFilter();
+            };
+            menu.Items.Add(filter);
+        }
         if (!target.Item.IsContainer && target.Item.LiteralProviderPath is { } valuePath &&
             ProviderValueCapture.KindOf(valuePath) is { } kind)
         {

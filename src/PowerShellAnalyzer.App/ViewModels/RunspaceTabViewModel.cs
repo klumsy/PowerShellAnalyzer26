@@ -31,6 +31,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         _name = name;
         WorkspaceSlot = workspaceSlot ?? name;
         Session = session;
+        ProviderChildrenView = new Avalonia.Collections.DataGridCollectionView(ProviderChildren);
+        ProviderChildren.CollectionChanged += (_, _) => NotifyProviderChildFilterCounts();
         InspectorTargets.CollectionChanged += OnInspectorTargetsChanged;
         WatchEntries.CollectionChanged += OnWatchEntriesChanged;
         PinnedWatchEntries.CollectionChanged += (_, _) =>
@@ -1297,7 +1299,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public ProviderItemViewModel? SelectedProviderChild
     {
         get => _selectedProviderChild;
-        set => SetProperty(ref _selectedProviderChild, value);
+        set => SetProperty(ref _selectedProviderChild, value is not null && HasVisibleProviderChild(value) ? value : null);
     }
 
     private CompletionSuggestionViewModel? _selectedCommandSuggestion;

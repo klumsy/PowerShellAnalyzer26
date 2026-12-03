@@ -59,6 +59,8 @@ public partial class RunspaceWorkspaceView : UserControl
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);
         ConfigureProviderRowActions(ProviderChildGrid);
+        ConfigureProviderChildFilter();
+        ProviderChildGrid.SelectionChanged += OnProviderChildSelectionChanged;
         ProviderExplorerPane.AddHandler(KeyDownEvent, OnProviderAddressKeyDown, RoutingStrategies.Tunnel);
         ProviderDetailsTabs.SelectionChanged += (_, e) =>
         {
@@ -216,6 +218,7 @@ public partial class RunspaceWorkspaceView : UserControl
             AttachProviderSource(_trackedRunspace.ProviderTreeSource);
         }
 
+        SyncProviderChildGrid();
         RefreshResultHierarchyPath();
         SyncXmlSurface();
         SyncHtmlSurface();
@@ -308,6 +311,14 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             InvalidateProviderRowActions();
             CloseCompactProviderAddress();
+        }
+        else if (e.PropertyName == nameof(RunspaceTabViewModel.ProviderChildFilterText))
+        {
+            InvalidateProviderRowActions();
+        }
+        else if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedProviderChild))
+        {
+            SyncProviderChildGrid();
         }
 
         if (e.PropertyName is nameof(RunspaceTabViewModel.IsPropertiesDockedInOutput) or nameof(RunspaceTabViewModel.IsOutputPropertiesVisibilityRequested))
