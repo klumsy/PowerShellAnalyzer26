@@ -22,12 +22,65 @@ public sealed class WorkspaceSessionStoreTests
             Assert.False(session.CrashRecoveryEnabled);
             Assert.False(session.IsCrashCheckpoint);
             Assert.Null(session.Layout);
+            Assert.Null(session.Explorer);
             Assert.Equal("'kept'", Assert.Single(session.Tabs).Draft);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData("""{"expanded":["../Escape"],"selected":null,"selectedIsDirectory":false}""")]
+    [InlineData("""{"expanded":["/absolute"],"selected":null,"selectedIsDirectory":false}""")]
+    [InlineData("""{"expanded":["outer/../escape"],"selected":null,"selectedIsDirectory":false}""")]
+    [InlineData("""{"expanded":[],"selected":"C:\\outside","selectedIsDirectory":false}""")]
+    [InlineData("""{"expanded":["same","same"],"selected":null,"selectedIsDirectory":false}""")]
+    [InlineData("""{"expanded":{"bogus":1},"selected":null,"selectedIsDirectory":false}""")]
+    [InlineData("""{"expanded":null,"selected":null,"selectedIsDirectory":false}""")]
+    public async Task InvalidExplorerHintsDoNotBlockDraftRecovery(string explorer)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-invalid-explorer-session-");
+        try
+        {
+            var path = Path.Combine(root.CreateSubdirectory("Workspace").FullName, "session.json");
+            await File.WriteAllTextAsync(path,
+                $$"""{"version":1,"session":{"folder":null,"explorerVisible":true,"tabs":[{"title":"Draft.ps1","path":null,"caret":0,"draft":"kept","savedTextHash":null}],"activeTab":0,"explorer":{{explorer}} } }""", token);
+            var restored = Assert.IsType<WorkspaceSession>(await new JsonWorkspaceSessionStore().LoadAsync(root.FullName, token));
+            Assert.Null(restored.Explorer);
+            Assert.Equal("kept", Assert.Single(restored.Tabs).Draft);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void ExplorerHintsCapDepthCountAndCombinedLength()
+    {
+        Assert.False(WorkspaceExplorerState.IsRoute(string.Join('/', Enumerable.Repeat("deep", 17))));
+        Assert.False(new WorkspaceExplorerState(Enumerable.Range(1, 49).Select(value => $"root{value}").ToArray(), null, false).IsUsable());
+        Assert.False(new WorkspaceExplorerState(Enumerable.Range(1, 48).Select(value => new string('x', 200) + value).ToArray(), null, false).IsUsable());
+        Assert.True(new WorkspaceExplorerState(["Source", "Source/Sub folder"], "Source/Sub folder/R\u00e9sum\u00e9.ps1", false).IsUsable());
+    }
+
+    [Fact]
+    public async Task ExplorerRestoreListingDoesNotPublishAPartialDirectory()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-explorer-restore-size-");
+        try
+        {
+            var branch = root.CreateSubdirectory("Jobs").FullName;
+            await File.WriteAllTextAsync(Path.Combine(branch, "Job1.ps1"), "'one'", token);
+            await File.WriteAllTextAsync(Path.Combine(branch, "Job2.ps1"), "'two'", token);
+            var service = new WorkspaceFileService();
+            Assert.Null(await service.ReadExplorerRestoreEntriesAsync(root.FullName, branch, 1, token));
+            var complete = await service.ReadExplorerRestoreEntriesAsync(root.FullName, branch, 2, token);
+            Assert.Equal(["Job1.ps1", "Job2.ps1"], complete!.Select(entry => entry.Name));
+            Assert.Equal(2, (await service.GetEntriesAsync(branch, token)).Count);
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     [Theory]

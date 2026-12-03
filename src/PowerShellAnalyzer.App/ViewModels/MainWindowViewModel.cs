@@ -610,7 +610,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OpenWorkspaceFolderAsync(folderPath, cancellationToken);
 
     private async Task<bool> OpenWorkspaceFolderAsync(string folderPath, CancellationToken cancellationToken,
-        bool recordRecent = true, Func<long, bool>? commitIfCurrent = null)
+        bool recordRecent = true, Func<long, bool>? commitIfCurrent = null, WorkspaceExplorerState? explorerState = null)
     {
         if (string.IsNullOrWhiteSpace(folderPath))
         {
@@ -623,7 +623,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             folderPath = Path.GetFullPath(folderPath);
             searchRoot = await _workspaceTextSearch.CaptureFolderSearchRootAsync(folderPath, cancellationToken).ConfigureAwait(false);
-            var entries = await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
+            var snapshot = explorerState?.IsUsable() == true
+                ? await ReadExplorerSnapshotAsync(folderPath, explorerState.Expanded.Select(route => ExplorerSessionPath(folderPath, route))
+                    .ToHashSet(ExplorerPathComparer), cancellationToken, restoreForRequest: request).ConfigureAwait(false)
+                : null;
+            var entries = snapshot?.Listings[folderPath] ??
+                await _workspaceFileService.GetEntriesAsync(folderPath, cancellationToken).ConfigureAwait(false);
             return await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_isDisposing || request != Volatile.Read(ref _workspaceOpenRequest) || cancellationToken.IsCancellationRequested ||
@@ -645,9 +650,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 IsFileExplorerVisible = true;
                 SelectedFileExplorerItem = null;
                 FileExplorerItems.Clear();
-                foreach (var entry in entries)
+                if (snapshot is not null && explorerState is not null)
                 {
-                    FileExplorerItems.Add(CreateFileExplorerItem(entry));
+                    ApplyExplorerSession(snapshot, explorerState);
+                }
+                else
+                {
+                    foreach (var entry in entries) FileExplorerItems.Add(CreateFileExplorerItem(entry));
                 }
                 StatusText = $"Opened folder {folderPath}.";
                 if (recordRecent) RememberWorkspacePath(folderPath, isFolder: true);
@@ -3257,8 +3266,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var item = new FileExplorerItemViewModel(entry.Name, entry.FullPath, entry.IsDirectory, entry.HasChildren);
         item.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(FileExplorerItemViewModel.IsExpanded))
+            if (args.PropertyName == nameof(FileExplorerItemViewModel.IsExpanded) && !_applyingExplorerSession)
             {
+                _explorerSessionDisclosureRevision++;
+                QueueRecoveryCheckpoint();
                 if (item.IsExpanded)
                 {
                     _ = EnsureFileExplorerChildrenLoadedAsync(item);

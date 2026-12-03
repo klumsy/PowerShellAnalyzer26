@@ -24,6 +24,9 @@ public sealed class WorkspaceCrashRecoveryProcessTests
             var project = root.CreateSubdirectory("Scripts").FullName;
             var source = Path.Combine(project, "Report.ps1");
             await File.WriteAllTextAsync(source, InitialSource, token);
+            var notes = Directory.CreateDirectory(Path.Combine(project, "Notes"));
+            var explorerSelection = Path.Combine(notes.FullName, "Next task.ps1");
+            await File.WriteAllTextAsync(explorerSelection, "throw 'do not open or run'", token);
             var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
@@ -69,6 +72,8 @@ public sealed class WorkspaceCrashRecoveryProcessTests
             Assert.Null(restored.SourcePath);
             Assert.Equal(source, restored.RecoveredFromPath);
             Assert.Equal(project, vm.WorkspaceFolderPath);
+            Assert.True(Assert.Single(vm.FileExplorerItems, row => row.Name == "Notes").IsExpanded);
+            Assert.Equal(explorerSelection, vm.SelectedFileExplorerItem?.FullPath);
             Assert.Empty(Directory.EnumerateFiles(Path.Combine(root.FullName, "Workspace"), ".session-*.tmp"));
             Assert.Equal(AfterCrash, await File.ReadAllTextAsync(source, token));
             Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, entry => entry.HasCommandText || entry.Entries.Count > 0);
@@ -96,6 +101,10 @@ public sealed class WorkspaceCrashRecoveryProcessTests
         var document = vm.SelectedDocument!;
         await vm.ToggleWorkspaceCrashRecoveryCommand.ExecuteAsync(null);
         Assert.True(vm.WorkspaceCrashRecoveryEnabled);
+        var branch = Assert.Single(vm.FileExplorerItems, row => row.Name == "Notes");
+        branch.IsExpanded = true;
+        await UiTestHost.WaitForAsync(() => branch.ChildrenLoaded);
+        vm.SelectedFileExplorerItem = Assert.Single(branch.Children);
         document.Text = Draft;
         document.CaretOffset = 8;
         var store = shell.Host.Services.GetRequiredService<IWorkspaceSessionStore>();
@@ -105,7 +114,8 @@ public sealed class WorkspaceCrashRecoveryProcessTests
         while (true)
         {
             var checkpoint = await store.LoadAsync(root, deadline.Token);
-            if (checkpoint is { IsCrashCheckpoint: true } && checkpoint.Tabs.Any(tab => tab.Draft == Draft && tab.Caret == 8))
+            if (checkpoint is { IsCrashCheckpoint: true, Explorer.Selected: "Notes/Next task.ps1" } &&
+                checkpoint.Tabs.Any(tab => tab.Draft == Draft && tab.Caret == 8))
             {
                 committed = checkpoint;
                 break;

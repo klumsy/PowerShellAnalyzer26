@@ -18,7 +18,7 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8,
-        Converters = { new WorkbenchLayoutConverter() }
+        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter() }
     };
 
     public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
@@ -193,6 +193,34 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         public override void Write(Utf8JsonWriter writer, WorkbenchLayout value, JsonSerializerOptions options)
         {
             if (value.IsUsable()) JsonSerializer.Serialize(writer, value, LayoutOptions);
+            else writer.WriteNullValue();
+        }
+    }
+
+    private sealed class ExplorerStateConverter : JsonConverter<WorkspaceExplorerState>
+    {
+        private static readonly JsonSerializerOptions StateOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+
+        public override WorkspaceExplorerState? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            // Optional navigation hints must not stop recovery of editor drafts.
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<WorkspaceExplorerState>(StateOptions) is { } explorer && explorer.IsUsable()
+                    ? explorer : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        public override void Write(Utf8JsonWriter writer, WorkspaceExplorerState value, JsonSerializerOptions options)
+        {
+            if (value.IsUsable()) JsonSerializer.Serialize(writer, value, StateOptions);
             else writer.WriteNullValue();
         }
     }

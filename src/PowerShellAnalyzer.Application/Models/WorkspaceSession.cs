@@ -10,6 +10,9 @@ public sealed record WorkspaceSession(string? Folder, bool ExplorerVisible, IRea
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbenchLayout? Layout { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceExplorerState? Explorer { get; init; }
+
     public const int MaxTabs = 128;
     public const int MaxDocumentCharacters = 512 * 1024;
     public const int MaxTotalDraftCharacters = 4 * 1024 * 1024 / 6;

@@ -38,7 +38,7 @@ internal static class WorkspaceDirectoryWatcher
         }
     }
 
-    private static bool IsUnlinkedWorkspaceDirectory(string workspaceRoot, string directoryPath, CancellationToken token)
+    internal static bool IsUnlinkedWorkspaceDirectory(string workspaceRoot, string directoryPath, CancellationToken token)
     {
         if (!Path.IsPathFullyQualified(workspaceRoot) || !Path.IsPathFullyQualified(directoryPath))
         {

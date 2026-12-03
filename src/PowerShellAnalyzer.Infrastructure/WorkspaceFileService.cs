@@ -23,16 +23,26 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
-        return Task.Run(() => GetEntries(directoryPath, cancellationToken), cancellationToken);
+        return Task.Run(() => GetEntries(directoryPath, maximumEntries: int.MaxValue, cancellationToken)!, cancellationToken);
     }
 
-    private static IReadOnlyList<WorkspaceFileEntry> GetEntries(string directoryPath, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<WorkspaceFileEntry>?> ReadExplorerRestoreEntriesAsync(string workspaceRoot, string directoryPath, int maximumEntries,
+        CancellationToken cancellationToken = default) => Task.Run<IReadOnlyList<WorkspaceFileEntry>?>(() =>
+    {
+        if (maximumEntries <= 0 || !WorkspaceDirectoryWatcher.IsUnlinkedWorkspaceDirectory(workspaceRoot, directoryPath, cancellationToken)) return null;
+        var entries = GetEntries(directoryPath, maximumEntries, cancellationToken);
+        return entries is not null && WorkspaceDirectoryWatcher.IsUnlinkedWorkspaceDirectory(workspaceRoot, directoryPath, cancellationToken)
+            ? entries : null;
+    }, cancellationToken);
+
+    private static IReadOnlyList<WorkspaceFileEntry>? GetEntries(string directoryPath, int maximumEntries, CancellationToken cancellationToken)
     {
         var entries = new List<WorkspaceFileEntry>();
         foreach (var child in new DirectoryInfo(directoryPath).EnumerateFileSystemInfos())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (WorkspaceEntryMutation.IsTransferStagingName(child.Name)) continue;
+            if (entries.Count == maximumEntries) return null;
             entries.Add(new WorkspaceFileEntry(child.Name, child.FullName, child is DirectoryInfo,
                 child is DirectoryInfo directory && MightContainChildren(directory)));
         }

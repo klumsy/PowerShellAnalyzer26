@@ -149,18 +149,25 @@ public sealed partial class MainWindowViewModel
     }
 
     private async Task<ExplorerSnapshot> ReadExplorerSnapshotAsync(string root, HashSet<string> knownDirectories,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long? restoreForRequest = null)
     {
         var listings = new Dictionary<string, IReadOnlyList<WorkspaceFileEntry>>(ExplorerPathComparer);
         var errors = new List<string>();
         var pending = new Queue<string>();
+        var restoreRowBudget = 4096;
         pending.Enqueue(root);
         while (pending.TryDequeue(out var directory))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var entries = await _workspaceFileService.GetEntriesAsync(directory, cancellationToken).ConfigureAwait(false);
+                var isRestoredBranch = restoreForRequest is not null && !ExplorerPathComparer.Equals(root, directory);
+                if (isRestoredBranch && (restoreRowBudget == 0 || restoreForRequest != Volatile.Read(ref _workspaceOpenRequest))) break;
+                var entries = isRestoredBranch
+                    ? await _workspaceFileService.ReadExplorerRestoreEntriesAsync(root, directory, restoreRowBudget, cancellationToken).ConfigureAwait(false)
+                    : await _workspaceFileService.GetEntriesAsync(directory, cancellationToken).ConfigureAwait(false);
+                if (entries is null || isRestoredBranch && entries.Count > restoreRowBudget) continue;
+                if (isRestoredBranch) restoreRowBudget -= entries.Count;
                 listings.Add(directory, entries);
                 foreach (var entry in entries)
                 {

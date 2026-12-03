@@ -135,7 +135,7 @@ public sealed partial class MainWindowViewModel
 
     private void OnRecoveryWorkspaceChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(SelectedDocument) or nameof(WorkspaceFolderPath) or nameof(IsFileExplorerVisible))
+        if (args.PropertyName is nameof(SelectedDocument) or nameof(WorkspaceFolderPath) or nameof(IsFileExplorerVisible) or nameof(SelectedFileExplorerItem))
             QueueRecoveryCheckpoint();
     }
 
@@ -235,13 +235,16 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private RecoveryState CaptureRecoveryState(DocumentTabViewModel? discard = null, bool removeTab = false) =>
-        new(CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null, IsFileExplorerVisible, ReadWorkbenchLayout?.Invoke(),
-        Documents.Where(document => !document.IsPreview && !(removeTab && ReferenceEquals(document, discard)))
-            .Select((document, index) => new RecoveryTab(index,
-            document.Title, document.SourcePath, document.CaretOffset,
-            document.IsDirty && !ReferenceEquals(document, discard) ? document.Text : null,
-            document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument))).ToArray());
+    private RecoveryState CaptureRecoveryState(DocumentTabViewModel? discard = null, bool removeTab = false)
+    {
+        var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
+        return new(folder, IsFileExplorerVisible, ReadWorkbenchLayout?.Invoke(), CaptureExplorerSession(folder),
+            Documents.Where(document => !document.IsPreview && !(removeTab && ReferenceEquals(document, discard)))
+                .Select((document, index) => new RecoveryTab(index,
+                    document.Title, document.SourcePath, document.CaretOffset,
+                    document.IsDirty && !ReferenceEquals(document, discard) ? document.Text : null,
+                    document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument))).ToArray());
+    }
 
     private static WorkspaceSession BuildRecoverySession(RecoveryState captured, bool enabled)
     {
@@ -282,7 +285,8 @@ public sealed partial class MainWindowViewModel
         return new WorkspaceSession(captured.Folder, captured.ExplorerVisible, retained.Select(item => item.Stored).ToArray(),
             retained.FindIndex(item => item.Tab.Active), enabled, IsCrashCheckpoint: enabled, OmittedDrafts: omitted)
         {
-            Layout = captured.Layout
+            Layout = captured.Layout,
+            Explorer = captured.Explorer
         };
     }
 
@@ -293,7 +297,8 @@ public sealed partial class MainWindowViewModel
         _ => $" {count} drafts exceeded the recovery limits."
     };
 
-    private sealed record RecoveryState(string? Folder, bool ExplorerVisible, WorkbenchLayout? Layout, RecoveryTab[] Tabs);
+    private sealed record RecoveryState(string? Folder, bool ExplorerVisible, WorkbenchLayout? Layout, WorkspaceExplorerState? Explorer,
+        RecoveryTab[] Tabs);
     private sealed record RecoveryTab(int Index, string Title, string? Path, int Caret, string? Draft, string Baseline,
         string? RecoveredFrom, bool Active);
     private sealed class RecoveryPause(Action resume) : IDisposable

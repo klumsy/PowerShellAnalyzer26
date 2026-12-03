@@ -39,6 +39,9 @@ public sealed partial class MainWindowViewModel
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
         var explorerVisible = IsFileExplorerVisible;
+        var explorer = CaptureExplorerSession(folder);
+        var explorerSelectionRevision = _fileExplorerSelectionRevision;
+        var explorerDisclosureRevision = _explorerSessionDisclosureRevision;
         var layout = ReadWorkbenchLayout?.Invoke();
         var crashRecovery = WorkspaceCrashRecoveryEnabled;
         var snapshots = new List<WorkspaceSessionTab>();
@@ -56,11 +59,12 @@ public sealed partial class MainWindowViewModel
                 path is null ? document.RecoveredFromPath : null));
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
-            new WorkspaceSession(folder, explorerVisible, snapshots, active, crashRecovery) { Layout = layout }, CancellationToken.None);
+            new WorkspaceSession(folder, explorerVisible, snapshots, active, crashRecovery) { Layout = layout, Explorer = explorer }, CancellationToken.None);
         return new(checkpoint, IsCurrent);
 
         bool IsCurrent() =>
             !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
+            explorerSelectionRevision == _fileExplorerSelectionRevision && explorerDisclosureRevision == _explorerSessionDisclosureRevision &&
             crashRecovery == WorkspaceCrashRecoveryEnabled && layout == ReadWorkbenchLayout?.Invoke() &&
             folderRevision == Volatile.Read(ref _workspaceOpenRequest) && folder == (CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null) &&
             tabs.Select(tab => tab.Document).SequenceEqual(Documents) &&
@@ -123,7 +127,8 @@ public sealed partial class MainWindowViewModel
                 if (restoreLayout && session.Folder is { } folder)
                 {
                     expectedRequest++;
-                    await OpenWorkspaceFolderAsync(folder, CancellationToken.None, recordRecent: false);
+                    await OpenWorkspaceFolderAsync(folder, CancellationToken.None, recordRecent: false,
+                        commitIfCurrent: CanRestoreLayout, explorerState: session.Explorer);
                     folderUnavailable = WorkspaceFolderPath != folder;
                     restoreLayout = CanRestoreLayout(expectedRequest);
                 }
@@ -157,7 +162,9 @@ public sealed partial class MainWindowViewModel
                 if (restoreLayout)
                 {
                     SelectedDocument = active ?? Documents.FirstOrDefault();
+                    RefreshFileExplorerDirtyState();
                     RestoreWorkspacePresentation(session);
+                    RevealRestoredExplorerSelection();
                     var tabs = added == 1 ? "tab" : "tabs";
                     var drafts = recovered == 1 ? "draft" : "drafts";
                     summary = session.IsCrashCheckpoint

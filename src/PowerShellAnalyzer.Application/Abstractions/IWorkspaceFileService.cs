@@ -6,6 +6,10 @@ public interface IWorkspaceFileService
 {
     Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default);
 
+    // Treat a large or linked branch as unrestored, never a truncated live listing.
+    Task<IReadOnlyList<WorkspaceFileEntry>?> ReadExplorerRestoreEntriesAsync(string workspaceRoot, string directoryPath, int maximumEntries,
+        CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<WorkspaceFileEntry>?>(null);
+
     Task<IDisposable?> WatchDirectoryEntriesAsync(string workspaceRoot, string directoryPath, Action changed,
         CancellationToken cancellationToken = default) => Task.FromResult<IDisposable?>(null);
 
