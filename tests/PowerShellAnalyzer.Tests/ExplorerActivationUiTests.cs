@@ -55,10 +55,10 @@ public sealed class ExplorerActivationUiTests
         ContextMenu? menu = null;
         await UiTestHost.WaitForAsync(() => (menu = betaRow.ContextMenu) is { IsOpen: true });
         var menuItems = menu!.ItemsSource!.OfType<MenuItem>().ToArray();
-        Assert.Equal(["Open Selected Files (2)", "Copy Paths", "Copy Relative Paths", "Clear Multi-Selection"],
+        Assert.Equal(["Open Selected Files (2)", "Copy Selected Items", "Copy Paths", "Copy Relative Paths", "Clear Multi-Selection"],
             menuItems.Select(action => (string?)action.Header));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-multi-selection.png", shell.ContentRoot)));
-        ClickExplorerMenuItem(menuItems[2]);
+        ClickExplorerMenuItem(menuItems[3]);
         await UiTestHost.WaitForAsync(() => !menu.IsOpen);
         Assert.Equal(string.Join(Environment.NewLine, "alpha.ps1", "beta.ps1"), await window.Clipboard.TryGetTextAsync());
 

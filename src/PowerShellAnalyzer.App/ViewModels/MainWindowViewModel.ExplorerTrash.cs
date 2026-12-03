@@ -70,7 +70,7 @@ public sealed partial class MainWindowViewModel
                         tab.Document.DiskState = OpenDocumentDiskState.Missing;
                         if (_openDiskDocuments.TryGetValue(tab.Document, out var watcher)) QueueOpenDiskCheck(watcher);
                     }
-                    if (_explorerTransfer is { } transfer && scope.Contains(transfer.Item.FullPath))
+                    if (_explorerTransfer is { } transfer && transfer.Sources.Any(source => scope.Contains(source.Item.FullPath)))
                         ClearExplorerTransfer();
 
                     if (workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)

@@ -66,6 +66,11 @@ public partial class WorkbenchSidebarView
             return false;
 
         var command = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
+        if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && owner.IsExplorerCopyRunning)
+        {
+            owner.ClearExplorerTransfer();
+            return e.Handled = true;
+        }
         if (command && e.Key == Key.A)
         {
             var items = GetExplorerNavigationRows().Select(control => control.DataContext!).ToArray();
@@ -104,21 +109,24 @@ public partial class WorkbenchSidebarView
             return e.Handled = OpenExplorerRowMenu(row, item, owner, fromPointer: false);
 
         var open = e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None };
+        var stageCopy = command && e.Key == Key.C;
         var copyPath = e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or
             (KeyModifiers.Meta | KeyModifiers.Shift);
-        if (open || copyPath)
+        if (open || stageCopy || copyPath)
         {
             e.Handled = true;
             if (CaptureExplorerSelection(owner) is { } selection)
             {
                 if (open)
                     await owner.OpenExplorerSelectionAsync(selection.Items, item, selection.IsCurrent);
+                else if (stageCopy)
+                    owner.StageExplorerCopySelection(selection.Items);
                 else if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
                     await CopyExplorerSelectionPathsAsync(owner, selection, clipboard, relative: false);
             }
             return true;
         }
-        if (command && e.Key is Key.C or Key.X or Key.V or Key.Enter || e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } ||
+        if (command && e.Key is Key.X or Key.V or Key.Enter || e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } ||
             e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers)
         {
             owner.StatusText = "Select one Explorer item for this action.";
@@ -144,12 +152,21 @@ public partial class WorkbenchSidebarView
             if (IsCurrent())
                 await owner.OpenExplorerSelectionAsync(selection.Items, item, selection.IsCurrent);
         };
+        var copySelection = new MenuItem
+        {
+            Header = "Copy Selected Items",
+            InputGesture = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+        };
+        copySelection.Click += (_, _) =>
+        {
+            if (IsCurrent()) owner.StageExplorerCopySelection(selection.Items);
+        };
         var clear = new MenuItem { Header = "Clear Multi-Selection", InputGesture = new KeyGesture(Key.Escape) };
         clear.Click += (_, _) =>
         {
             if (IsCurrent()) SidebarExplorerTree.SelectedItem = item;
         };
-        ShowExplorerRowMenu(row, menu, [open, CopyPathAction(false), CopyPathAction(true), new Separator(), clear]);
+        ShowExplorerRowMenu(row, menu, [open, copySelection, CopyPathAction(false), CopyPathAction(true), new Separator(), clear]);
         return true;
 
         bool IsCurrent() => ReferenceEquals(_explorerRowMenu, menu) && ReferenceEquals(row.DataContext, item) && selection.IsCurrent();
@@ -199,6 +216,12 @@ public partial class WorkbenchSidebarView
         var version = _explorerSelectionVersion;
         return new(items, paths.ToArray(), () => version == _explorerSelectionVersion && SidebarExplorerTree.IsEffectivelyVisible &&
             ReferenceEquals(DataContext, owner) && checks.All(isCurrent => isCurrent()));
+    }
+
+    private Func<Task>? CaptureExplorerPasteForView(MainWindowViewModel owner, FileExplorerItemViewModel? destination)
+    {
+        var version = _explorerSelectionVersion;
+        return owner.CaptureExplorerPaste(destination, () => version == _explorerSelectionVersion && ReferenceEquals(DataContext, owner));
     }
 
     private static ContextMenu CreateExplorerRowMenu(TreeViewItem row, bool fromPointer)

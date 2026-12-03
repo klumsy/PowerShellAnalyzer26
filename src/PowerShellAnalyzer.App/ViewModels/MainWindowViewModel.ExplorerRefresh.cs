@@ -53,7 +53,8 @@ public sealed partial class MainWindowViewModel
 
                 var selection = SelectedFileExplorerItem;
                 var revealMove = move is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == move.SelectionRevision;
-                var revealCopy = copy is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == copy.SelectionRevision;
+                var revealCopy = copy is not null && IsFileExplorerVisible && _fileExplorerSelectionRevision == copy.SelectionRevision &&
+                    copy.MayReveal?.Invoke() != false;
                 var useDestination = revealMove && (selection is null || !move!.Contains(selection.FullPath));
                 var targetPath = revealCopy ? copy!.Path : useDestination ? move!.To :
                     selection is null ? null : move?.Map(selection.FullPath) ?? selection.FullPath;

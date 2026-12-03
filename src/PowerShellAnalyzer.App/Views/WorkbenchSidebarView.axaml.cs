@@ -45,7 +45,7 @@ public partial class WorkbenchSidebarView : UserControl
 
     private async void OnPasteExplorerRootClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel viewModel && viewModel.CaptureExplorerPaste(null) is { } paste)
+        if (DataContext is MainWindowViewModel viewModel && CaptureExplorerPasteForView(viewModel, null) is { } paste)
             await paste();
     }
 
@@ -210,11 +210,11 @@ public partial class WorkbenchSidebarView : UserControl
             e.Handled = true;
         }
         else if (e is { Key: Key.V, KeyModifiers: KeyModifiers.Control or KeyModifiers.Meta } &&
-            viewModel.CaptureExplorerPaste(item) is { } paste)
+            CaptureExplorerPasteForView(viewModel, item) is { } paste)
         {
             e.Handled = true;
             await paste();
-            if (SidebarExplorerTree.IsKeyboardFocusWithin)
+            if (SidebarExplorerTree.IsKeyboardFocusWithin && SidebarExplorerTree.SelectedItems.Count <= 1)
                 FocusExplorer(viewModel);
         }
         // Shift can be released before F10-up, so use the modifiers on the press.
@@ -440,7 +440,7 @@ public partial class WorkbenchSidebarView : UserControl
         actions.Add(new Separator());
         AddStageAction("Cut", Key.X, cut: true);
         AddStageAction(item.IsDirectory ? "Copy Folder" : "Copy File", Key.C, cut: false);
-        if (viewModel.CaptureExplorerPaste(item) is { } paste)
+        if (CaptureExplorerPasteForView(viewModel, item) is { } paste)
         {
             var pasteAction = new MenuItem
             {

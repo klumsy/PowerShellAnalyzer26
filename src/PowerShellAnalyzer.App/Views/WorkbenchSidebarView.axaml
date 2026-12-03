@@ -193,7 +193,7 @@
                 <PathIcon Data="{StaticResource ExplorerPasteIcon}" Width="12" Height="12"/>
               </Button>
               <Button Grid.Column="3" Classes="workbench icon" Width="20" Padding="2"
-                      AutomationProperties.Name="Clear staged Explorer item" ToolTip.Tip="Cancel staged item"
+                      AutomationProperties.Name="Clear staged Explorer items" ToolTip.Tip="Clear staged items or cancel an active copy"
                       Click="OnClearExplorerTransferClick" GettingFocus="OnExplorerActionGettingFocus">
                 <PathIcon Data="{StaticResource ExplorerClearIcon}" Width="11" Height="11"/>
               </Button>
@@ -207,7 +207,7 @@
                 Classes="explorer-tree"
                 Margin="0,3,0,0"
                 ClipToBounds="True"
-                AutomationProperties.HelpText="Type a name to select a visible file or folder. Ctrl/Cmd+click toggles selection and Shift+click or Shift+Up/Down selects a range. Enter opens selected files. Ctrl/Cmd+Shift+C copies paths. Use single selection to drag, rename, transfer or move to Trash."
+                AutomationProperties.HelpText="Type a name to select a visible file or folder. Ctrl/Cmd+click toggles selection and Shift+click or Shift+Up/Down selects a range. Enter opens selected files. Ctrl/Cmd+C stages items to copy; select one destination and press Ctrl/Cmd+V. Ctrl/Cmd+Shift+C copies paths. Use single selection to drag, rename, cut or move to Trash."
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 SelectionMode="Multiple"
                 ItemsSource="{Binding FileExplorerItems}"
