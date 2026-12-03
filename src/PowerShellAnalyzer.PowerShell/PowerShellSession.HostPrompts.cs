@@ -54,6 +54,8 @@ public sealed partial class PowerShellSession
                 case HostPromptResponse.MultipleChoice { Indices: { } selected } when pending.Request.Kind == HostPromptKind.MultipleChoice:
                     return CopyHostChoiceIndices(selected, pending.Request.Choices.Count) is { } copyOfSelection &&
                         pending.Reply.TrySetResult(new HostPromptResponse.MultipleChoice(copyOfSelection));
+                case HostPromptResponse.Key key when pending.Request.RawKey is { } input && MatchesRawKey(input, key):
+                    return pending.Reply.TrySetResult(key);
                 case HostPromptResponse.Secret { Value: { } secret } when pending.Request.Kind == HostPromptKind.SecureText:
                     try
                     {
@@ -132,7 +134,7 @@ public sealed partial class PowerShellSession
 
     private HostPromptResponse WaitForHostReply(HostPromptKind kind, string title, string message,
         IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null, HostPromptCredential? credential = null,
-        IReadOnlyList<HostPromptField>? fields = null, IReadOnlyList<int>? defaultChoices = null)
+        IReadOnlyList<HostPromptField>? fields = null, IReadOnlyList<int>? defaultChoices = null, HostRawKeyInput? rawKey = null)
     {
         HostInteraction owner;
         PendingHostPrompt pending;
@@ -158,7 +160,10 @@ public sealed partial class PowerShellSession
 
             FlushPendingConsoleBuffer();
             var request = new HostPromptRequest(Guid.NewGuid(), kind, LimitHostText(title, 256), LimitHostText(message, 2048),
-                choices ?? [], defaultChoice) { Credential = credential, Fields = fields ?? [], DefaultChoices = defaultChoices ?? [] };
+                choices ?? [], defaultChoice)
+            {
+                Credential = credential, Fields = fields ?? [], DefaultChoices = defaultChoices ?? [], RawKey = rawKey
+            };
             pending = new PendingHostPrompt(request);
             owner.Pending = pending;
             WriteEvent(owner.Writer, new HostPromptRequestedEvent(request, DateTimeOffset.UtcNow));

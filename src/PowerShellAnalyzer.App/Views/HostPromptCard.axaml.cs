@@ -51,11 +51,12 @@ public partial class HostPromptCard : UserControl
         var credential = prompt?.Kind == HostPromptKind.Credential;
         var structured = prompt?.Kind == HostPromptKind.Structured;
         var multiple = prompt?.Kind == HostPromptKind.MultipleChoice;
+        var raw = prompt?.Kind == HostPromptKind.RawKey;
         var credentialDetails = credential ? prompt?.Credential : null;
         PromptMessage.Text = FormatPromptDetail(prompt?.Message, credentialDetails?.TargetName);
         PromptMessage.IsVisible = !string.IsNullOrWhiteSpace(PromptMessage.Text);
         HostPromptChoices.IsVisible = choice;
-        HostPromptInput.IsVisible = !choice && !structured && !multiple;
+        HostPromptInput.IsVisible = !choice && !structured && !multiple && !raw;
         HostPromptInput.PasswordChar = credential || prompt?.Kind == HostPromptKind.SecureText ? '\u25CF' : default;
         AutomationProperties.SetName(HostPromptInput, credential ? "Password" : prompt?.Title ?? "PowerShell input");
         HostCredentialUserName.IsVisible = CredentialUserNameLabel.IsVisible = CredentialPasswordLabel.IsVisible = credential;
@@ -64,7 +65,9 @@ public partial class HostPromptCard : UserControl
 
         SetStructuredFields(structured ? prompt!.Fields : []);
         SetMultipleChoices(multiple ? prompt : null);
-        PromptFields.IsVisible = !structured && !multiple;
+        SetRawKeyInput(prompt?.RawKey);
+        PromptFields.IsVisible = !structured && !multiple && !raw;
+        HostPromptSend.IsVisible = !raw;
 
         // Keep actions below multi-field prompts, outside the structured field scroller.
         Grid.SetColumnSpan(PromptFields, credential ? 3 : 1);
@@ -97,6 +100,7 @@ public partial class HostPromptCard : UserControl
             HostPromptKind.Structured => FirstStructuredInput,
             HostPromptKind.Choice => HostPromptChoices,
             HostPromptKind.MultipleChoice => _multipleChoiceChecks.FirstOrDefault() as Control ?? HostPromptSend,
+            HostPromptKind.RawKey => HostRawKeyInput,
             HostPromptKind.Credential when string.IsNullOrWhiteSpace(HostCredentialUserName.Text) => HostCredentialUserName,
             _ => HostPromptInput
         };
@@ -109,6 +113,7 @@ public partial class HostPromptCard : UserControl
         {
             HostPromptKind.Choice => HostPromptChoices.SelectedItem is HostPromptChoice,
             HostPromptKind.Structured => _structuredRows.All(row => row.HasAnswer),
+            HostPromptKind.RawKey => false,
             null => false,
             _ => true
         });
@@ -127,7 +132,9 @@ public partial class HostPromptCard : UserControl
         _keyboardWindow = window;
         window.AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         window.AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
+        window.Activated += OnWindowActivated;
         window.Deactivated += OnWindowDeactivated;
+        UpdateRawKeyBindings();
     }
 
     private void DetachEnterTracking()
@@ -136,6 +143,7 @@ public partial class HostPromptCard : UserControl
         {
             window.RemoveHandler(KeyDownEvent, OnWindowKeyDown);
             window.RemoveHandler(KeyUpEvent, OnWindowKeyUp);
+            window.Activated -= OnWindowActivated;
             window.Deactivated -= OnWindowDeactivated;
             _keyboardWindow = null;
         }
@@ -148,10 +156,12 @@ public partial class HostPromptCard : UserControl
         {
             _repeatedEnter = _heldEnterKeys.Add(e.PhysicalKey) ? null : e;
         }
+        if (!e.Handled) RouteRawKeyDown(e);
     }
 
     private void OnWindowKeyUp(object? sender, KeyEventArgs e)
     {
+        RouteRawKeyUp(e);
         if (e.Key == Key.Enter)
         {
             _heldEnterKeys.Remove(e.PhysicalKey);
@@ -160,11 +170,15 @@ public partial class HostPromptCard : UserControl
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e) => ResetEnterTracking();
+    private void OnWindowActivated(object? sender, EventArgs e) => UpdateRawKeyBindings();
 
     private void ResetEnterTracking()
     {
         _heldEnterKeys.Clear();
         _repeatedEnter = null;
+        _heldRawKeys.Clear();
+        ResetRawKeyCapture();
+        UpdateRawKeyBindings();
     }
 
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)

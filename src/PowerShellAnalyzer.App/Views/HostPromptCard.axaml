@@ -56,6 +56,18 @@
                   Padding="5,2" Click="OnMultipleChoiceClear" AutomationProperties.Name="Clear all choices"
                   ToolTip.Tip="Uncheck every choice; Send can return an empty selection"/>
         </Grid>
+        <Border x:Name="HostRawKeyInput" Focusable="True" IsVisible="False" Padding="6,3" CornerRadius="3"
+                Background="#0F1B2A" BorderThickness="1" BorderBrush="#4677A8"
+                PointerPressed="OnRawKeyInputPressed" GotFocus="OnRawKeyFocusGained" LostFocus="OnRawKeyFocusLost"
+                AutomationProperties.Name="PowerShell key input"
+                AutomationProperties.HelpText="Press a key while this card is focused. Use Shift+F5 or click Cancel to stop.">
+          <Border.Styles>
+            <Style Selector="Border#HostRawKeyInput:focus">
+              <Setter Property="BorderBrush" Value="#81D3FB"/>
+            </Style>
+          </Border.Styles>
+          <TextBlock x:Name="HostRawKeyHint" FontSize="10.5" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+        </Border>
         <TextBlock x:Name="CredentialError" Grid.Row="1" Text="Credentials not accepted." FontSize="11"
                    Foreground="#FCA5A5" TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="False"
                    AutomationProperties.LiveSetting="Polite"/>

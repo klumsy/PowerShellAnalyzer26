@@ -2,7 +2,7 @@ using System.Security;
 
 namespace PowerShellAnalyzer.Application.Models;
 
-public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured, MultipleChoice }
+public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured, MultipleChoice, RawKey }
 
 public enum HostPromptFieldKind { Text, Int32, Boolean, SecureText, Credential }
 
@@ -13,6 +13,15 @@ public sealed record HostPromptField(string Name, string Label, string Help, Hos
 }
 
 public sealed record HostPromptChoice(int Index, string Label, string Help);
+
+public sealed record HostRawKeyInput(bool IncludeKeyDown, bool IncludeKeyUp, bool NoEcho, bool AllowCtrlC);
+
+[Flags]
+public enum HostKeyState
+{
+    None = 0, RightAlt = 1, LeftAlt = 2, RightCtrl = 4, LeftCtrl = 8, Shift = 16,
+    EnhancedKey = 256
+}
 
 public sealed record HostPromptCredential(string UserName, string TargetName, bool IsUserNameReadOnly,
     bool ValidateUserNameSyntax, bool AllowsGeneric, bool AllowsDomain)
@@ -55,6 +64,7 @@ public sealed record HostPromptRequest(Guid Id, HostPromptKind Kind, string Titl
     public HostPromptCredential? Credential { get; init; }
     public IReadOnlyList<HostPromptField> Fields { get; init; } = [];
     public IReadOnlyList<int> DefaultChoices { get; init; } = [];
+    public HostRawKeyInput? RawKey { get; init; }
 }
 
 public abstract record HostPromptResponse
@@ -65,6 +75,12 @@ public abstract record HostPromptResponse
     public sealed record Secret(SecureString Value) : HostPromptResponse;
     public sealed record Choice(int Index) : HostPromptResponse;
     public sealed record MultipleChoice(IReadOnlyList<int> Indices) : HostPromptResponse;
+    public sealed record Key(int VirtualKeyCode, char Character, HostKeyState State, bool KeyDown) : HostPromptResponse
+    {
+        public bool IsControlC => VirtualKeyCode == 0x43 &&
+            (State & (HostKeyState.LeftCtrl | HostKeyState.RightCtrl)) != 0 &&
+            (State & (HostKeyState.LeftAlt | HostKeyState.RightAlt)) == 0;
+    }
     // The caller retains ownership of Password; the broker copies it before accepting the reply.
     public sealed record Credential(string UserName, SecureString Password) : HostPromptResponse;
     // Values are ordered like the request fields. The broker copies any submitted secure strings.

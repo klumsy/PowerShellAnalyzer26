@@ -7,6 +7,65 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class HostPromptIntegrationTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RawKeyWaitsInTheOwningPipelineAndReturnsTheRequestedTransition(bool down)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("raw-key");
+        await using var peer = new PowerShellSession("raw-key-peer");
+        var script = "$key = $Host.UI.RawUI.ReadKey('TRANSITION,NoEcho'); " +
+            "$key.VirtualKeyCode; [int]$key.Character; [int]$key.ControlKeyState; $key.KeyDown";
+        var run = await StartAsync(session, script.Replace("TRANSITION", down ? "IncludeKeyDown" : "IncludeKeyUp", StringComparison.Ordinal), timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(HostPromptKind.RawKey, prompt.Kind);
+        Assert.Equal(new HostRawKeyInput(down, !down, NoEcho: true, AllowCtrlC: false), prompt.RawKey);
+        var key = new HostPromptResponse.Key(65, 'A', HostKeyState.Shift, down);
+        Assert.False(peer.TryReplyToHostPrompt(prompt.Id, key));
+        Assert.False(session.TryReplyToHostPrompt(Guid.NewGuid(), key));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, key with { KeyDown = !down }));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, key with { VirtualKeyCode = 500 }));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, key with { State = (HostKeyState)0xffff }));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, key with { VirtualKeyCode = 67, Character = '\u0003', State = HostKeyState.LeftCtrl }));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Line("not a key")));
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, key));
+        var summary = await run.CompleteAsync();
+        Assert.Empty(summary.Errors);
+        Assert.Equal(new object?[] { 65, 65, 16, down }, summary.OutputObjects);
+        Assert.DoesNotContain(run.Events.OfType<ConsoleTextReceivedEvent>(), item => item.Text.StartsWith('A'));
+        Assert.Contains(run.Events.OfType<HostPromptClosedEvent>(), item => item.RequestId == prompt.Id);
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, key));
+    }
+
+    [Fact]
+    public async Task RawKeyEchoesPrintableInputOnlyWhenRequested()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("echo-key");
+        var run = await StartAsync(session, "$key = $Host.UI.RawUI.ReadKey('IncludeKeyDown'); [int]$key.Character", timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.False(prompt.RawKey!.NoEcho);
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Key(77, 'm', HostKeyState.None, true)));
+        var summary = await run.CompleteAsync();
+        Assert.Equal(new object?[] { 109 }, summary.OutputObjects);
+        Assert.StartsWith("m109", string.Concat(run.Events.OfType<ConsoleTextReceivedEvent>().Select(item => item.Text)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RawKeyRejectsInvalidFlagsOrNoninteractiveCalls(bool allowInput)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("raw-key-policy");
+        var script = allowInput ? "$Host.UI.RawUI.ReadKey('NoEcho')" : "$Host.UI.RawUI.ReadKey('IncludeKeyDown,NoEcho')";
+        var run = new PromptRun(await session.ExecuteAsync(new ExecutionRequest(script) { AllowHostInteraction = allowInput }, timeout.Token), timeout.Token);
+        var summary = await run.CompleteAsync();
+        Assert.Contains(summary.Errors, error => error.Contains(allowInput ? "ReadKey requires" : "Interactive input is only available", StringComparison.Ordinal));
+        Assert.DoesNotContain(run.Events, value => value is HostPromptRequestedEvent);
+    }
+
     internal const string MultipleChoiceScript = """
         $choices = [System.Management.Automation.Host.ChoiceDescription[]]@(
             [System.Management.Automation.Host.ChoiceDescription]::new('&Console summary', 'Include the completed run summary')

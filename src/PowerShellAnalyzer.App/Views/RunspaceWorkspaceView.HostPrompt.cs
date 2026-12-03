@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
@@ -9,6 +10,8 @@ public partial class RunspaceWorkspaceView
 {
     private HostPromptRequest? _displayedHostPrompt;
     private Control? _hostPromptFocusOrigin;
+
+    internal bool RouteRawHostKeyDown(KeyEventArgs e) => RunspaceHostPrompt.RouteRawKeyDown(e, beforeEnterTracking: true);
 
     private void ConfigureHostPrompt()
     {

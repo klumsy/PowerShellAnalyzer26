@@ -14,6 +14,126 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class HostPromptUiTests
 {
     [AvaloniaFact]
+    public async Task RawKeyReleaseCannotAnswerFromAnotherRunspaceAndConsumesTheFocusedShortcut()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 860;
+        var owner = vm.SelectedRunspace!;
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = vm.SelectedRunspace!;
+        vm.SelectedRunspace = owner;
+        var (card, input, command) = Controls(window);
+        var raw = card.FindControl<Border>("HostRawKeyInput")!;
+        var inspector = window.FindControl<Control>("InspectorPane")!;
+        Assert.True(command.Focus());
+        owner.CommandText = "$key = $Host.UI.RawUI.ReadKey('IncludeKeyUp,NoEcho'); \"key:$($key.VirtualKeyCode):$($key.KeyDown)\"";
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => raw.IsFocused && owner.PendingHostPrompt?.Kind == HostPromptKind.RawKey);
+        var pending = owner.PendingHostPrompt;
+        Assert.False(input.IsEffectivelyVisible);
+        Assert.False(card.FindControl<Button>("HostPromptSend")!.IsEffectivelyVisible);
+        Assert.True(inspector.IsVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "host-raw-key.png", shell.ContentRoot)));
+
+        var execution = owner.LatestExecutionRequestId;
+        window.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        Assert.Same(pending, owner.PendingHostPrompt);
+        Assert.True(inspector.IsVisible);
+        owner.CommandText = "# untouched command draft";
+        vm.SelectedRunspace = peer;
+        window.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        Assert.True(inspector.IsVisible);
+        window.KeyRelease(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        Assert.Same(pending, owner.PendingHostPrompt);
+        peer.CommandText = "'other runspace remains active'";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !peer.IsBusy && peer.ResultRows.Contains("other runspace remains active"));
+
+        vm.SelectedRunspace = owner;
+        await UiTestHost.WaitForAsync(() => raw.IsEffectivelyVisible && raw.Bounds.Width > 0);
+        Click(window, raw);
+        Assert.True(raw.IsFocused);
+        Press(window, Key.F4, PhysicalKey.F4);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.ResultRows.Contains("key:115:False"));
+        Assert.True(inspector.IsVisible);
+        Assert.Equal(execution, owner.LatestExecutionRequestId);
+        Assert.Equal("# untouched command draft", command.Text);
+        Press(window, Key.F4, PhysicalKey.F4);
+        Assert.False(inspector.IsVisible);
+        Press(window, Key.F4, PhysicalKey.F4);
+        Assert.True(inspector.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task RawKeyDoesNotReuseHeldInputAndReportsTheLayoutSymbol()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var (card, _, command) = Controls(window);
+        var raw = card.FindControl<Border>("HostRawKeyInput")!;
+        Assert.True(command.Focus());
+        runspace.CommandText = """
+            $first = $Host.UI.RawUI.ReadKey('IncludeKeyDown,NoEcho')
+            $second = $Host.UI.RawUI.ReadKey('IncludeKeyDown,NoEcho')
+            "$($first.VirtualKeyCode)/$([int]$first.Character)/$([int]$first.ControlKeyState)/$($second.VirtualKeyCode)"
+            """;
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => raw.IsFocused && runspace.PendingHostPrompt?.Kind == HostPromptKind.RawKey);
+        var first = runspace.PendingHostPrompt;
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.Same(first, runspace.PendingHostPrompt);
+        window.KeyPress(Key.LeftShift, RawInputModifiers.Shift, PhysicalKey.ShiftLeft, null);
+        Assert.Same(first, runspace.PendingHostPrompt);
+        window.KeyPress(Key.A, RawInputModifiers.Shift, PhysicalKey.A, "\u00e9");
+        await UiTestHost.WaitForAsync(() => raw.IsFocused && runspace.PendingHostPrompt is { } next && !ReferenceEquals(first, next));
+        var second = runspace.PendingHostPrompt;
+        window.KeyPress(Key.A, RawInputModifiers.Shift, PhysicalKey.A, "\u00e9");
+        window.KeyRelease(Key.A, RawInputModifiers.Shift, PhysicalKey.A, "\u00e9");
+        window.KeyRelease(Key.LeftShift, RawInputModifiers.None, PhysicalKey.ShiftLeft, null);
+        Assert.Same(second, runspace.PendingHostPrompt);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !card.IsVisible && !runspace.IsBusy && runspace.ResultRows.Contains("65/233/16/13"));
+        Assert.DoesNotContain("\u00e9", runspace.ConsoleTranscript, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, command.Text);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RawKeyHonorsCtrlCAndKeepsTheWorkbenchStopShortcut(bool allowCtrlC, bool stopShortcut)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var runspace = shell.ViewModel.SelectedRunspace!;
+        var (card, _, command) = Controls(window);
+        var raw = card.FindControl<Border>("HostRawKeyInput")!;
+        Assert.True(command.Focus());
+        var options = allowCtrlC ? "IncludeKeyDown,NoEcho,AllowCtrlC" : "IncludeKeyDown,NoEcho";
+        runspace.CommandText = $"$key = $Host.UI.RawUI.ReadKey('{options}'); \"answer:$($key.VirtualKeyCode)/$([int]$key.Character)/$([int]$key.ControlKeyState)\"";
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => raw.IsFocused && runspace.PendingHostPrompt?.Kind == HostPromptKind.RawKey);
+        if (stopShortcut)
+            Press(window, Key.F5, PhysicalKey.F5, RawInputModifiers.Shift);
+        else
+        {
+            window.KeyPress(Key.RightCtrl, RawInputModifiers.Control, PhysicalKey.ControlRight, null);
+            Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+            window.KeyRelease(Key.RightCtrl, RawInputModifiers.None, PhysicalKey.ControlRight, null);
+        }
+        await UiTestHost.WaitForAsync(() => !card.IsVisible && !runspace.IsBusy);
+        if (allowCtrlC && !stopShortcut) Assert.Equal("answer:67/3/4", Assert.Single(runspace.ResultRows));
+        else
+        {
+            Assert.Empty(runspace.ResultRows);
+            Assert.Equal("Execution stopped.", runspace.StatusText);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task MultipleChoiceDraftSurvivesASwitchAndHeldEnterDoesNotAnswer()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

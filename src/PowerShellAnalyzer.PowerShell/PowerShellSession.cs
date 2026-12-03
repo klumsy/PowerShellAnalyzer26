@@ -4017,8 +4017,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         public override BufferCell[,] GetBufferContents(Rectangle rectangle) =>
             throw new NotSupportedException();
 
-        public override KeyInfo ReadKey(ReadKeyOptions options) =>
-            throw new NotSupportedException();
+        public override KeyInfo ReadKey(ReadKeyOptions options) => session.ReadHostKey(options);
 
         public override void ScrollBufferContents(Rectangle source, Coordinates destination, Rectangle clip, BufferCell fill)
         {
