@@ -1213,7 +1213,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             param($containerPath)
             $driveQualified = $containerPath -match '^[^:/\\]+:([/\\]|$)'
             Microsoft.PowerShell.Management\Get-ChildItem -Force -ErrorAction Stop -LiteralPath $containerPath |
-                Microsoft.PowerShell.Utility\Select-Object Name, FullName, PSPath, PSIsContainer,
+                Microsoft.PowerShell.Utility\Select-Object Name, PSChildName, FullName, PSPath, PSIsContainer,
                     @{Name='ProviderName';Expression={$_.PSProvider.Name}},
                     @{Name='LocationPath';Expression={
                         if ($driveQualified -and $_.PSChildName) {
@@ -1228,7 +1228,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         return records
             .Select(record => new ProviderEntry(
-                GetStringProperty(record, "Name"),
+                GetStringProperty(record, "PSChildName") is { Length: > 0 } childName ? childName : GetStringProperty(record, "Name"),
                 GetStringProperty(record, "FullName", GetStringProperty(record, "PSPath")),
                 GetBoolProperty(record, "PSIsContainer"),
                 GetStringProperty(record, "ProviderName"),

@@ -158,14 +158,18 @@ internal sealed partial class SmokeRun
             "The edit mutated an unrelated reference or started a new pipeline.");
         _report["NestedCollection"] = new { Path = path, Before = 12, After = 46, SeparateReference = 12 };
 
+        await VerifyRecentWorkbenchAsync(window, model, runspace, SubmitAsync);
+
         async Task SubmitAsync(string script, int expectedRows)
         {
+            var owner = model.SelectedRunspace!;
             var input = FindById<TextBox>(window, "PsaConsoleInput");
             Peer<IValueProvider>(input).SetValue(script);
-            var before = runspace.LatestExecutionRequestId;
+            var before = owner.ExecutionRevision;
             Invoke(FindById<Button>(window, "PsaConsoleRun"));
-            await WaitUntilAsync(() => !runspace.IsBusy && runspace.LatestExecutionRequestId != before &&
-                runspace.ResultRows.Count == expectedRows, () => $"Expected {expectedRows} live results, got {runspace.ResultRows.Count}.");
+            // A queued request can already have an ID while the old results are still displayed.
+            await WaitUntilAsync(() => !owner.IsBusy && owner.ExecutionRevision > before &&
+                owner.ResultRows.Count == expectedRows, () => $"Expected {expectedRows} live results, got {owner.ResultRows.Count}.");
         }
     }
 

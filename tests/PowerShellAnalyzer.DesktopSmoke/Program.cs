@@ -416,9 +416,9 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
             vm.SelectedRunspace = runspace;
             if (runspace.SelectedWorkspaceTab != RunspaceWorkspaceTab.Html)
                 throw new InvalidOperationException("The first runspace lost its selected HTML tab");
-            await AssertRenderedHtmlAsync("Updated relay 43");
+            await AssertRenderedHtmlAsync(window, "Updated relay 43");
             vm.SelectedRunspace = alternate;
-            await AssertRenderedHtmlAsync("Second runspace 17");
+            await AssertRenderedHtmlAsync(window, "Second runspace 17");
             _report["HtmlDom"] = new[] { "North relay 42", "Updated relay 43", "Second runspace 17" };
             _report["HtmlRunspaceRoundTrip"] = true;
 
@@ -426,7 +426,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
             inputValue.SetValue("[pscustomobject]@{ Station = 'Native relay'; Reading = 58 } | ConvertTo-Html; 'outside the report'");
             submit.Invoke();
             await WaitUntilAsync(() => !alternate.IsBusy && alternate.HtmlDocumentContent.Contains("Native relay", StringComparison.Ordinal));
-            await AssertRenderedHtmlAsync("Native relay|58",
+            await AssertRenderedHtmlAsync(window, "Native relay|58",
                 "Array.from(document.querySelectorAll('table tr:last-child td')).map(cell => cell.textContent).join('|')");
             if (alternate.HtmlDocumentContent.Contains("outside the report", StringComparison.Ordinal))
                 throw new InvalidOperationException("A plain pipeline result replaced or contaminated the HTML report");
@@ -467,31 +467,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 submit.Invoke();
                 await WaitUntilAsync(() => !tab.IsBusy && tab.HtmlDocumentContent.Contains(expected, StringComparison.Ordinal));
                 tab.SelectedWorkspaceTab = RunspaceWorkspaceTab.Html;
-                await AssertRenderedHtmlAsync(expected);
-            }
-
-            async Task AssertRenderedHtmlAsync(string expected, string script = HtmlDom)
-            {
-                NativeWebView? native = null;
-                await WaitUntilAsync(() =>
-                {
-                    native = window.GetVisualDescendants().OfType<NativeWebView>().FirstOrDefault(web => web.IsEffectivelyVisible);
-                    if (native?.AdapterInfo is DetailedWebViewAdapterInfo { UnavailableReason: not null } adapter)
-                        throw new InvalidOperationException($"Native WebView unavailable: {adapter.UnavailableReason}");
-                    return native?.TryGetPlatformHandle() is { Handle: var handle } && handle != IntPtr.Zero;
-                });
-                var timer = Stopwatch.StartNew();
-                while (timer.Elapsed < TimeSpan.FromSeconds(10))
-                {
-                    var content = await native!.InvokeScript(script).WaitAsync(TimeSpan.FromSeconds(5));
-                    if (content?.Trim('"') == expected)
-                    {
-                        _report["WebView"] = native.TryGetPlatformHandle()?.HandleDescriptor ?? "Native view";
-                        return;
-                    }
-                    await Task.Delay(50);
-                }
-                throw new InvalidOperationException($"The native WebView did not render '{expected}'");
+                await AssertRenderedHtmlAsync(window, expected);
             }
         }
         catch (Exception error)
@@ -502,6 +478,30 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
             Console.Error.WriteLine($"Desktop smoke failed at {_report["Stage"]}: {error.Message}");
             return 1;
         }
+    }
+
+    private async Task AssertRenderedHtmlAsync(Window window, string expected, string script = HtmlDom)
+    {
+        NativeWebView? native = null;
+        await WaitUntilAsync(() =>
+        {
+            native = window.GetVisualDescendants().OfType<NativeWebView>().FirstOrDefault(web => web.IsEffectivelyVisible);
+            if (native?.AdapterInfo is DetailedWebViewAdapterInfo { UnavailableReason: not null } adapter)
+                throw new InvalidOperationException($"Native WebView unavailable: {adapter.UnavailableReason}");
+            return native?.TryGetPlatformHandle() is { Handle: var handle } && handle != IntPtr.Zero;
+        });
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            var content = await native!.InvokeScript(script).WaitAsync(TimeSpan.FromSeconds(5));
+            if (content?.Trim('"') == expected)
+            {
+                _report["WebView"] = native.TryGetPlatformHandle()?.HandleDescriptor ?? "Native view";
+                return;
+            }
+            await Task.Delay(50);
+        }
+        throw new InvalidOperationException($"The native WebView did not render '{expected}'");
     }
 
     private void Stage(string name)

@@ -9,6 +9,23 @@ public sealed class ProviderLocationIntegrationTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task RegistryChildrenUseTheirProviderNamesAndKeepAnExpandableLiteralPath()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The Registry provider requires Windows.");
+        await using var session = new PowerShellSession("registry-child-names");
+        var root = Assert.Single(await session.GetDrivesAsync(Token), item => item.Name == "HKCU");
+        var software = Assert.Single(await session.GetChildrenAsync(root.LocationPath!, Token),
+            item => item.Name.Equals("Software", StringComparison.OrdinalIgnoreCase));
+        Assert.True(software.IsContainer);
+        Assert.Equal("Registry", software.ProviderName);
+        Assert.EndsWith(@"HKEY_CURRENT_USER\Software", software.LiteralProviderPath, StringComparison.OrdinalIgnoreCase);
+        Assert.True(string.Equals(@"HKCU:\Software", software.LocationPath, StringComparison.OrdinalIgnoreCase));
+        var subkeys = await session.GetChildrenAsync(software.LocationPath!, Token);
+        Assert.NotEmpty(subkeys);
+        Assert.All(subkeys, subkey => Assert.DoesNotContain('\\', subkey.Name));
+    }
+
+    [Fact]
     public async Task ProviderAddressResolvesLiteralNamesAndDriveRootsWithoutReadingValuesOrChangingLocation()
     {
         var workspace = Directory.CreateTempSubdirectory("psa-provider-address-");
