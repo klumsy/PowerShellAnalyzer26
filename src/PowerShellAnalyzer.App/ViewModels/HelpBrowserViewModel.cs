@@ -6,7 +6,7 @@ public sealed class HelpBrowserViewModel : ViewModelBase
 {
     private const int HistoryLimit = 24;
     private const int VisibleLimit = 240;
-    private readonly List<HelpContent> _visits = [];
+    private readonly List<HelpVisit> _visits = [];
     private int _visitIndex = -1;
     private IReadOnlyList<HelpTopic> _catalog = [];
     private IReadOnlyList<HelpTopic> _rows = [];
@@ -95,13 +95,13 @@ public sealed class HelpBrowserViewModel : ViewModelBase
 
     internal void Visit(HelpContent content)
     {
-        if (_visitIndex >= 0 && string.Equals(_visits[_visitIndex].Query, content.Query, StringComparison.OrdinalIgnoreCase))
+        if (_visitIndex >= 0 && string.Equals(_visits[_visitIndex].Content.Query, content.Query, StringComparison.OrdinalIgnoreCase))
         {
-            _visits[_visitIndex] = content;
+            _visits[_visitIndex].Content = content;
             return;
         }
         if (CanGoForward) _visits.RemoveRange(_visitIndex + 1, _visits.Count - _visitIndex - 1);
-        _visits.Add(content);
+        _visits.Add(new(content));
         if (_visits.Count > HistoryLimit) _visits.RemoveAt(0);
         _visitIndex = _visits.Count - 1;
         NotifyHistoryChanged();
@@ -109,7 +109,7 @@ public sealed class HelpBrowserViewModel : ViewModelBase
 
     internal void UpdateVisit(HelpContent before, HelpContent after)
     {
-        if (_visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex], before)) _visits[_visitIndex] = after;
+        if (_visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex].Content, before)) _visits[_visitIndex].Content = after;
     }
 
     internal HelpContent? Navigate(int direction)
@@ -117,7 +117,16 @@ public sealed class HelpBrowserViewModel : ViewModelBase
         if (direction < 0 ? !CanGoBack : !CanGoForward) return null;
         _visitIndex += direction;
         NotifyHistoryChanged();
-        return _visits[_visitIndex];
+        return _visits[_visitIndex].Content;
+    }
+
+    internal double ReadArticleOffset(HelpContent content) =>
+        _visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex].Content, content) ? _visits[_visitIndex].Offset : 0;
+
+    internal void RememberArticleOffset(HelpContent content, double offset)
+    {
+        if (_visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex].Content, content) && double.IsFinite(offset))
+            _visits[_visitIndex].Offset = Math.Max(0, offset);
     }
 
     private void NotifyHistoryChanged()
@@ -127,4 +136,10 @@ public sealed class HelpBrowserViewModel : ViewModelBase
     }
 
     private static bool Contains(string text, string term) => text.Contains(term, StringComparison.OrdinalIgnoreCase);
+
+    private sealed class HelpVisit(HelpContent content)
+    {
+        public HelpContent Content { get; set; } = content;
+        public double Offset { get; set; }
+    }
 }

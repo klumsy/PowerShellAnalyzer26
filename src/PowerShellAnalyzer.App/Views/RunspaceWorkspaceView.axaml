@@ -1493,7 +1493,7 @@
 
         <TabItem Header="Help">
           <DockPanel Margin="6">
-            <Grid x:Name="HelpToolbar" DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto"
+            <Grid x:Name="HelpToolbar" DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
                   RowDefinitions="Auto,Auto" ColumnSpacing="4" Margin="0,0,0,6">
               <Button x:Name="HelpBackButton" Classes="workbench compact" Command="{Binding HelpBackCommand}"
                       IsEnabled="{Binding SelectedRunspace.HelpBrowser.CanGoBack}" ToolTip.Tip="Previous help article"
@@ -1508,22 +1508,32 @@
               <Button x:Name="HelpTopicsButton" Grid.Column="2" Classes="workbench compact" Content="Topics"
                       Command="{Binding ToggleHelpTopicsCommand}" CommandParameter="toggle"
                       ToolTip.Tip="Browse or close the PowerShell topic list" Click="OnHelpTopicsClick"/>
-              <TextBox x:Name="HelpQueryBox" Grid.Column="3" Classes="workbench-input"
+              <Button x:Name="HelpSectionsButton" Grid.Column="3" Classes="workbench compact"
+                      IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"
+                      IsEnabled="{Binding SelectedRunspace.HasHelpTopic}"
+                      ToolTip.Tip="Jump to a section of this article" AutomationProperties.Name="Jump to help section">
+                <Grid>
+                  <TextBlock x:Name="HelpSectionsLabel" Text="Sections"/>
+                  <PathIcon x:Name="HelpSectionsIcon" IsVisible="False" Width="13" Height="12"
+                            Data="M0,0 L12,0 L12,2 L0,2 Z M0,5 L12,5 L12,7 L0,7 Z M0,10 L9,10 L9,12 L0,12 Z"/>
+                </Grid>
+              </Button>
+              <TextBox x:Name="HelpQueryBox" Grid.Column="4" Classes="workbench-input"
                        IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"
                        Text="{Binding SelectedRunspace.HelpQuery}"
                        PlaceholderText="Command or topic, e.g. Get-Process or about_Profiles"/>
-              <TextBox x:Name="HelpTopicsFilterBox" Grid.Column="3" Classes="workbench-input"
+              <TextBox x:Name="HelpTopicsFilterBox" Grid.Column="4" Classes="workbench-input"
                        IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"
                        Text="{Binding SelectedRunspace.HelpBrowser.Filter}" PlaceholderText="Filter by command, concept, or module"/>
-              <Button x:Name="HelpLoadButton" Grid.Column="4" Classes="workbench compact" Content="Load Help" Command="{Binding LoadHelpCommand}"
+              <Button x:Name="HelpLoadButton" Grid.Column="5" Classes="workbench compact" Content="Load Help" Command="{Binding LoadHelpCommand}"
                       IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"/>
-              <Button Grid.Column="5" Classes="workbench compact" Content="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"
+              <Button Grid.Column="6" Classes="workbench compact" Content="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"
                       IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"/>
-              <Button x:Name="HelpOpenTopicButton" Grid.Column="4" Classes="workbench compact" Content="Open Topic" Command="{Binding OpenHelpTopicCommand}"
+              <Button x:Name="HelpOpenTopicButton" Grid.Column="5" Classes="workbench compact" Content="Open Topic" Command="{Binding OpenHelpTopicCommand}"
                       CommandParameter="{Binding SelectedRunspace.HelpBrowser.SelectedTopic}"
                       IsEnabled="{Binding !!SelectedRunspace.HelpBrowser.SelectedTopic}"
                       IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"/>
-              <Button Grid.Column="5" Classes="workbench compact" Content="Refresh" Command="{Binding RefreshHelpTopicsCommand}"
+              <Button Grid.Column="6" Classes="workbench compact" Content="Refresh" Command="{Binding RefreshHelpTopicsCommand}"
                       IsEnabled="{Binding !SelectedRunspace.HelpBrowser.IsLoading}" IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"/>
             </Grid>
 
@@ -1560,7 +1570,7 @@
             </Grid>
 
             <ScrollViewer x:Name="HelpArticleScrollViewer" IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}">
-              <StackPanel Spacing="10">
+              <StackPanel x:Name="HelpArticleBody" Spacing="10">
                 <TextBlock IsVisible="{Binding SelectedRunspace.ShowHelpPlaceholder}"
                            Text="{Binding SelectedRunspace.HelpStatusText}"
                            Opacity="0.72"
@@ -1607,8 +1617,17 @@
                                   <Grid Margin="0,0,0,5">
                                     <SelectableTextBlock IsVisible="{Binding !IsCode}" Text="{Binding Text}" TextWrapping="Wrap"/>
                                     <Border IsVisible="{Binding IsCode}" Background="#121A28" CornerRadius="4" Padding="8">
-                                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap"
-                                                           FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                                      <StackPanel Spacing="5">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="5">
+                                          <Button Classes="compact" Content="Copy" Click="OnHelpCopyCodeClick"
+                                                  AutomationProperties.Name="Copy PowerShell help code"/>
+                                          <Button Classes="compact" Content="Open Draft" Click="OnHelpOpenDraftClick"
+                                                  ToolTip.Tip="Open this text in a new editor without running it"
+                                                  AutomationProperties.Name="Open PowerShell help code as a draft"/>
+                                        </StackPanel>
+                                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap"
+                                                             FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                                      </StackPanel>
                                     </Border>
                                   </Grid>
                                 </DataTemplate>
@@ -1623,13 +1642,13 @@
                                          Text="{Binding SelectedRunspace.HelpContent.RawText}" TextWrapping="Wrap"
                                          FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpSyntax}" Spacing="6">
+                    <StackPanel x:Name="HelpSyntaxSection" IsVisible="{Binding SelectedRunspace.HasHelpSyntax}" Spacing="6">
                       <TextBlock Text="Syntax" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.SyntaxItems}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate>
                             <Border Background="#121A28" BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
-                              <TextBlock Text="{Binding .}"
+                              <SelectableTextBlock Text="{Binding .}"
                                          FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
                                          TextWrapping="Wrap"/>
                             </Border>
@@ -1638,7 +1657,7 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpDescription}" Spacing="6">
+                    <StackPanel x:Name="HelpDescriptionSection" IsVisible="{Binding SelectedRunspace.HasHelpDescription}" Spacing="6">
                       <TextBlock Text="Description" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.DescriptionParagraphs}">
                         <ItemsControl.ItemTemplate>
@@ -1649,7 +1668,7 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpParameters}" Spacing="6">
+                    <StackPanel x:Name="HelpParametersSection" IsVisible="{Binding SelectedRunspace.HasHelpParameters}" Spacing="6">
                       <TextBlock Text="Parameters" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Parameters}">
                         <ItemsControl.ItemTemplate>
@@ -1701,7 +1720,7 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpExamples}" Spacing="6">
+                    <StackPanel x:Name="HelpExamplesSection" IsVisible="{Binding SelectedRunspace.HasHelpExamples}" Spacing="6">
                       <TextBlock Text="Examples" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Examples}">
                         <ItemsControl.ItemTemplate>
@@ -1713,8 +1732,17 @@
                                     Padding="8"
                                     Margin="0,0,0,4">
                               <StackPanel Spacing="6">
-                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                <ItemsControl ItemsSource="{Binding Introduction}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                  <TextBlock Text="{Binding DisplayTitle}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                  <StackPanel Grid.Column="1" IsVisible="{Binding HasCode}" Orientation="Horizontal" Spacing="5">
+                                    <Button Classes="compact" Content="Copy" Click="OnHelpCopyCodeClick"
+                                            AutomationProperties.Name="Copy PowerShell example"/>
+                                    <Button Classes="compact" Content="Open Draft" Click="OnHelpOpenDraftClick"
+                                            ToolTip.Tip="Open this example in a new editor without running it"
+                                            AutomationProperties.Name="Open PowerShell example as a draft"/>
+                                  </StackPanel>
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding DisplayIntroduction}">
                                   <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                       <TextBlock Text="{Binding .}" TextWrapping="Wrap" Opacity="0.88"/>
@@ -1727,7 +1755,7 @@
                                         BorderThickness="1"
                                         CornerRadius="4"
                                         Padding="8">
-                                  <TextBlock Text="{Binding Code}"
+                                  <SelectableTextBlock Text="{Binding Code}"
                                              FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
                                              TextWrapping="Wrap"/>
                                 </Border>
@@ -1745,7 +1773,7 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpInputs}" Spacing="6">
+                    <StackPanel x:Name="HelpInputsSection" IsVisible="{Binding SelectedRunspace.HasHelpInputs}" Spacing="6">
                       <TextBlock Text="Inputs" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.InputTypes}">
                         <ItemsControl.ItemTemplate>
@@ -1756,7 +1784,7 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpOutputs}" Spacing="6">
+                    <StackPanel x:Name="HelpOutputsSection" IsVisible="{Binding SelectedRunspace.HasHelpOutputs}" Spacing="6">
                       <TextBlock Text="Outputs" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.OutputTypes}">
                         <ItemsControl.ItemTemplate>
@@ -1767,7 +1795,7 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpNotes}" Spacing="6">
+                    <StackPanel x:Name="HelpNotesSection" IsVisible="{Binding SelectedRunspace.HasHelpNotes}" Spacing="6">
                       <TextBlock Text="Notes" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Notes}">
                         <ItemsControl.ItemTemplate>
@@ -1778,33 +1806,39 @@
                       </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding SelectedRunspace.HasHelpRelatedLinks}" Spacing="6">
+                    <StackPanel x:Name="HelpLinksSection" IsVisible="{Binding SelectedRunspace.HasHelpRelatedLinks}" Spacing="6">
                       <TextBlock Text="Related Links" FontSize="14" FontWeight="Bold"/>
                       <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.RelatedLinks}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="models:HelpLink">
-                            <StackPanel Spacing="2" Margin="0,0,0,4">
-                              <Button Classes="compact"
-                                      HorizontalAlignment="Left"
-                                      IsVisible="{Binding HasUri}"
-                                      Click="OnHelpRelatedLinkClick"
-                                      Tag="{Binding Uri}"
-                                      Content="{Binding Text}"/>
-                              <TextBlock IsVisible="{Binding HasUri}"
-                                         Text="{Binding Uri}"
-                                         FontSize="11"
-                                         Opacity="0.72"
-                                         TextWrapping="Wrap"/>
-                              <TextBlock IsVisible="{Binding HasTextOnly}"
+                            <Grid Margin="0,0,0,4">
+                              <WrapPanel Orientation="Horizontal">
+                                <Button Classes="compact" Margin="0,0,5,2"
+                                        IsVisible="{Binding HasLocalTopic}"
+                                        Click="OnHelpLocalTopicClick"
+                                        ToolTip.Tip="{Binding TopicQuery}"
+                                        AutomationProperties.Name="{Binding TopicQuery, StringFormat='Open PowerShell help for {0}'}">
+                                  <TextBlock Text="{Binding Text}" MaxWidth="186" TextTrimming="CharacterEllipsis"/>
+                                </Button>
+                                <Button Classes="compact"
+                                        HorizontalAlignment="Left"
+                                        IsVisible="{Binding HasUri}"
+                                        Click="OnHelpRelatedLinkClick"
+                                        ToolTip.Tip="{Binding Uri}"
+                                        AutomationProperties.Name="{Binding WebLabel}">
+                                  <TextBlock Text="{Binding WebLabel}" MaxWidth="186" TextTrimming="CharacterEllipsis"/>
+                                </Button>
+                              </WrapPanel>
+                              <TextBlock IsVisible="{Binding HasPlainText}"
                                          Text="{Binding Text}"
                                          TextWrapping="Wrap"/>
-                            </StackPanel>
+                            </Grid>
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
                     </StackPanel>
 
-                    <Expander IsVisible="{Binding SelectedRunspace.HasHelpRawText}" Header="Raw Help" IsExpanded="False">
+                    <Expander x:Name="HelpRawSection" IsVisible="{Binding SelectedRunspace.HasHelpRawText}" Header="Raw Help" IsExpanded="False">
                       <TextBox Classes="workbench-input"
                                Margin="0,6,0,0"
                                AcceptsReturn="True"

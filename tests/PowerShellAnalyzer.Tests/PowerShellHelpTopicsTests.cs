@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
@@ -6,6 +7,67 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class PowerShellHelpTopicsTests
 {
+    [Theory]
+    [InlineData(" Get-Item ", "Get-Item")]
+    [InlineData("about_Pipeline_Chain_Operators", "about_Pipeline_Chain_Operators")]
+    [InlineData("Psa.Help-Tools\\Get-Relay2", "Psa.Help-Tools\\Get-Relay2")]
+    [InlineData("Get-Item -Path .*", null)]
+    [InlineData("Get-*", null)]
+    [InlineData("..\\Get-Item", null)]
+    [InlineData("folder\\nested\\Get-Item", null)]
+    [InlineData("Get-Item; Get-Date", null)]
+    [InlineData("General PowerShell guidance", null)]
+    public void RelatedTopicRecognizesOnlyExactPowerShellTopicNames(string text, string? query)
+    {
+        var link = new HelpLink(text, null);
+        Assert.Equal(query, link.TopicQuery);
+        Assert.Equal(query is not null, link.HasLocalTopic);
+        Assert.Equal(query is null, link.HasPlainText);
+    }
+
+    [Theory]
+    [InlineData("https://learn.microsoft.com/powershell/", true)]
+    [InlineData("http://localhost/help", true)]
+    [InlineData("file:///tmp/readme.html", false)]
+    [InlineData("powershell:Read-Host", false)]
+    [InlineData("./more-help.html", false)]
+    public void RelatedLinksOnlyOfferBrowserActionsForWebAddresses(string uri, bool isWeb) =>
+        Assert.Equal(isWeb, new HelpLink("Related topic", uri).HasUri);
+
+    [Fact]
+    public void ExamplePresentationOmitsGeneratedBannerAndPromptWithoutEditingCodeOrProse()
+    {
+        string[] introduction = ["PS >", "Read the relay record before continuing."];
+        const string code = "Get-PsaRelay |\n    Format-List";
+        var sample = new HelpExample("--- EXAMPLE 12 ---", introduction, code, []);
+        Assert.Equal("Example 12", sample.DisplayTitle);
+        Assert.Equal(["Read the relay record before continuing."], sample.DisplayIntroduction);
+        Assert.Equal(introduction, sample.Introduction);
+        Assert.Equal(code, sample.Code);
+        Assert.Equal("Example 2: Group results", (sample with { Title = "Example 2: Group results" }).DisplayTitle);
+        Assert.Equal("--- See also ---", (sample with { Title = "--- See also ---" }).DisplayTitle);
+    }
+
+    [Fact]
+    public void EnrichmentKeepsTheVisitPositionAndCannotAcceptAnOlderArticlesScroll()
+    {
+        var browser = new HelpBrowserViewModel();
+        var local = PowerShellConceptTopics.MissingLocalReference("about_Profiles", PowerShellConceptTopics.GetReferenceUri("about_Profiles")!);
+        var enriched = local with { HasOnlineEnrichment = true };
+        var other = PowerShellConceptTopics.MissingLocalReference("about_Scopes", PowerShellConceptTopics.GetReferenceUri("about_Scopes")!);
+        browser.Visit(local);
+        browser.RememberArticleOffset(local, 120);
+        browser.UpdateVisit(local, enriched);
+        browser.RememberArticleOffset(local, 25);
+        Assert.Equal(120, browser.ReadArticleOffset(enriched));
+        browser.Visit(other);
+        Assert.Equal(0, browser.ReadArticleOffset(other));
+        Assert.Same(enriched, browser.Navigate(-1));
+        Assert.Equal(120, browser.ReadArticleOffset(enriched));
+        Assert.Same(other, browser.Navigate(1));
+        Assert.Equal(0, browser.ReadArticleOffset(other));
+    }
+
     [Fact]
     public async Task NativeCatalogIncludesColdModuleCommandsAndLiveAliasesWithoutImportingOrExecutingThem()
     {

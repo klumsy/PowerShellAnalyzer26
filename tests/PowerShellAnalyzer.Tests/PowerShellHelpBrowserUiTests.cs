@@ -1,19 +1,175 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class PowerShellHelpBrowserUiTests
 {
+    [AvaloniaFact]
+    public async Task SectionsAndRelatedLinksRestoreTheArticleAndExampleHandoffNeverRunsIt()
+    {
+        var enrichment = new OnlineHelpEnrichmentService((_, _) => Task.FromResult(string.Empty));
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOnlineHelpEnrichmentService>(enrichment));
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1150;
+        window.Height = 780;
+        var runspace = Assert.Single(vm.Runspaces);
+        var document = vm.SelectedDocument!;
+        document.Text = "# Keep my working buffer";
+        runspace.CommandText = """
+            function Get-PsaRelayHelp {
+                <#
+                .SYNOPSIS
+                Finds a relay in a survey.
+                .DESCRIPTION
+                The relay reference documents lookup by name, location and duty. Each result has a unique station and a status that can be inspected before acting on it.
+
+                Use the station name to select an exact relay. The documented pipeline example keeps the name and state.
+
+                This fixture gives the Help article enough structured text to scroll from syntax and parameters to examples and related topics.
+                .PARAMETER Station
+                The exact name of the station to look up.
+                .PARAMETER State
+                Filters the documented result by state.
+                .EXAMPLE
+                Get-PsaRelayHelp -Station 'North Pier' |
+                    Select-Object Station, State
+
+                Review the relay status before taking any action.
+                .LINK
+                Get-PsaRelayFollowUp
+                .LINK
+                https://learn.microsoft.com/powershell/
+                #>
+                param([string]$Station, [string]$State)
+                throw 'The example must not run.'
+            }
+            function Get-PsaRelayFollowUp {
+                <#
+                .SYNOPSIS
+                Explains how to follow up a relay survey.
+                #>
+                throw 'Help must not run this function either.'
+            }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        var execution = runspace.LatestExecutionRequestId;
+        var transcript = runspace.TranscriptBlocks.ToArray();
+        runspace.CommandText = "Write-Output 'my REPL draft'";
+        await vm.LoadHelpForQueryAsync("Get-PsaRelayHelp");
+        var article = Assert.IsType<HelpContent>(runspace.HelpContent);
+        var example = Assert.Single(article.Examples);
+        Assert.Contains("Select-Object Station, State", example.Code, StringComparison.Ordinal);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var scroll = workspace.FindControl<ScrollViewer>("HelpArticleScrollViewer")!;
+        var sectionButton = workspace.FindControl<Button>("HelpSectionsButton")!;
+        Assert.Equal("Jump to help section", AutomationProperties.GetName(sectionButton));
+        await UiTestHost.WaitForAsync(() => scroll.Extent.Height > scroll.Viewport.Height + 100 && sectionButton.IsEffectivelyEnabled);
+
+        await JumpAsync("Examples");
+        var copy = await ActionAsync("Copy PowerShell example");
+        var open = await ActionAsync("Open PowerShell example as a draft");
+        var clipboard = Assert.IsAssignableFrom<IClipboard>(window.Clipboard);
+        await clipboard.SetTextAsync("before");
+        Click(copy);
+        Assert.Equal(example.Code, await clipboard.TryGetTextAsync());
+        Assert.Same(document, vm.SelectedDocument);
+        Click(open);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { SourcePath: null } draft &&
+            !ReferenceEquals(document, draft) && draft.Text == example.Code);
+        Assert.Equal("# Keep my working buffer", document.Text);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Equal(transcript, runspace.TranscriptBlocks);
+        Assert.Equal("Write-Output 'my REPL draft'", runspace.CommandText);
+        Assert.Same(article, runspace.HelpContent);
+        await UiTestHost.WaitForAsync(() => window.FindControl<DocumentAreaView>("DocumentArea")!.ActiveEditorHasFocus());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "help-example-handoff.png", shell.ContentRoot)));
+
+        await JumpAsync("Related Links");
+        var jumpOffset = scroll.Offset.Y;
+        window.MouseWheel(scroll.TranslatePoint(new Rect(scroll.Bounds.Size).Center, window)!.Value, new Vector(0, 0.5));
+        await UiTestHost.WaitForAsync(() => scroll.Offset.Y < jumpOffset && scroll.Offset.Y > 100);
+        var link = await ActionAsync("Open PowerShell help for Get-PsaRelayFollowUp");
+        var bookmark = scroll.Offset.Y;
+        Assert.True(bookmark > 100);
+        Click(link);
+        await UiTestHost.WaitForAsync(() => runspace.HelpContent?.CommandName == "Get-PsaRelayFollowUp" && scroll.Offset.Y < 1);
+        var back = workspace.FindControl<Button>("HelpBackButton")!;
+        var forward = workspace.FindControl<Button>("HelpForwardButton")!;
+        Click(back);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.HelpContent, article) && Math.Abs(scroll.Offset.Y - bookmark) <= 1);
+        Click(forward);
+        await UiTestHost.WaitForAsync(() => runspace.HelpContent?.CommandName == "Get-PsaRelayFollowUp" && scroll.Offset.Y < 1);
+        Click(back);
+        await UiTestHost.WaitForAsync(() => Math.Abs(scroll.Offset.Y - bookmark) <= 1);
+
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = vm.SelectedRunspace!;
+        peer.SelectedWorkspaceTab = RunspaceWorkspaceTab.Help;
+        await clipboard.SetTextAsync("peer clipboard");
+        copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("peer clipboard", await clipboard.TryGetTextAsync());
+        Assert.Null(peer.HelpContent);
+        vm.SelectedRunspace = runspace;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.HelpContent, article) && Math.Abs(scroll.Offset.Y - bookmark) <= 1);
+
+        async Task JumpAsync(string title)
+        {
+            Click(sectionButton);
+            var flyout = Assert.IsType<MenuFlyout>(sectionButton.Flyout);
+            try
+            {
+                await UiTestHost.WaitForAsync(() => flyout.IsOpen && flyout.Items.OfType<MenuItem>()
+                    .Any(item => Equals(item.Header, title) && item.Bounds.Width > 0 && item.IsEffectivelyVisible));
+            }
+            catch (TimeoutException error)
+            {
+                await UiTestHost.CaptureAsync(window, "help-sections-diagnostic.png", shell.ContentRoot);
+                var items = string.Join(", ", flyout.Items.OfType<MenuItem>().Select(item => $"{item.Header}: {item.Bounds}"));
+                throw new InvalidOperationException($"The section '{title}' was not visible. " +
+                    $"Button {sectionButton.Bounds}, menu open={flyout.IsOpen}; items: {items}", error);
+            }
+            var entry = Assert.Single(flyout.Items.OfType<MenuItem>(), item => Equals(item.Header, title));
+            if (title == "Examples")
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "powershell-help-sections.png", shell.ContentRoot)));
+            Click(entry);
+            await UiTestHost.WaitForAsync(() => !flyout.IsOpen && scroll.Offset.Y > 0);
+        }
+
+        async Task<Button> ActionAsync(string accessibleName)
+        {
+            Button? found = null;
+            await UiTestHost.WaitForAsync(() => (found = workspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
+                button is { IsEffectivelyVisible: true, Bounds.Width: > 0 } && AutomationProperties.GetName(button) == accessibleName &&
+                button.TranslatePoint(new Rect(button.Bounds.Size).Center, scroll) is { } p &&
+                p.Y >= 0 && p.Y < scroll.Viewport.Height)) is not null);
+            return found!;
+        }
+
+        static void Click(Control control)
+        {
+            var host = TopLevel.GetTopLevel(control)!;
+            var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, host)!.Value;
+            host.MouseDown(point, MouseButton.Left);
+            host.MouseUp(point, MouseButton.Left);
+        }
+    }
+
     [AvaloniaFact]
     public async Task FilterOpenAndHistoryWorkInTheNativeHelpPaneWithoutChangingAnotherRunspace()
     {
@@ -81,6 +237,17 @@ public sealed class PowerShellHelpBrowserUiTests
             block.IsEffectivelyVisible && block.Text?.Contains("Test-Path -LiteralPath $PROFILE", StringComparison.Ordinal) == true);
         window.MouseMove(new Point(140, 690));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "powershell-help-online-profile.png", shell.ContentRoot)));
+        Button? conceptCopy = null;
+        await UiTestHost.WaitForAsync(() => (conceptCopy = concepts.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
+            button is { IsEffectivelyVisible: true, Bounds.Width: > 0 } &&
+            AutomationProperties.GetName(button) == "Copy PowerShell help code")) is not null);
+        var codeButton = Assert.IsType<Button>(conceptCopy);
+        var conceptScroll = workspace.FindControl<ScrollViewer>("HelpArticleScrollViewer")!;
+        codeButton.BringIntoView();
+        await UiTestHost.WaitForAsync(() => codeButton.TranslatePoint(new Rect(codeButton.Bounds.Size).Center, conceptScroll) is { } p &&
+            p.Y >= 0 && p.Y < conceptScroll.Viewport.Height);
+        Click(codeButton);
+        Assert.Equal("$PROFILE\nTest-Path -LiteralPath $PROFILE", await window.Clipboard!.TryGetTextAsync());
 
         Click(back);
         await UiTestHost.WaitForAsync(() => original.HelpContent?.CommandName == "Get-Process" && forward.IsEnabled);

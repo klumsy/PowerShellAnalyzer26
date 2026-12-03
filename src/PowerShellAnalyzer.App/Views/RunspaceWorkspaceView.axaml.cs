@@ -232,6 +232,13 @@ public partial class RunspaceWorkspaceView : UserControl
         else if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab))
             RestoreConsoleViewport();
         if (e.PropertyName == nameof(RunspaceTabViewModel.HelpContent)) ResetHelpArticleScroll();
+        if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab))
+        {
+            if (_trackedRunspace?.SelectedWorkspaceTab == RunspaceWorkspaceTab.Help)
+                ResetHelpArticleScroll(force: true);
+            else
+                HelpSectionsButton.Flyout?.Hide();
+        }
         UpdateResultsFindContext(e.PropertyName);
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
         {
@@ -830,19 +837,6 @@ public partial class RunspaceWorkspaceView : UserControl
             block.IsExpanded = !block.IsExpanded;
             BringSelectedTranscriptBlockIntoView();
             e.Handled = true;
-        }
-    }
-
-    private async void OnHelpRelatedLinkClick(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainWindowViewModel viewModel || sender is not Control control)
-        {
-            return;
-        }
-
-        if (control.Tag is string uri && !string.IsNullOrWhiteSpace(uri))
-        {
-            await viewModel.OpenHelpLinkCommand.ExecuteAsync(uri).ConfigureAwait(true);
         }
     }
 
