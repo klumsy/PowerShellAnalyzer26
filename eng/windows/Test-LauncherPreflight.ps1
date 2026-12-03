@@ -75,5 +75,15 @@ try {
     Write-Output 'Windows launcher names missing dependencies and detects a broken embedded engine without opening a window.'
 }
 finally {
-    if (Test-Path -LiteralPath $sandbox) { Remove-Item -LiteralPath $sandbox -Recurse -Force }
+    # Windows can retain a native image handle briefly after the verified child exits.
+    for ($attempt = 0; (Test-Path -LiteralPath $sandbox); $attempt++) {
+        try {
+            Remove-Item -LiteralPath $sandbox -Recurse -Force
+            break
+        }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }

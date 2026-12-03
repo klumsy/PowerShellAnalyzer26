@@ -81,12 +81,24 @@ internal sealed class SmokeApp(SmokeRun run) : WorkbenchApp
         window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
         {
             var code = await run.ExecuteAsync(window);
+            try
+            {
+                // OnClosed also disposes the model, but an explicit desktop shutdown can
+                // end the dispatcher before that asynchronous cleanup releases the profile.
+                if (window.DataContext is MainWindowViewModel model)
+                    await model.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (Exception error)
+            {
+                run.ReportShutdownFailure(error);
+                code = 1;
+            }
             desktop.Shutdown(code);
         });
     }
 }
 
-internal sealed class SmokeRun(string reportDirectory, string scratch)
+internal sealed partial class SmokeRun(string reportDirectory, string scratch)
 {
     private const string InitialOutput = "psa-native-42-Core-FileSystem";
     private const string HtmlDom = "document.getElementById('psa-native-reading')?.textContent ?? ''";
@@ -267,6 +279,8 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
             Peer<IInvokeProvider>(FindByName<Button>(summary, "SummaryClose")).Invoke();
             await WaitUntilAsync(() => !summary.IsVisible);
 
+            await VerifyInspectorLayoutAsync(window);
+
             Stage("Browse recorded output without replacing the live results");
             var liveResults = runspace.GroupedResultsTreeSource;
             window.FindControl<MenuItem>("OutputHistoryMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -418,6 +432,9 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
                 throw new InvalidOperationException("The dependency preamble changed the original diagnostic coordinates.");
             await CaptureAsync(window, "native-versioned-dependency-diagnostic.png");
             _report["VersionedDependencyDiagnostics"] = new { issue.Line, issue.Column, issue.StartOffset, SyntaxOnly = true };
+
+            await VerifyOwnedDebuggerAsync(window, vm);
+
             _report["Status"] = "Passed";
             Stage("Complete");
             return 0;
@@ -481,6 +498,14 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
     private void WriteReport() => File.WriteAllText(Path.Combine(reportDirectory, "desktop-smoke.json"),
         JsonSerializer.Serialize(_report, new JsonSerializerOptions { WriteIndented = true }));
 
+    internal void ReportShutdownFailure(Exception error)
+    {
+        _report["Status"] = "Failed";
+        _report["ShutdownError"] = error.ToString();
+        WriteReport();
+        Console.Error.WriteLine($"Desktop smoke cleanup failed: {error.Message}");
+    }
+
     private async Task CaptureAsync(Window window, string name)
     {
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
@@ -495,7 +520,7 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
     private static T FindById<T>(Window window, string id) where T : Control => window.GetVisualDescendants().OfType<T>()
         .Single(control => AutomationProperties.GetAutomationId(control) == id && control.IsEffectivelyVisible);
 
-    private static T FindByName<T>(Window window, string name) where T : Control => window.GetVisualDescendants().OfType<T>()
+    private static T FindByName<T>(Control root, string name) where T : Control => root.GetVisualDescendants().OfType<T>()
         .Single(control => control.Name == name && control.IsEffectivelyVisible);
 
     private static T Peer<T>(Control control) where T : class => ControlAutomationPeer.CreatePeerForElement(control).GetProvider<T>()
@@ -511,12 +536,13 @@ internal sealed class SmokeRun(string reportDirectory, string scratch)
         if (!args.Handled) throw new InvalidOperationException($"Workbench keybinding {key} was not enabled.");
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
+    private static async Task WaitUntilAsync(Func<bool> condition, Func<string>? failure = null)
     {
         var timer = Stopwatch.StartNew();
         while (!condition())
         {
-            if (timer.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("The expected workbench state did not arrive.");
+            if (timer.Elapsed > TimeSpan.FromSeconds(10))
+                throw new TimeoutException(failure?.Invoke() ?? "The expected workbench state did not arrive.");
             await Task.Delay(50);
         }
     }

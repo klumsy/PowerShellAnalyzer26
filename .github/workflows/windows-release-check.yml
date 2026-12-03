@@ -56,9 +56,9 @@ jobs:
           -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64"
           -ReportDirectory TestResults/windows-release/native
 
-      - name: Exercise debugger, Watch and WebView on the Windows backend
+      - name: Exercise Properties, both debuggers and WebView on the Windows backend
         if: always() && !cancelled() && steps.publish.outcome == 'success'
-        timeout-minutes: 4
+        timeout-minutes: 5
         env:
           AVALONIA_TELEMETRY_OPTOUT: '1'
           PSExecutionPolicyPreference: RemoteSigned
