@@ -51,7 +51,7 @@ public sealed partial class PowerShellSession
                 return snapshot;
             var scalar = CanEditDebuggerLocal(variable, local);
             var collection = CaptureDebuggerLocalCollection(variable, local);
-            if (!scalar && collection is null) return snapshot;
+            if (!scalar && collection is null && snapshot.CapturedStructure?.HasSettableMembers != true) return snapshot;
             var editable = snapshot with { CanSetValue = scalar, CanEditCollection = collection is not null };
             slots.Add(editable, new(variable, collection, collection is null ? null : local.RawValue));
             return editable;

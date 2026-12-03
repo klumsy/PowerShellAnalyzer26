@@ -61,12 +61,14 @@ public sealed partial class OwnedScriptDebuggerUiTests
         var tree = UiTestHost.FindRequiredDescendant<TreeView>(content, "OwnedDebugCapturedMembers");
         var transfer = UiTestHost.FindRequiredDescendant<Button>(content,
             pin ? "OwnedDebugPinLocalMemberWatch" : "OwnedDebugAddLocalMemberWatch");
+        var edit = UiTestHost.FindRequiredDescendant<Button>(content, "OwnedDebugSetLocalMember");
 
         await OpenReadingAsync("Inner relay");
         var probe = Assert.Single(debugger.SelectedLocal!.Structure!.Members, member => member.Name == "Probe");
         Assert.Equal("Not read", probe.Value);
         ClickInRoot(await FindMemberAsync(probe));
         Assert.False(transfer.IsEnabled);
+        Assert.False(edit.IsEffectivelyVisible);
         await SelectStatusAsync();
         var popup = TopLevel.GetTopLevel(tree)!;
         popup.KeyPress(Key.C, RawInputModifiers.Control, PhysicalKey.C, null);
@@ -89,6 +91,7 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Equal(stop, debugger.StopId);
         await OpenReadingAsync("Outer relay");
         Assert.DoesNotContain(debugger.SelectedLocal!.Structure!.Members, member => member.Name == "Probe");
+        Assert.False(edit.IsEffectivelyVisible);
         var callerPopup = TopLevel.GetTopLevel(tree)!;
         callerPopup.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         await UiTestHost.WaitForAsync(() => !flyout.IsOpen && locals.IsKeyboardFocusWithin);

@@ -47,9 +47,8 @@ public sealed partial class PowerShellSession
                     if (path == CapturedPropertyPath.Property(parentPath, child.Name) &&
                         ReadCollectionNote(container, child.Name) is { } note)
                     {
-                        if (steps.Count != 0 && IsDebuggerEditableScalar(raw.GetType()) && note.Value is { } current &&
-                            current.GetType() == raw.GetType() && SameNestedScalar(raw, current) && FormatNestedNote(raw) is { } value &&
-                            TryParseDebuggerScalar(value, raw.GetType(), out var roundTrip) && SameNestedScalar(raw, roundTrip))
+                        if (steps.Count != 0 && GetStoredNoteLiteral(raw) is { } value && note.Value is { } current &&
+                            current.GetType() == raw.GetType() && SameNestedScalar(raw, current))
                         {
                             candidates.TryAdd(path, new(container, note, raw, value, steps.ToArray()));
                             projected = child with { CanEditNestedNote = true };
@@ -152,7 +151,11 @@ public sealed partial class PowerShellSession
         _ => FormatCollectionItem(value)
     };
 
-    private static bool SameNestedScalar(object original, object? current) => (original, current) switch
+    internal static string? GetStoredNoteLiteral(object value) => IsDebuggerEditableScalar(value.GetType()) &&
+        FormatNestedNote(value) is { } text && TryParseDebuggerScalar(text, value.GetType(), out var roundTrip) &&
+        SameNestedScalar(value, roundTrip) ? text : null;
+
+    internal static bool SameNestedScalar(object original, object? current) => (original, current) switch
     {
         (decimal a, decimal b) => decimal.GetBits(a).AsSpan().SequenceEqual(decimal.GetBits(b)),
         _ => SameEditableScalar(original, current)

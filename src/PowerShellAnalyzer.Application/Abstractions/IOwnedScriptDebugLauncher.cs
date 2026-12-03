@@ -52,6 +52,15 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
 
     void DiscardLocalCollection(InspectorCollectionEditDraft draft) { }
 
+    Task<InspectorNestedNoteDraft?> OpenLocalNoteAsync(long stopId, int frameIndex, DebugVariableInfo local,
+        DebugCapturedLocalMember member, CancellationToken cancellationToken) => Task.FromResult<InspectorNestedNoteDraft?>(null);
+
+    Task<DebuggerLocalEditResult> ApplyLocalNoteAsync(InspectorNestedNoteDraft draft, string literal,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(new DebuggerLocalEditResult(false, "This debugger does not support editing local properties."));
+
+    void DiscardLocalNote(InspectorNestedNoteDraft draft) { }
+
     // A started evaluation reports its transcript and terminal boundary on Events.
     Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(false);

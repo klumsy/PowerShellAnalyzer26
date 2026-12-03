@@ -10,16 +10,19 @@ namespace PowerShellAnalyzer.PowerShell;
 public sealed partial class PowerShellSession
 {
     private static IReadOnlyList<DebugVariableInfo> ProjectDebuggerLocals(IReadOnlyList<DebugVariableInfo> locals,
-        DebuggerLocalStructureCapture? capture, bool readOnly) => !readOnly && capture is null
-        ? locals : locals.Select(local => ProjectLocal(local, capture, readOnly)).ToArray();
+        DebuggerLocalStructureCapture? capture, bool readOnly, Dictionary<string, PSVariable>? editableScope) =>
+        !readOnly && capture is null ? locals : locals.Select(local => ProjectLocal(local, capture, readOnly, editableScope)).ToArray();
 
-    private static DebugVariableInfo ProjectLocal(DebugVariableInfo local, DebuggerLocalStructureCapture? capture, bool readOnly)
+    private static DebugVariableInfo ProjectLocal(DebugVariableInfo local, DebuggerLocalStructureCapture? capture, bool readOnly,
+        Dictionary<string, PSVariable>? editableScope)
     {
         if (DebuggerLocalPreview.TryGetScalarSnapshot(local.RawValue, out var scalar))
             return readOnly ? local with { RawValue = scalar } : local;
 
         var sensitive = SensitiveOutputDisplay.GetMarker(local.RawValue);
-        var structure = sensitive is null ? capture?.Capture(local.RawValue) : null;
+        var captureEditableNotes = editableScope?.TryGetValue(local.Name, out var variable) == true &&
+            IsUnrestrictedLocal(variable) && HasEditableLocalIdentity(variable) && ReferenceEquals(variable.Value, local.RawValue);
+        var structure = sensitive is null ? capture?.Capture(local.RawValue, captureEditableNotes) : null;
         // Keep the workbench's inspector/edit identity. The private window gets detached data only.
         return readOnly ? local with
         {

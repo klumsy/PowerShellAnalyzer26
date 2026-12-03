@@ -12,6 +12,11 @@ public sealed partial class OwnedScriptDebuggerViewModel
     internal LocalEdit? CaptureLocalEdit() => CanEditLocal && GetLocalCapture() is { } capture &&
         _invocation is { } invocation && capture.Local.EditableValue is { } value ? new(invocation, capture, value) : null;
 
+    internal LocalEdit? CaptureLocalMemberEdit(LocalCapture capture, DebugCapturedLocalMember member) =>
+        CanResume && !IsWatchPaneOpen && _invocation is { } invocation && capture.Frame is { IsActive: true, Index: 0 } &&
+        capture.IsSameCapture(GetLocalCapture()) && member.CanSetValue && capture.Local.CapturedVariable is { } local &&
+        local.CapturedStructure?.ContainsMember(member) == true ? new(invocation, capture, local) : null;
+
     internal bool OwnsLocalEdit(LocalEdit edit) => ReferenceEquals(_invocation, edit.Invocation) &&
         !IsWatchPaneOpen && edit.Capture.IsSameCapture(GetLocalCapture());
 
@@ -29,6 +34,14 @@ public sealed partial class OwnedScriptDebuggerViewModel
     {
         if (!CanEditLocal || !OwnsLocalEdit(edit)) return "The paused collection is no longer selected.";
         var result = await edit.Invocation.ApplyLocalCollectionAsync(draft, submission, token);
+        return PublishLocalEdit(edit, result);
+    }
+
+    internal async Task<string?> ApplyLocalNoteAsync(LocalEdit edit, InspectorNestedNoteDraft draft, string text,
+        CancellationToken token)
+    {
+        if (!CanResume || !OwnsLocalEdit(edit)) return "The paused property is no longer selected.";
+        var result = await edit.Invocation.ApplyLocalNoteAsync(draft, text, token);
         return PublishLocalEdit(edit, result);
     }
 

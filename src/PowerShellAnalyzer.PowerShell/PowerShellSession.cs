@@ -2311,6 +2311,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 _completionDebugStop = null;
                 _ownedWatchScopes = null;
                 _debuggerLocalEditSlots = null;
+                _ownedLocalNotes = null;
+                _ownedLocalNoteDrafts.Clear();
                 _ownedLocalCollectionDrafts.Clear();
                 _attachedStopDebugger = null;
                 _attachedCallbackExit = null;
@@ -2494,18 +2496,28 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 frame.ScriptLineNumber,
                 frame.Position?.StartColumnNumber ?? eventArgs.InvocationInfo.OffsetInLine,
                 frame.GetScriptLocation(),
-                ProjectDebuggerLocals(locals, verifiedScopes[index] ? localStructure : null, readOnlySnapshot || attachedDebugger is not null))
+                [])
                 { DataTips = dataTips, HasVerifiedLocalScope = verifiedScopes[index] });
         }
 
         MarkHostCallStackFrames(attachedDebugger, callStack, callStackFrames);
         var activeFrameIndex = FindActiveFrameIndex(callStackFrames, eventArgs);
+        // Only the verified active owned frame contributes write capabilities to the detached tree.
+        var ownsEditableScope = activeFrameIndex == 0 && activeScope is not null &&
+            !callStackFrames[0].IsHostInfrastructure && OwnsEditableLocalScope(callStack[0]);
+        var editableScope = ownsEditableScope && ownedWatchScopes is not null
+            ? activeScope!.ToDictionary(variable => variable.Name, StringComparer.OrdinalIgnoreCase) : null;
+        for (var index = 0; index < callStackFrames.Count; index++)
+        {
+            var projected = ProjectDebuggerLocals(frameLocals[index], verifiedScopes[index] ? localStructure : null,
+                readOnlySnapshot || attachedDebugger is not null, index == 0 ? editableScope : null);
+            callStackFrames[index] = callStackFrames[index] with { Locals = projected };
+        }
         Dictionary<DebugVariableInfo, DebuggerLocalEditSlot>? localEditSlots = null;
-        if ((!readOnlySnapshot || ownedWatchScopes is not null) && activeFrameIndex == 0 && activeScope is not null &&
-            OwnsEditableLocalScope(callStack[0]))
+        if (ownsEditableScope && (!readOnlySnapshot || ownedWatchScopes is not null))
         {
             localEditSlots = new(ReferenceEqualityComparer.Instance);
-            var editableLocals = CaptureEditableDebuggerLocals(activeScope, frameLocals[0], callStackFrames[0].Locals, localEditSlots);
+            var editableLocals = CaptureEditableDebuggerLocals(activeScope!, frameLocals[0], callStackFrames[0].Locals, localEditSlots);
             callStackFrames[0] = callStackFrames[0] with { Locals = editableLocals };
         }
         var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Length
@@ -2525,6 +2537,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         {
             _debugVariableValues = values;
             _debuggerLocalEditSlots = localEditSlots;
+            _ownedLocalNotes = editableScope is null ? null : localStructure.EditableNotes;
         }
 
         return new DebugStopInfo(

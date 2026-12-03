@@ -79,6 +79,15 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
 
         public void DiscardLocalCollection(InspectorCollectionEditDraft draft) => session.DiscardOwnedLocalCollection(lease, draft);
 
+        public Task<InspectorNestedNoteDraft?> OpenLocalNoteAsync(long stopId, int frameIndex, DebugVariableInfo local,
+            DebugCapturedLocalMember member, CancellationToken cancellationToken) =>
+            session.OpenOwnedLocalNoteAsync(lease, stopId, frameIndex, local, member, cancellationToken);
+
+        public Task<DebuggerLocalEditResult> ApplyLocalNoteAsync(InspectorNestedNoteDraft draft, string literal,
+            CancellationToken cancellationToken) => session.ApplyOwnedLocalNoteAsync(lease, draft, literal, cancellationToken);
+
+        public void DiscardLocalNote(InspectorNestedNoteDraft draft) => session.DiscardOwnedLocalNote(lease, draft);
+
         public Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
             lease.TryEvaluateConsoleAsync(request, cancellationToken);
 

@@ -11,6 +11,106 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class OwnedDebugInvocationIntegrationTests
 {
+    [Theory]
+    [InlineData("$relay.Banks[0] = [ordered]@{ 'east/relay' = $savedStation }")]
+    [InlineData("$relay.Banks[0]['east/relay'] = [pscustomobject]@{ Reading = 42 }")]
+    [InlineData("$savedStation.PSObject.Properties.Remove('Reading'); $savedStation | Add-Member NoteProperty Reading 42")]
+    public async Task OwnedNestedLocalNoteEditsOnlyTheCapturedStoredProperty(string replaceStorage)
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        using var script = new Script("""
+            function Read-Station {
+                $savedStation = [pscustomobject]@{ Reading = 41 }
+                $savedStation | Add-Member ScriptProperty Probe { $script:reads++; throw 'Unexpected getter' }
+                $relay = [pscustomobject]@{ Label = 'Station east'; Banks = @([ordered]@{ 'east/relay' = $savedStation }) }
+                $sameRelay = $relay
+                Set-Variable -Name lockedRelay -Option ReadOnly -Value $relay
+                $relay.Banks[0]['east/relay'].Reading
+                $savedStation.Reading
+            }
+            $script:reads = 0
+            $relay = [pscustomobject]@{ Label = 'Caller' }
+            Read-Station
+            $script:reads
+            """);
+        await using var session = new PowerShellSession("owned-note-edit");
+        var invocation = Prepare(session, script, new(7));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        Assert.Equal(7, stop.Line);
+        const string suffix = ".Banks[0]['east/relay'].Reading";
+        var row = Local(stop, "relay");
+        var member = Find(row, suffix);
+        Assert.True(member.CanSetValue);
+        Assert.Null(row.RawValue);
+        Assert.False(Find(row, ".Banks[0]['east/relay']").CanSetValue);
+        var caller = Assert.Single(stop.CallStack, frame => frame.Line == 12);
+        var callerRelay = Assert.Single(caller.Locals, local => local.Name == "relay");
+        Assert.False(Find(callerRelay, ".Label").CanSetValue);
+        Assert.False(Find(Local(stop, "lockedRelay"), suffix).CanSetValue);
+        var probe = Assert.Single(Find(row, ".Banks[0]['east/relay']").Children, child => child.Name == "Probe");
+        Assert.Equal("Not read", probe.Value);
+        Assert.False(probe.CanSetValue);
+        Assert.Null(await Open(row, member, caller.Index));
+        Assert.Null(await Open(row with { }, member));
+        Assert.Null(await Open(row, member with { }));
+        Assert.Null(await Open(Local(stop, "sameRelay"), member));
+        Assert.Null(await Open(row, probe));
+
+        var draft = Assert.IsType<InspectorNestedNoteDraft>(await Open(row, member));
+        Assert.Equal(("$relay" + suffix, "Int32", "41", true), (draft.Path, draft.TypeName, draft.Text, draft.IsPausedLocal));
+        Assert.False((await Apply(draft with { }, "42")).WasApplied);
+        Assert.Contains("Int32", (await Apply(draft, "6 * 7")).Error);
+        Assert.Equal("41", await Watch());
+        var result = await Apply(draft, "42");
+        Assert.True(result.WasApplied, result.Error);
+        var refreshed = Assert.IsType<DebugStopInfo>(result.RefreshedStop);
+        Assert.Equal(stop.StopId, refreshed.StopId);
+        Assert.Equal("41", member.Value);
+        Assert.Equal("42", Find(Local(refreshed, "relay"), suffix).Value);
+        Assert.Equal("42", await Watch());
+        Assert.Null(await Open(row, member));
+
+        var live = Local(refreshed, "relay");
+        var refreshedMember = Find(live, suffix);
+        var stale = Assert.IsType<InspectorNestedNoteDraft>(await Open(live, refreshedMember));
+        var label = Find(live, ".Label");
+        var canceled = Assert.IsType<InspectorNestedNoteDraft>(await Open(live, label));
+        session.DiscardOwnedLocalNote(lease, canceled);
+        Assert.False((await Apply(canceled, "changed")).WasApplied);
+        var resumeDraft = Assert.IsType<InspectorNestedNoteDraft>(await Open(live, label));
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, 0, replaceStorage);
+        Assert.True(await lease.TryEvaluateConsoleAsync(request, token));
+        Assert.Equal(OwnedDebuggerConsoleEventKind.Completed, (await ReadImmediateAsync(events, request, token))[^1].Kind);
+        Assert.Equal("42", await Watch());
+        Assert.Contains("changed", (await Apply(stale, "43")).Error);
+        Assert.Null(await Open(live, refreshedMember));
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+        var next = await ReadStopAsync(events, token);
+        Assert.NotEqual(stop.StopId, next.StopId);
+        Assert.False((await Apply(resumeDraft, "changed")).WasApplied);
+        Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
+        var completed = await FinishAsync(events, token);
+        Assert.Empty(completed.Errors);
+        Assert.Equal(new object[] { 42, 42, 0 }, completed.OutputObjects);
+
+        static DebugVariableInfo Local(DebugStopInfo capture, string name) => Assert.Single(capture.Locals, local => local.Name == name);
+        static DebugCapturedLocalMember Find(DebugVariableInfo local, string path) =>
+            Assert.Single(Flatten(Assert.IsType<DebugCapturedLocalStructure>(local.CapturedStructure).Members), node => node.WatchSuffix == path);
+        static IEnumerable<DebugCapturedLocalMember> Flatten(IReadOnlyList<DebugCapturedLocalMember> nodes) =>
+            nodes.SelectMany(node => Flatten(node.Children).Prepend(node));
+        Task<InspectorNestedNoteDraft?> Open(DebugVariableInfo local, DebugCapturedLocalMember node, int frame = 0) =>
+            session.OpenOwnedLocalNoteAsync(lease, stop.StopId, frame, local, node, token);
+        Task<DebuggerLocalEditResult> Apply(InspectorNestedNoteDraft edit, string value) =>
+            session.ApplyOwnedLocalNoteAsync(lease, edit, value, token);
+        async Task<string?> Watch() => (await lease.TryReadWatchAsync(stop.StopId, 0, "$sameRelay" + suffix,
+            DebuggerWatchEvaluationMode.Automatic, token, default))?.Text;
+    }
+
     [Fact]
     public async Task CallerImmediateCompletesTheSelectedFramesCommandsAndExactParameterSpans()
     {

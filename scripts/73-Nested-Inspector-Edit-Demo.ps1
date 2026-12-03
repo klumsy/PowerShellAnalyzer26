@@ -35,6 +35,8 @@ function Invoke-StationReview {
     # Set a breakpoint on the next line and press F5. Pin $station.Relays[0].Timeout.
     # Select station in Locals, switch to Properties, and expand Relays and [0].
     # Edit Timeout with the pencil, then Continue to see the new value below.
+    # In the private debugger, copy that breakpoint and choose Locals > View Value.
+    # Expand Relays and [0], select Timeout, then click Set Value.
     $appliedTimeout = $station.Relays[0].Timeout
     [pscustomobject]@{
         Station = $station.Name

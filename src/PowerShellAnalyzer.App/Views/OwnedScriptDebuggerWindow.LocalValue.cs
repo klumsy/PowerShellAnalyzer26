@@ -42,15 +42,49 @@ public partial class OwnedScriptDebuggerWindow
         if (_retireOwnedLocalEditor is not null || !IsVisible || _debuggerOwner is not { } owner || owner.CaptureLocalEdit() is not { } edit ||
             !ReferenceEquals(OwnedDebugLocals.SelectedItem, edit.Capture.Local)) return;
 
+        await ShowOwnedLocalEditorAsync(owner, edit, OwnedDebugSetLocalButton);
+    }
+
+    private async void OnSetOwnedLocalMemberClick(object? sender, RoutedEventArgs e)
+    {
+        if (_retireOwnedLocalEditor is not null || !_ownedLocalValueFlyout.IsOpen ||
+            _ownedLocalValue is not { } presentation || !IsCurrent(presentation) ||
+            GetOwnedLocalMembersTree()?.SelectedItem is not DebugCapturedLocalMember member ||
+            presentation.Owner.CaptureLocalMemberEdit(presentation.Capture, member) is not { } edit) return;
+
+        await ShowOwnedLocalEditorAsync(presentation.Owner, edit, OwnedDebugViewLocalButton, member);
+    }
+
+    private async Task ShowOwnedLocalEditorAsync(OwnedScriptDebuggerViewModel owner, OwnedScriptDebuggerViewModel.LocalEdit edit,
+        Control focusReturn, DebugCapturedLocalMember? member = null)
+    {
         using var lifetime = new CancellationTokenSource();
         InspectorCollectionEditDraft? draft = null;
+        InspectorNestedNoteDraft? note = null;
         Window? editor = null;
         _ownedLocalValueFlyout.Hide();
         _retireOwnedLocalEditor = Retire;
         owner.PropertyChanged += OnContextChanged;
         try
         {
-            if (edit.Value.CanEditCollection)
+            if (member is not null)
+            {
+                note = await edit.Invocation.OpenLocalNoteAsync(edit.Capture.Frame.StopId, edit.Capture.Frame.Index,
+                    edit.Value, member, lifetime.Token);
+                if (lifetime.IsCancellationRequested || !owner.OwnsLocalEdit(edit)) return;
+                if (note is null)
+                {
+                    owner.ReportLocalEditUnavailable(edit, "The paused property is no longer current. Step to refresh Locals.");
+                    return;
+                }
+                var reviewed = note;
+                editor = new DebuggerLocalValueWindow(reviewed, async (text, token) =>
+                {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
+                    return await owner.ApplyLocalNoteAsync(edit, reviewed, text, linked.Token);
+                });
+            }
+            else if (edit.Value.CanEditCollection)
             {
                 draft = await edit.Invocation.OpenLocalCollectionAsync(edit.Capture.Frame.StopId, edit.Capture.Frame.Index, edit.Value, lifetime.Token);
                 if (lifetime.IsCancellationRequested || !owner.OwnsLocalEdit(edit)) return;
@@ -86,9 +120,10 @@ public partial class OwnedScriptDebuggerWindow
             owner.PropertyChanged -= OnContextChanged;
             _retireOwnedLocalEditor = null;
             if (draft is not null) edit.Invocation.DiscardLocalCollection(draft);
+            if (note is not null) edit.Invocation.DiscardLocalNote(note);
             if (!lifetime.IsCancellationRequested && IsVisible && ReferenceEquals(_debuggerOwner, owner) && owner.StopId == edit.Capture.Frame.StopId &&
-                OwnedDebugSetLocalButton.IsEffectivelyEnabled)
-                OwnedDebugSetLocalButton.Focus();
+                focusReturn.IsEffectivelyEnabled && focusReturn.IsEffectivelyVisible)
+                focusReturn.Focus();
         }
 
         void OnContextChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
@@ -195,12 +230,15 @@ public partial class OwnedScriptDebuggerWindow
 
     private void SyncOwnedLocalMemberActions(LocalValuePresentation presentation)
     {
-        var enabled = IsCurrent(presentation) && GetOwnedLocalMembersTree()?.SelectedItem is DebugCapturedLocalMember member &&
-            presentation.Owner.CanWatchLocalMember(presentation.Capture, member);
-        foreach (var button in _ownedLocalValueContent.GetVisualDescendants().OfType<Button>().Where(button =>
-            button.Name is "OwnedDebugAddLocalMemberWatch" or "OwnedDebugPinLocalMemberWatch"))
+        var member = GetOwnedLocalMembersTree()?.SelectedItem as DebugCapturedLocalMember;
+        var current = IsCurrent(presentation);
+        foreach (var button in _ownedLocalValueContent.GetVisualDescendants().OfType<Button>())
         {
-            button.IsEnabled = enabled;
+            if (button.Name is "OwnedDebugAddLocalMemberWatch" or "OwnedDebugPinLocalMemberWatch")
+                button.IsEnabled = current && member is not null && presentation.Owner.CanWatchLocalMember(presentation.Capture, member);
+            else if (button.Name == "OwnedDebugSetLocalMember")
+                button.IsVisible = button.IsEnabled = current && member is not null &&
+                    presentation.Owner.CaptureLocalMemberEdit(presentation.Capture, member) is not null;
         }
     }
 

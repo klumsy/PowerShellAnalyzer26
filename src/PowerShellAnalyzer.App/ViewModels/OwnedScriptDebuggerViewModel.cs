@@ -618,7 +618,8 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             {
                 Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null,
                 Structure = structure,
-                EditableValue = verified && (item.CanSetValue || item.CanEditCollection) ? item : null
+                CapturedVariable = verified && (item.CanSetValue || item.CanEditCollection || structure?.HasSettableMembers == true)
+                    ? item : null
             };
         }).ToArray();
 
@@ -799,7 +800,9 @@ public sealed partial class OwnedScriptDebuggerViewModel(
     {
         public DebugVariableChange? Change { get; init; }
         public DebugCapturedLocalStructure? Structure { get; init; }
-        internal DebugVariableInfo? EditableValue { get; init; }
+        internal DebugVariableInfo? CapturedVariable { get; init; }
+        internal DebugVariableInfo? EditableValue =>
+            CapturedVariable is { CanSetValue: true } or { CanEditCollection: true } ? CapturedVariable : null;
         public bool HasCapturedMembers => Structure is { Members.Count: > 0 };
         public bool HasChange => Change is not null;
         public bool HasPreviousValue => Change is { IsNew: false };
