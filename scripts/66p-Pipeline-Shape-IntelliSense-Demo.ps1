@@ -33,3 +33,28 @@ $relaySummary = @(
 # Before running, try Ctrl+Space after Lat in the quoted member name.
 $relaySummary[0].'Latency seconds'
 #endregion
+
+#region @3 Map relay readings into a new object shape
+$rawRelayReadings = @(
+    [pscustomobject]@{ Station = 'North relay'; LatencyMs = 28; BaselineMs = 40 }
+    [pscustomobject]@{ Station = 'Harbor pier'; LatencyMs = 64; BaselineMs = 40 }
+    [pscustomobject]@{ Station = 'Relay 07'; LatencyMs = 146; BaselineMs = 75 }
+)
+
+$relayBriefing = @(
+    $rawRelayReadings |
+        Select-Object -Property Station, @{ Name = 'Delay above baseline'; Expression = { $_.LatencyMs - $_.BaselineMs } } |
+        ForEach-Object -Process {
+            [pscustomobject]@{
+                Station = $_.Station
+                # Before running, try Ctrl+Space after Delay in the input field.
+                'Latency delta' = $_.'Delay above baseline'
+                Channel = 'Field telemetry'
+            }
+        } |
+        Sort-Object -Property 'Latency delta' -Descending
+)
+# Try Ctrl+Space after Latency here or in the Sort-Object argument above.
+$relayBriefing[0].'Latency delta'
+$relayBriefing
+#endregion

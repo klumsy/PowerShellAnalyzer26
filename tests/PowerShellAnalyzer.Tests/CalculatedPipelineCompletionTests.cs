@@ -17,6 +17,7 @@ public sealed class CalculatedPipelineCompletionTests
         $global:psaPipelineRows = @([pscustomobject]@{ Total = 5 })
         $global:psaProjectionRuns = 0
         Set-Alias psa-select Select-Object
+        Set-Alias psa-map ForEach-Object
         """;
 
     private const string Producer = """
@@ -24,6 +25,102 @@ public sealed class CalculatedPipelineCompletionTests
         """ + " ";
 
     private const string StoredProducer = Producer + "Sort-Object -Property Total | Select-Object -First 4";
+
+    private const string RecordBody = "{ [pscustomobject]@{ 'Psa Billing Total' = $( $global:psaProjectionRuns++; $_.Total ); Band = 'Passed' } }";
+
+    [Theory]
+    [InlineData("$psaPipelineRows | psa-map ", " | Sort-Object -Property Psa^Wrong", "PsaWrong")]
+    [InlineData("$mapped = $psaPipelineRows | psa-map -Process:", "\n$mapped[0].Psa^Wrong", "PsaWrong")]
+    [InlineData("($psaPipelineRows | psa-map -Process ", " | Sort-Object Band).Psa^Wrong", "PsaWrong")]
+    [InlineData("$psaPipelineRows | psa-map ", " | Where-Object { $_.'Psa^ Wrong' -gt 0 }", "'Psa Wrong'")]
+    public async Task CompletesRecordMapFieldsAcrossPipelineAndAssignedUses(string prefix, string suffix, string replaced)
+    {
+        await using var session = new PowerShellSession("pipeline-record-map");
+        await LoadAsync(session);
+        var (source, caret) = Unmark(prefix + RecordBody + suffix);
+        foreach (var results in new[]
+        {
+            await session.CompleteAsync(source, caret, Token),
+            await session.CompleteEditorAsync(source, caret, Token)
+        })
+        {
+            var field = Assert.Single(results, item => item.ListItemText == "Psa Billing Total");
+            Assert.Equal("'Psa Billing Total'", field.CompletionText);
+            Assert.Equal(replaced, source.Substring(field.ReplacementIndex, field.ReplacementLength));
+            Assert.True(await field.SourceDiskWitness!.IsCurrentAsync(Token));
+        }
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [Theory]
+    [InlineData("psa-map { [pscustomobject]@{ Band = $_.Psa^Wrong } }")]
+    [InlineData("psa-map -Process: { [pscustomobject]@{ Band = $PSItem.'Psa^ Wrong' } }")]
+    [InlineData("psa-map -Process { [pscustomobject]@{ Band = $_.Psa^Wrong * 2 } }")]
+    public async Task CompletesTheInputFieldInsideALiteralMapExpression(string map)
+    {
+        await using var session = new PowerShellSession("pipeline-record-map-input");
+        await LoadAsync(session);
+        var (source, caret) = Unmark(Producer + map);
+        foreach (var matches in new[] { await session.CompleteEditorAsync(source, caret, Token), await session.CompleteAsync(source, caret, Token) })
+        {
+            var field = Assert.Single(matches, item => item.ListItemText == "Psa Invoice Total");
+            Assert.Equal("'Psa Invoice Total'", field.CompletionText);
+            Assert.True(await field.SourceDiskWitness!.IsCurrentAsync(Token));
+        }
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [Theory]
+    [InlineData("$psaPipelineRows | psa-map -Begin { 0 } -Process { [pscustomobject]@{ PsaMapField = 1 } } | Sort-Object -Property Psa^")]
+    [InlineData("$psaPipelineRows | psa-map { 0; [pscustomobject]@{ PsaMapField = 1 } } | Sort-Object -Property Psa^")]
+    [InlineData("$psaPipelineRows | psa-map { [pscustomobject]@{ $key = 1; PsaMapField = 2 } } | Sort-Object -Property Psa^")]
+    [InlineData("$psaPipelineRows | psa-map { [pscustomobject]@{ PsaMapField = 1; PSObject = 2 } } | Sort-Object -Property Psa^")]
+    [InlineData("$psaPipelineRows | psa-map -Parallel { [pscustomobject]@{ PsaMapField = 1 } } | Sort-Object -Property Psa^")]
+    [InlineData("$psaPipelineRows | Sort-Object -Property { [pscustomobject]@{ PsaMapField = 1 } } | Sort-Object -Property Psa^")]
+    [InlineData("class pscustomobject {}\n$psaPipelineRows | psa-map { [pscustomobject]@{ PsaMapField = 1 } } | Sort-Object -Property Psa^")]
+    public async Task DoesNotInventFieldsForAnUnprovedRecordMap(string marked)
+    {
+        await using var session = new PowerShellSession("unproved-record-map");
+        await LoadAsync(session);
+        var (source, caret) = Unmark(marked);
+        var native = NativeRows(session, source, caret);
+        Assert.Equal(native, await session.CompleteEditorAsync(source, caret, Token));
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [Fact]
+    public async Task MapCompletionDoesNotReadPastAnEarlierEffectfulField()
+    {
+        await using var session = new PowerShellSession("record-map-input-scope");
+        await LoadAsync(session);
+        var (source, caret) = Unmark(Producer + "psa-map { [pscustomobject]@{ Earlier = $( $_ = 0 ); Band = $_.Psa^Wrong } }");
+        Assert.Equal(NativeRows(session, source, caret), await session.CompleteEditorAsync(source, caret, Token));
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [Fact]
+    public async Task RecordMapWitnessChecksAliasAndExactNativeFieldWithoutInvokingTheMap()
+    {
+        await using var session = new PowerShellSession("pipeline-record-map-binding");
+        await LoadAsync(session);
+        var (source, caret) = Unmark("$psaPipelineRows | psa-map " + RecordBody + " | Select-Object -ExpandProperty Psa^Wrong");
+        var field = Assert.Single(await session.CompleteEditorAsync(source, caret, Token), item => item.ListItemText == "Psa Billing Total");
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+        Assert.True(await field.SourceDiskWitness!.IsCurrentAsync(Token));
+
+        using var engine = System.Management.Automation.PowerShell.Create();
+        engine.Runspace = session.NativeRunspace;
+        var accepted = source[..field.ReplacementIndex] + field.CompletionText + source[(field.ReplacementIndex + field.ReplacementLength)..];
+        Assert.Equal(5, Assert.Single(engine.AddScript(accepted).Invoke<int>()));
+        Assert.False(engine.HadErrors);
+        Assert.Equal(1, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+
+        engine.Commands.Clear();
+        engine.AddScript("Set-Alias psa-map Where-Object -Scope Global").Invoke();
+        Assert.False(engine.HadErrors);
+        Assert.False(await field.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteAsync(source, caret, Token), item => item.ListItemText == "Psa Billing Total");
+    }
 
     [Theory]
     [InlineData("({0}).Psa^Typo", "PsaTypo")]
@@ -248,16 +345,33 @@ public sealed class CalculatedPipelineCompletionTests
         #endregion
         """, "editor-stored-pipeline-property.png");
 
-    private static async Task AssertBothSurfacesAsync(string marked, string? screenshot)
+    [AvaloniaFact]
+    public Task TabCompletesMappedFieldsOnBothSurfaces() => AssertBothSurfacesAsync("""
+        #region @3 Build the relay billing records
+        $billingRows = @(
+            $psaPipelineRows |
+                psa-map -Process {
+                    [pscustomobject]@{
+                        'Psa Billing Total' = $_.Total
+                        Band = 'Passed'
+                    }
+                } |
+                Sort-Object -Property Band
+        )
+        $billingRows[0].Psa^BillingTypo
+        #endregion
+        """, "editor-pipeline-record-map.png", "PsaBillingTypo", "'Psa Billing Total'");
+
+    private static async Task AssertBothSurfacesAsync(string marked, string? screenshot, string former = "PsaInvoiceTypo",
+        string insertion = "'Psa Invoice Total'")
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var session = Assert.IsType<PowerShellSession>(runspace.Session);
         await LoadAsync(session);
         var (text, caret) = Unmark(marked);
-        var start = text.IndexOf("PsaInvoiceTypo", StringComparison.Ordinal);
-        const string insertion = "'Psa Invoice Total'";
-        var expected = text[..start] + insertion + text[(start + "PsaInvoiceTypo".Length)..];
+        var start = text.IndexOf(former, StringComparison.Ordinal);
+        var expected = text[..start] + insertion + text[(start + former.Length)..];
         var expectedCaret = start + insertion.Length;
 
         var document = Assert.Single(shell.ViewModel.Documents);
@@ -286,7 +400,7 @@ public sealed class CalculatedPipelineCompletionTests
         var row = Assert.Single(runspace.CommandSuggestions).Item;
         Assert.Equal(insertion, row.CompletionText);
         Assert.Equal(start, row.ReplacementIndex);
-        Assert.Equal("PsaInvoiceTypo".Length, row.ReplacementLength);
+        Assert.Equal(former.Length, row.ReplacementLength);
         AcceptTab(shell);
         await UiTestHost.WaitForAsync(() => command.Text == expected);
         Assert.Equal(expectedCaret, command.CaretIndex);
