@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Run the batch launcher contract on Windows.' }
 
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).ProviderPath
-$sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa startup preflight ' + [Guid]::NewGuid().ToString('N'))
+$sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa startup preflight [' + [Guid]::NewGuid().ToString('N') + ']')
 $launcher = 'Start PowerShell Analyzer.cmd'
 $launcherPath = Join-Path $publish $launcher
 if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) {
@@ -75,7 +75,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $publish $missing) -Destination $target
     }
 
-    Copy-Item -Path (Join-Path $publish '*') -Destination $sandbox -Recurse -Force
+    foreach ($item in Get-ChildItem -LiteralPath $publish -Force) {
+        Copy-Item -LiteralPath $item.FullName -Destination $sandbox -Recurse -Force
+    }
     Invoke-Preflight 0 'bundled runtime check passed' '--check-runtime'
     Set-Content -LiteralPath (Join-Path $sandbox $utility) -Value 'this is not a PowerShell module manifest'
     Invoke-Preflight 0 'bundled startup files found'
