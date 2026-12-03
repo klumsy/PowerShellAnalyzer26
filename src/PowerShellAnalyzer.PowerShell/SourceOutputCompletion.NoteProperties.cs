@@ -12,7 +12,7 @@ internal static partial class SourceOutputCompletion
         AssignmentStatementAst? Literal = null, CommandAst[]? Mutations = null);
 
     private static AssignedOutput? ReadAssignedOutput(Ast use, VariableExpressionAst receiver, CommandAst[] stages,
-        Func<VariablePath, bool> hasLiveVariable)
+        Func<VariablePath, bool> hasLiveVariable, bool allowLiteral = false)
     {
         var mutations = new List<CommandAst>();
         if (CalculatedPipelineCompletion.FindPriorAssignment(use, receiver, hasLiveVariable, CollectMutation) is not { } assignment)
@@ -22,7 +22,8 @@ internal static partial class SourceOutputCompletion
         if (CalculatedPipelineCompletion.AssignedPipeline(assignment) is { } pipeline &&
             FromPipeline(pipeline, pipeline.PipelineElements.Count) is { } upstream)
             return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
-        if (LiteralInitializer(assignment) is null || mutations.Count == 0 && !stages.Any(command => ReadNoteArguments(command) is not null))
+        if (LiteralInitializer(assignment) is null || mutations.Count == 0 &&
+            (stages.Length == 0 || !allowLiteral && !stages.Any(command => ReadNoteArguments(command) is not null)))
             return null;
         var combined = writes.Concat(stages).ToArray();
         return new(combined[0], combined, receiver.VariablePath, assignment, writes);

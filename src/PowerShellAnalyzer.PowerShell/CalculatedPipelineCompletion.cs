@@ -253,9 +253,10 @@ internal static partial class CalculatedPipelineCompletion
         return FindArgumentUse(target, isMember: false);
     }
 
-    internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, ExpressionAst access)
+    internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, ExpressionAst access, bool namedVariable = false)
     {
-        if (!IsPipelineItem(variable)) return null;
+        if (!namedVariable && !IsPipelineItem(variable)) return null;
+        var tracked = namedVariable ? variable.VariablePath.UserPath : null;
 
         // Recognize the whole callback, not just the branch containing the caret.
         // A sibling expression may mutate the item before this property is read.
@@ -264,8 +265,9 @@ internal static partial class CalculatedPipelineCompletion
         {
             if (parent is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
                 { Background: false, PipelineElements.Count: 1 } pipeline }) continue;
-            if (FindSingleBodyArgument(pipeline) is { } callback && child is ExpressionAst body && IsPassiveExpression(body, 0))
+            if (FindSingleBodyArgument(pipeline) is { } callback && child is ExpressionAst body && IsPassiveExpression(body, 0, tracked))
             {
+                if (namedVariable) return FindArgumentUse(callback, isMember: true);
                 var calculated = FindCalculatedPropertyUse(callback, true);
                 var known = FindArgumentUse(callback, isMember: true) ?? FindSortKeyUse(callback);
                 return known is null ? calculated : known with { SelectorExpression = calculated?.SelectorExpression };
@@ -281,7 +283,7 @@ internal static partial class CalculatedPipelineCompletion
         var value = bodyPipeline;
         for (var depth = 0; depth < 8; depth++)
         {
-            if (value.Parent is not HashtableAst table || !IsVerifiedMapInput(table, value)) break;
+            if (value.Parent is not HashtableAst table || !IsVerifiedMapInput(table, value, tracked)) break;
             var record = table.Parent is ConvertExpressionAst cast ? cast : (ExpressionAst)table;
             if (record is ConvertExpressionAst conversion &&
                 !Names.Equals(conversion.Type.TypeName.FullName, "pscustomobject") &&
@@ -437,22 +439,28 @@ internal static partial class CalculatedPipelineCompletion
     private static ProjectedField[]? ReadRecordMap(CommandAst command) =>
         ReadRecordMapTable(command)?.KeyValuePairs.Select(pair => new ProjectedField(((StringConstantExpressionAst)pair.Item1).Value, false)).ToArray();
 
-    private static bool IsVerifiedMapInput(HashtableAst table, PipelineAst value)
+    private static bool IsVerifiedMapInput(HashtableAst table, PipelineAst value, string? tracked = null)
     {
-        // An earlier initializer can reassign the current pipeline item before this value is read.
+        // Earlier initializers must be passive. A named capture can be reused for multiple
+        // downstream rows, so its later initializers must not rebind it for the next row either.
+        var found = false;
         foreach (var (key, field) in table.KeyValuePairs)
         {
             if (key is not StringConstantExpressionAst literal || !SourceRecordOutput.IsStoredFieldName(literal.Value)) return false;
-            if (ReferenceEquals(field, value)) return true;
+            if (ReferenceEquals(field, value))
+            {
+                if (tracked is null) return true;
+                found = true;
+            }
             if (field is not PipelineAst { Background: false, PipelineElements:
                 [CommandExpressionAst { Redirections.Count: 0, Expression: var expression }] } ||
-                !IsPassiveExpression(expression, 0) && !SourceRecordOutput.IsInertLiteral(expression))
+                !IsPassiveExpression(expression, 0, tracked) && !SourceRecordOutput.IsInertLiteral(expression))
                 return false;
         }
-        return false;
+        return found;
     }
 
-    internal static bool TryReadSelectArguments(CommandAst command, out SelectArguments arguments)
+    internal static bool TryReadSelectArguments(CommandAst command, out SelectArguments arguments, CommandParameterAst? capture = null)
     {
         arguments = default;
         ExpressionAst? properties = null, exclude = null, expand = null;
@@ -475,12 +483,18 @@ internal static partial class CalculatedPipelineCompletion
                 if (parameter.Argument is not null) return false;
                 continue;
             }
-            if (name is not ("PROPERTY" or "EXCLUDEPROPERTY" or "EXPANDPROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST")) return false;
+            if (!ReferenceEquals(parameter, capture) &&
+                name is not ("PROPERTY" or "EXCLUDEPROPERTY" or "EXPANDPROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST")) return false;
             var value = parameter.Argument;
             if (value is null)
             {
                 if (++index >= elements.Count || elements[index] is CommandParameterAst || elements[index] is not ExpressionAst expression) return false;
                 value = expression;
+            }
+            if (ReferenceEquals(parameter, capture))
+            {
+                if (SourceOutputCompletion.ReadPipelineVariableName(value) is null) return false;
+                continue;
             }
             switch (name)
             {
@@ -507,6 +521,21 @@ internal static partial class CalculatedPipelineCompletion
             type == typeof(SortObjectCommand) && (CanPassThroughSyntax(command) ||
                 TryReadPropertySelectors(command, SortProperties, target: null));
 
+    internal static bool IsPipelineVariableBridge(Type type, CommandAst command)
+    {
+        if (type == typeof(SelectObjectCommand))
+            return TryReadSelectArguments(command, out var select) &&
+                (select.Properties is null or StringConstantExpressionAst ||
+                    select.Properties is ArrayLiteralAst list && list.Elements.All(item => item is StringConstantExpressionAst)) &&
+                (select.Exclude is null or StringConstantExpressionAst ||
+                    select.Exclude is ArrayLiteralAst exclusions && exclusions.Elements.All(item => item is StringConstantExpressionAst)) &&
+                (select.Expand is null || select.Expand is StringConstantExpressionAst && select.Properties is null);
+        if (type == typeof(WhereObjectCommand))
+            return ReadSingleArgument(command) is { Value: ScriptBlockExpressionAst body } filter &&
+                (filter.Parameter is null || Names.Equals(filter.Parameter, "FilterScript")) && IsPassiveStageArgument(body);
+        return type == typeof(SortObjectCommand) && TryReadPropertySelectors(command, SortProperties, target: null);
+    }
+
     private static bool CanPassThroughSyntax(CommandAst command) => !HasExplicitInput(command) && command.CommandElements.Skip(1).All(element => element switch
     {
         CommandParameterAst parameter => parameter.Argument is null || IsPassiveStageArgument(parameter.Argument),
@@ -529,28 +558,29 @@ internal static partial class CalculatedPipelineCompletion
         _ => IsPassiveExpression(value, 0)
     });
 
-    private static bool IsPassiveExpression(ExpressionAst expression, int depth) => depth < 12 && (expression switch
+    private static bool IsPassiveExpression(ExpressionAst expression, int depth, string? tracked = null) => depth < 12 && (expression switch
     {
         ConstantExpressionAst => true,
         VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable =>
             Names.Equals(variable.VariablePath.UserPath, "true") || Names.Equals(variable.VariablePath.UserPath, "false") ||
-            Names.Equals(variable.VariablePath.UserPath, "null"),
-        MemberExpressionAst or IndexExpressionAst => IsPipelineItemPath(expression, depth),
-        UnaryExpressionAst { TokenKind: TokenKind.Not or TokenKind.Exclaim } unary => IsPassiveExpression(unary.Child, depth + 1),
-        BinaryExpressionAst binary => IsPassiveExpression(binary.Left, depth + 1) && IsPassiveExpression(binary.Right, depth + 1),
-        ArrayLiteralAst array => array.Elements.All(value => IsPassiveExpression(value, depth + 1)),
+            Names.Equals(variable.VariablePath.UserPath, "null") || tracked is not null && Names.Equals(variable.VariablePath.UserPath, tracked),
+        MemberExpressionAst or IndexExpressionAst => IsPipelineItemPath(expression, depth, tracked),
+        UnaryExpressionAst { TokenKind: TokenKind.Not or TokenKind.Exclaim } unary => IsPassiveExpression(unary.Child, depth + 1, tracked),
+        BinaryExpressionAst binary => IsPassiveExpression(binary.Left, depth + 1, tracked) && IsPassiveExpression(binary.Right, depth + 1, tracked),
+        ArrayLiteralAst array => array.Elements.All(value => IsPassiveExpression(value, depth + 1, tracked)),
         ParenExpressionAst { Pipeline: PipelineAst { Background: false,
-            PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var inner }] } } => IsPassiveExpression(inner, depth + 1),
+            PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var inner }] } } => IsPassiveExpression(inner, depth + 1, tracked),
         _ => false
     });
 
-    private static bool IsPipelineItemPath(ExpressionAst expression, int depth) => depth < 12 && (expression switch
+    private static bool IsPipelineItemPath(ExpressionAst expression, int depth, string? tracked = null) => depth < 12 && (expression switch
     {
-        VariableExpressionAst item => IsPipelineItem(item),
+        VariableExpressionAst item => IsPipelineItem(item) || tracked is not null && !item.Splatted && item.VariablePath.IsUnqualified &&
+            Names.Equals(item.VariablePath.UserPath, tracked),
         MemberExpressionAst { Static: false, Member: StringConstantExpressionAst } field when field is not InvokeMemberExpressionAst =>
-            IsPipelineItemPath(field.Expression, depth + 1),
+            IsPipelineItemPath(field.Expression, depth + 1, tracked),
         IndexExpressionAst { Index: StringConstantExpressionAst or ConstantExpressionAst { Value: int and >= 0 } } index =>
-            IsPipelineItemPath(index.Target, depth + 1),
+            IsPipelineItemPath(index.Target, depth + 1, tracked),
         _ => false
     });
 

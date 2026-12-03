@@ -86,6 +86,10 @@ internal static partial class SourceOutputCompletion
                 ? new(new Shape.Record(input.Record, input.MaxRecords) { ExactRows = input.ExactRows }, "draft variable",
                     new HashSet<string>(Names), watchStockProducer([], slot.Variables, null)) : null;
         if (declaration is null) return null;
+        if (slot.PipelineVariable is { } captured &&
+            !slot.Stages.Contains(captured.Command) &&
+            (!ReferenceEquals(captured.Command, slot.Producer) || json is null))
+            return null;
         var witness = declaration.Witness;
         var shape = declaration.Shape;
         var groupedOutput = false;
@@ -101,6 +105,9 @@ internal static partial class SourceOutputCompletion
                 findConsumer(nameOfStage, IsSourceCommand) is not CmdletInfo stock)
                 return null;
             var isMutation = slot.Mutations?.Contains(stage) == true;
+            var captureOption = slot.PipelineVariable is { } pipelineCapture && ReferenceEquals(pipelineCapture.Command, stage)
+                ? pipelineCapture.Parameter : null;
+            if (captureOption is not null && stock.ImplementingType != typeof(SelectObjectCommand)) return null;
             if (stock.ImplementingType == typeof(AddMemberCommand))
             {
                 if (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
@@ -122,7 +129,7 @@ internal static partial class SourceOutputCompletion
             }
             else if (shape is Shape.Record input && stock.ImplementingType == typeof(SelectObjectCommand))
             {
-                if (!CalculatedPipelineCompletion.TryReadSelectArguments(stage, out var arguments) ||
+                if (!CalculatedPipelineCompletion.TryReadSelectArguments(stage, out var arguments, captureOption) ||
                     ApplyRecordSelection(input, arguments) is not { } selected) return null;
                 shape = selected with { ExactRows = null };
                 if (arguments is not { Properties: null, Exclude: null, Expand: null }) possibleNoteInputs = null;
@@ -161,9 +168,19 @@ internal static partial class SourceOutputCompletion
                 consumer.IsRecordMap && (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script)) ||
                 consumer.Command.GetCommandName() is not { } consumerName ||
                 findConsumer(consumerName, IsSourceCommand) is not CmdletInfo cmdlet ||
-                !CalculatedPipelineCompletion.SupportsShapeConsumer(cmdlet.ImplementingType, consumer))
+                !CalculatedPipelineCompletion.SupportsShapeConsumer(cmdlet.ImplementingType, consumer) ||
+                slot.PipelineVariable is not null &&
+                    cmdlet.ImplementingType != typeof(WhereObjectCommand) && cmdlet.ImplementingType != typeof(ForEachObjectCommand))
                 return null;
             witness = watchConsumer(witness, consumerName, cmdlet.ImplementingType);
+        }
+        if (slot.PipelineVariable is { } variableSlot)
+        {
+            foreach (var bridge in variableSlot.Bridges)
+            {
+                if (ResolvePipelineVariableBridge(bridge, findConsumer, IsSourceCommand) is not { } cmdlet) return null;
+                witness = watchConsumer(witness, bridge.GetCommandName()!, cmdlet.ImplementingType);
+            }
         }
 
         if (shape is Shape.GroupLookup lookup)
@@ -187,7 +204,8 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     IsMaterializedArray(slot.Producer) || maxRecords != 1))
                 return null;
-            var origin = addedNotes.Count > 0 ? "Note property output" : mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
+            var origin = slot.PipelineVariable is not null ? "Pipeline variable output" :
+                addedNotes.Count > 0 ? "Note property output" : mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
                 projectedOutput ? "Projected record output" : "Source record output";
             return ReadFieldCandidates(record, origin);
         }
@@ -217,7 +235,8 @@ internal static partial class SourceOutputCompletion
             if (ResolvePath(record, slot.Path) is not SourceRecordOutput.Fields fields ||
                 slot.IndexKey && !fields.IsDictionary) return null;
             // Native rows remain first for a draft. Never ask native completion to load a workspace module.
-            var rows = local && !slot.IndexKey ? readNative().Where(row => row.Kind is CompletionKind.Property or CompletionKind.Method &&
+            var rows = local && !slot.IndexKey && slot.PipelineVariable is null
+                ? readNative().Where(row => row.Kind is CompletionKind.Property or CompletionKind.Method &&
                 row.ReplacementIndex == slot.Start && row.ReplacementLength == slot.Length).ToList() : [];
             var changed = false;
             foreach (var field in fields.Members.Keys.Order(Names).ThenBy(field => field, StringComparer.Ordinal))
@@ -305,6 +324,9 @@ internal static partial class SourceOutputCompletion
         for (var depth = 0; depth < 12; depth++)
         {
             var receiver = CalculatedPipelineCompletion.UnwrapResultIndex(current);
+            if (ReferenceEquals(receiver, current) && receiver is VariableExpressionAst named &&
+                FromPipelineVariable(access, named, start, length, prefix, quoted, hasLiveVariable) is { } pipelineVariable)
+                return pipelineVariable with { Path = RootPath() };
             if (ReferenceEquals(receiver, current) && receiver is VariableExpressionAst iterationItem &&
                 access is MemberExpressionAst loopMember && FindForEachInput(loopMember, iterationItem, hasLiveVariable) is { } loop)
                 return new(loop.Producer, start, length, prefix, null, loop.Stages, quoted,
@@ -430,14 +452,14 @@ internal static partial class SourceOutputCompletion
     }
 
     private static Slot? FromConsumer(CalculatedPipelineCompletion.Consumer consumer, int start, int length, string prefix, bool quoted,
-        Func<VariablePath, bool> hasLiveVariable)
+        Func<VariablePath, bool> hasLiveVariable, int? inputBoundary = null)
     {
         if (consumer.Command.Parent is not PipelineAst { Background: false } pipeline) return null;
-        var end = pipeline.PipelineElements.IndexOf(consumer.Command);
+        var end = inputBoundary ?? pipeline.PipelineElements.IndexOf(consumer.Command);
         if (end is < 1 or > 16) return null;
         if (FromPipeline(pipeline, end) is { } output)
             return new(output.Producer, start, length, prefix, consumer, output.Stages, quoted);
-        return FromAssignedInput(pipeline, end, hasLiveVariable) is { } input
+        return FromAssignedInput(pipeline, end, hasLiveVariable, allowLiteral: inputBoundary is not null) is { } input
             ? FromAssignment(input, start, length, prefix, consumer, quoted)
             : null;
     }
@@ -448,13 +470,13 @@ internal static partial class SourceOutputCompletion
             LiteralAssignment: input.Literal, Mutations: input.Mutations);
 
     private static AssignedOutput? FromAssignedInput(
-        PipelineAst pipeline, int end, Func<VariablePath, bool> hasLiveVariable, Ast? scopeProbe = null)
+        PipelineAst pipeline, int end, Func<VariablePath, bool> hasLiveVariable, Ast? scopeProbe = null, bool allowLiteral = false)
     {
         if (pipeline.PipelineElements[0] is not CommandExpressionAst
                 { Redirections.Count: 0, Expression: VariableExpressionAst receiver } ||
             ReadStages(pipeline, end) is not { } downstream)
             return null;
-        return ReadAssignedOutput(scopeProbe ?? receiver, receiver, downstream, hasLiveVariable);
+        return ReadAssignedOutput(scopeProbe ?? receiver, receiver, downstream, hasLiveVariable, allowLiteral);
     }
 
     private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end)
@@ -543,7 +565,7 @@ internal static partial class SourceOutputCompletion
     private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
         CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null,
         VariablePath? IterationVariable = null, bool IndexKey = false, AssignmentStatementAst? LiteralAssignment = null,
-        CommandAst[]? Mutations = null)
+        CommandAst[]? Mutations = null, PipelineVariableCapture? PipelineVariable = null)
     {
         internal IReadOnlyList<VariablePath> Variables => (Receiver, IterationVariable) switch
         {
