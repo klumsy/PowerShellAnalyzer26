@@ -316,7 +316,7 @@ internal static class WorkspaceModuleCompletion
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        var useVerifiedCompletion = hasRelativeImport || hasVersionedUsing || reader.UsedNamedLookup;
+        var useVerifiedCompletion = hasRelativeImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests;
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport),

@@ -73,6 +73,7 @@ public sealed class WorkspaceModuleSourceUiTests
 
     [AvaloniaTheory]
     [InlineData("nested")]
+    [InlineData("nested-manifest")]
     [InlineData("split")]
     [InlineData("folder")]
     [InlineData("recursive-folder")]
@@ -83,13 +84,16 @@ public sealed class WorkspaceModuleSourceUiTests
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
         var requiredModule = layout == "required-module";
-        var splitSource = layout != "nested";
+        var nestedManifest = layout == "nested-manifest";
+        var splitSource = layout != "nested" && !nestedManifest;
         var child = layout switch
         {
             "folder" => await WorkspaceModuleFolderLoadTests.WriteFixtureAsync(files, WorkspaceModuleFolderLoadTests.Loop, token),
             "recursive-folder" => await WorkspaceModuleFolderLoadTests.WriteRecursiveFixtureAsync(files, WorkspaceModuleFolderLoadTests.RecursiveLoop, token),
             "file-lists" => await WorkspaceModuleFileListTests.WriteFixtureAsync(files, token),
             "required-module" => await WorkspaceModuleRequirementsTests.WriteFixtureAsync(files, token),
+            "nested-manifest" => await WorkspaceModuleNestedTests.WriteManifestFixtureAsync(files,
+                "@{ ModuleName = './Parts/Ridge.psd1'; RequiredVersion = '2.1' }"),
             "split" => await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, token),
             _ => await WorkspaceModuleNestedTests.WriteFixtureAsync(files, "default", token)
         };
@@ -109,7 +113,8 @@ public sealed class WorkspaceModuleSourceUiTests
         await vm.OpenFolderAsync(files.Root, token);
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var caller = vm.SelectedDocument!;
-        var prefix = WorkspaceModuleNestedTests.ManifestImport + $"\n{module}\\{command} -Station No";
+        var import = nestedManifest ? "Import-Module -Name \"$PSScriptRoot/Network.psd1\"\n" : WorkspaceModuleNestedTests.ManifestImport;
+        var prefix = import + $"\n{module}\\{command} -Station No";
         const string comment = " # keep this note";
         caller.Text = prefix + "Typo" + comment;
         caller.CaretOffset = prefix.Length;
@@ -133,11 +138,12 @@ public sealed class WorkspaceModuleSourceUiTests
             await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
             Assert.Equal(["'North Lab'"], view.VisibleCompletionItems);
         }
-        if (requiredModule)
+        if (requiredModule || nestedManifest)
         {
-            var manifest = Path.Combine(files.Root, WorkspaceModuleRequirementsTests.ManifestPath);
+            var manifest = requiredModule ? Path.Combine(files.Root, WorkspaceModuleRequirementsTests.ManifestPath) : Path.ChangeExtension(child, ".psd1");
             var original = await File.ReadAllTextAsync(manifest, token);
-            await File.WriteAllTextAsync(manifest, original.Replace("1.2.0", "1.2.1", StringComparison.Ordinal), token);
+            await File.WriteAllTextAsync(manifest, requiredModule ? original.Replace("1.2.0", "1.2.1", StringComparison.Ordinal) :
+                original.Replace("'2.1'", "'2.2'", StringComparison.Ordinal), token);
             Press(Key.Tab, PhysicalKey.Tab);
             await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
             Assert.Equal(prefix + "Typo" + comment, caller.Text);

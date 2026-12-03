@@ -154,7 +154,7 @@ public sealed class WorkspaceScriptModuleRequirementsTests
         ExecutionSummary? summary = null;
         await foreach (var item in events.ReadAllAsync(Token))
         {
-            Assert.IsNotType<ErrorReceivedEvent>(item);
+            if (item is ErrorReceivedEvent error) Assert.Fail(error.Text);
             if (item is ExecutionCompletedEvent completed) summary = completed.Summary;
         }
         return Assert.IsType<ExecutionSummary>(summary).OutputObjects;

@@ -23,6 +23,162 @@ public sealed class WorkspaceModuleNestedTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Theory]
+    [InlineData("'./Parts/Ridge.psd1'")]
+    [InlineData("'Parts\\Ridge.psd1'")]
+    [InlineData("@{ ModuleName = './Parts/Ridge.psd1'; RequiredVersion = '2.1'; GUID = '946a12b7-6a57-4102-a5bf-bfddef5b1001' }")]
+    public async Task UsesTheNestedManifestExportsThatNativePowerShellActuallyBinds(string nested)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var child = await WriteManifestFixtureAsync(files, nested);
+        await using var session = new PowerShellSession("nested-manifest-proof");
+        var request = files.Request(ManifestImport + "Network\\Get-PsaRidgeReading -Station Nor^");
+
+        await using var native = new PowerShellSession("nested-manifest-native");
+        var manifest = files.ManifestPath.Replace("'", "''", StringComparison.Ordinal);
+        Assert.Equal([NestedFunction, "psaridge"], (await ExecuteAsync(native,
+            $"(Import-Module -Name '{manifest}' -PassThru -ErrorAction Stop).ExportedCommands.Keys"))
+            .Select(Assert.IsType<string>).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal("ridge-source", Assert.Single(await ExecuteAsync(native, "Network\\psaridge -Station 'North Lab'")));
+
+        var result = Assert.Single(await session.CompleteEditorAsync(request, Token), row => row.CompletionText == "'North Lab'");
+        Assert.NotNull(result.SourceDiskWitness);
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(NestedFunction, CommandTypes.Function, false));
+        var definition = Assert.IsType<WorkspaceModuleDefinitionLocation>(await session.GetWorkspaceModuleDefinitionAsync(
+            files.Request(ManifestImport + "Network\\psar^idge"), Token));
+        Assert.Equal(child, definition.Target.SourcePath);
+        Assert.True(await definition.DiskWitness.IsCurrentAsync(Token));
+
+        var signature = Assert.IsType<CommandSignatureHelp>(await session.GetEditorCommandSignatureHelpAsync(
+            new(request.WorkspaceRoot, request.Caller, request.CaretOffset, request.OpenScripts), Token));
+        Assert.Equal(NestedFile, signature.SourceFileName);
+        Assert.Equal("Station", Assert.Single(signature.Signatures).ActiveParameter);
+        await File.AppendAllTextAsync(Path.ChangeExtension(child, ".psd1"), "\n# manifest was edited", Token);
+        Assert.False(await result.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.False(await definition.DiskWitness.IsCurrentAsync(Token));
+        Assert.False(await signature.SourceDiskWitness!.IsCurrentAsync(Token));
+    }
+
+    internal static async Task<string> WriteManifestFixtureAsync(WorkspaceModuleCompletionTests.Files files, string nested)
+    {
+        var child = await WriteFixtureAsync(files, "default", Token);
+        await File.WriteAllTextAsync(Path.ChangeExtension(child, ".psd1"), """
+            @{
+                RootModule = 'Ridge.psm1'
+                ModuleVersion = '2.1'
+                GUID = '946a12b7-6a57-4102-a5bf-bfddef5b1001'
+                FunctionsToExport = @('Get-PsaRidgeReading')
+                AliasesToExport = @('psaridge')
+            }
+            """, Token);
+        await File.WriteAllTextAsync(files.ManifestPath, $$"""
+            @{
+                RootModule = 'Route.psm1'
+                ModuleVersion = '1.0'
+                NestedModules = @({{nested}})
+                FunctionsToExport = @('Get-PsaRidge*')
+                AliasesToExport = @('psaridge')
+            }
+            """, Token);
+        return child;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NestedManifestsOnlyExposeMembersAllowedThroughEveryExportFilter(bool rootScriptAllowsLeaf)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var child = await WriteManifestFixtureAsync(files, "'./Parts/Ridge.psd1'");
+        var leaf = Directory.CreateDirectory(Path.Combine(files.Root, "Parts", "Sensors"));
+        var sourcePath = Path.Combine(leaf.FullName, "Beacon.psm1");
+        const string exported = "Get-PsaBeaconStatus";
+        const string hidden = "Get-PsaBeaconPrivate";
+        const string sourceText = """
+            function Get-PsaBeaconStatus { param([ValidateSet('Cleared','Held')][string]$State) 'beacon-source' }
+            function Get-PsaBeaconPrivate { 'not exported by the leaf manifest' }
+            Export-ModuleMember -Function Get-PsaBeacon*
+            """;
+        await File.WriteAllTextAsync(sourcePath, sourceText, Token);
+        if (rootScriptAllowsLeaf)
+            await File.WriteAllTextAsync(child, "function Get-PsaRidgeReading { 'ridge-source' }\nExport-ModuleMember -Function Get-PsaBeacon*", Token);
+        await File.WriteAllTextAsync(Path.ChangeExtension(sourcePath, ".psd1"), """
+            @{ RootModule = 'Beacon.psm1'; ModuleVersion = '2.0'; FunctionsToExport = 'Get-PsaBeaconStatus' }
+            """, Token);
+        await File.WriteAllTextAsync(Path.ChangeExtension(child, ".psd1"), """
+            @{ RootModule = 'Ridge.psm1'; ModuleVersion = '2.1'; NestedModules = './Sensors/Beacon.psd1'; FunctionsToExport = 'Get-PsaBeacon*'; AliasesToExport = @() }
+            """, Token);
+        await File.WriteAllTextAsync(files.ManifestPath, """
+            @{ ModuleVersion = '1.0'; NestedModules = './Parts/Ridge.psd1'; FunctionsToExport = '*'; AliasesToExport = '*' }
+            """, Token);
+
+        await using var native = new PowerShellSession("nested-manifest-native-filter");
+        var manifest = files.ManifestPath.Replace("'", "''", StringComparison.Ordinal);
+        var nativeExports = await ExecuteAsync(native, $"(Import-Module -Name '{manifest}' -PassThru -ErrorAction Stop).ExportedCommands.Keys");
+        await using var session = new PowerShellSession("nested-manifest-projected-filter");
+        var rows = await session.CompleteEditorAsync(files.Request(ManifestImport + "Network\\^"), Token);
+        var projected = rows.Where(row => row.ToolTip.StartsWith("Exported by Network", StringComparison.Ordinal)).ToArray();
+        if (!rootScriptAllowsLeaf)
+        {
+            Assert.Empty(nativeExports);
+            Assert.Empty(projected);
+            return;
+        }
+        Assert.Equal(exported, Assert.Single(nativeExports));
+        Assert.Equal("beacon-source", Assert.Single(await ExecuteAsync(native, $"Network\\{exported} -State Cleared")));
+        Assert.Equal($"Network\\{exported}", Assert.Single(projected).CompletionText);
+        Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(ManifestImport + $"Network\\{hidden}^"), Token));
+        var request = files.Request(ManifestImport + $"Network\\{exported}^ -State 'Held'");
+        var caller = new WorkspaceSource(files.CallerPath, "Caller.ps1", request.Caller.Text, null);
+        var declaration = new WorkspaceSource(sourcePath, "Parts/Sensors/Beacon.psm1", sourceText, null);
+        var references = Assert.IsType<WorkspaceReferences>(await session.FindWorkspaceReferencesAsync(
+            new(files.Root, caller, request.CaretOffset - 2, new([caller, declaration], 0, false), []), Token));
+        Assert.Equal([declaration, caller], references.Entries.Select(entry => entry.Source));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("version")]
+    [InlineData("guid")]
+    [InlineData("cycle")]
+    public async Task UnverifiedNestedManifestNeverProjectsOtherMembersOfTheGraph(string scenario)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var entry = scenario switch
+        {
+            "missing" => "'./Parts/Absent.psd1'",
+            "version" => "@{ ModuleName = './Parts/Ridge.psd1'; RequiredVersion = '2.0' }",
+            "guid" => "@{ ModuleName = './Parts/Ridge.psd1'; RequiredVersion = '2.1'; GUID = '946a12b7-6a57-4102-a5bf-bfddef5b1002' }",
+            _ => "'./Loop.psd1'"
+        };
+        await WriteManifestFixtureAsync(files, entry);
+        if (scenario == "cycle")
+            await File.WriteAllTextAsync(Path.Combine(files.Root, "Loop.psd1"), "@{ ModuleVersion = '1.0'; NestedModules = './Network.psd1' }", Token);
+        await using var session = new PowerShellSession("nested-manifest-rejected");
+        Assert.DoesNotContain(await session.CompleteEditorAsync(files.Request(ManifestImport + "Network\\^"), Token),
+            row => row.ToolTip.StartsWith("Exported by Network", StringComparison.Ordinal));
+        Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(ManifestImport + "Network\\Get-PsaRidgeRea^ding"), Token));
+    }
+
+    [Fact]
+    public async Task LoadingAnUnrelatedNamesakeRetiresPreviouslyReviewedNestedManifestCompletion()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WriteManifestFixtureAsync(files, "'./Parts/Ridge.psd1'");
+        await using var session = new PowerShellSession("nested-manifest-namesake");
+        var request = files.Request(ManifestImport + "Network\\Get-PsaRidgeReading -Station Nor^");
+        var result = Assert.Single(await session.CompleteEditorAsync(request, Token), row => row.CompletionText == "'North Lab'");
+        var witness = result.SourceDiskWitness!;
+        Assert.True(await witness.IsCurrentAsync(Token));
+        var other = Directory.CreateDirectory(Path.Combine(files.Root, "Elsewhere"));
+        var unrelated = Path.Combine(other.FullName, "Ridge.psd1");
+        await File.WriteAllTextAsync(Path.Combine(other.FullName, "Ridge.psm1"), "function Get-PsaNamesake { 'unrelated' }", Token);
+        await File.WriteAllTextAsync(unrelated, "@{ RootModule = 'Ridge.psm1'; ModuleVersion = '2.1' }", Token);
+        await ExecuteAsync(session, $"Import-Module -Name '{unrelated.Replace("'", "''", StringComparison.Ordinal)}' -ErrorAction Stop");
+        Assert.False(await witness.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(request, Token), row => row.CompletionText == "'North Lab'");
+    }
+
+    [Theory]
     [InlineData("nested-only", "Get-PsaRidgeReading,psaridge", "Parts/Ridge.psm1", "ridge-source")]
     [InlineData("empty-root", "Get-PsaRidgeReading,psaridge", "Parts/Ridge.psm1", "ridge-source")]
     [InlineData("default", "Get-PsaRidgeReading,Get-PsaSurveyInfo,psaridge", "Parts/Ridge.psm1", "ridge-source")]
