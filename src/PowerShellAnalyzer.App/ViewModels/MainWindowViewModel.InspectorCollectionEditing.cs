@@ -12,6 +12,7 @@ public sealed partial class MainWindowViewModel
         {
             PropertyEntryViewModel { CanEditCollection: true } entry => entry.CapturedPath,
             InspectorInlineRowViewModel { Node.CanEditNestedCollection: true } nested => nested.Node.CapturedPath,
+            PropertyNodeViewModel { TreeEditKind: InspectorTreeEditKind.Items } node => node.CapturedPath,
             _ => null
         };
         if (path is null || SelectedRunspace is not
@@ -24,7 +25,12 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        var context = new InspectorCollectionContext(runspace, target, row, path, authority, projection);
+        var directMember = row is PropertyEntryViewModel entryRow ? entryRow.Name :
+            row is PropertyNodeViewModel { CanEditNestedCollection: false }
+                ? authority.SummaryEntries.FirstOrDefault(entry => entry.CanEditCollection &&
+                    path == CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name))?.Name : null;
+        if (row is PropertyNodeViewModel { CanEditNestedCollection: false } && directMember is null) return null;
+        var context = new InspectorCollectionContext(runspace, target, row, path, authority, projection, directMember);
         return IsInspectorCollectionContextCurrent(context) ? context : null;
     }
 
@@ -39,12 +45,15 @@ public sealed partial class MainWindowViewModel
         {
             PropertyEntryViewModel entry => context.Runspace.InspectorEntries.Contains(entry),
             InspectorInlineRowViewModel inline => ReferenceEquals(context.Runspace.FindInlineSheetRow(context.Path), inline),
+            PropertyNodeViewModel node => context.Runspace.InspectorSelectionSource == InspectorSelectionOrigin.Tree &&
+                ReferenceEquals(context.Runspace.SelectedPropertyNode, node) &&
+                ReferenceEquals(context.Runspace.FindInspectorTreeNode(context.Path), node),
             _ => false
         });
 
     internal Task<InspectorCollectionEditDraft?> OpenInspectorCollectionAsync(InspectorCollectionContext context,
-        CancellationToken cancellationToken) => context.Row is PropertyEntryViewModel entry
-        ? context.Runspace.Session.OpenInspectorCollectionEditAsync(context.Target.RawValue, context.Authority, entry.Name, cancellationToken)
+        CancellationToken cancellationToken) => context.DirectMember is { } member
+        ? context.Runspace.Session.OpenInspectorCollectionEditAsync(context.Target.RawValue, context.Authority, member, cancellationToken)
         : context.Runspace.Session.OpenInspectorNestedCollectionEditAsync(context.Target.RawValue, context.Authority, context.Path, cancellationToken);
 
     internal static void DiscardInspectorCollection(InspectorCollectionContext context, InspectorCollectionEditDraft draft) =>
@@ -106,6 +115,7 @@ public sealed partial class MainWindowViewModel
                 {
                     ApplyInspectorSnapshot(runspace, updated, CaptureInspectorSelection(runspace),
                         displaySnapshot: PreserveOtherPagedBranches(context, updated, result));
+                    context.HasPublished = true;
                 }
                 finally
                 {
@@ -129,7 +139,7 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        if (context.Row is InspectorInlineRowViewModel)
+        if (context.DirectMember is null)
             return result is { Replacement: { } change, ConfirmedItems: { } items }
                 ? ObjectInspectionService.ReplaceCapturedNestedCollection(context.Projection, change, items, result.ConfirmedKeys) : null;
 
@@ -146,8 +156,9 @@ public sealed partial class MainWindowViewModel
     }
 
     internal sealed record InspectorCollectionContext(RunspaceTabViewModel Runspace, InspectorTargetViewModel Target,
-        object Row, string Path, ObjectInspectionSnapshot Authority, ObjectInspectionSnapshot Projection)
+        object Row, string Path, ObjectInspectionSnapshot Authority, ObjectInspectionSnapshot Projection, string? DirectMember)
     {
         internal bool IsPublishing { get; set; }
+        internal bool HasPublished { get; set; }
     }
 }

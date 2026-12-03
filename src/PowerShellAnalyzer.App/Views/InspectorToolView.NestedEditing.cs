@@ -17,16 +17,21 @@ public partial class InspectorToolView
             await ShowNestedInspectorEditorAsync(runspace, row);
     }
 
-    private async Task ShowNestedInspectorEditorAsync(RunspaceTabViewModel runspace, InspectorInlineRowViewModel row)
+    private async Task ShowNestedInspectorEditorAsync(RunspaceTabViewModel runspace, object row)
     {
         if (_openingNestedEditor || _retireInspectorCollection is not null || HasActiveInspectorEdit ||
-            row.Node is not { CanEditNestedNote: true, CapturedPath: { } path } ||
-            !ReferenceEquals(runspace.FindInlineSheetRow(path), row) ||
             DataContext is not MainWindowViewModel owner || TopLevel.GetTopLevel(this) is not Window parent)
             return;
 
-        SelectInlineSheetRow(runspace, row);
+        if (row is InspectorInlineRowViewModel { Node: { CanEditNestedNote: true, CapturedPath: { } inlinePath } } inline &&
+            ReferenceEquals(runspace.FindInlineSheetRow(inlinePath), inline))
+            SelectInlineSheetRow(runspace, inline);
+        else if (row is not PropertyNodeViewModel { TreeEditKind: InspectorTreeEditKind.Value } tree ||
+            !SelectTreeEditorRow(runspace, tree))
+            return;
+
         if (owner.CaptureNestedInspectorEdit(row) is not { } context) return;
+        var path = context.Path;
         var session = runspace.Session;
         using var lifetime = new CancellationTokenSource();
         InspectorNestedNoteDraft? draft = null;
@@ -45,6 +50,8 @@ public partial class InspectorToolView
             }
             dialog = new DebuggerLocalValueWindow(draft, async (text, token) =>
             {
+                if (row is PropertyNodeViewModel && !IsCurrentTreeEditorSelection(runspace, path))
+                    return "The property is no longer selected in Details.";
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
                 return await owner.ApplyNestedInspectorEditAsync(context, draft, text, linked.Token);
             });
@@ -65,9 +72,14 @@ public partial class InspectorToolView
             owner.PropertyChanged -= OnContextChanged;
             runspace.PropertyChanged -= OnContextChanged;
             _openingNestedEditor = false;
-            if (!lifetime.IsCancellationRequested && ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) &&
-                runspace.FindInlineSheetRow(path) is { } current)
-                SelectInlineSheetRow(runspace, current);
+            if (!lifetime.IsCancellationRequested)
+            {
+                if (row is InspectorInlineRowViewModel && ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) &&
+                    runspace.FindInlineSheetRow(path) is { } current)
+                    SelectInlineSheetRow(runspace, current);
+                if (row is PropertyNodeViewModel && dialog is not null)
+                    RestoreTreeEditorFocus(runspace, context.Target, path);
+            }
         }
 
         void OnContextChanged(object? sender, PropertyChangedEventArgs e)

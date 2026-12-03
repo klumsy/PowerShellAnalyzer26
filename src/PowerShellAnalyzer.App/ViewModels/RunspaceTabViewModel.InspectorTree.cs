@@ -50,18 +50,21 @@ public sealed partial class RunspaceTabViewModel
         var matchingCollections = searching ? CapturedInspectorEntries.Where(entry => entry.HasCapturedCollectionItems &&
                 MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue))
             .Select(entry => entry.CapturedPath).ToHashSet() : null;
-        PropertyTree = snapshot.Tree.Select(node => ProjectInspectorNode(node, filter, matchingCollections, version, keep: false))
+        var editableRootCollections = snapshot is { IsPreview: false } && InspectedTarget is { DebuggerScope: null }
+            ? snapshot.SummaryEntries.Where(entry => entry.CanEditCollection)
+                .Select(entry => CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name)).ToHashSet(StringComparer.Ordinal) : null;
+        PropertyTree = snapshot.Tree.Select(node => ProjectInspectorNode(node, filter, matchingCollections, version, keep: false, editableRootCollections))
             .OfType<PropertyNodeViewModel>().ToArray();
     }
 
     private PropertyNodeViewModel? ProjectInspectorNode(ObjectInspectionNode node, string filter,
-        HashSet<string>? matchingCollections, long version, bool keep)
+        HashSet<string>? matchingCollections, long version, bool keep, HashSet<string>? editableRootCollections = null)
     {
         var searching = filter.Length != 0;
         // A matching sheet collection keeps its captured items in order. Tree-only matches
         // elsewhere still narrow to the matching paths.
         var keepChildren = keep || node.CapturedPath is { } collectionPath && matchingCollections?.Contains(collectionPath) == true;
-        var children = node.Children.Select(child => ProjectInspectorNode(child, filter, matchingCollections, version, keepChildren))
+        var children = node.Children.Select(child => ProjectInspectorNode(child, filter, matchingCollections, version, keepChildren, editableRootCollections))
             .OfType<PropertyNodeViewModel>().ToList();
         var matches = MatchesInspectorFilter(filter, node.Name, node.TypeName, node.DisplayValue);
         if (!keep && children.Count == 0 && !matches)
@@ -98,12 +101,27 @@ public sealed partial class RunspaceTabViewModel
                 CapturedValue = node.CapturedValue,
                 CanEditNestedNote = node.CanEditNestedNote,
                 CanEditNestedCollection = node.CanEditNestedCollection,
+                TreeEditKind = editableRootCollections is null || path is null ? InspectorTreeEditKind.None :
+                    node.CanEditNestedCollection || editableRootCollections.Contains(path) ? InspectorTreeEditKind.Items :
+                    node.CanEditNestedNote ? InspectorTreeEditKind.Value : InspectorTreeEditKind.None,
                 MatchesInspectorFilter = searching && matches && path is not null,
                 HasInspectorFilterMatch = searching && (matches && path is not null || children.Any(child => child.HasInspectorFilterMatch))
             };
     }
 
     internal PropertyNodeViewModel? FindInspectorPageParent(PropertyNodeViewModel marker) => Find(PropertyTree, marker);
+
+    internal PropertyNodeViewModel? FindInspectorTreeNode(string path) => FindByPath(PropertyTree, path);
+
+    private static PropertyNodeViewModel? FindByPath(IEnumerable<PropertyNodeViewModel> nodes, string path)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.CapturedPath == path) return node;
+            if (FindByPath(node.Children, path) is { } child) return child;
+        }
+        return null;
+    }
 
     private static PropertyNodeViewModel? Find(IEnumerable<PropertyNodeViewModel> nodes, PropertyNodeViewModel marker)
     {

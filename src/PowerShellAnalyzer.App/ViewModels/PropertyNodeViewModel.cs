@@ -40,6 +40,10 @@ public sealed class PropertyNodeViewModel : ViewModelBase
     internal CapturedInspectionValue? CapturedValue { get; init; }
     public bool CanEditNestedNote { get; init; }
     public bool CanEditNestedCollection { get; init; }
+    internal InspectorTreeEditKind TreeEditKind { get; init; }
+    public bool CanOpenTreeEditor => TreeEditKind != InspectorTreeEditKind.None;
+    public string TreeEditAction => TreeEditKind == InspectorTreeEditKind.Items ? "Edit Items" : "Set Value";
+    public string TreeEditHint => $"{TreeEditAction} (Ctrl or Cmd+Enter on the row)";
     public bool MatchesInspectorFilter { get; init; }
     internal bool HasInspectorFilterMatch { get; init; }
 
@@ -81,3 +85,5 @@ public sealed class PropertyNodeViewModel : ViewModelBase
 
     public ObservableCollection<PropertyNodeViewModel> Children { get; } = [];
 }
+
+internal enum InspectorTreeEditKind { None, Value, Items }

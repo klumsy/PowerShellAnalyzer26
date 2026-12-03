@@ -134,6 +134,18 @@ public partial class InspectorToolView
         var view = new MenuItem { Header = "View Captured Value", StaysOpenOnClick = true };
         view.Click += (_, _) => BeginInspectorValueHandoff(action);
         menu.Items.Add(view);
+        if (!isSheet && item is PropertyNodeViewModel { CanOpenTreeEditor: true } editable &&
+            !runspace.IsBusy && !runspace.IsDebuggerStopped)
+        {
+            var edit = new MenuItem { Header = editable.TreeEditAction + "...", StaysOpenOnClick = true };
+            edit.Click += async (_, _) =>
+            {
+                var current = menu.IsOpen && IsCurrentInspectorRowAction(action);
+                menu.Close();
+                if (current && IsCurrentInspectorRowCapture(action)) await OpenInspectorTreeEditorAsync(editable);
+            };
+            menu.Items.Add(edit);
+        }
         if (isSheet && item is PropertyEntryViewModel property && snapshot is { IsPreview: false, TypeName.Length: > 0 })
         {
             var pinned = property.IsPinned;

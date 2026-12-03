@@ -5,9 +5,15 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal NestedInspectorEditContext? CaptureNestedInspectorEdit(InspectorInlineRowViewModel row)
+    internal NestedInspectorEditContext? CaptureNestedInspectorEdit(object row)
     {
-        if (row.Node is not { CanEditNestedNote: true, CapturedPath: { } path } ||
+        var path = row switch
+        {
+            InspectorInlineRowViewModel { Node.CanEditNestedNote: true } inline => inline.Node.CapturedPath,
+            PropertyNodeViewModel { TreeEditKind: InspectorTreeEditKind.Value } node => node.CapturedPath,
+            _ => null
+        };
+        if (path is null ||
             SelectedRunspace is not { InspectedTarget: { } target,
                 InspectorSessionSnapshot: { IsPreview: false } snapshot } runspace)
             return null;
@@ -25,7 +31,16 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(runspace.InspectorSessionSnapshot, context.Snapshot) &&
             ReferenceEquals(runspace.CurrentDebuggerStop, context.Stop) &&
             runspace.InspectionRequest is null && !runspace.IsWatchResumePending && CanInspectTargetLive(runspace, context.Target) &&
-            runspace.InlineSelectionPath == context.Path && ReferenceEquals(runspace.FindInlineSheetRow(context.Path), context.Row);
+            (context.Row switch
+            {
+                InspectorInlineRowViewModel inline => runspace.InlineSelectionPath == context.Path &&
+                    ReferenceEquals(runspace.FindInlineSheetRow(context.Path), inline),
+                PropertyNodeViewModel node => context.Target.DebuggerScope is null &&
+                    runspace.InspectorSelectionSource == InspectorSelectionOrigin.Tree &&
+                    ReferenceEquals(runspace.SelectedPropertyNode, node) &&
+                    ReferenceEquals(runspace.FindInspectorTreeNode(context.Path), node),
+                _ => false
+            });
     }
 
     internal async Task<string?> ApplyNestedInspectorEditAsync(NestedInspectorEditContext context, InspectorNestedNoteDraft draft,
@@ -73,7 +88,7 @@ public sealed partial class MainWindowViewModel
     }
 
     internal sealed record NestedInspectorEditContext(RunspaceTabViewModel Runspace, InspectorTargetViewModel Target,
-        ObjectInspectionSnapshot Snapshot, InspectorInlineRowViewModel Row, string Path, DebugStopInfo? Stop)
+        ObjectInspectionSnapshot Snapshot, object Row, string Path, DebugStopInfo? Stop)
     {
         internal bool IsPublishing { get; set; }
     }

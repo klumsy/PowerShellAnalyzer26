@@ -692,7 +692,7 @@
           <Grid>
             <views:InspectorDetailsTreeView x:Name="InspectorDetailsTree" Classes="compact-tree"
                       AutomationProperties.Name="Captured property tree"
-                      AutomationProperties.HelpText="Shift+F10 opens captured value, copy, and available variable actions for the focused node."
+                      AutomationProperties.HelpText="Shift+F10 opens row actions. Ctrl or Cmd+Enter edits an eligible captured value."
                       ScrollViewer.VerticalScrollBarVisibility="Auto"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ItemsSource="{Binding SelectedRunspace.PropertyTree}"
@@ -710,10 +710,16 @@
               <TreeView.ItemTemplate>
                 <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:PropertyNodeViewModel">
                   <Grid ColumnDefinitions="*,1.5*" ColumnSpacing="3">
-                    <TextBlock Classes="inspector-line"
-                               Text="{Binding Name}"
-                               IsVisible="{Binding !IsCollectionPage}"
-                               ToolTip.Tip="{Binding Name}"/>
+                    <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsCollectionPage}">
+                      <TextBlock Classes="inspector-line" Text="{Binding Name}" ToolTip.Tip="{Binding Name}"/>
+                      <Button Grid.Column="1" x:Name="InspectorTreeEditButton" Classes="inspector-sort"
+                              IsVisible="{Binding CanOpenTreeEditor}" Focusable="False" Width="18" MinWidth="18" MinHeight="18" Padding="0"
+                              AutomationProperties.Name="{Binding TreeEditAction}" ToolTip.Tip="{Binding TreeEditHint}"
+                              Click="OnInspectorTreeEditClick">
+                        <PathIcon Width="10" Height="10" Foreground="#9CBDE4" IsHitTestVisible="False"
+                                  Data="M1,9 L1,12 4,12 11,5 8,2 Z M9,1 L12,4 13,3 A1,1 0 0 0 13,2 L11,0 A1,1 0 0 0 10,0 Z"/>
+                      </Button>
+                    </Grid>
                     <TextBlock Grid.Column="1"
                                Classes="inspector-line secondary"
                                Text="{Binding TreePreview}"

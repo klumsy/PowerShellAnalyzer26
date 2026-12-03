@@ -277,6 +277,15 @@ public partial class InspectorToolView
 
     private async void OnSelectedTreeRowKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
+            e.Source is Control editOrigin && FindInspectorActionRow(InspectorDetailsTree, editOrigin, fallbackToSelection: true) is
+                { DataContext: PropertyNodeViewModel { CanOpenTreeEditor: true } editable })
+        {
+            e.Handled = true;
+            await OpenInspectorTreeEditorAsync(editable);
+            return;
+        }
+
         if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Enter or Key.Space &&
             e.Source is Control source && FindSourceTreeRow(source) is { } row)
         {

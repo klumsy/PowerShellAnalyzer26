@@ -2581,7 +2581,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             {
                 if (reprojectTree)
                 {
-                    runspace.SelectedPropertyNode = treePath is null ? null : FindCapturedPath(runspace.PropertyTree, treePath);
+                    runspace.SelectedPropertyNode = treePath is null ? null : runspace.FindInspectorTreeNode(treePath);
                 }
                 ActivateInspectorTreeSelection(runspace);
             }
@@ -2603,22 +2603,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.InspectorStatsText = runspace.CurrentInspectorSnapshot is null ? string.Empty :
             $"{runspace.InspectorEntries.Count} summary entries • {CountPropertyNodes(runspace.PropertyTree)} tree nodes";
         runspace.NotifyInspectorFilterProjection();
-    }
-
-    private static PropertyNodeViewModel? FindCapturedPath(IEnumerable<PropertyNodeViewModel> nodes, string path)
-    {
-        foreach (var node in nodes)
-        {
-            if (node.CapturedPath == path)
-            {
-                return node;
-            }
-            if (FindCapturedPath(node.Children, path) is { } child)
-            {
-                return child;
-            }
-        }
-        return null;
     }
 
     private IEnumerable<PropertyEntryViewModel> BuildInspectorEntries(RunspaceTabViewModel runspace)
