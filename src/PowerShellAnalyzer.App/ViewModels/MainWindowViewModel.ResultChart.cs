@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using LiveChartsCore;
+using PowerShellAnalyzer.App.Models;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
@@ -71,6 +73,60 @@ public sealed partial class MainWindowViewModel
         runspace.IsCapturedResultsChart = false;
         runspace.ChartPresentationDirty = true;
         PublishRichOutputPresentation(runspace, forceChart: true);
+    }
+
+    internal static ChartDataRow? ResolveChartPoint(RunspaceTabViewModel runspace, ISeries series, int entityIndex)
+    {
+        if (entityIndex < 0 || runspace.CurrentChartProjection is not { } projection) return null;
+        var seriesIndex = Array.FindIndex(runspace.ChartSeries.ToArray(), item => ReferenceEquals(item, series));
+        if (seriesIndex < 0) return null;
+        var kind = ChartVisualFactory.SelectKind(projection, runspace.SelectedChartType);
+        if (kind is ChartKind.Pie or ChartKind.Donut)
+            return entityIndex == 0 && seriesIndex < runspace.ChartDataRows.Count ? runspace.ChartDataRows[seriesIndex] : null;
+        if (seriesIndex >= projection.Series.Count) return null;
+
+        var points = projection.Series[seriesIndex].Points;
+        // Bar and categorical line series retain empty slots; coordinate series contain only their plotted points.
+        var pointIndex = projection.UsesScatterCoordinates || kind == ChartKind.Scatter
+            ? entityIndex : Enumerable.Range(0, points.Count).FirstOrDefault(i => points[i].X == entityIndex + 1, -1);
+        if ((uint)pointIndex >= (uint)points.Count) return null;
+        var rowIndex = projection.Series.Take(seriesIndex).Sum(item => item.Points.Count) + pointIndex;
+        return rowIndex < runspace.ChartDataRows.Count ? runspace.ChartDataRows[rowIndex] : null;
+    }
+
+    internal bool TryGetChartSource(RunspaceTabViewModel runspace, ChartDataRow? row, out int outputIndex)
+    {
+        outputIndex = -1;
+        if (_isDisposing || !ReferenceEquals(runspace, SelectedRunspace) || runspace.SelectedWorkspaceTab != RunspaceWorkspaceTab.Chart ||
+            runspace.IsDebuggerStopped || !ReferenceEquals(runspace.ChartDataHistory, runspace.ResultHistory) ||
+            runspace.ResultHistory.IsCancellationRequested ||
+            row?.OutputIndex is not int index || index < 0 || index >= runspace.ResultRows.Count ||
+            runspace.ResultRows[index] is null || !runspace.ChartDataRows.Any(candidate => ReferenceEquals(candidate, row)))
+            return false;
+        outputIndex = index;
+        return true;
+    }
+
+    internal bool InspectChartSource(RunspaceTabViewModel runspace, ChartDataRow? row)
+    {
+        if (!TryGetChartSource(runspace, row, out var index)) return false;
+        if (runspace.IsInspectorSelectionLocked)
+        {
+            StatusText = "Unlock Properties to inspect a different chart source.";
+            return false;
+        }
+
+        EnsureInspectorTarget(runspace, runspace.ResultRows[index]!, "Chart", $"Output {index + 1}", select: true);
+        if (!TryGetChartSource(runspace, row, out _)) return false;
+        if (runspace.IsPropertiesDockedInOutput)
+            runspace.IsOutputPropertiesVisibilityRequested = true;
+        else
+        {
+            runspace.SelectInspectorDebugger(false, propertiesInOutput: false);
+            IsPropertyPaneVisible = true;
+        }
+        StatusText = $"Inspecting output {index + 1} from Chart.";
+        return true;
     }
 }
 

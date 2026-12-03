@@ -47,9 +47,9 @@ $($nodes -join "`n")
 #endregion
 
 #region @3 Chart service latency
+# Click a bar to inspect the whole service; Show in Results reveals the same output.
 $fleet |
     Sort-Object P95Ms -Descending |
-    Select-Object Name, P95Ms |
     Out-PSAchart
 #endregion
 

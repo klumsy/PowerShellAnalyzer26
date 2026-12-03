@@ -25,8 +25,10 @@ public sealed class CapturedResultChartTests
         Assert.Equal(["Twin", "Twin", "No measure"], chart.CategoryLabels);
         Assert.Equal(["Peak", "Rate"], chart.Series.Select(series => series.Name).ToArray());
         Assert.Equal(1, Assert.Single(chart.Series[0].Points).X);
+        Assert.Equal(2, Assert.Single(chart.Series[0].Points).OutputIndex);
         Assert.Equal(double.Epsilon, Assert.Single(chart.Series[0].Points).Y);
         Assert.Equal(2, Assert.Single(chart.Series[1].Points).X);
+        Assert.Equal(0, Assert.Single(chart.Series[1].Points).OutputIndex);
         Assert.Equal(12.123456, Assert.Single(chart.Series[1].Points).Y);
         Assert.Contains(ChartKind.StackedBar, chart.SupportedKinds);
     }

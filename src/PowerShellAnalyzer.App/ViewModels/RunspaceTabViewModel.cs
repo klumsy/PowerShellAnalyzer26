@@ -303,6 +303,23 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private IReadOnlyList<ChartDataRow> _chartDataRows = [];
     private bool _isCapturedResultsChart;
+    private ChartDataRow? _selectedChartDataRow;
+
+    internal CancellationTokenSource? ChartDataHistory { get; set; }
+
+    public ChartDataRow? SelectedChartDataRow
+    {
+        get => _selectedChartDataRow;
+        set
+        {
+            if (ReferenceEquals(_selectedChartDataRow, value)) return;
+            _selectedChartDataRow = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasSelectedChartSource));
+        }
+    }
+
+    public bool HasSelectedChartSource => SelectedChartDataRow?.OutputIndex is not null;
 
     public bool IsCapturedResultsChart
     {
@@ -1648,6 +1665,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public void ClearChart()
     {
         IsCapturedResultsChart = false;
+        SelectedChartDataRow = null;
+        ChartDataHistory = null;
         ChartDataRows = [];
         CurrentChartProjection = null;
         ChartSeries = Array.Empty<ISeries>();

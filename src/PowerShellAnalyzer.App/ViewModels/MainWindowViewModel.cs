@@ -4010,9 +4010,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void ApplyChartProjection(RunspaceTabViewModel runspace, ChartProjection projection)
     {
         runspace.CurrentChartProjection = projection;
+        runspace.SelectedChartDataRow = null;
+        runspace.ChartDataHistory = runspace.ResultHistory;
 
         runspace.ChartDataRows = projection.Series.SelectMany(series => series.Points.Select(point =>
-            new ChartDataRow(series.Name, point.Label, point.X, point.Y))).ToArray();
+            new ChartDataRow(series.Name, point.Label, point.X, point.Y, point.OutputIndex))).ToArray();
 
         runspace.ChartTitle = projection.Title;
         runspace.ChartMaximum = projection.Series.Count == 0
@@ -4027,7 +4029,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : $"Projected {projection.Series.Count} series across {runspace.ChartPointCount} points. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
         runspace.ChartExportStatus = projection.Series.Count == 0
             ? "Chart export is available when there is data."
-            : "Save the plot as PNG or export its values as CSV.";
+            : "Click a point or select a Data row to inspect its source.";
 
         runspace.UpdateChartTypeOptions(projection.SupportedKinds.Select(static kind => kind.ToString()).ToArray());
         RefreshChartVisuals(runspace);

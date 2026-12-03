@@ -78,6 +78,8 @@ public sealed class ChartLayoutUiTests
             var horizontalStack = horizontal.Series.Last().Fetch(horizontal.CoreChart).First().StackedValue;
             Assert.NotNull(horizontalStack);
             Assert.Equal((12d, 15d), (horizontalStack.Start, horizontalStack.End));
+            Assert.Null(MainWindowViewModel.ResolveChartPoint(runspace, horizontal.Series.First(), 1));
+            Assert.Equal(2, MainWindowViewModel.ResolveChartPoint(runspace, horizontal.Series.Last(), 1)?.OutputNumber);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "chart-stacked-bar.png", shell.ContentRoot)));
 
             var data = Assert.IsType<TabItem>(views.Items[1]);
@@ -87,8 +89,8 @@ public sealed class ChartLayoutUiTests
                 grid.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.IsEffectivelyVisible && row.DataContext is ChartDataRow));
             Assert.Same(runspace.ChartDataRows, grid.ItemsSource);
             var south = Assert.Single(runspace.ChartDataRows, row => row.Label == "South quay");
-            Assert.Equal(new ChartDataRow("Deferred", "South quay", 2, 7.123456), south);
-            Assert.Contains(new ChartDataRow("Deferred", "West depot", 4, 0), runspace.ChartDataRows);
+            Assert.Equal(new ChartDataRow("Deferred", "South quay", 2, 7.123456, 1), south);
+            Assert.Contains(new ChartDataRow("Deferred", "West depot", 4, 0, 3), runspace.ChartDataRows);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "chart-multi-series-data.png", shell.ContentRoot)));
             await vm.ExportChartCommand.ExecuteAsync(null);
             var csv = Assert.Single(artifacts.GetFiles("chart-*.csv", SearchOption.AllDirectories));
@@ -244,7 +246,7 @@ public sealed class ChartLayoutUiTests
             await UiTestHost.WaitForAsync(() => data.IsSelected && views.GetVisualDescendants().OfType<DataGrid>()
                 .Any(grid => grid.IsEffectivelyVisible && grid.Bounds.Height > 160));
             var grid = views.GetVisualDescendants().OfType<DataGrid>().Single();
-            Assert.Equal(new[] { "Series", "Label", "X", "Value" }, grid.Columns.Select(column => column.Header));
+            Assert.Equal(new[] { "Output", "Series", "Label", "X", "Value" }, grid.Columns.Select(column => column.Header));
             Assert.Same(runspace.ChartDataRows, grid.ItemsSource);
             Assert.Equal(new[] { "North, A", "South", "West" }, runspace.ChartDataRows.Select(row => row.Label));
 

@@ -52,7 +52,7 @@ public sealed class ChartProjectionService : IChartProjectionService
             var points = new List<ChartPointProjection>();
             for (var index = 0; index < sample.Length; index++)
                 if (sample[index].GetCapturedChartNumber(column) is { } value)
-                    points.Add(CreatePoint(labels[index], index + 1, value));
+                    points.Add(CreatePoint(labels[index], index + 1, value, sample[index].OutputIndex));
             if (points.Count != 0)
                 series.Add(new(ResultTableColumn.Label(column), points));
         }
@@ -86,11 +86,7 @@ public sealed class ChartProjectionService : IChartProjectionService
                 continue;
             }
 
-            points.Add(new ChartPointProjection(
-                (i + 1).ToString(CultureInfo.InvariantCulture),
-                i + 1,
-                numeric,
-                numeric.ToString("0.###", CultureInfo.InvariantCulture)));
+            points.Add(CreatePoint((i + 1).ToString(CultureInfo.InvariantCulture), i + 1, numeric, i));
         }
 
         if (points.Count == 0)
@@ -118,7 +114,7 @@ public sealed class ChartProjectionService : IChartProjectionService
 
         projection = CreateProjection(
             "Scatter Chart",
-            [new ChartSeriesProjection("Y", rows.Select(row => CreatePoint(row.Label, row.Values["X"], row.Values["Y"])).ToArray())],
+            [new ChartSeriesProjection("Y", rows.Select(row => CreatePoint(row.Label, row.Values["X"], row.Values["Y"], row.OutputIndex)).ToArray())],
             [ChartKind.Scatter, ChartKind.Line],
             usesScatterCoordinates: true);
         return true;
@@ -128,9 +124,9 @@ public sealed class ChartProjectionService : IChartProjectionService
     {
         var rows = new List<NumericRow>();
 
-        foreach (var value in values)
+        for (var index = 0; index < values.Count; index++)
         {
-            var properties = GetProperties(value);
+            var properties = GetProperties(values[index]);
             if (properties.Count == 0)
             {
                 continue;
@@ -159,7 +155,7 @@ public sealed class ChartProjectionService : IChartProjectionService
                 ?? properties.Values.OfType<string>().FirstOrDefault(text => !string.IsNullOrWhiteSpace(text))
                 ?? $"Item {rows.Count + 1}";
 
-            rows.Add(new(label, numericValues));
+            rows.Add(new(label, numericValues, index));
         }
         return rows;
     }
@@ -184,7 +180,7 @@ public sealed class ChartProjectionService : IChartProjectionService
                     continue;
                 }
 
-                points.Add(CreatePoint(rows[i].Label, i + 1, numeric));
+                points.Add(CreatePoint(rows[i].Label, i + 1, numeric, rows[i].OutputIndex));
             }
 
             if (points.Count > 0)
@@ -216,10 +212,10 @@ public sealed class ChartProjectionService : IChartProjectionService
         return kinds;
     }
 
-    private static ChartPointProjection CreatePoint(string label, double x, double y) =>
-        new(label, x, y, y.ToString("0.###", CultureInfo.InvariantCulture));
+    private static ChartPointProjection CreatePoint(string label, double x, double y, int outputIndex) =>
+        new(label, x, y, y.ToString("0.###", CultureInfo.InvariantCulture), outputIndex);
 
-    private sealed record NumericRow(string Label, Dictionary<string, double> Values);
+    private sealed record NumericRow(string Label, Dictionary<string, double> Values, int OutputIndex);
 
     private static ChartProjection CreateProjection(
         string title,

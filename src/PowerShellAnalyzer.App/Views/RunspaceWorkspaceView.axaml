@@ -2031,14 +2031,23 @@
                     <TabItem Header="Data">
                       <DataGrid x:Name="ChartDataGrid" Classes="compact-grid"
                                 AutomationProperties.Name="Chart data"
+                                AutomationProperties.HelpText="The first column is the original pipeline output number."
                                 ItemsSource="{Binding SelectedRunspace.ChartDataRows}"
+                                SelectedItem="{Binding SelectedRunspace.SelectedChartDataRow, Mode=TwoWay}"
+                                SelectionMode="Single"
                                 AutoGenerateColumns="False"
                                 IsReadOnly="True">
+                        <DataGrid.Styles>
+                          <Style Selector="DataGridColumnHeader">
+                            <Setter Property="Padding" Value="8,0"/>
+                          </Style>
+                        </DataGrid.Styles>
                         <DataGrid.Columns>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Series" Binding="{Binding Series}" Width="*" MinWidth="64"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Label" Binding="{Binding Label}" Width="2*" MinWidth="68"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="X" Binding="{Binding X}" Width="*" MinWidth="52"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Value" Binding="{Binding Value}" Width="*" MinWidth="64"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Output" Binding="{Binding OutputNumber}" Width="92" CanUserSort="False"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Series" Binding="{Binding Series}" Width="*" MinWidth="50"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Label" Binding="{Binding Label}" Width="2*" MinWidth="64"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="X" Binding="{Binding X}" Width="*" MinWidth="40"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Value" Binding="{Binding Value}" Width="*" MinWidth="52"/>
                         </DataGrid.Columns>
                       </DataGrid>
                     </TabItem>
@@ -2050,9 +2059,19 @@
                   </StackPanel>
                 </Grid>
               </Border>
-              <TextBlock Grid.Row="1" Text="{Binding SelectedRunspace.ChartExportStatus}" FontSize="10.5"
-                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"
-                         IsVisible="{Binding SelectedRunspace.HasChartData}"/>
+              <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4"
+                    IsVisible="{Binding SelectedRunspace.HasChartData}">
+                <TextBlock Text="{Binding SelectedRunspace.ChartExportStatus}" FontSize="10.5"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+                <Button x:Name="InspectChartSourceButton" Grid.Column="1" Classes="workbench toolbar"
+                        Content="Inspect" FontSize="10.5" Click="OnInspectChartSource"
+                        IsEnabled="{Binding SelectedRunspace.HasSelectedChartSource}"
+                        AutomationProperties.Name="Inspect chart source object" ToolTip.Tip="Inspect the original output in Properties"/>
+                <Button x:Name="RevealChartSourceButton" Grid.Column="2" Classes="workbench toolbar"
+                        Content="Show in Results" FontSize="10.5" Click="OnRevealChartSource"
+                        IsEnabled="{Binding SelectedRunspace.HasSelectedChartSource}"
+                        AutomationProperties.Name="Show chart source in Results Explorer" ToolTip.Tip="Reveal this exact output without changing Results filters"/>
+              </Grid>
             </Grid>
           </Grid>
         </TabItem>

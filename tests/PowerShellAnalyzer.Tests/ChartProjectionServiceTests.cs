@@ -29,6 +29,17 @@ public sealed class ChartProjectionServiceTests
     }
 
     [Fact]
+    public void SourceOrdinalsAreNotCompressedBySkippedValuesOrSparseSeries()
+    {
+        var chart = _service.Project(["not plotted",
+            new { Name = "Twin", Total = 42 }, "also not plotted", new { Name = "Twin", Rate = 19 }]);
+        Assert.Equal(new[] { "Twin", "Twin" }, chart.CategoryLabels);
+        Assert.Equal((1d, 1), chart.Series[0].Points.Select(point => (point.X, point.OutputIndex!.Value)).Single());
+        Assert.Equal((2d, 3), chart.Series[1].Points.Select(point => (point.X, point.OutputIndex!.Value)).Single());
+        Assert.Equal(1, Assert.Single(Assert.Single(_service.Project(["skip", 17]).Series).Points).OutputIndex);
+    }
+
+    [Fact]
     public void ProjectsNamedNumericPropertiesIntoBars()
     {
         var values = new object[]

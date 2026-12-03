@@ -61,7 +61,7 @@ public sealed class CapturedResultChartUiTests
             Confirm(dialog);
             await UiTestHost.WaitForAsync(() => runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart && runspace.IsCapturedResultsChart);
             Assert.Equal(["Ridge Core", "Ridge Annex", "South Harbor"], runspace.CurrentChartProjection!.CategoryLabels);
-            Assert.Contains(new ChartDataRow("Peak", "Ridge Annex", 2, 4.75), runspace.ChartDataRows);
+            Assert.Contains(new ChartDataRow("Peak", "Ridge Annex", 2, 4.75, 0), runspace.ChartDataRows);
             Assert.DoesNotContain(runspace.ChartDataRows, row => row.Series == "Budget" || row.Label == "Ridge Closed" ||
                 row.Series == "Peak" && row.Label == "Ridge Core");
             Assert.Equal(delivery, runspace.LatestExecutionRequestId);

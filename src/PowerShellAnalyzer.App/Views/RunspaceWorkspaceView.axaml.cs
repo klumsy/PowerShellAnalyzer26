@@ -48,6 +48,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureReplHistorySearch();
         ConfigureResultColumnChooser();
         ConfigureResultFilter();
+        ConfigureChartInspection();
         ConfigureHierarchyViewportHeadings();
         AddHandler(KeyDownEvent, OnTraceFilterKeyDown, RoutingStrategies.Tunnel);
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
