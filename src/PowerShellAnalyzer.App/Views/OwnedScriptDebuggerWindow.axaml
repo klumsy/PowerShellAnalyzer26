@@ -620,8 +620,8 @@
                       IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanViewLocalValue}" Click="OnViewLocalValueClick"
                       AutomationProperties.Name="View selected local value" ToolTip.Tip="Read the selected local's captured value."/>
               <Button Grid.Column="3" x:Name="OwnedDebugSetLocalButton" Classes="workbench toolbar" Padding="5,2"
-                      IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanSetLocalValue}" Click="OnSetOwnedLocalValueClick"
-                      AutomationProperties.Name="Set selected local value" ToolTip.Tip="Set a literal value in the active frame.">
+                      IsVisible="{Binding HasCapturedStop}" IsEnabled="{Binding CanEditLocal}" Click="OnSetOwnedLocalValueClick"
+                      AutomationProperties.Name="{Binding EditLocalLabel}" ToolTip.Tip="{Binding EditLocalLabel}">
                 <PathIcon Data="{StaticResource OwnedDebugEditValueIcon}" Width="12" Height="12"/>
               </Button>
             </Grid>

@@ -16,7 +16,7 @@ public partial class OwnedScriptDebuggerWindow
     private LocalValuePresentation? _ownedLocalValue;
     private int _ownedLocalValueRevision;
     private bool _restoreLocalValueFocus;
-    private DebuggerLocalValueWindow? _ownedLocalEditor;
+    private Action? _retireOwnedLocalEditor;
 
     private void ConfigureOwnedLocalValue()
     {
@@ -39,28 +39,68 @@ public partial class OwnedScriptDebuggerWindow
 
     private async void OnSetOwnedLocalValueClick(object? sender, RoutedEventArgs e)
     {
-        if (_ownedLocalEditor is not null || !IsVisible || _debuggerOwner is not { } owner || owner.CaptureLocalEdit() is not { } edit ||
+        if (_retireOwnedLocalEditor is not null || !IsVisible || _debuggerOwner is not { } owner || owner.CaptureLocalEdit() is not { } edit ||
             !ReferenceEquals(OwnedDebugLocals.SelectedItem, edit.Capture.Local)) return;
 
+        using var lifetime = new CancellationTokenSource();
+        InspectorCollectionEditDraft? draft = null;
+        Window? editor = null;
         _ownedLocalValueFlyout.Hide();
-        var editor = _ownedLocalEditor = new DebuggerLocalValueWindow(edit, (text, token) => owner.ApplyLocalEditAsync(edit, text, token));
+        _retireOwnedLocalEditor = Retire;
         owner.PropertyChanged += OnContextChanged;
         try
         {
+            if (edit.Value.CanEditCollection)
+            {
+                draft = await edit.Invocation.OpenLocalCollectionAsync(edit.Capture.Frame.StopId, edit.Capture.Frame.Index, edit.Value, lifetime.Token);
+                if (lifetime.IsCancellationRequested || !owner.OwnsLocalEdit(edit)) return;
+                if (draft is null)
+                {
+                    owner.ReportLocalEditUnavailable(edit, "The paused collection is no longer current. Step to refresh Locals.");
+                    return;
+                }
+                var reviewed = draft;
+                editor = new InspectorCollectionEditorWindow(reviewed, async (items, token) =>
+                {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
+                    return await owner.ApplyLocalCollectionAsync(edit, reviewed, items, linked.Token);
+                }, "DEBUGGER LOCALS / COLLECTION");
+            }
+            else
+            {
+                editor = new DebuggerLocalValueWindow(edit, async (text, token) =>
+                {
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
+                    return await owner.ApplyLocalEditAsync(edit, text, linked.Token);
+                });
+            }
             await editor.ShowDialog(this);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (InvalidOperationException)
+        {
+            owner.ReportLocalEditUnavailable(edit, "The local editor could not open for this stop.");
         }
         finally
         {
             owner.PropertyChanged -= OnContextChanged;
-            _ownedLocalEditor = null;
-            if (IsVisible && ReferenceEquals(_debuggerOwner, owner) && owner.StopId == edit.Capture.Frame.StopId &&
+            _retireOwnedLocalEditor = null;
+            if (draft is not null) edit.Invocation.DiscardLocalCollection(draft);
+            if (!lifetime.IsCancellationRequested && IsVisible && ReferenceEquals(_debuggerOwner, owner) && owner.StopId == edit.Capture.Frame.StopId &&
                 OwnedDebugSetLocalButton.IsEffectivelyEnabled)
                 OwnedDebugSetLocalButton.Focus();
         }
 
         void OnContextChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
         {
-            if (!edit.IsPublishing && editor.IsVisible && (!IsVisible || !owner.OwnsLocalEdit(edit))) editor.Close();
+            if (!edit.IsPublishing && (!IsVisible || !owner.OwnsLocalEdit(edit))) Retire();
+        }
+
+        void Retire()
+        {
+            if (lifetime.IsCancellationRequested) return;
+            lifetime.Cancel();
+            if (editor?.IsVisible == true) editor.Close();
         }
     }
 
@@ -104,7 +144,7 @@ public partial class OwnedScriptDebuggerWindow
 
     private void SyncOwnedLocalValue()
     {
-        if (!IsVisible && _ownedLocalEditor is { IsVisible: true } editor) editor.Close();
+        if (!IsVisible) _retireOwnedLocalEditor?.Invoke();
         if (_ownedLocalValue is { } presentation && !IsCurrent(presentation))
         {
             _ownedLocalValueFlyout.Hide();

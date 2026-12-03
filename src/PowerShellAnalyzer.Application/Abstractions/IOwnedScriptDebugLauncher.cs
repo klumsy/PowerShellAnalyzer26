@@ -43,6 +43,15 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
         string literal, CancellationToken cancellationToken) =>
         Task.FromResult(new DebuggerLocalEditResult(false, "This debugger does not support editing locals."));
 
+    Task<InspectorCollectionEditDraft?> OpenLocalCollectionAsync(long stopId, int frameIndex, DebugVariableInfo local,
+        CancellationToken cancellationToken) => Task.FromResult<InspectorCollectionEditDraft?>(null);
+
+    Task<DebuggerLocalEditResult> ApplyLocalCollectionAsync(InspectorCollectionEditDraft draft,
+        InspectorCollectionEditSubmission submission, CancellationToken cancellationToken) =>
+        Task.FromResult(new DebuggerLocalEditResult(false, "This debugger does not support editing collections."));
+
+    void DiscardLocalCollection(InspectorCollectionEditDraft draft) { }
+
     // A started evaluation reports its transcript and terminal boundary on Events.
     Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(false);

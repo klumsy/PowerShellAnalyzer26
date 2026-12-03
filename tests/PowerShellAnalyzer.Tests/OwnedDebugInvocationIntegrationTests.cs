@@ -12,6 +12,97 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class OwnedDebugInvocationIntegrationTests
 {
     [Fact]
+    public async Task OwnedCollectionDraftsReplaceOnlyTheVerifiedSlotAndRetireOnRefreshDriftAndResume()
+    {
+        using var deadline = Deadline();
+        var token = deadline.Token;
+        var text = await File.ReadAllTextAsync(DebuggerLocalCollectionIntegrationTests.ScriptPath, token);
+        using var script = new Script(text);
+        await using var session = new PowerShellSession("owned-collection-edit");
+        var invocation = Prepare(session, script, new(DebuggerLocalCollectionIntegrationTests.StopLine));
+        var lease = Acquire(session, invocation);
+        var events = await session.ExecuteOwnedDebugInvocationAsync(invocation, token);
+        var entry = await ReadStopAsync(events, token);
+        Assert.True(lease.TryResume(entry.StopId, DebugResumeActionKind.Continue));
+        var stop = await ReadStopAsync(events, token);
+        var samples = Local(stop, "samples");
+        var caller = Assert.Single(stop.CallStack, frame => frame.FunctionName == "Invoke-CollectionCaller");
+        Assert.True(samples.CanEditCollection);
+        Assert.False(samples.CanSetValue);
+        Assert.Null(samples.RawValue);
+        foreach (var name in new[] { "validated", "frozen", "tooLarge", "nested" }) Assert.False(Local(stop, name).CanEditCollection, name);
+        Assert.False(Assert.Single(caller.Locals, row => row.Name == "settings").CanEditCollection);
+        Assert.Null(await session.OpenOwnedLocalCollectionAsync(lease, stop.StopId, caller.Index, samples, token));
+        Assert.Null(await session.OpenOwnedLocalCollectionAsync(lease, stop.StopId, 0, samples with { }, token));
+
+        var array = await Open(stop, "samples");
+        var stagedMap = await Open(stop, "settings");
+        Assert.Equal(["12", "17", "21"], array.Items);
+        Assert.False((await Apply(array with { }, new(["9"]))).WasApplied);
+        Assert.Contains("Int32", (await Apply(array, new(["6 * 7"]))).Error);
+        var before = await Watch("$samples[0]");
+        Assert.Equal("12", before);
+
+        var refreshed = AssertRefresh(await Apply(array, new(["42", "21", "12", "8"])), "samples");
+        Assert.Equal("42", await Watch("$samples[0]"));
+        Assert.Equal("12", await Watch("$arrayAlias[0]"));
+        Assert.False((await Apply(stagedMap, new([], []))).WasApplied);
+
+        var map = await Open(refreshed, "settings");
+        Assert.Equal(["Mode", "Level"], map.Keys);
+        var mapItems = new InspectorCollectionEditSubmission([], [new("Mode", "ready", 0), new("Level", "8", 1), new("Enabled", "true", null, "Boolean")]);
+        var discarded = await Open(refreshed, "settings");
+        session.DiscardOwnedLocalCollection(lease, discarded);
+        Assert.False((await Apply(discarded, mapItems)).WasApplied);
+        refreshed = AssertRefresh(await Apply(map, mapItems), "settings");
+        Assert.Equal("ready", await Watch("$settings['Mode']"));
+        Assert.Equal("draft", await Watch("$mapAlias['Mode']"));
+
+        var queue = await Open(refreshed, "queue");
+        Assert.Equal(["String", "Int32", "Boolean"], queue.ItemTypes!.Select(type => type.Name));
+        refreshed = AssertRefresh(await Apply(queue, new([], MixedArrayEntries:
+            [new("false", 2), new("ready", 0), new("31", 1)])), "queue");
+        Assert.Equal("False", await Watch("$queue[0]"));
+        Assert.Equal("review", await Watch("$queueAlias[0]"));
+
+        var drifted = await Open(refreshed, "samples");
+        var request = new DebuggerConsoleRequest(Guid.NewGuid(), stop.StopId, stop.ActiveFrameIndex, "$samples[0] = 53");
+        Assert.True(await lease.TryEvaluateConsoleAsync(request, token));
+        Assert.Equal(OwnedDebuggerConsoleEventKind.Completed, (await ReadImmediateAsync(events, request, token))[^1].Kind);
+        Assert.Equal("53", await Watch("$samples[0]"));
+        Assert.Contains("changed after this capture", (await Apply(drifted, new(["9"]))).Error);
+        Assert.Null(await session.OpenOwnedLocalCollectionAsync(lease, stop.StopId, 0, Local(refreshed, "samples"), token));
+
+        var draftAtResume = await Open(refreshed, "settings");
+        Assert.True(lease.TryResume(stop.StopId, DebugResumeActionKind.StepOver));
+        var next = await ReadStopAsync(events, token);
+        Assert.NotEqual(stop.StopId, next.StopId);
+        Assert.False((await Apply(draftAtResume, mapItems)).WasApplied);
+        Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
+        var complete = await FinishAsync(events, token);
+        Assert.Empty(complete.Errors);
+        Assert.Equal(new object[] { "Int32[]:53,21,12,8", "Int32[]:12,17,21", "OrderedDictionary:Mode,Level,Enabled:ready,8,True",
+            "OrderedDictionary:Mode,Level:draft,3", "Object[]:False,ready,31", "Object[]:review,7,True", "caller" }, complete.OutputObjects);
+
+        static DebugVariableInfo Local(DebugStopInfo capture, string name) => Assert.Single(capture.Locals, row => row.Name == name);
+        async Task<InspectorCollectionEditDraft> Open(DebugStopInfo capture, string name) => Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenOwnedLocalCollectionAsync(lease, capture.StopId, capture.ActiveFrameIndex, Local(capture, name), token));
+        Task<DebuggerLocalEditResult> Apply(InspectorCollectionEditDraft draft, InspectorCollectionEditSubmission submission) =>
+            session.ApplyOwnedLocalCollectionAsync(lease, draft, submission, token);
+        async Task<string?> Watch(string expression) => (await lease.TryReadWatchAsync(stop.StopId, 0, expression,
+            DebuggerWatchEvaluationMode.Automatic, token, default))?.Text;
+        DebugStopInfo AssertRefresh(DebuggerLocalEditResult result, string local)
+        {
+            Assert.True(result.WasApplied, result.Error);
+            var snapshot = Assert.IsType<DebugStopInfo>(result.RefreshedStop);
+            Assert.Equal((stop.StopId, stop.Line, stop.Column), (snapshot.StopId, snapshot.Line, snapshot.Column));
+            Assert.Null(Local(snapshot, local).RawValue);
+            Assert.True(Local(snapshot, local).CanEditCollection);
+            return snapshot;
+        }
+    }
+
+    [Fact]
     public async Task OwnedScalarEditChecksExactStopRowAndStoredValueAndRefreshesOnlyDetachedLocals()
     {
         using var deadline = Deadline();

@@ -2311,6 +2311,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 _completionDebugStop = null;
                 _ownedWatchScopes = null;
                 _debuggerLocalEditSlots = null;
+                _ownedLocalCollectionDrafts.Clear();
                 _attachedStopDebugger = null;
                 _attachedCallbackExit = null;
                 _debugVariableValues.Clear();
@@ -2504,9 +2505,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             OwnsEditableLocalScope(callStack[0]))
         {
             localEditSlots = new(ReferenceEqualityComparer.Instance);
-            var editableLocals = readOnlySnapshot
-                ? CaptureOwnedEditableLocals(activeScope, frameLocals[0], callStackFrames[0].Locals, localEditSlots)
-                : CaptureEditableDebuggerLocals(activeScope, callStackFrames[0].Locals, localEditSlots);
+            var editableLocals = CaptureEditableDebuggerLocals(activeScope, frameLocals[0], callStackFrames[0].Locals, localEditSlots);
             callStackFrames[0] = callStackFrames[0] with { Locals = editableLocals };
         }
         var activeLocals = activeFrameIndex >= 0 && activeFrameIndex < frameLocals.Length

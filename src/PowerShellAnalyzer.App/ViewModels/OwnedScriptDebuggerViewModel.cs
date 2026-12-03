@@ -618,7 +618,7 @@ public sealed partial class OwnedScriptDebuggerViewModel(
             {
                 Change = verified && item is { IsSummary: false, IsTypeOnly: false } ? item.Change : null,
                 Structure = structure,
-                EditableValue = verified && item.CanSetValue ? item : null
+                EditableValue = verified && (item.CanSetValue || item.CanEditCollection) ? item : null
             };
         }).ToArray();
 

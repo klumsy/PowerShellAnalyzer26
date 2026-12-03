@@ -62,24 +62,13 @@ public sealed partial class PowerShellSession
             }
             return RunPrivateInspectorOperation(() =>
             {
-                var state = slot.Collection!;
-                var mixedArray = state.Keys is null && state.ItemTypes is not null;
-                if ((state.Keys is not null) != (submission.DictionaryEntries is not null) ||
-                    mixedArray != (submission.MixedArrayEntries is not null))
-                    return new DebuggerLocalEditResult(false, "The submitted items do not match this collection.");
-                var proposed = submission.MixedArrayEntries is { } mixedItems
-                    ? ParseMixedArrayEdits(state, mixedItems, cancellationToken, out var error)
-                    : ParseCollectionEdits(state, submission.Values, submission.DictionaryEntries, cancellationToken, out error);
-                if (proposed is null)
+                if (!TryBuildDebuggerCollectionReplacement(slot, submission, cancellationToken, out var replacement, out var error))
                     return new DebuggerLocalEditResult(false, error);
-                var changed = !EqualsCollectionProposal(state, proposed);
-                object? replacement = !changed ? null : proposed.Keys is null ? proposed.Values :
-                    BuildReplacementDictionary(lease.Local.RawValue!, proposed, proposed.Values.Cast<object?>().ToArray());
                 var variable = FindCurrentCollectionVariable(frame, lease.Local, slot);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (variable is null || !TryClaimInspectorStop(lease.Stop) || !_debuggerCollectionLeases.Remove(draft))
                     return RetiredLocalEdit;
-                if (!changed) return new DebuggerLocalEditResult(true);
+                if (replacement is null) return new DebuggerLocalEditResult(true);
 
                 RetireInspectorCollectionDrafts();
                 try
@@ -101,8 +90,34 @@ public sealed partial class PowerShellSession
     private PSVariable? FindCurrentCollectionVariable(CallStackFrame frame, DebugVariableInfo local, DebuggerLocalEditSlot slot) =>
         GetVerifiedDebuggerScope(1, frame)?.FirstOrDefault(candidate =>
             candidate.Name.Equals(local.Name, StringComparison.OrdinalIgnoreCase) && IsUnrestrictedLocal(candidate) &&
-            SameEditableLocal(slot.Variable, candidate) && ReferenceEquals(local.RawValue, candidate.Value) &&
-            MatchesEditableCollection(local.RawValue!, slot.Collection!));
+            SameEditableLocal(slot.Variable, candidate) && MatchesDebuggerLocalCollection(candidate, slot));
+
+    private static bool MatchesDebuggerLocalCollection(PSVariable variable, DebuggerLocalEditSlot slot) =>
+        slot is { OriginalCollection: { } original, Collection: { } shape } &&
+        ReferenceEquals(original, variable.Value) && MatchesEditableCollection(original, shape);
+
+    private static bool TryBuildDebuggerCollectionReplacement(DebuggerLocalEditSlot slot,
+        InspectorCollectionEditSubmission submission, CancellationToken token, out object? replacement, out string? error)
+    {
+        replacement = null;
+        var state = slot.Collection!;
+        var mixedArray = state.Keys is null && state.ItemTypes is not null;
+        if ((state.Keys is not null) != (submission.DictionaryEntries is not null) ||
+            mixedArray != (submission.MixedArrayEntries is not null))
+        {
+            error = "The submitted items do not match this collection.";
+            return false;
+        }
+
+        var proposed = submission.MixedArrayEntries is { } mixedItems
+            ? ParseMixedArrayEdits(state, mixedItems, token, out error)
+            : ParseCollectionEdits(state, submission.Values, submission.DictionaryEntries, token, out error);
+        if (proposed is null) return false;
+        if (!EqualsCollectionProposal(state, proposed))
+            replacement = proposed.Keys is null ? proposed.Values :
+                BuildReplacementDictionary(slot.OriginalCollection!, proposed, proposed.Values.Cast<object?>().ToArray());
+        return true;
+    }
 
     private sealed record DebuggerCollectionLease(DebugStopInfo Stop, DebugVariableInfo Local, DebuggerLocalEditSlot Slot);
 }

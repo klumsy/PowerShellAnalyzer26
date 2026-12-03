@@ -40,34 +40,20 @@ public sealed partial class PowerShellSession
     }
 
     private static IReadOnlyList<DebugVariableInfo> CaptureEditableDebuggerLocals(PSVariable[] scope,
-        IReadOnlyList<DebugVariableInfo> locals, Dictionary<DebugVariableInfo, DebuggerLocalEditSlot> slots)
-    {
-        var variables = scope.ToDictionary(variable => variable.Name, StringComparer.OrdinalIgnoreCase);
-        return locals.Select(local =>
-        {
-            if (!variables.TryGetValue(local.Name, out var variable) || !IsUnrestrictedLocal(variable))
-                return local;
-            var scalar = CanEditDebuggerLocal(variable, local);
-            var collection = CaptureDebuggerLocalCollection(variable, local);
-            if (!scalar && collection is null) return local;
-            var editable = local with { CanSetValue = scalar, CanEditCollection = collection is not null };
-            slots.Add(editable, new(variable, collection));
-            return editable;
-        }).ToArray();
-    }
-
-    private static IReadOnlyList<DebugVariableInfo> CaptureOwnedEditableLocals(PSVariable[] scope,
         IReadOnlyList<DebugVariableInfo> locals, IReadOnlyList<DebugVariableInfo> snapshots,
         Dictionary<DebugVariableInfo, DebuggerLocalEditSlot> slots)
     {
         var variables = scope.ToDictionary(variable => variable.Name, StringComparer.OrdinalIgnoreCase);
         return snapshots.Select((snapshot, index) =>
         {
-            if (!variables.TryGetValue(snapshot.Name, out var variable) || !CanEditDebuggerLocal(variable, locals[index]))
+            var local = locals[index];
+            if (!variables.TryGetValue(local.Name, out var variable) || !IsUnrestrictedLocal(variable))
                 return snapshot;
-
-            var editable = snapshot with { CanSetValue = true };
-            slots.Add(editable, new(variable, null));
+            var scalar = CanEditDebuggerLocal(variable, local);
+            var collection = CaptureDebuggerLocalCollection(variable, local);
+            if (!scalar && collection is null) return snapshot;
+            var editable = snapshot with { CanSetValue = scalar, CanEditCollection = collection is not null };
+            slots.Add(editable, new(variable, collection, collection is null ? null : local.RawValue));
             return editable;
         }).ToArray();
     }
@@ -201,5 +187,5 @@ public sealed partial class PowerShellSession
         });
     }
 
-    private sealed record DebuggerLocalEditSlot(PSVariable Variable, CollectionEditState? Collection);
+    private sealed record DebuggerLocalEditSlot(PSVariable Variable, CollectionEditState? Collection, object? OriginalCollection);
 }

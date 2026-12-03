@@ -5,10 +5,11 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class OwnedScriptDebuggerViewModel
 {
-    public bool CanSetLocalValue => CanResume && !IsWatchPaneOpen && _invocation is not null &&
+    public bool CanEditLocal => CanResume && !IsWatchPaneOpen && _invocation is not null &&
         GetLocalCapture() is { Frame: { IsActive: true, Index: 0 }, Local.EditableValue: not null };
+    public string EditLocalLabel => SelectedLocal?.EditableValue?.CanEditCollection == true ? "Edit collection items" : "Set local value";
 
-    internal LocalEdit? CaptureLocalEdit() => CanSetLocalValue && GetLocalCapture() is { } capture &&
+    internal LocalEdit? CaptureLocalEdit() => CanEditLocal && GetLocalCapture() is { } capture &&
         _invocation is { } invocation && capture.Local.EditableValue is { } value ? new(invocation, capture, value) : null;
 
     internal bool OwnsLocalEdit(LocalEdit edit) => ReferenceEquals(_invocation, edit.Invocation) &&
@@ -16,10 +17,30 @@ public sealed partial class OwnedScriptDebuggerViewModel
 
     internal async Task<string?> ApplyLocalEditAsync(LocalEdit edit, string text, CancellationToken token)
     {
-        if (!CanSetLocalValue || !OwnsLocalEdit(edit)) return "The paused local is no longer selected.";
+        if (!CanEditLocal || !OwnsLocalEdit(edit)) return "The paused local is no longer selected.";
 
         var result = await edit.Invocation.SetLocalValueAsync(edit.Capture.Frame.StopId, edit.Capture.Frame.Index,
             edit.Value, text, token);
+        return PublishLocalEdit(edit, result);
+    }
+
+    internal async Task<string?> ApplyLocalCollectionAsync(LocalEdit edit, InspectorCollectionEditDraft draft,
+        InspectorCollectionEditSubmission submission, CancellationToken token)
+    {
+        if (!CanEditLocal || !OwnsLocalEdit(edit)) return "The paused collection is no longer selected.";
+        var result = await edit.Invocation.ApplyLocalCollectionAsync(draft, submission, token);
+        return PublishLocalEdit(edit, result);
+    }
+
+    internal void ReportLocalEditUnavailable(LocalEdit edit, string message)
+    {
+        if (!OwnsLocalEdit(edit)) return;
+        _notice = message;
+        Publish();
+    }
+
+    private string? PublishLocalEdit(LocalEdit edit, DebuggerLocalEditResult result)
+    {
         if (!result.WasApplied) return result.Error ?? "The local value could not be changed.";
         if (result.RefreshedStop is not { } stop || _closing || _phase != Phase.Paused || StopId != stop.StopId ||
             !ReferenceEquals(_invocation, edit.Invocation))

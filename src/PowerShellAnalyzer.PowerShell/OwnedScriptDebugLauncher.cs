@@ -70,6 +70,15 @@ public sealed class OwnedScriptDebugLauncher(IObjectInspectionService objectInsp
             string literal, CancellationToken cancellationToken) =>
             session.SetOwnedLocalValueAsync(lease, stopId, frameIndex, local, literal, cancellationToken);
 
+        public Task<InspectorCollectionEditDraft?> OpenLocalCollectionAsync(long stopId, int frameIndex, DebugVariableInfo local,
+            CancellationToken cancellationToken) => session.OpenOwnedLocalCollectionAsync(lease, stopId, frameIndex, local, cancellationToken);
+
+        public Task<DebuggerLocalEditResult> ApplyLocalCollectionAsync(InspectorCollectionEditDraft draft,
+            InspectorCollectionEditSubmission submission, CancellationToken cancellationToken) =>
+            session.ApplyOwnedLocalCollectionAsync(lease, draft, submission, cancellationToken);
+
+        public void DiscardLocalCollection(InspectorCollectionEditDraft draft) => session.DiscardOwnedLocalCollection(lease, draft);
+
         public Task<bool> TryEvaluateConsoleAsync(DebuggerConsoleRequest request, CancellationToken cancellationToken) =>
             lease.TryEvaluateConsoleAsync(request, cancellationToken);
 

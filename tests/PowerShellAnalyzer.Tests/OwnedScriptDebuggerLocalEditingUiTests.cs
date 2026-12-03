@@ -11,6 +11,85 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
+    public async Task OwnedLocalsPencilStagesCollectionsAndRetiresTheEditorWhenSelectionChanges()
+    {
+        using var files = new ScriptFile("""
+            $readings = [int[]]@(12, 17, 21)
+            $prior = $readings
+            "Updated: $($readings -join ','); prior: $($prior -join ',')"
+            """);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        var (window, debugger) = OpenOwned(shell.Window);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        debugger.WatchExpression = "$readings[0]";
+        debugger.AddWatch();
+        debugger.ToggleWatchPin();
+        var watch = Assert.Single(debugger.Watches);
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SelectedFrame?.Line == 1);
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SelectedFrame?.Line == 2);
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SelectedFrame?.Line == 3 && watch.Value == "12");
+        var stop = debugger.StopId;
+        var captures = debugger.CaptureStopHistory().ToArray();
+        var filter = window.FindControl<TextBox>("OwnedDebugLocalsFilter")!;
+        var grid = window.FindControl<DataGrid>("OwnedDebugLocals")!;
+        var pencil = Button(window, "OwnedDebugSetLocalButton");
+
+        var retired = await OpenCollectionAsync();
+        Edit(retired, "50");
+        debugger.LocalsFilter = "prior";
+        await UiTestHost.WaitForAsync(() => !retired.IsVisible);
+        Assert.Equal("12", watch.Value);
+
+        var dialog = await OpenCollectionAsync();
+        Assert.Equal("12", dialog.FindControl<TextBox>("CollectionValue")!.Text);
+        Edit(dialog, "6 * 7");
+        Click(dialog, Button(dialog, "CollectionApply"));
+        await UiTestHost.WaitForAsync(() => dialog.FindControl<TextBlock>("CollectionStatus")?.Text?.Contains("Int32", StringComparison.Ordinal) == true);
+        Assert.Equal("12", watch.Value);
+        Edit(dialog, "42");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "owned-debugger-collection-staged.png", shell.ContentRoot)));
+        Click(dialog, Button(dialog, "CollectionApply"));
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && watch.Value == "42");
+        Assert.Same(debugger.SelectedLocal, grid.SelectedItem);
+        Assert.Equal("readings", debugger.SelectedLocal?.Name);
+        Assert.Contains("42", debugger.SelectedLocal?.Value);
+        Assert.Equal(stop, debugger.StopId);
+        Assert.Equal(captures, debugger.CaptureStopHistory());
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        Assert.Contains("Updated: 42,17,21; prior: 12,17,21", debugger.Output);
+
+        async Task<InspectorCollectionEditorWindow> OpenCollectionAsync()
+        {
+            filter.Text = "readings";
+            DataGridRow? row = null;
+            await UiTestHost.WaitForAsync(() => (row = grid.GetVisualDescendants().OfType<DataGridRow>().FirstOrDefault(candidate =>
+                candidate.DataContext is OwnedScriptDebuggerViewModel.Local { Name: "readings" })) is { Bounds.Height: > 0 });
+            Click(window, row!);
+            await UiTestHost.WaitForAsync(() => pencil.IsEffectivelyEnabled);
+            Assert.Equal("Edit collection items", debugger.EditLocalLabel);
+            Click(window, pencil);
+            InspectorCollectionEditorWindow? editor = null;
+            await UiTestHost.WaitForAsync(() => (editor = window.OwnedWindows.OfType<InspectorCollectionEditorWindow>().SingleOrDefault())?
+                .FindControl<ListBox>("CollectionSlots")?.ContainerFromIndex(0) is { Bounds.Height: > 0 });
+            return editor!;
+        }
+
+        static void Edit(Window editor, string value)
+        {
+            var input = editor.FindControl<TextBox>("CollectionValue")!;
+            Assert.True(input.Focus());
+            input.SelectAll();
+            editor.KeyTextInput(value);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task OwnedLocalEditKeepsTheSamePausedStatementAndRefreshesPinnedWatchAtMinimumSize()
     {
         using var files = new ScriptFile("$reading = 41\n\"Reading: $reading\"\n");

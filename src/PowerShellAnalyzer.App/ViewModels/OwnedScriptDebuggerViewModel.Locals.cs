@@ -50,7 +50,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
             {
                 OnPropertyChanged(nameof(SelectedLocal));
                 OnPropertyChanged(nameof(CanViewLocalValue));
-                OnPropertyChanged(nameof(CanSetLocalValue));
+                OnPropertyChanged(nameof(CanEditLocal));
+                OnPropertyChanged(nameof(EditLocalLabel));
             }
             OnPropertyChanged(nameof(LocalsCountLabel));
             OnPropertyChanged(nameof(LocalsAvailability));
@@ -73,7 +74,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
         _selectedLocal = local;
         OnPropertyChanged(nameof(SelectedLocal));
         OnPropertyChanged(nameof(CanViewLocalValue));
-        OnPropertyChanged(nameof(CanSetLocalValue));
+        OnPropertyChanged(nameof(CanEditLocal));
+        OnPropertyChanged(nameof(EditLocalLabel));
     }
 
     internal bool OwnsCapturedFrame(Frame frame) => CanResume && PendingHostPrompt is null &&
