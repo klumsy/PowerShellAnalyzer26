@@ -76,6 +76,8 @@ public partial class MainWindow
     private IReadOnlyList<PaletteAction> BuildPaletteActions(MainWindowViewModel owner)
     {
         var actions = new List<PaletteAction>();
+        var lineEditor = DocumentArea.GetActiveEditorView();
+        var lineSelection = lineEditor?.LineSelection;
         Add(NewFileMenuItem, "File", "untitled script");
         Add(OpenFileMenuItem, "File", "pick script browse");
         Add(OpenFolderMenuItem, "Workspace", "open project directory");
@@ -112,6 +114,11 @@ public partial class MainWindow
         Add(RunCommandMenuItem, "Run", "execute repl console", requiresUnchangedDraft: true);
         Add(StopAllRunspacesMenuItem, "Run", "cancel interrupt running commands pipelines runspaces");
         Add(ParseNowMenuItem, "Run", "parse script syntax");
+        Add(MoveEditorLinesUpMenuItem, "Edit", "reorder source block", CanEditLines, requiresUnchangedDraft: true);
+        Add(MoveEditorLinesDownMenuItem, "Edit", "reorder source block", CanEditLines, requiresUnchangedDraft: true);
+        Add(DuplicateEditorLinesAboveMenuItem, "Edit", "copy source block", CanEditLines, requiresUnchangedDraft: true);
+        Add(DuplicateEditorLinesBelowMenuItem, "Edit", "copy source block", CanEditLines, requiresUnchangedDraft: true);
+        Add(DeleteEditorLinesMenuItem, "Edit", "remove source block", CanEditLines, requiresUnchangedDraft: true);
         Add(ExportGroupedResultsMenuItem, "Results", "download table export csv");
         Add(PreviewResultsHtmlMenuItem, "Results", "report browser table");
         Add(ChartGroupedResultsMenuItem, "Results", "plot bubble graph heat map");
@@ -129,6 +136,9 @@ public partial class MainWindow
         Add(BrowsePowerShellHelpMenuItem, "Help", "cmdlet reference topics documentation");
         Add(AppHelpMenuItem, "Help", "workbench keyboard shortcuts guide");
         return actions;
+
+        bool CanEditLines() => lineEditor?.CanEditLines == true && ReferenceEquals(DocumentArea.GetActiveEditorView(), lineEditor) &&
+            lineEditor.LineSelection == lineSelection;
 
         void Add(MenuItem? menu, string group, string keywords, Func<bool>? availability = null, bool requiresUnchangedDraft = false)
         {

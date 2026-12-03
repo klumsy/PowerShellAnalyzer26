@@ -3,6 +3,7 @@
         xmlns:converters="using:Avalonia.Data.Converters"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         xmlns:views="using:PowerShellAnalyzer.App.Views"
+        xmlns:editor="using:PowerShellAnalyzer.App.Editor"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
@@ -260,6 +261,19 @@
                 <MenuItem x:Name="FormatSelectionMenuItem" Header="Format Selection" Click="OnFormatSelectionClick"/>
                 <MenuItem Header="Comment Selection" Click="OnCommentMenuItemClick"/>
                 <MenuItem Header="Uncomment Selection" Click="OnUncommentMenuItemClick"/>
+                <MenuItem Header="Lines" IsEnabled="{Binding !!SelectedDocument}">
+                    <MenuItem x:Name="MoveEditorLinesUpMenuItem" Header="Move Lines Up" InputGesture="Alt+Up"
+                              Tag="{x:Static editor:EditorLineAction.MoveUp}" Click="OnEditorLineActionClick"/>
+                    <MenuItem x:Name="MoveEditorLinesDownMenuItem" Header="Move Lines Down" InputGesture="Alt+Down"
+                              Tag="{x:Static editor:EditorLineAction.MoveDown}" Click="OnEditorLineActionClick"/>
+                    <Separator/>
+                    <MenuItem x:Name="DuplicateEditorLinesAboveMenuItem" Header="Duplicate Lines Above" InputGesture="Alt+Shift+Up"
+                              Tag="{x:Static editor:EditorLineAction.DuplicateUp}" Click="OnEditorLineActionClick"/>
+                    <MenuItem x:Name="DuplicateEditorLinesBelowMenuItem" Header="Duplicate Lines Below" InputGesture="Alt+Shift+Down"
+                              Tag="{x:Static editor:EditorLineAction.DuplicateDown}" Click="OnEditorLineActionClick"/>
+                    <MenuItem x:Name="DeleteEditorLinesMenuItem" Header="Delete Lines" InputGesture="{x:Static views:MainWindow.DeleteEditorLinesGesture}"
+                              Tag="{x:Static editor:EditorLineAction.Delete}" Click="OnEditorLineActionClick"/>
+                </MenuItem>
                 <MenuItem Header="Folding">
                     <MenuItem x:Name="ToggleEditorFoldMenuItem" Header="Toggle Fold at Caret" InputGesture="Ctrl+Shift+J"
                               Tag="{x:Static views:EditorOutlineAction.ToggleAtCaret}" Click="OnEditorOutlineMenuClick"/>

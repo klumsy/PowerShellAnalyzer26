@@ -15,6 +15,17 @@ public sealed partial class MainWindowViewModel
         };
         document.SourceTextEdited += (before, after, edits) =>
         {
+            if (document.PendingLineBookmarkEdit is { } pending)
+            {
+                document.PendingLineBookmarkEdit = null;
+                if (edits is [var edit] && pending.Edit.Matches(edit, pending.Undo))
+                {
+                    var linesAfter = pending.Edit.Apply(document.BookmarkLines, pending.Undo).ToHashSet();
+                    document.ReplaceBookmarkLines(SourceBookmarkLines.Read(after).Where(line => linesAfter.Contains(line.Number))
+                        .Select(line => line.Number).Take(Math.Min(linesAfter.Count, WorkspaceTabBookmarks.MaxLines)).ToArray());
+                    return;
+                }
+            }
             if (!document.HasBookmarks) return;
             IReadOnlyCollection<int> lines = document.BookmarkLines.ToArray();
             foreach (var change in ComposeSourceEdits(before, after, edits))

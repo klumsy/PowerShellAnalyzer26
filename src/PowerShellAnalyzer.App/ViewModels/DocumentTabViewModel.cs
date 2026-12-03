@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
@@ -139,6 +140,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
+    internal (LineBookmarkEdit Edit, bool Undo)? PendingLineBookmarkEdit { get; set; }
     internal long TextRevision { get; private set; }
     // Disk baseline, not the current buffer: an asynchronous save may commit an older revision.
     internal DocumentDiskBaseline DiskBaseline { get; private set; }
