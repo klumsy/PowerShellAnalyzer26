@@ -22,6 +22,7 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         nameof(ChartKind.StackedColumn) => "Stacked column",
         nameof(ChartKind.StackedBar) => "Stacked bar",
+        nameof(ChartKind.HeatMap) => "Heat map",
         _ => kind ?? string.Empty
     });
 
@@ -224,12 +225,14 @@ public partial class RunspaceWorkspaceView : UserControl
         SyncHtmlSurface();
         ResetHelpArticleScroll(force: true);
         SyncOutputPropertiesLayout();
+        SyncChartSizeColumn();
         SyncHostPrompt(focusNewRequest: false);
         RestoreConsoleViewport();
     }
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RunspaceTabViewModel.ChartDataRows)) SyncChartSizeColumn();
         if (_replHistory is { } history && (!IsCurrentQuickCommandHistory(history) ||
             e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab)))
             CloseQuickCommandHistory(restoreFocus: false);

@@ -45,7 +45,7 @@ public sealed partial class MainWindowViewModel
         try
         {
             projection = await Task.Run(() => _chartProjectionService.ProjectCaptured(review.Draft.Scope, review.Rows,
-                settings.LabelColumn, settings.Measures), token);
+                settings.LabelColumn, settings.Measures, settings.Bubble), token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -57,6 +57,7 @@ public sealed partial class MainWindowViewModel
         runspace.ChartProjectionRequest = null;
         runspace.IsCapturedResultsChart = true;
         ApplyChartProjection(runspace, projection);
+        if (settings.Bubble is not null) runspace.SelectedChartType = nameof(ChartKind.Bubble);
         runspace.ChartSummaryText = $"{review.Draft.Coverage} in captured grid order. {runspace.ChartSummaryText}";
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Chart;
         return true;
@@ -83,6 +84,13 @@ public sealed partial class MainWindowViewModel
         var kind = ChartVisualFactory.SelectKind(projection, runspace.SelectedChartType);
         if (kind is ChartKind.Pie or ChartKind.Donut)
             return entityIndex == 0 && seriesIndex < runspace.ChartDataRows.Count ? runspace.ChartDataRows[seriesIndex] : null;
+        if (kind == ChartKind.HeatMap)
+        {
+            var width = projection.CategoryLabels.Count;
+            if (seriesIndex != 0 || width == 0) return null;
+            seriesIndex = entityIndex / width;
+            entityIndex %= width;
+        }
         if (seriesIndex >= projection.Series.Count) return null;
 
         var points = projection.Series[seriesIndex].Points;

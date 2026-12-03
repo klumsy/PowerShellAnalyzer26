@@ -22,6 +22,15 @@ public sealed class ChartProjectionService : IChartProjectionService
         }
 
         var rows = CaptureRows(samples);
+        if (rows.All(row => row.Values.Keys.All(key =>
+                key.Equals("X", StringComparison.OrdinalIgnoreCase) || key.Equals("Y", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("Size", StringComparison.OrdinalIgnoreCase))) && rows.Any(row => row.Values.ContainsKey("Size")))
+        {
+            var bubble = CreateBubbleProjection("Bubble Chart", new("X", "Y", "Size"), samples.Length,
+                rows.Select(row => ReadBubblePoint(row.Label, row.OutputIndex, row.Values.GetValueOrDefault("X", double.NaN),
+                    row.Values.GetValueOrDefault("Y", double.NaN), row.Values.GetValueOrDefault("Size", double.NaN))));
+            if (bubble.HasData) return bubble;
+        }
         if (TryBuildScatterProjection(rows, out var scatterProjection))
         {
             return scatterProjection;
@@ -40,12 +49,20 @@ public sealed class ChartProjectionService : IChartProjectionService
     }
 
     public ChartProjection ProjectCaptured(string title, IReadOnlyList<ResultTableRow> rows,
-        string? labelColumn, IReadOnlyList<string> measureColumns)
+        string? labelColumn, IReadOnlyList<string> measureColumns, ChartBubbleColumns? bubble = null)
     {
         // Captured grid cells are already passive snapshots. Do not inspect their Source objects.
         var sample = rows.Take(IChartProjectionService.SampleLimit).ToArray();
         var labels = sample.Select(row => labelColumn is { } column && !string.IsNullOrWhiteSpace(row[column])
             ? row[column] : $"Output {row.OutputIndex + 1}").ToArray();
+        if (bubble is { } roles)
+        {
+            if (new[] { roles.X, roles.Y, roles.Size }.Distinct(StringComparer.Ordinal).Count() != 3) return Empty();
+            return CreateBubbleProjection(title,
+                new(ResultTableColumn.Label(roles.X), ResultTableColumn.Label(roles.Y), ResultTableColumn.Label(roles.Size)),
+                sample.Length, sample.Select((row, index) => ReadBubblePoint(labels[index], row.OutputIndex,
+                    row.GetCapturedChartNumber(roles.X), row.GetCapturedChartNumber(roles.Y), row.GetCapturedChartNumber(roles.Size))));
+        }
         var series = new List<ChartSeriesProjection>();
         foreach (var column in measureColumns.Distinct(StringComparer.Ordinal).Take(4))
         {
@@ -204,7 +221,7 @@ public sealed class ChartProjectionService : IChartProjectionService
         {
             kinds.AddRange([ChartKind.StackedColumn, ChartKind.StackedBar]);
         }
-        kinds.AddRange([ChartKind.Line, ChartKind.Area, ChartKind.Scatter]);
+        kinds.AddRange([ChartKind.Line, ChartKind.Area, ChartKind.Scatter, ChartKind.HeatMap]);
         if (series is [var single] && single.Points.All(point => point.Y >= 0) && single.Points.Any(point => point.Y > 0))
         {
             kinds.AddRange([ChartKind.Pie, ChartKind.Donut]);
@@ -214,6 +231,23 @@ public sealed class ChartProjectionService : IChartProjectionService
 
     private static ChartPointProjection CreatePoint(string label, double x, double y, int outputIndex) =>
         new(label, x, y, y.ToString("0.###", CultureInfo.InvariantCulture), outputIndex);
+
+    private static ChartPointProjection? ReadBubblePoint(string label, int index, double? x, double? y, double? size) =>
+        x is { } xValue && y is { } yValue && size is > 0 and { } weight &&
+        double.IsFinite(xValue) && double.IsFinite(yValue) && double.IsFinite(weight)
+            ? CreatePoint(label, xValue, yValue, index) with { Size = weight } : null;
+
+    private static ChartProjection CreateBubbleProjection(string title, ChartBubbleColumns roles, int sampled,
+        IEnumerable<ChartPointProjection?> candidates)
+    {
+        var points = candidates.OfType<ChartPointProjection>().ToArray();
+        return points.Length == 0 ? Empty() : CreateProjection(title, [new(roles.Y, points)],
+            [ChartKind.Bubble, ChartKind.Scatter, ChartKind.Line], usesScatterCoordinates: true) with
+        {
+            BubbleColumns = roles,
+            OmittedBubbleRows = sampled - points.Length
+        };
+    }
 
     private sealed record NumericRow(string Label, Dictionary<string, double> Values, int OutputIndex);
 

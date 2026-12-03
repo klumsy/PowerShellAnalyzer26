@@ -2032,7 +2032,7 @@
                          TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"
                          IsVisible="{Binding SelectedRunspace.HasChartData}"/>
               <Grid x:Name="ChartMetrics" ColumnDefinitions="*,*,*,*" ColumnSpacing="8"
-                    IsVisible="{Binding SelectedRunspace.HasChartData}">
+                    IsVisible="{Binding SelectedRunspace.ShowChartMetrics}">
                 <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
                   <StackPanel Spacing="2">
                     <TextBlock Text="Points" FontSize="10"/>
@@ -2064,18 +2064,30 @@
                 <Grid>
                   <TabControl x:Name="ChartViews" Classes="tool-tabs" IsVisible="{Binding SelectedRunspace.HasChartData}">
                     <TabItem Header="Visual">
-                      <Grid>
-                        <lc:CartesianChart x:Name="VerticalChartPlot" IsVisible="{Binding SelectedRunspace.IsVerticalChartSelected}"
+                      <Grid RowDefinitions="Auto,*">
+                        <StackPanel x:Name="HeatScale" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7" Margin="0,3,0,2"
+                                    IsVisible="{Binding SelectedRunspace.ShowHeatScale}" AutomationProperties.Name="Heat map color scale">
+                          <TextBlock Text="{Binding SelectedRunspace.HeatScaleMinimum, StringFormat={}{0:G5}}" FontSize="11"
+                                     IsVisible="{Binding !SelectedRunspace.HasConstantHeatScale}"/>
+                          <Border Width="100" Height="8" CornerRadius="2" VerticalAlignment="Center"
+                                  Background="{x:Static views:RunspaceWorkspaceView.HeatScaleBrush}"
+                                  IsVisible="{Binding !SelectedRunspace.HasConstantHeatScale}"/>
+                          <Border Width="8" Height="8" CornerRadius="2" VerticalAlignment="Center"
+                                  Background="{x:Static views:RunspaceWorkspaceView.ConstantHeatBrush}"
+                                  IsVisible="{Binding SelectedRunspace.HasConstantHeatScale}"/>
+                          <TextBlock Text="{Binding SelectedRunspace.HeatScaleMaximum, StringFormat={}{0:G5}}" FontSize="11"/>
+                        </StackPanel>
+                        <lc:CartesianChart x:Name="VerticalChartPlot" Grid.Row="1" IsVisible="{Binding SelectedRunspace.IsVerticalChartSelected}"
                                            Series="{Binding SelectedRunspace.ChartCartesianSeries}"
                                            XAxes="{Binding SelectedRunspace.ChartXAxes}"
                                            YAxes="{Binding SelectedRunspace.ChartYAxes}"
                                            LegendPosition="{Binding SelectedRunspace.CartesianChartLegendPosition}" LegendTextSize="11"/>
-                        <lc:CartesianChart x:Name="HorizontalChartPlot" IsVisible="{Binding SelectedRunspace.IsHorizontalChartSelected}"
+                        <lc:CartesianChart x:Name="HorizontalChartPlot" Grid.Row="1" IsVisible="{Binding SelectedRunspace.IsHorizontalChartSelected}"
                                            Series="{Binding SelectedRunspace.ChartHorizontalSeries}"
                                            XAxes="{Binding SelectedRunspace.ChartHorizontalXAxes}"
                                            YAxes="{Binding SelectedRunspace.ChartHorizontalYAxes}"
                                            LegendPosition="{Binding SelectedRunspace.CartesianChartLegendPosition}" LegendTextSize="11"/>
-                        <lc:PieChart x:Name="PieChartPlot" IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
+                        <lc:PieChart x:Name="PieChartPlot" Grid.Row="1" IsVisible="{Binding SelectedRunspace.IsPieChartSelected}"
                                      Series="{Binding SelectedRunspace.ChartPieSeries}"
                                      LegendPosition="{Binding SelectedRunspace.PieChartLegendPosition}"/>
                       </Grid>
@@ -2100,6 +2112,8 @@
                           <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Label" Binding="{Binding Label}" Width="2*" MinWidth="64"/>
                           <DataGridTextColumn x:DataType="models:ChartDataRow" Header="X" Binding="{Binding X}" Width="*" MinWidth="40"/>
                           <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Value" Binding="{Binding Value}" Width="*" MinWidth="52"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Size" Binding="{Binding Size}"
+                                              Width="*" MinWidth="42" IsVisible="False"/>
                         </DataGrid.Columns>
                       </DataGrid>
                     </TabItem>

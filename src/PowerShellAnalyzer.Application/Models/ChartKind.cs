@@ -10,5 +10,7 @@ public enum ChartKind
     Scatter,
     Bar,
     StackedColumn,
-    StackedBar
+    StackedBar,
+    Bubble,
+    HeatMap
 }

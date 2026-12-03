@@ -8,5 +8,5 @@ public interface IChartProjectionService
 
     ChartProjection Project(IEnumerable<object?> values);
     ChartProjection ProjectCaptured(string title, IReadOnlyList<ResultTableRow> rows,
-        string? labelColumn, IReadOnlyList<string> measureColumns);
+        string? labelColumn, IReadOnlyList<string> measureColumns, ChartBubbleColumns? bubble = null);
 }

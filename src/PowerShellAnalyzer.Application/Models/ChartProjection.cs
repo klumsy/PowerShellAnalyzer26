@@ -9,7 +9,11 @@ public sealed record ChartProjection(
     double Minimum,
     double Maximum,
     bool UsesScatterCoordinates,
-    IReadOnlyList<string> CategoryLabels)
+    IReadOnlyList<string> CategoryLabels,
+    ChartBubbleColumns? BubbleColumns = null,
+    int OmittedBubbleRows = 0)
 {
     public bool HasData => Series.Count > 0;
 }
+
+public sealed record ChartBubbleColumns(string X, string Y, string Size);

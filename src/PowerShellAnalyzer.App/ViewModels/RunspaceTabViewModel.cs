@@ -334,7 +334,13 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         get => _chartDataRows;
         set
         {
-            if (SetProperty(ref _chartDataRows, value)) OnPropertyChanged(nameof(HasChartData));
+            if (!SetProperty(ref _chartDataRows, value)) return;
+            OnPropertyChanged(nameof(HasChartData));
+            OnPropertyChanged(nameof(ShowChartMetrics));
+            OnPropertyChanged(nameof(ShowHeatScale));
+            OnPropertyChanged(nameof(HeatScaleMinimum));
+            OnPropertyChanged(nameof(HeatScaleMaximum));
+            OnPropertyChanged(nameof(HasConstantHeatScale));
         }
     }
 
@@ -1002,11 +1008,18 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             if (!SetProperty(ref _showChartLegend, value)) return;
             OnPropertyChanged(nameof(CartesianChartLegendPosition));
             OnPropertyChanged(nameof(PieChartLegendPosition));
+            OnPropertyChanged(nameof(ShowHeatScale));
         }
     }
 
-    public LegendPosition CartesianChartLegendPosition => ShowChartLegend ? LegendPosition.Top : LegendPosition.Hidden;
+    public LegendPosition CartesianChartLegendPosition => ShowChartLegend && !IsHeatMap ? LegendPosition.Top : LegendPosition.Hidden;
     public LegendPosition PieChartLegendPosition => ShowChartLegend ? LegendPosition.Right : LegendPosition.Hidden;
+    private bool IsHeatMap => SelectedChartType == nameof(ChartDisplayKind.HeatMap);
+    public bool ShowHeatScale => HasChartData && IsHeatMap && ShowChartLegend;
+    public bool ShowChartMetrics => HasChartData && !IsHeatMap && SelectedChartType != nameof(ChartDisplayKind.Bubble);
+    public double HeatScaleMinimum => CurrentChartProjection?.Minimum ?? 0;
+    public double HeatScaleMaximum => CurrentChartProjection?.Maximum ?? 0;
+    public bool HasConstantHeatScale => HeatScaleMinimum == HeatScaleMaximum;
 
     private IReadOnlyList<string> _chartTypeOptions = [];
 
@@ -1036,6 +1049,9 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsCartesianChartSelected));
                 OnPropertyChanged(nameof(IsVerticalChartSelected));
                 OnPropertyChanged(nameof(IsHorizontalChartSelected));
+                OnPropertyChanged(nameof(CartesianChartLegendPosition));
+                OnPropertyChanged(nameof(ShowHeatScale));
+                OnPropertyChanged(nameof(ShowChartMetrics));
                 ChartTypeChanged?.Invoke(this, EventArgs.Empty);
             }
         }

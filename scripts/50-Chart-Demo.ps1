@@ -17,3 +17,22 @@
     [pscustomobject]@{ Label = 'Final sweep'; X = 41.5; Y = 58 }
 ) | Out-PSAchart
 #endregion
+
+#region @3 Relay capacity: choose Bubble (X = latency, Y = throughput, Size = traffic)
+@(
+    [pscustomobject]@{ Name = 'Cove'; X = 7; Y = 84; Size = 625 }
+    [pscustomobject]@{ Name = 'Ridge'; X = 18; Y = 52; Size = 144 }
+    [pscustomobject]@{ Name = 'Idle'; X = 24; Y = 22; Size = 0 }
+    [pscustomobject]@{ Name = 'Jetty'; X = 9; Y = 71; Size = 324 }
+    [pscustomobject]@{ Name = 'Quay'; X = 26; Y = 37; Size = 64 }
+) | Out-PSAchart
+#endregion
+
+#region @4 Sensor deviations: choose Heat map
+@(
+    [pscustomobject]@{ Name = 'North'; Site = 'Ridge'; Supply = -5; Return = 9; Reserve = 6 }
+    [pscustomobject]@{ Name = 'South'; Site = 'Quay'; Return = 0; Reserve = 2 }
+    [pscustomobject]@{ Name = 'North'; Site = 'Cove'; Supply = 8; Return = 5; Reserve = 3 }
+    [pscustomobject]@{ Name = 'East'; Site = 'Jetty'; Supply = 2; Return = -1; Reserve = 4 }
+) | Out-PSAchart
+#endregion

@@ -2,16 +2,35 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using LiveChartsCore.Kernel.Sketches;
 using LiveChartsCore.Measure;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Models;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
+    public static IBrush HeatScaleBrush { get; } = new LinearGradientBrush
+    {
+        StartPoint = new(0, 0.5, Avalonia.RelativeUnit.Relative),
+        EndPoint = new(1, 0.5, Avalonia.RelativeUnit.Relative),
+        GradientStops =
+        [
+            new(Color.FromUInt32((uint)ChartVisualFactory.HeatLow), 0),
+            new(Color.FromUInt32((uint)ChartVisualFactory.HeatMid), 0.5),
+            new(Color.FromUInt32((uint)ChartVisualFactory.HeatHigh), 1)
+        ]
+    };
+    public static IBrush ConstantHeatBrush { get; } = new SolidColorBrush(Color.FromUInt32((uint)ChartVisualFactory.HeatMid));
+
+    private void SyncChartSizeColumn() =>
+        ChartDataGrid.Columns.Single(column => column.Header is "Size").IsVisible =
+            _trackedRunspace?.CurrentChartProjection?.BubbleColumns is not null;
+
     private void ConfigureChartInspection()
     {
         VerticalChartPlot.AddHandler(PointerPressedEvent, OnChartPointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);

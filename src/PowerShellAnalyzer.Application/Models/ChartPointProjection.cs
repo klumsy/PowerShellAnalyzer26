@@ -5,4 +5,5 @@ public sealed record ChartPointProjection(
     double X,
     double Y,
     string DisplayValue,
-    int? OutputIndex = null);
+    int? OutputIndex = null,
+    double? Size = null);

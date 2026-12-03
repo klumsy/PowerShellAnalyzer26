@@ -4006,7 +4006,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ChartDataHistory = runspace.ResultHistory;
 
         runspace.ChartDataRows = projection.Series.SelectMany(series => series.Points.Select(point =>
-            new ChartDataRow(series.Name, point.Label, point.X, point.Y, point.OutputIndex))).ToArray();
+            new ChartDataRow(series.Name, point.Label, point.X, point.Y, point.OutputIndex, point.Size))).ToArray();
 
         runspace.ChartTitle = projection.Title;
         runspace.ChartMaximum = projection.Series.Count == 0
@@ -4019,6 +4019,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         runspace.ChartSummaryText = projection.Series.Count == 0
             ? RunspaceTabViewModel.ChartEmptySummary
             : $"Projected {projection.Series.Count} series across {runspace.ChartPointCount} points. Max {projection.Maximum:0.###}, Avg {projection.Average:0.###}.";
+        if (projection.BubbleColumns is { } roles)
+        {
+            runspace.ChartSummaryText = $"{runspace.ChartPointCount} points. X: {roles.X}, Y: {roles.Y}, size: {roles.Size}.";
+            if (projection.OmittedBubbleRows > 0)
+                runspace.ChartSummaryText += $" {projection.OmittedBubbleRows} with missing coordinates or invalid size omitted.";
+        }
         runspace.ChartExportStatus = projection.Series.Count == 0
             ? "Chart export is available when there is data."
             : "Click a point or select a Data row to inspect its source.";
@@ -4043,7 +4049,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var exportDirectory = Path.Combine(_artifactRoot, "Exports");
         var filePath = Path.Combine(exportDirectory, $"chart-{runspace.Name}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.csv");
         var builder = new StringBuilder();
-        builder.AppendLine("Series,Label,X,Y,DisplayValue");
+        var includeSize = runspace.CurrentChartProjection.BubbleColumns is not null;
+        builder.AppendLine(includeSize ? "Series,Label,X,Y,DisplayValue,Size,Output" : "Series,Label,X,Y,DisplayValue");
 
         foreach (var series in runspace.CurrentChartProjection.Series)
         {
@@ -4054,8 +4061,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     .Append(EscapeCsv(point.Label)).Append(',')
                     .Append(point.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
                     .Append(point.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
-                    .Append(EscapeCsv(point.DisplayValue))
-                    .AppendLine();
+                    .Append(EscapeCsv(point.DisplayValue));
+                if (includeSize)
+                    builder.Append(',').Append(point.Size?.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                        .Append(',').Append(point.OutputIndex + 1);
+                builder.AppendLine();
             }
         }
 

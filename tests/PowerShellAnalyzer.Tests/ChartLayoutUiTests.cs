@@ -246,7 +246,8 @@ public sealed class ChartLayoutUiTests
             await UiTestHost.WaitForAsync(() => data.IsSelected && views.GetVisualDescendants().OfType<DataGrid>()
                 .Any(grid => grid.IsEffectivelyVisible && grid.Bounds.Height > 160));
             var grid = views.GetVisualDescendants().OfType<DataGrid>().Single();
-            Assert.Equal(new[] { "Output", "Series", "Label", "X", "Value" }, grid.Columns.Select(column => column.Header));
+            Assert.Equal(new[] { "Output", "Series", "Label", "X", "Value" },
+                grid.Columns.Where(column => column.IsVisible).Select(column => column.Header));
             Assert.Same(runspace.ChartDataRows, grid.ItemsSource);
             Assert.Equal(new[] { "North, A", "South", "West" }, runspace.ChartDataRows.Select(row => row.Label));
 

@@ -181,8 +181,8 @@ public sealed class RichOutputProjectionUiTests
     private sealed class GatedChart(WorkerGate gate) : IChartProjectionService
     {
         public ChartProjection ProjectCaptured(string title, IReadOnlyList<ResultTableRow> rows,
-            string? labelColumn, IReadOnlyList<string> measureColumns) =>
-            new ChartProjectionService().ProjectCaptured(title, rows, labelColumn, measureColumns);
+            string? labelColumn, IReadOnlyList<string> measureColumns, ChartBubbleColumns? bubble = null) =>
+            new ChartProjectionService().ProjectCaptured(title, rows, labelColumn, measureColumns, bubble);
 
         public ChartProjection Project(IEnumerable<object?> values)
         {

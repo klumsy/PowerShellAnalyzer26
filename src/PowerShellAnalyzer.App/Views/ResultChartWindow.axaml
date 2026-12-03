@@ -12,7 +12,7 @@
       <TextBlock Text="{Binding SourceNotice}"
                  TextWrapping="Wrap" Foreground="#AEBBCD" FontSize="11"/>
     </StackPanel>
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
       <TextBlock Text="Label" FontWeight="SemiBold" VerticalAlignment="Center"/>
       <ComboBox Grid.Column="1" x:Name="ResultChartLabel" ItemsSource="{Binding Labels}" SelectedItem="{Binding Label}"
                 HorizontalAlignment="Stretch" AutomationProperties.Name="Captured category label column">
@@ -22,8 +22,11 @@
           </DataTemplate>
         </ComboBox.ItemTemplate>
       </ComboBox>
+      <ToggleButton Grid.Column="2" x:Name="ResultChartBubble" Classes="workbench toolbar" Content="Bubble"
+                    IsChecked="{Binding UseBubble, Mode=TwoWay}" IsVisible="{Binding CanUseBubble}"
+                    AutomationProperties.Name="Choose bubble coordinates and size" ToolTip.Tip="Plot X and Y with a separate size measure"/>
     </Grid>
-    <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="5">
+    <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="5" IsVisible="{Binding !UseBubble}">
       <TextBlock Text="Measures" FontWeight="SemiBold"/>
       <ListBox Grid.Row="1" x:Name="ResultChartMeasures" ItemsSource="{Binding Measures}" Background="#0F141C"
                BorderThickness="1" BorderBrush="#2A3446" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -41,6 +44,27 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+    </Grid>
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="72,*" RowSpacing="5" ColumnSpacing="10"
+          IsVisible="{Binding UseBubble}">
+      <Grid.Resources>
+        <DataTemplate x:Key="ChartRoleColumn" x:DataType="vm:ResultChartMeasure">
+          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+        </DataTemplate>
+      </Grid.Resources>
+      <TextBlock Grid.ColumnSpan="2" Text="Bubble coordinates" FontWeight="SemiBold"/>
+      <TextBlock Grid.Row="1" Text="X axis" VerticalAlignment="Center"/>
+      <ComboBox Grid.Row="1" Grid.Column="1" x:Name="ResultChartBubbleX" HorizontalAlignment="Stretch" Classes="workbench-input"
+                ItemsSource="{Binding Measures}" SelectedItem="{Binding Horizontal, Mode=TwoWay}" ItemTemplate="{StaticResource ChartRoleColumn}"
+                AutomationProperties.Name="Bubble X axis column"/>
+      <TextBlock Grid.Row="2" Text="Y axis" VerticalAlignment="Center"/>
+      <ComboBox Grid.Row="2" Grid.Column="1" x:Name="ResultChartBubbleY" HorizontalAlignment="Stretch" Classes="workbench-input"
+                ItemsSource="{Binding Measures}" SelectedItem="{Binding Vertical, Mode=TwoWay}" ItemTemplate="{StaticResource ChartRoleColumn}"
+                AutomationProperties.Name="Bubble Y axis column"/>
+      <TextBlock Grid.Row="3" Text="Size" VerticalAlignment="Center"/>
+      <ComboBox Grid.Row="3" Grid.Column="1" x:Name="ResultChartBubbleSize" HorizontalAlignment="Stretch" Classes="workbench-input"
+                ItemsSource="{Binding Measures}" SelectedItem="{Binding Size, Mode=TwoWay}" ItemTemplate="{StaticResource ChartRoleColumn}"
+                AutomationProperties.Name="Bubble size column"/>
     </Grid>
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
       <TextBlock Text="{Binding MeasureNotice}" FontSize="11" Foreground="#AEBBCD" VerticalAlignment="Center"
