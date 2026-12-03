@@ -708,7 +708,7 @@ public sealed class ExplorerFindInFolderUiTests
         public List<Read> Reads { get; } = [];
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
             throw new InvalidOperationException("Folder search must use its captured root.");
 
         public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) =>
@@ -720,7 +720,7 @@ public sealed class ExplorerFindInFolderUiTests
         private sealed class Anchored(GatedSearch owner, string root, string file) : IWorkspaceFolderSearchRoot
         {
             public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
-                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null)
+                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null)
             {
                 var scan = new Scan(root, folder, cancellationToken, file, query);
                 owner.Scans.Add(scan);
@@ -760,7 +760,7 @@ public sealed class ExplorerFindInFolderUiTests
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
             throw new NotSupportedException();
 
         public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -771,8 +771,8 @@ public sealed class ExplorerFindInFolderUiTests
         private sealed class DelayedAnchor(RetainedReplySearch owner, IWorkspaceFolderSearchRoot anchor) : IWorkspaceFolderSearchRoot
         {
             public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
-                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
-                anchor.FindAsync(folder, query, matchCase, openBuffers, cancellationToken, files);
+                IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
+                anchor.FindAsync(folder, query, matchCase, openBuffers, cancellationToken, files, regex);
 
             public async Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken cancellationToken)
             {

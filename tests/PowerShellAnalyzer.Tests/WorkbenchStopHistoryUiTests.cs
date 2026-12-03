@@ -460,7 +460,7 @@ public sealed class WorkbenchStopHistoryUiTests
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
             _inner.FindAsync(root, query, matchCase, openBuffers, cancellationToken, files);
 
         public async Task<string?> ReadSourceAsync(string root, string path, CancellationToken cancellationToken)

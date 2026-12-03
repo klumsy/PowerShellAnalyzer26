@@ -52,6 +52,7 @@ public partial class MainWindow
             model.Query = seed.Query;
             model.MatchCase = seed.MatchCase;
             model.FilePatterns = seed.FilePatterns;
+            model.UseRegex = seed.UseRegex;
         }
         dialog = new WorkspaceReplaceWindow { DataContext = model };
         _workspaceReplacement = dialog;

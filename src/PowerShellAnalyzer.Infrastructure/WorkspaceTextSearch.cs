@@ -1,9 +1,12 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.Infrastructure;
 
@@ -13,6 +16,9 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     private const int MaxFileBytes = 512 * 1024;
     private const int MaxLineLength = 8192;
     private const int MaxScannedBytes = 32 * 1024 * 1024;
+    private const string RegexScanLimitMessage = "The regular expression reached the scan time limit. Narrow the search and try again.";
+    private static readonly TimeSpan RegexMatchTimeout = TimeSpan.FromMilliseconds(60);
+    private static readonly TimeSpan RegexScanBudget = TimeSpan.FromSeconds(2);
     private static readonly HashSet<string> SearchExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".ps1", ".psm1", ".psd1", ".ps1xml", ".xml", ".json", ".md", ".txt"
@@ -28,18 +34,24 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             ? new AnchoredSearch(this, Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), anchor) : null, cancellationToken);
 
     public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
-        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
-        FindCoreAsync(root, query, matchCase, openBuffers, cancellationToken, null, null, files);
+        IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken,
+        WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
+        FindCoreAsync(root, query, matchCase, openBuffers, cancellationToken, null, null, files, regex);
 
     private async Task<WorkspaceTextSearchResults> FindCoreAsync(string root, string query, bool matchCase,
         IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, UnixWorkspaceSearchAnchor? anchor, string? folder,
-        WorkspaceSearchPathFilter? files)
+        WorkspaceSearchPathFilter? files, WorkspaceRegexOptions? regex)
     {
         await _scanSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => SearchAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), query,
-                matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, openBuffers, cancellationToken, anchor, folder, files), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => SearchAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), query, matchCase,
+                openBuffers, cancellationToken, anchor, folder, files, regex), cancellationToken).ConfigureAwait(false);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return InvalidPattern("The regular expression timed out. Simplify the pattern or narrow the file filter.");
         }
         finally
         {
@@ -61,13 +73,32 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
         }
     }, cancellationToken);
 
-    private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, StringComparison comparison,
+    private static async Task<WorkspaceTextSearchResults> SearchAsync(string root, string query, bool matchCase,
         IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken cancellationToken, UnixWorkspaceSearchAnchor? anchor, string? folder,
-        WorkspaceSearchPathFilter? files)
+        WorkspaceSearchPathFilter? files, WorkspaceRegexOptions? regex)
     {
-        if (query.Length > 256 || string.IsNullOrWhiteSpace(query) || query.Contains('\r') || query.Contains('\n'))
+        if (query.Length > 256 || string.IsNullOrWhiteSpace(query) || query.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
         {
             return new([], false, false, 0);
+        }
+
+        var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        Regex? pattern = null;
+        Stopwatch? regexClock = null;
+        if (regex is not null)
+        {
+            if (regex.ReplacementPattern is { } replacement && !WorkspaceReplacement.IsValidReplacement(replacement))
+                return InvalidPattern("The replacement must fit on one line and be at most 1,024 characters.");
+            try
+            {
+                pattern = new Regex(query, RegexOptions.CultureInvariant |
+                    (matchCase ? RegexOptions.None : RegexOptions.IgnoreCase), RegexMatchTimeout);
+            }
+            catch (RegexParseException error)
+            {
+                return InvalidPattern($"Invalid regular expression near character {error.Offset} ({error.Error}).");
+            }
+            regexClock = new Stopwatch();
         }
 
         anchor?.CheckCurrent(cancellationToken);
@@ -158,10 +189,9 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                 continue;
             }
 
-            using var lines = new StringReader(text);
             string? sourceFingerprint = null;
             var lineNumber = 0;
-            while (lines.ReadLine() is { } line)
+            foreach (var line in ReadSearchLines(text, pattern is not null))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 lineNumber++;
@@ -171,16 +201,28 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                     continue;
                 }
 
-                var next = 0;
-                while (line.IndexOf(query, next, comparison) is var index && index >= 0)
+                regexClock?.Start();
+                foreach (var (index, length, hit) in FindLineMatches(line, query, comparison, pattern))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (regexClock?.Elapsed >= RegexScanBudget) return InvalidPattern(RegexScanLimitMessage);
                     if (matches.Count == MaxMatches)
                     {
                         anchor?.CheckCurrent(cancellationToken);
                         return new(matches, true, scanLimit, skipped);
                     }
 
-                    next = index + query.Length;
+                    var next = index + length;
+                    string? expanded = null;
+                    if (hit is not null && regex!.ReplacementPattern is { } replacement)
+                    {
+                        if (SplitsSurrogatePair(line, index) || SplitsSurrogatePair(line, next))
+                            return InvalidPattern("A match splits a Unicode character. Narrow the pattern before replacing.");
+                        try { expanded = hit.Result(replacement); }
+                        catch (RegexParseException) { return InvalidPattern("Invalid regular expression replacement."); }
+                        if (!WorkspaceReplacement.IsValidReplacement(expanded) || !HasWellFormedUtf16(expanded))
+                            return InvalidPattern("An expanded replacement exceeds 1,024 characters or is not valid single-line text.");
+                    }
                     var previewStart = Math.Max(0, index - 35);
                     var previewEnd = Math.Min(line.Length, next + 86);
                     if (previewStart > 0 && char.IsLowSurrogate(line[previewStart])) previewStart--;
@@ -190,9 +232,12 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
                         line[next..previewEnd] + (previewEnd < line.Length ? "\u2026" : ""), eligibleBuffer is not null,
                         eligibleBuffer?.IsDirty == true, anchor is not null ? eligibleBuffer : null, disk.Witness?.Identity)
                     {
-                        SourceFingerprint = anchor is null ? sourceFingerprint ??= WorkspaceTextMatch.Fingerprint(text) : null
+                        SourceFingerprint = anchor is null ? sourceFingerprint ??= WorkspaceTextMatch.Fingerprint(text) : null,
+                        ExpandedReplacement = expanded
                     });
                 }
+                regexClock?.Stop();
+                if (regexClock?.Elapsed >= RegexScanBudget) return InvalidPattern(RegexScanLimitMessage);
             }
         }
 
@@ -203,6 +248,43 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             (directory ? files?.IncludesDirectory(path) : files?.IncludesFile(path)) != false;
 
         static string RelativePath(string root, string path) => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    private static WorkspaceTextSearchResults InvalidPattern(string error) => new([], false, false, 0) { Error = error };
+
+    private static IEnumerable<string> ReadSearchLines(string text, bool includeFinalEmpty)
+    {
+        using var reader = new StringReader(text);
+        while (reader.ReadLine() is { } line) yield return line;
+        if (includeFinalEmpty && (text.Length == 0 || text[^1] is '\r' or '\n')) yield return string.Empty;
+    }
+
+    private static IEnumerable<(int Index, int Length, Match? PatternMatch)> FindLineMatches(
+        string line, string query, StringComparison comparison, Regex? pattern)
+    {
+        if (pattern is not null)
+        {
+            for (var hit = pattern.Match(line); hit.Success; hit = hit.NextMatch())
+                yield return (hit.Index, hit.Length, hit);
+            yield break;
+        }
+
+        for (var next = 0; line.IndexOf(query, next, comparison) is var index && index >= 0; next = index + query.Length)
+            yield return (index, query.Length, null);
+    }
+
+    private static bool SplitsSurrogatePair(string text, int offset) => offset > 0 && offset < text.Length &&
+        char.IsSurrogatePair(text[offset - 1], text[offset]);
+
+    private static bool HasWellFormedUtf16(string text)
+    {
+        var remaining = text.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out _, out var width) != OperationStatus.Done) return false;
+            remaining = remaining[width..];
+        }
+        return true;
     }
 
     private readonly record struct DiskSource(string? Text, int BytesRead,
@@ -285,8 +367,9 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
     private sealed class AnchoredSearch(WorkspaceTextSearch owner, string root, UnixWorkspaceSearchAnchor anchor) : IWorkspaceFolderSearchRoot
     {
         public Task<WorkspaceTextSearchResults> FindAsync(string folder, string query, bool matchCase,
-            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken token, WorkspaceSearchPathFilter? files = null) =>
-            owner.FindCoreAsync(root, query, matchCase, openBuffers, token, anchor, Scope(folder), files);
+            IReadOnlyList<WorkspaceTextBuffer> openBuffers, CancellationToken token,
+            WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
+            owner.FindCoreAsync(root, query, matchCase, openBuffers, token, anchor, Scope(folder), files, regex);
 
         public Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken token) => Task.Run(async () =>
         {

@@ -13,13 +13,16 @@
                  TextAlignment="Right" Foreground="#AEBBCD" FontSize="11"
                  TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding ScopePath}"/>
     </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
       <TextBox x:Name="WorkspaceSearchQuery" Classes="workbench-input" MaxLength="256"
-               Text="{Binding Query, Mode=TwoWay}" PlaceholderText="Find literal text..."
+               Text="{Binding Query, Mode=TwoWay}" PlaceholderText="{Binding QueryPlaceholder}"
                AutomationProperties.Name="Text to find in files"/>
       <CheckBox x:Name="WorkspaceSearchMatchCase" Grid.Column="1" Content="Match case"
                 IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
-      <Button x:Name="WorkspaceSearchButton" Grid.Column="2" Classes="workbench toolbar" Content="Search"
+      <CheckBox x:Name="WorkspaceSearchRegex" Grid.Column="2" Content="Regex"
+                IsChecked="{Binding UseRegex, Mode=TwoWay}" FontSize="11"
+                AutomationProperties.Name="Use regular expression" ToolTip.Tip="Match a .NET regular expression line by line"/>
+      <Button x:Name="WorkspaceSearchButton" Grid.Column="3" Classes="workbench toolbar" Content="Search"
               IsEnabled="{Binding CanSearch}" Click="OnSearchClick"/>
     </Grid>
     <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -59,7 +62,7 @@
                          Foreground="#EDC17C" FontSize="10" FontWeight="SemiBold"/>
             </Grid>
             <TextBlock Grid.Row="1" FontFamily="Consolas, Menlo, Monaco, monospace" FontSize="11"
-                       Foreground="#E2E8F0" TextTrimming="CharacterEllipsis"><Run Text="{Binding Before}"/><Run Text="{Binding MatchedText}" Foreground="#F6CD88" FontWeight="Bold"/><Run Text="{Binding After}"/></TextBlock>
+                       Foreground="#E2E8F0" TextTrimming="CharacterEllipsis"><Run Text="{Binding Before}"/><Run Text="{Binding MatchPreview}" Foreground="#F6CD88" FontWeight="Bold"/><Run Text="{Binding After}"/></TextBlock>
           </Grid>
         </DataTemplate>
       </ListBox.ItemTemplate>

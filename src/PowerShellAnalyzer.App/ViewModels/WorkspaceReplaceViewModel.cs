@@ -35,20 +35,20 @@ internal enum WorkspaceEditMode { ReplaceInFiles, RenameSymbol, RenameLocalVaria
 public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
 {
     private const int MaximumSelectedFiles = 40;
-    private readonly Func<string, string, bool, WorkspaceSearchPathFilter?, CancellationToken, Task<WorkspaceReplacementReview>> _review;
+    private readonly Func<string, string, bool, bool, WorkspaceSearchPathFilter?, CancellationToken, Task<WorkspaceReplacementReview>> _review;
     private readonly Func<IReadOnlyList<WorkspaceReplacementFile>, CancellationToken, Task<string?>> _apply;
     private readonly Func<bool> _isCurrent;
     private CancellationTokenSource? _operation;
     private IReadOnlyList<WorkspaceReplacementFile> _files = [];
     private WorkspaceReplacementFile? _selected;
-    private string _query = "", _replacement = "", _status = "Enter literal text and review the changes before editing.";
+    private string _query = "", _replacement = "", _status = "Enter text or a pattern and review the changes before editing.";
     private string _filePatterns = "";
     private WorkspaceSearchPathFilter? _fileFilter;
     private string? _fileFilterError;
-    private bool _matchCase, _closed;
+    private bool _matchCase, _useRegex, _closed;
 
     internal WorkspaceReplaceViewModel(string root,
-        Func<string, string, bool, WorkspaceSearchPathFilter?, CancellationToken, Task<WorkspaceReplacementReview>> review,
+        Func<string, string, bool, bool, WorkspaceSearchPathFilter?, CancellationToken, Task<WorkspaceReplacementReview>> review,
         Func<IReadOnlyList<WorkspaceReplacementFile>, CancellationToken, Task<string?>> apply, Func<bool> isCurrent,
         WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles)
     {
@@ -65,15 +65,15 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
 
     public string Root { get; }
     private WorkspaceEditMode Mode { get; }
-    public bool IsRename => !IsLiteral;
-    public bool IsLiteral => Mode == WorkspaceEditMode.ReplaceInFiles;
+    public bool IsRename => !IsReplaceInFiles;
+    public bool IsReplaceInFiles => Mode == WorkspaceEditMode.ReplaceInFiles;
     public bool IsLocalRename => Mode == WorkspaceEditMode.RenameLocalVariable;
     public string Title => IsLocalRename ? "Rename Local Variable" : IsRename ? "Rename Symbol" : "Replace in Files";
     public string Instruction => Mode switch
     {
         WorkspaceEditMode.RenameLocalVariable => "Review edits to one function in the active draft. No code runs and no files are saved.",
         WorkspaceEditMode.RenameSymbol => "Review the declaration and verified callers together. Changes stay in editor drafts until you save.",
-        _ => "Review literal replacements before editing. No files are saved until you choose Save or Save All."
+        _ => "Review replacements before editing. No files are saved until you choose Save or Save All."
     };
     public string NamePlaceholder => IsLocalRename ? "New local variable name" : "New function or filter name";
     public string ApplyLabel => IsLocalRename ? "Apply to Draft" : "Apply to Drafts";
@@ -83,12 +83,25 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
     public string Query { get => _query; set { if (SetProperty(ref _query, value ?? "")) ResetReview(); } }
     public string Replacement { get => _replacement; set { if (SetProperty(ref _replacement, value ?? "")) ResetReview(); } }
     public bool MatchCase { get => _matchCase; set { if (SetProperty(ref _matchCase, value)) ResetReview(); } }
+    public bool UseRegex
+    {
+        get => _useRegex;
+        set
+        {
+            if (!IsReplaceInFiles || !SetProperty(ref _useRegex, value)) return;
+            OnPropertyChanged(nameof(QueryPlaceholder));
+            OnPropertyChanged(nameof(ReplacementPlaceholder));
+            ResetReview();
+        }
+    }
+    public string QueryPlaceholder => UseRegex ? "Find regular expression" : "Find literal text";
+    public string ReplacementPlaceholder => UseRegex ? "Replace with (e.g. $1 or ${name})" : "Replace with (empty deletes)";
     public string FilePatterns
     {
         get => _filePatterns;
         set
         {
-            if (!IsLiteral || !SetProperty(ref _filePatterns, value ?? "")) return;
+            if (!IsReplaceInFiles || !SetProperty(ref _filePatterns, value ?? "")) return;
             WorkspaceSearchPathFilter.TryParse(_filePatterns, out _fileFilter, out _fileFilterError);
             OnPropertyChanged(nameof(HasFilePatterns));
             ResetReview();
@@ -108,11 +121,11 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
         ? IsRename ? $"This rename exceeds the {MaximumSelectedFiles}-file batch limit." : $"Select at most {MaximumSelectedFiles} files per batch."
         : IsLocalRename ? $"{Files[0].Count} edits in this draft"
         : IsRename ? $"{Files.Sum(file => file.Count)} verified edits in {Files.Count} files"
-        : LiteralSelectionSummary();
+        : ReplacementSelectionSummary();
 
     private int SelectedCount => Files.Count(file => file.Included);
 
-    private string LiteralSelectionSummary()
+    private string ReplacementSelectionSummary()
     {
         var changes = Files.Where(file => file.Included).Sum(file => file.Count);
         return $"{changes} {(changes == 1 ? "change" : "changes")} in {SelectedCount} of {Files.Count} {(Files.Count == 1 ? "file" : "files")}";
@@ -126,7 +139,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
             IsRename ? "Verifying declarations and calls..." : "Reviewing workspace matches...";
         await RunAsync(async token =>
         {
-            var review = await _review(Query, Replacement, MatchCase, _fileFilter, token);
+            var review = await _review(Query, Replacement, MatchCase, UseRegex, _fileFilter, token);
             if (!IsCurrent(token)) return false;
             SetFiles(review.Files);
             Status = review.Message;

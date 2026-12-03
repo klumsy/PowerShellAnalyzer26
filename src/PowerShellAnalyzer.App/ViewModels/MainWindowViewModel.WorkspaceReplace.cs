@@ -20,13 +20,15 @@ public sealed partial class MainWindowViewModel
         bool SameWorkspace() => !_isDisposing && WorkspaceFolderPath == root && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest);
         bool IsCurrent() => SameWorkspace() && isOriginCurrent();
 
-        async Task<WorkspaceReplacementReview> ReviewAsync(string query, string replacement, bool matchCase,
+        async Task<WorkspaceReplacementReview> ReviewAsync(string query, string replacement, bool matchCase, bool useRegex,
             WorkspaceSearchPathFilter? filter, CancellationToken token)
         {
             var open = Documents.Where(document => document.SourcePath is not null).Select(document => new WorkspaceReplacementBuffer(
                 new WorkspaceTextBuffer(document.SourcePath!, document.Text, document.IsDirty, document.LastSavedText), document,
                 document.TextRevision, document.SourcePathRevision)).ToArray();
-            var hits = await _workspaceTextSearch.FindAsync(root, query, matchCase, open.Select(item => item.Buffer).ToArray(), token, filter).ConfigureAwait(false);
+            var hits = await _workspaceTextSearch.FindAsync(root, query, matchCase, open.Select(item => item.Buffer).ToArray(),
+                token, filter, useRegex ? new WorkspaceRegexOptions(replacement) : null).ConfigureAwait(false);
+            if (hits.Error is { } error) return new([], error);
             if (hits.ResultLimitReached || hits.ScanLimitReached)
                 return new([], "Search reached a scan or result limit. Narrow the search before replacing.");
 
@@ -46,7 +48,7 @@ public sealed partial class MainWindowViewModel
 
                 var original = buffer?.Buffer.Text ?? await _workspaceTextSearch.ReadSourceAsync(root, group.Key, token).ConfigureAwait(false);
                 if (original is null) return Changed(first.RelativePath);
-                var change = await Task.Run(() => WorkspaceReplacement.Compose(original, group.ToArray(), replacement, token), token).ConfigureAwait(false);
+                var change = await Task.Run(() => WorkspaceReplacement.Compose(original, group.ToArray(), replacement, token, useRegex), token).ConfigureAwait(false);
                 if (change is null) return Changed(first.RelativePath);
                 if (change.Edits.Count > 0) files.Add(new(group.Key, relative, buffer, change));
             }

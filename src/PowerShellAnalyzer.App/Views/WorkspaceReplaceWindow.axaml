@@ -16,14 +16,16 @@
       <TextBlock Grid.Column="1" Text="{Binding Scope}" MaxWidth="143" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"
                  Foreground="#A9C7E7" FontSize="11" VerticalAlignment="Top"/>
     </Grid>
-    <StackPanel Grid.Row="1" Spacing="7" IsVisible="{Binding IsLiteral}">
-      <Grid ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="7" IsEnabled="{Binding !IsBusy}">
+    <StackPanel Grid.Row="1" Spacing="7" IsVisible="{Binding IsReplaceInFiles}">
+      <Grid ColumnDefinitions="*,*,Auto,Auto,Auto" ColumnSpacing="7" IsEnabled="{Binding !IsBusy}">
         <TextBox x:Name="ReplaceSearchInput" Classes="workbench-input" MaxLength="256" Text="{Binding Query, Mode=TwoWay}"
-                 PlaceholderText="Find literal text" AutomationProperties.Name="Find literal text"/>
+                 PlaceholderText="{Binding QueryPlaceholder}" AutomationProperties.Name="Text or pattern to find"/>
         <TextBox Grid.Column="1" x:Name="ReplaceNewTextInput" Classes="workbench-input" MaxLength="1024"
-                 Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="Replace with (empty deletes)" AutomationProperties.Name="Replacement text"/>
+                 Text="{Binding Replacement, Mode=TwoWay}" PlaceholderText="{Binding ReplacementPlaceholder}" AutomationProperties.Name="Replacement text"/>
         <CheckBox x:Name="ReplaceMatchCase" Grid.Column="2" Content="Match case" IsChecked="{Binding MatchCase, Mode=TwoWay}" FontSize="11"/>
-        <Button Grid.Column="3" x:Name="ReviewWorkspaceReplaceButton" Classes="workbench toolbar" Content="Review"
+        <CheckBox x:Name="ReplaceRegex" Grid.Column="3" Content="Regex" IsChecked="{Binding UseRegex, Mode=TwoWay}" FontSize="11"
+                  AutomationProperties.Name="Use regular expression" ToolTip.Tip="Match a .NET pattern per line; replacements can reference capture groups"/>
+        <Button Grid.Column="4" x:Name="ReviewWorkspaceReplaceButton" Classes="workbench toolbar" Content="Review"
                 IsDefault="True" IsEnabled="{Binding CanReview}" Click="OnReview"/>
       </Grid>
       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -55,8 +57,8 @@
       <Grid RowDefinitions="Auto,*" RowSpacing="5" IsVisible="{Binding !IsLocalRename}">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
           <TextBlock Text="Matching Files" FontSize="12" VerticalAlignment="Center" FontWeight="SemiBold"/>
-          <Button Grid.Column="1" Classes="workbench toolbar" Content="All" Click="OnIncludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsLiteral}"/>
-          <Button Grid.Column="2" Classes="workbench toolbar" Content="None" Click="OnExcludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsLiteral}"/>
+          <Button Grid.Column="1" Classes="workbench toolbar" Content="All" Click="OnIncludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsReplaceInFiles}"/>
+          <Button Grid.Column="2" Classes="workbench toolbar" Content="None" Click="OnExcludeAll" IsEnabled="{Binding HasFiles}" IsVisible="{Binding IsReplaceInFiles}"/>
         </Grid>
         <ListBox Grid.Row="1" x:Name="WorkspaceReplaceFiles" ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile, Mode=TwoWay}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="#10161E" BorderBrush="#2A3446" BorderThickness="1"

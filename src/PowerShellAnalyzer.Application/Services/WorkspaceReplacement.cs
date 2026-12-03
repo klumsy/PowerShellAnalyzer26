@@ -41,7 +41,8 @@ public static class WorkspaceReplacement
         return Compose(source.Text, matches, newName, token);
     }
 
-    public static Change? Compose(string source, IReadOnlyList<WorkspaceTextMatch> matches, string replacement, CancellationToken token = default)
+    public static Change? Compose(string source, IReadOnlyList<WorkspaceTextMatch> matches, string replacement,
+        CancellationToken token = default, bool useRegex = false)
     {
         if (source.Length > WorkspaceTextMatch.MaxSourceCharacters || !IsValidReplacement(replacement)) return null;
         var fingerprint = WorkspaceTextMatch.Fingerprint(source);
@@ -69,24 +70,28 @@ public static class WorkspaceReplacement
             var originalLine = source.Substring(lineStart, lineLength);
             var newLine = new StringBuilder(lineLength);
             var copiedInLine = 0;
+            var previousStart = -1;
             int? firstChange = null;
             foreach (var match in line.OrderBy(match => match.Column))
             {
                 var start = match.Column - 1;
                 var length = match.MatchedText.Length;
+                var value = useRegex ? match.ExpandedReplacement : replacement;
                 if (match.SourceFingerprint != fingerprint || match.SourceLine != originalLine || start < copiedInLine ||
-                    length == 0 || start > originalLine.Length - length || !originalLine.AsSpan(start, length).SequenceEqual(match.MatchedText))
+                    start == previousStart || (!useRegex && length == 0) || value is null || !IsValidReplacement(value) ||
+                    start > originalLine.Length - length || !originalLine.AsSpan(start, length).SequenceEqual(match.MatchedText))
                     return null;
 
+                previousStart = start;
                 var offset = lineStart + start;
-                if (replacement != match.MatchedText)
+                if (value != match.MatchedText)
                 {
                     firstChange ??= start;
-                    edits.Add(new(offset, match.MatchedText, replacement));
-                    output.Append(source, copied, offset - copied).Append(replacement);
+                    edits.Add(new(offset, match.MatchedText, value));
+                    output.Append(source, copied, offset - copied).Append(value);
                     copied = offset + length;
                 }
-                newLine.Append(originalLine, copiedInLine, start - copiedInLine).Append(replacement);
+                newLine.Append(originalLine, copiedInLine, start - copiedInLine).Append(value);
                 copiedInLine = start + length;
             }
 

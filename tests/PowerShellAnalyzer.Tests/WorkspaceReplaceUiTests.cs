@@ -19,6 +19,87 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceReplaceUiTests
 {
     [AvaloniaFact]
+    public async Task RegexSearchHandsOffCaptureGroupsAndAppliesOnlyReviewedDraftEdits()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-workspace-regex-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var path = Path.Combine(root.FullName, "Routes.ps1");
+            var notes = Path.Combine(root.FullName, "Notes.md");
+            const string original = "$routes = @('relay/east-042', 'relay/west-219')\r\n";
+            const string draft = original + "# working copy: relay/north-501\n";
+            const string updated = "$routes = @('east/042', 'west/219')\r\n# working copy: north/501\n";
+            await File.WriteAllTextAsync(path, original, token);
+            await File.WriteAllTextAsync(notes, original, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var owner = shell.Window;
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(path, token);
+            var tab = vm.SelectedDocument!;
+            tab.Text = draft;
+
+            owner.FindControl<MenuItem>("FindInFilesMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<WorkspaceTextSearchWindow>().Any());
+            var search = Assert.Single(owner.OwnedWindows.OfType<WorkspaceTextSearchWindow>());
+            var searchModel = Assert.IsType<WorkspaceTextSearchViewModel>(search.DataContext);
+            var searchToggle = search.FindControl<CheckBox>("WorkspaceSearchRegex")!;
+            await UiTestHost.WaitForAsync(() => searchToggle.Bounds.Width > 0);
+            Click(search, searchToggle);
+            Assert.True(searchModel.UseRegex);
+            search.FindControl<TextBox>("WorkspaceSearchQuery")!.Text = "(";
+            await ClickAsync(search, "WorkspaceSearchButton");
+            await UiTestHost.WaitForAsync(() => searchModel.Status.Contains("Invalid regular expression", StringComparison.Ordinal));
+            Assert.Empty(searchModel.Matches);
+            const string query = @"relay/(?<zone>[a-z]+)-(\d{3})";
+            search.FindControl<TextBox>("WorkspaceSearchQuery")!.Text = query;
+            search.FindControl<TextBox>("WorkspaceSearchFiles")!.Text = "*.ps1";
+            await ClickAsync(search, "WorkspaceSearchButton");
+            await UiTestHost.WaitForAsync(() => searchModel.Matches.Count == 3);
+            Assert.All(searchModel.Matches, match => Assert.True(match.FromDraft));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(search, "workspace-regex-find.png", shell.ContentRoot)));
+
+            await ClickAsync(search, "WorkspaceSearchReplaceButton");
+            await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<WorkspaceReplaceWindow>().Any());
+            var review = Assert.Single(owner.OwnedWindows.OfType<WorkspaceReplaceWindow>());
+            var model = Assert.IsType<WorkspaceReplaceViewModel>(review.DataContext);
+            var replacement = review.FindControl<TextBox>("ReplaceNewTextInput")!;
+            var replaceToggle = review.FindControl<CheckBox>("ReplaceRegex")!;
+            Assert.True(replaceToggle.IsChecked);
+            Assert.Equal(query, model.Query);
+            Assert.Equal("*.ps1", model.FilePatterns);
+            Assert.False(model.CanApply);
+            replacement.Text = "${zone}/$1";
+
+            await ClickAsync(review, "ReviewWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => model.CanApply);
+            Click(review, replaceToggle);
+            Assert.False(model.CanApply);
+            Assert.Empty(model.Files);
+            Click(review, replaceToggle);
+            await ClickAsync(review, "ReviewWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => model.CanApply);
+            var file = Assert.Single(model.Files);
+            Assert.Equal(path, file.FullPath);
+            Assert.Equal(3, file.Count);
+            Assert.Equal(new[] { "$routes = @('east/042', 'west/219')", "# working copy: north/501" },
+                file.Lines.Select(line => line.After));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "workspace-regex-replace.png", shell.ContentRoot)));
+
+            await ClickAsync(review, "ApplyWorkspaceReplaceButton");
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && vm.HasWorkspaceReplacementUndo);
+            Assert.Equal(updated, tab.Text);
+            Assert.Equal(original, await File.ReadAllTextAsync(path, token));
+            Assert.Equal(original, await File.ReadAllTextAsync(notes, token));
+            vm.UndoWorkspaceReplacement();
+            Assert.Equal(draft, tab.Text);
+            Assert.True(tab.IsDirty);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
     public async Task FindHandoffRechecksScopeAndCaseAndOnlyEditsReviewedDrafts()
     {
         var root = Directory.CreateTempSubdirectory("psa-replace-scope-");
@@ -107,12 +188,14 @@ public sealed class WorkspaceReplaceUiTests
         finally { root.Delete(recursive: true); }
     }
 
-    [Fact]
-    public async Task ChangingFileScopeDiscardsAReviewThatCompletesAfterCancellation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangingFileScopeOrRegexModeDiscardsAReviewThatCompletesAfterCancellation(bool changeMode)
     {
         var response = new TaskCompletionSource<WorkspaceReplacementReview>(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken reviewToken = default;
-        using var model = new WorkspaceReplaceViewModel(Path.GetTempPath(), (_, _, _, _, token) =>
+        using var model = new WorkspaceReplaceViewModel(Path.GetTempPath(), (_, _, _, _, _, token) =>
         {
             reviewToken = token;
             return response.Task;
@@ -121,13 +204,14 @@ public sealed class WorkspaceReplaceUiTests
         model.FilePatterns = "*.ps1";
         var pending = model.ReviewAsync();
         Assert.True(model.IsBusy);
-        model.FilePatterns = "../not-in-workspace/**";
+        if (changeMode) model.UseRegex = true;
+        else model.FilePatterns = "../not-in-workspace/**";
         var error = model.Status;
         Assert.True(reviewToken.IsCancellationRequested);
         response.SetResult(new([], "Stale review"));
         await pending;
         Assert.False(model.IsBusy);
-        Assert.False(model.CanReview);
+        Assert.Equal(changeMode, model.CanReview);
         Assert.False(model.CanApply);
         Assert.Equal(error, model.Status);
     }
@@ -376,8 +460,8 @@ public sealed class WorkspaceReplaceUiTests
         public TaskCompletionSource<string?> FinishRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase, IReadOnlyList<WorkspaceTextBuffer> openBuffers,
-            CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null) =>
-            _search.FindAsync(root, query, matchCase, openBuffers, cancellationToken, files);
+            CancellationToken cancellationToken, WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null) =>
+            _search.FindAsync(root, query, matchCase, openBuffers, cancellationToken, files, regex);
 
         public Task<string?> ReadSourceAsync(string root, string filePath, CancellationToken cancellationToken)
         {

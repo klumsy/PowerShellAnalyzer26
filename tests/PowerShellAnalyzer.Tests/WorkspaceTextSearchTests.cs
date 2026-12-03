@@ -1,12 +1,97 @@
 using System.Text;
 using System.Runtime.InteropServices;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceTextSearchTests
 {
+    [Fact]
+    public async Task RegexMatchesDraftsAndExpandsEachCaptureAgainstItsOriginalLine()
+    {
+        using var files = new SearchFiles();
+        var token = TestContext.Current.CancellationToken;
+        var path = files.Write("scripts/Active.ps1", "# saved");
+        files.Write("scripts/Notes.md", "relay-102");
+        Assert.True(WorkspaceSearchPathFilter.TryParse("*.ps1", out var filter, out _));
+        const string draft = "prefix\r\n  Relay-042 and relay-730\rnext";
+        const string query = @"(relay)-(?<id>\d{3})";
+        const string replacement = "S${id}:$1:$$";
+        var service = new WorkspaceTextSearch();
+        var result = await service.FindAsync(files.Root, query, false, [new(path, draft, true, "# saved")], token,
+            filter, new(replacement));
+        Assert.Null(result.Error);
+        Assert.Collection(result.Matches,
+            match => Assert.Equal((2, 3, "Relay-042", "S042:Relay:$"), (match.Line, match.Column, match.MatchedText, match.ExpandedReplacement)),
+            match => Assert.Equal((2, 17, "relay-730", "S730:relay:$"), (match.Line, match.Column, match.MatchedText, match.ExpandedReplacement)));
+        Assert.All(result.Matches, match => Assert.True(match.FromDraft));
+        var composed = Assert.IsType<WorkspaceReplacement.Change>(
+            WorkspaceReplacement.Compose(draft, result.Matches, replacement, token, useRegex: true));
+        Assert.Equal("prefix\r\n  S042:Relay:$ and S730:relay:$\rnext", composed.Updated);
+        Assert.Null(WorkspaceReplacement.Compose(draft + "\nlater", result.Matches, replacement, token, useRegex: true));
+
+        if (HasAnchoredFolderSearch)
+        {
+            using var anchor = Assert.IsAssignableFrom<PowerShellAnalyzer.Application.Abstractions.IWorkspaceFolderSearchRoot>(
+                await service.CaptureFolderSearchRootAsync(files.Root, token));
+            var scoped = await anchor.FindAsync(Path.Combine(files.Root, "scripts"), query, true,
+                [new(path, draft, true, "# saved")], token, filter, new());
+            var hit = Assert.Single(scoped.Matches);
+            Assert.Equal("relay-730", hit.MatchedText);
+            Assert.Equal(24, hit.LocateIn(draft));
+            Assert.NotNull(hit.Identity);
+        }
+    }
+
+    [Fact]
+    public async Task RegexZeroWidthInsertionsPreserveCrLfAndFindTrailingEmptyLine()
+    {
+        using var files = new SearchFiles();
+        var token = TestContext.Current.CancellationToken;
+        const string original = "north\r\n\rsouth\n";
+        files.Write("records.txt", original);
+        var service = new WorkspaceTextSearch();
+        var result = await service.FindAsync(files.Root, "^", true, [], token, regex: new("> "));
+        Assert.Equal(new int?[] { 0, 7, 8, 14 }, result.Matches.Select(hit => hit.LocateIn(original)));
+        Assert.All(result.Matches, hit =>
+        {
+            Assert.Empty(hit.MatchedText);
+            Assert.NotEmpty(hit.MatchPreview);
+        });
+        var change = Assert.IsType<WorkspaceReplacement.Change>(
+            WorkspaceReplacement.Compose(original, result.Matches, "> ", token, useRegex: true));
+        Assert.Equal("> north\r\n> \r> south\n> ", change.Updated);
+        Assert.Null(WorkspaceReplacement.Compose(original, [result.Matches[0], result.Matches[0]], "> ", token, useRegex: true));
+    }
+
+    [Theory]
+    [InlineData("(", null, "Invalid regular expression")]
+    [InlineData("a|^(b+)+$", null, "timed out")]
+    [InlineData("^.{1024}", "$&x", "exceeds 1,024")]
+    public async Task RegexFailuresDoNotReturnPartialMatches(string pattern, string? replacement, string message)
+    {
+        using var files = new SearchFiles();
+        var token = TestContext.Current.CancellationToken;
+        files.Write("01.txt", "a");
+        files.Write("02.txt", new string('b', 4096) + "!");
+        var result = await new WorkspaceTextSearch().FindAsync(files.Root, pattern, true, [], token, regex: new(replacement));
+        Assert.Empty(result.Matches);
+        Assert.Contains(message, result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RegexReplacementCannotSplitASupplementaryCharacter()
+    {
+        using var files = new SearchFiles();
+        var token = TestContext.Current.CancellationToken;
+        files.Write("unicode.txt", "Station \U0001f4e1");
+        var result = await new WorkspaceTextSearch().FindAsync(files.Root, ".", true, [], token, regex: new("x"));
+        Assert.Empty(result.Matches);
+        Assert.Contains("splits a Unicode character", result.Error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task FilePatternsExcludeSourcesBeforeResultAndReadLimitsAndFilterOpenBuffers()
     {

@@ -4,7 +4,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 {
-    private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, WorkspaceSearchPathFilter?, Task<WorkspaceTextSearchResults>> _find;
+    private readonly Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, WorkspaceSearchPathFilter?, WorkspaceRegexOptions?, Task<WorkspaceTextSearchResults>> _find;
     private readonly Func<bool> _isCurrent;
     private readonly Func<IReadOnlyList<WorkspaceTextBuffer>> _captureOpenBuffers;
     private readonly Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? _open;
@@ -16,6 +16,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private WorkspaceSearchPathFilter? _fileFilter;
     private string? _fileFilterError;
     private bool _matchCase;
+    private bool _useRegex;
     private bool _hasSearched;
     private string _status;
     private WorkspaceTextMatch? _selectedMatch;
@@ -23,7 +24,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
     private IReadOnlyList<WorkspaceTextMatch> _matches = [];
 
     internal WorkspaceTextSearchViewModel(string root, string? folder,
-        Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, WorkspaceSearchPathFilter?, Task<WorkspaceTextSearchResults>> find,
+        Func<string, bool, IReadOnlyList<WorkspaceTextBuffer>, CancellationToken, WorkspaceSearchPathFilter?, WorkspaceRegexOptions?, Task<WorkspaceTextSearchResults>> find,
         Func<bool> isCurrent,
         Func<IReadOnlyList<WorkspaceTextBuffer>> captureOpenBuffers,
         Func<WorkspaceTextMatch, Func<bool>, CancellationToken, Task<DocumentTabViewModel?>>? open,
@@ -66,6 +67,17 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
             if (SetProperty(ref _matchCase, value)) ResetSearch();
         }
     }
+    public bool UseRegex
+    {
+        get => _useRegex;
+        set
+        {
+            if (!SetProperty(ref _useRegex, value)) return;
+            OnPropertyChanged(nameof(QueryPlaceholder));
+            ResetSearch();
+        }
+    }
+    public string QueryPlaceholder => UseRegex ? "Find regular expression..." : "Find literal text...";
     public string FilePatterns
     {
         get => _filePatterns;
@@ -111,15 +123,15 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         private set => SetProperty(ref _status, value);
     }
     public bool CanSearch => _fileFilterError is null && _opening is null && _search is null &&
-        Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query);
+        Query.Length <= 256 && !string.IsNullOrWhiteSpace(Query) && Query.AsSpan().IndexOfAny('\r', '\n', '\0') < 0;
     public bool CanOfferReplacement => Folder is null;
-    public bool CanPrepareReplacement => CanOfferReplacement && CanSearch && Query.AsSpan().IndexOfAny('\r', '\n', '\0') < 0;
+    public bool CanPrepareReplacement => CanOfferReplacement && CanSearch;
     public bool CanOpen => _opening is null && SelectedMatch is { } match && ContainsExactMatch(match);
     internal bool HasSearched => _hasSearched;
     internal bool IsCurrent => _isCurrent();
     internal bool ContainsExactMatch(WorkspaceTextMatch match) => Matches.Any(candidate => ReferenceEquals(candidate, match));
     internal WorkspaceReplaceSeed? PrepareReplacement() => CanPrepareReplacement && IsCurrent
-        ? new(Query, MatchCase, FilePatterns) : null;
+        ? new(Query, MatchCase, FilePatterns, UseRegex) : null;
 
     internal async Task SearchAsync(CancellationToken lifetime)
     {
@@ -134,9 +146,15 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
         NotifySearchActions();
         try
         {
-            var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token, _fileFilter);
+            var result = await _find(Query, MatchCase, _captureOpenBuffers(), request.Token, _fileFilter,
+                UseRegex ? new WorkspaceRegexOptions() : null);
             if (Ready())
             {
+                if (result.Error is { } error)
+                {
+                    Status = error;
+                    return;
+                }
                 Matches = result.Matches;
                 SelectedMatch = Matches.FirstOrDefault();
                 _hasSearched = true;
@@ -254,7 +272,7 @@ public sealed class WorkspaceTextSearchViewModel : ViewModelBase
 
 internal abstract record WorkspaceTextSearchExit;
 internal sealed record WorkspaceTextSearchActivation(WorkspaceTextMatch Match, DocumentTabViewModel Document, string? SourcePath) : WorkspaceTextSearchExit;
-internal sealed record WorkspaceReplaceSeed(string Query, bool MatchCase, string FilePatterns) : WorkspaceTextSearchExit;
+internal sealed record WorkspaceReplaceSeed(string Query, bool MatchCase, string FilePatterns, bool UseRegex) : WorkspaceTextSearchExit;
 internal sealed record WorkspaceTextSearchAction(WorkspaceTextSearchActivation? Activation, WorkspaceTextSearchPreview? Preview);
 
 public sealed record WorkspaceTextSearchPreview(string Location, string Text, int MatchStart, int MatchLength)
