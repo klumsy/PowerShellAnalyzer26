@@ -275,6 +275,7 @@ internal static class WorkspaceModuleCompletion
         var needsDirectory = required.Any(module => module.UsesCurrentDirectory) || usingImports.Any(module => module.UsingUsesCurrentDirectory);
         var requiredDirectory = needsDirectory ? context?.Directory : null;
         var hasRelativeImport = false;
+        var hasJoinedImport = false;
         if (requiredDirectory is null && needsDirectory) return null;
         var phase = body.Block.BlockKind;
         if (!body.Block.Unnamed)
@@ -312,12 +313,12 @@ internal static class WorkspaceModuleCompletion
             exports.AddRange(members);
         }
         if (reader.LoaderCommands.Any(localNames.Contains)) return null;
-        var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport || hasVersionedUsing);
+        var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport || hasJoinedImport || hasVersionedUsing);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        var useVerifiedCompletion = hasRelativeImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests;
-        var usesPathJoin = reader.LoaderCommands.Any(name => Names.Equals(name[(name.LastIndexOf('\\') + 1)..], WorkspaceModuleFolderLoad.JoinPath));
+        var useVerifiedCompletion = hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests;
+        var usesPathJoin = importers.Any(name => Names.Equals(name[(name.LastIndexOf('\\') + 1)..], WorkspaceModuleFolderLoad.JoinPath));
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport),
@@ -390,18 +391,38 @@ internal static class WorkspaceModuleCompletion
                     Names.Equals(importer.Value, ImportCommand) && (localNames.Contains(ImportCommand) ||
                         !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst fn &&
                             Names.Equals(CommandSignatureContext.UnqualifiedName(fn), ImportCommand), true) is not null) ||
-                    !(GetRelativeImport(import) is { } path ? TryAddImport(path) :
-                        GetCurrentDirectoryImport(import) is { } relative ? TryAddCurrentDirectoryImport(relative) :
-                        GetNamedImport(import) is { } named && TryAddNamed(named)))
+                    !TryAddImportStatement(import))
                     return false;
                 importers.Add(importer.Value);
             }
             return call is null || reached;
         }
 
-        bool TryAddImport(string relative)
+        bool TryAddImportStatement(CommandAst import)
         {
-            if (usingImports.Count + imports.Count + namedImports.Count == MaxImports || WorkspaceModuleExports.ResolvePath(workspace, directory, relative) is not { } path)
+            if (GetJoinedImport(import) is { } joined) return TryAddJoinedImport(joined);
+            if (GetRelativeImport(import) is { } path) return TryAddImport(path);
+            if (GetCurrentDirectoryImport(import) is { } relative) return TryAddCurrentDirectoryImport(relative);
+            return GetNamedImport(import) is { } named && TryAddNamed(named);
+        }
+
+        bool TryAddJoinedImport(WorkspaceModuleFolderLoad.JoinedPath joined)
+        {
+            // In a nested caller the enclosing script can introduce a shadow before entry.
+            if (localNames.Contains(joined.Command) || Names.Equals(joined.Command, WorkspaceModuleFolderLoad.JoinPath) &&
+                !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst function &&
+                    Names.Equals(CommandSignatureContext.UnqualifiedName(function), WorkspaceModuleFolderLoad.JoinPath), true) is not null ||
+                !TryAddImport(joined.Relative, joined: true)) return false;
+            importers.Add(joined.Command);
+            hasJoinedImport = true;
+            return true;
+        }
+
+        bool TryAddImport(string relative, bool joined = false)
+        {
+            if (usingImports.Count + imports.Count + namedImports.Count == MaxImports ||
+                WorkspaceModuleExports.ResolvePath(workspace, directory, relative) is not { } path ||
+                joined && path.IndexOfAny(['[', ']', '*', '?', '`']) >= 0)
                 return false;
             imports.Add(path);
             return true;
@@ -434,14 +455,26 @@ internal static class WorkspaceModuleCompletion
 
     private static string? GetCurrentDirectoryImport(CommandAst command)
     {
+        return GetPathArgument(command) is StringConstantExpressionAst literal &&
+            WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal) && WorkspaceRelativePath.IsExplicit(literal.Value) &&
+            IsModulePath(literal.Value) ? literal.Value : null;
+    }
+
+    private static WorkspaceModuleFolderLoad.JoinedPath? GetJoinedImport(CommandAst command) =>
+        WorkspaceModuleFolderLoad.ReadJoinedPath(GetPathArgument(command)) is { } joined && IsModulePath(joined.Relative)
+            ? joined : null;
+
+    private static bool IsModulePath(string path) => path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase);
+
+    private static ExpressionAst? GetPathArgument(CommandAst command)
+    {
         var arguments = command.CommandElements;
         var index = arguments.Count > 1 && arguments[1] is CommandParameterAst { Argument: null } flag &&
             Names.Equals(flag.ParameterName, "Name") ? 2 : 1;
-        return index < arguments.Count && arguments[index] is StringConstantExpressionAst literal &&
-            WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal) && WorkspaceRelativePath.IsExplicit(literal.Value) &&
-            (literal.Value.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase) || literal.Value.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase)) &&
-            (arguments.Count == index + 1 || arguments.Count == index + 2 && arguments[^1] is CommandParameterAst { Argument: null } force &&
-                Names.Equals(force.ParameterName, "Force")) ? literal.Value : null;
+        return index < arguments.Count && (arguments.Count == index + 1 ||
+            arguments.Count == index + 2 && arguments[^1] is CommandParameterAst { Argument: null } force && Names.Equals(force.ParameterName, "Force"))
+            ? arguments[index] as ExpressionAst : null;
     }
 
     private static WorkspaceModuleExports.Requirement? GetNamedImport(CommandAst command)
@@ -466,16 +499,11 @@ internal static class WorkspaceModuleCompletion
 
     private static string? GetRelativeImport(CommandAst command)
     {
-        var arguments = command.CommandElements;
-        var index = arguments.Count > 1 && arguments[1] is CommandParameterAst { Argument: null } flag &&
-            Names.Equals(flag.ParameterName, "Name") ? 2 : 1;
-        if (index >= arguments.Count || arguments[index] is not ExpandableStringExpressionAst
+        if (GetPathArgument(command) is not ExpandableStringExpressionAst
             {
                 StringConstantType: StringConstantType.DoubleQuoted,
                 NestedExpressions: [VariableExpressionAst { VariablePath.IsUnqualified: true } root]
-            } literal || !Names.Equals(root.VariablePath.UserPath, "PSScriptRoot") ||
-            (arguments.Count != index + 1 && !(arguments.Count == index + 2 &&
-                arguments[^1] is CommandParameterAst { Argument: null } force && Names.Equals(force.ParameterName, "Force"))))
+            } literal || !Names.Equals(root.VariablePath.UserPath, "PSScriptRoot"))
             return null;
 
         var raw = literal.Extent.Text;

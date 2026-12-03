@@ -227,6 +227,48 @@ public sealed class WorkspaceModuleSourceUiTests
     }
 
     [AvaloniaFact]
+    public async Task ShippedRouteSurveyCompletesThroughAJoinedImportAndOpensItsDependency()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        var token = TestContext.Current.CancellationToken;
+        var scripts = Path.Combine(shell.ContentRoot, "scripts");
+        await vm.OpenFolderAsync(scripts, token);
+        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, "66d-Required-Module-IntelliSense-Demo.ps1"), token);
+        var caller = vm.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        Assert.True(view.FocusEditor());
+        caller.Text = caller.Text.Replace("'North Pier'", "'Nope'", StringComparison.Ordinal);
+        editor.CaretOffset = caller.Text.IndexOf("'Nope'", StringComparison.Ordinal) + "'No".Length;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Contains("'North Pier'"));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => caller.Text.Contains("-Station 'North Pier'", StringComparison.Ordinal));
+
+        editor.CaretOffset = caller.Text.IndexOf("'North Pier'", StringComparison.Ordinal) + 4;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module file | RouteSurveyCore | RouteSurvey/Core/RouteSurveyCore.psm1" &&
+            card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "intellisense-join-caller-import.png", shell.ContentRoot)));
+
+        editor.CaretOffset = caller.Text.IndexOf("Get-PSASurveyCheckpoint", StringComparison.Ordinal) + 4;
+        Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+        var file = Path.Combine(scripts, "RouteSurvey", "Core", "RouteSurveyCore.psm1");
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == file);
+        Assert.False(vm.SelectedDocument!.IsDirty);
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ManifestDraftEditRetiresTheCardAndJumpUsesTheExactOpenModuleDraft()
     {
         using var files = new WorkspaceModuleCompletionTests.Files();

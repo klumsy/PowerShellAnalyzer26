@@ -92,6 +92,7 @@ public sealed class WorkspaceOutputTypeCompletionTests
     [InlineData(Import, "Get-PsaRouteStatus | Select-Object -Property Name,Ex^Typo", "ExTypo", "Extension")]
     [InlineData(Import, "Get-PsaRouteStatus | Group-Object -Property ^", "", "Extension")]
     [InlineData(Import, "Get-PsaRouteStatus | Where-Object { $_.Ex^Typo -eq '.txt' }", "ExTypo", "Extension")]
+    [InlineData("Import-Module (Join-Path $PSScriptRoot 'Route.psm1')\n", "Get-PsaRouteStatus | Select-Object -Property Ex^Typo", "ExTypo", "Extension")]
     [InlineData("using module './Route.psm1'\n", "$route = Route\\Get-PsaRouteStatus; $route.Ex^", "Ex", "Extension")]
     [InlineData(". \"$PSScriptRoot/Route.ps1\"\n", "$route = Get-PsaRouteStatus; $route.Ex^Typo", "ExTypo", "Extension")]
     [InlineData(". \"$PSScriptRoot/Route.ps1\"\n", "Get-PsaRouteStatus | Select-Object -Property Ex^Typo", "ExTypo", "Extension")]
@@ -101,7 +102,8 @@ public sealed class WorkspaceOutputTypeCompletionTests
         var token = TestContext.Current.CancellationToken;
         await File.WriteAllTextAsync(files.ModulePath, Definition, token);
         await File.WriteAllTextAsync(Path.Combine(files.Root, "Route.ps1"), Definition, token);
-        await using var session = new PowerShellSession("verified output");
+        await using var session = new PowerShellSession("verified output", null,
+            preloadBundledManagement: preamble.Contains("Join-Path", StringComparison.Ordinal));
         var request = files.Request(preamble + query);
         var rows = await session.CompleteEditorAsync(request, token);
         var result = Assert.Single(rows, item => item.CompletionText == expected);
