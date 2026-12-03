@@ -11,7 +11,8 @@ internal static class CalculatedPipelineCompletion
 
     public static CompletionItem[] CompleteIfMissing(string source, int caret, CompletionItem[] baseline,
         Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken,
-        Func<IReadOnlyList<StageBinding>, Func<string, bool>, IDefinitionDiskWitness>? witness = null)
+        Func<IReadOnlyList<StageBinding>, Func<string, bool>, VariablePath?, IDefinitionDiskWitness>? witness = null,
+        Func<VariablePath, bool>? hasLiveVariable = null)
     {
         if (source.Length > 32_768 || caret <= 0 || caret > source.Length ||
             baseline.Any(item => item.Kind is not (CompletionKind.Property or CompletionKind.Method)) ||
@@ -22,41 +23,54 @@ internal static class CalculatedPipelineCompletion
 
         cancellationToken.ThrowIfCancellationRequested();
         if (FindSlot(source, caret) is not { } slot ||
-            baseline.Any(item => item.ReplacementIndex != slot.Start || item.ReplacementLength != slot.Length) ||
-            FindShapeConsumer(slot.Target) is not { } use || HasExplicitInput(use.Command) ||
-            GetCommandName(use.Command) is not { } consumerName ||
-            use.Command.Parent is not PipelineAst pipeline)
+            baseline.Any(item => item.ReplacementIndex != slot.Start || item.ReplacementLength != slot.Length))
         {
             return baseline;
         }
 
-        var stage = pipeline.PipelineElements.IndexOf(use.Command);
-        if (stage is < 2 or > 16)
-        {
-            return baseline;
-        }
-        if (slot.Script.Find(node => node.Extent.StartOffset < use.Command.Extent.StartOffset &&
+        if (slot.Script.Find(node => node.Extent.StartOffset < slot.Start &&
                 (node is CommandAst { InvocationOperator: TokenKind.Dot } || EditorDraftScope.ChangesCommandBindings(node)),
                 searchNestedScriptBlocks: true) is not null) return baseline;
+
+        var stages = new List<ShapeStage>();
+        var use = FindShapeConsumer(slot.Target);
+        string? consumerName = null;
+        VariablePath? assignmentReceiver = null;
+        if (use is not null)
+        {
+            if (HasExplicitInput(use.Command) || GetCommandName(use.Command) is not { } name ||
+                use.Command.Parent is not PipelineAst { Background: false } pipeline) return baseline;
+            var stage = pipeline.PipelineElements.IndexOf(use.Command);
+            if (stage is < 1 or > 16) return baseline;
+
+            consumerName = name;
+            ReadWithInputPipeline(pipeline, stage - 1);
+        }
+        else if (FindResultReceiver(slot.Target) is { } access)
+        {
+            var receiver = UnwrapResultIndex(access.Expression);
+            if (receiver is VariableExpressionAst variable && FindAssignedPipeline(access, variable, hasLiveVariable) is { } assignment)
+            {
+                assignmentReceiver = variable.VariablePath;
+                ReadShapeStages(assignment, assignment.PipelineElements.Count - 1, stages, cancellationToken, fromAssignment: true);
+            }
+            else if (ResultPipeline(receiver) is { } expression)
+                ReadWithInputPipeline(expression, expression.PipelineElements.Count - 1, access);
+        }
+        if (!stages.Any(item => item.Fields is not null)) return baseline;
 
         var declarations = slot.Script.FindAll(static node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
             .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(Names);
         bool IsDraftName(string name) => declarations.Contains(name[(name.LastIndexOf('\\') + 1)..]);
 
-        var stages = new List<(string Name, CommandAst Command, ProjectedField[]? Fields)>();
-        for (var index = stage - 1; index >= 1; index--)
+        var bindings = new List<StageBinding>();
+        if (use is not null && consumerName is { } contextName)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (pipeline.PipelineElements[index] is not CommandAst command || GetCommandName(command) is not { } name) break;
-            var fields = ReadProjection(command);
-            if (fields is null && !CanPassThroughSyntax(command)) break;
-            stages.Add((name, command, fields));
+            if (resolveLoaded(contextName, IsDraftName) is not CmdletInfo consumer || !SupportsShapeConsumer(consumer.ImplementingType, use))
+                return baseline;
+            bindings.Add(new(contextName, consumer.ImplementingType));
         }
-        if (!stages.Any(item => item.Fields is not null)) return baseline;
 
-        if (resolveLoaded(consumerName, IsDraftName) is not CmdletInfo consumer || !SupportsShapeConsumer(consumer.ImplementingType, use))
-            return baseline;
-        var bindings = new List<StageBinding> { new(consumerName, consumer.ImplementingType) };
         foreach (var stageInfo in stages)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -69,7 +83,7 @@ internal static class CalculatedPipelineCompletion
                 var matching = fields.Where(field => field.Name.StartsWith(slot.Prefix, StringComparison.OrdinalIgnoreCase) &&
                     !nativeFields.Contains(field.Name)).ToArray();
                 if (matching.Length == 0) return baseline;
-                var proof = witness?.Invoke(bindings.ToArray(), IsDraftName);
+                var proof = witness?.Invoke(bindings.ToArray(), IsDraftName, stageInfo.FromAssignment ? assignmentReceiver : null);
                 var projected = matching.OrderBy(field => field.Name, Names).Select(field => new CompletionItem(
                     IsIdentifier(field.Name) && !slot.IsQuoted ? field.Name : $"'{CodeGeneration.EscapeSingleQuotedStringContent(field.Name)}'",
                     field.Name, field.IsCalculated ? "Calculated property from Select-Object" : "Projected property from Select-Object",
@@ -79,6 +93,87 @@ internal static class CalculatedPipelineCompletion
             if (!IsPassThrough(type, stageInfo.Command)) break;
         }
         return baseline;
+
+        void ReadWithInputPipeline(PipelineAst pipeline, int last, ExpressionAst? outerAccess = null)
+        {
+            if (ReadShapeStages(pipeline, last, stages, cancellationToken) &&
+                pipeline.PipelineElements[0] is CommandExpressionAst { Redirections.Count: 0, Expression: VariableExpressionAst variable } &&
+                FindAssignedPipeline(outerAccess ?? variable, variable, hasLiveVariable) is { } assignment)
+            {
+                assignmentReceiver = variable.VariablePath;
+                ReadShapeStages(assignment, assignment.PipelineElements.Count - 1, stages, cancellationToken, fromAssignment: true);
+            }
+        }
+    }
+
+    private static bool ReadShapeStages(PipelineAst pipeline, int last, List<ShapeStage> stages, CancellationToken token,
+        bool fromAssignment = false)
+    {
+        if (pipeline.Background || last is < 0 or > 16) return false;
+        for (var index = last; index >= 1; index--)
+        {
+            token.ThrowIfCancellationRequested();
+            if (stages.Count >= 16 || pipeline.PipelineElements[index] is not CommandAst command || GetCommandName(command) is not { } name)
+                return false;
+            var fields = ReadProjection(command);
+            if (fields is null && !CanPassThroughSyntax(command)) return false;
+            stages.Add(new(name, command, fields, fromAssignment));
+        }
+        return true;
+    }
+
+    private static MemberExpressionAst? FindResultReceiver(StringConstantExpressionAst word) =>
+        word.Parent is MemberExpressionAst { Static: false } member && member is not InvokeMemberExpressionAst &&
+        ReferenceEquals(member.Member, word) && UnwrapResultIndex(member.Expression) is
+            VariableExpressionAst or ParenExpressionAst or ArrayExpressionAst ? member : null;
+
+    private static ExpressionAst UnwrapResultIndex(ExpressionAst expression) => expression is
+        IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 } } index ? index.Target : expression;
+
+    private static PipelineAst? ResultPipeline(Ast expression) => expression switch
+    {
+        ParenExpressionAst { Pipeline: PipelineAst pipeline } => pipeline,
+        ArrayExpressionAst { SubExpression: { Statements: [PipelineAst pipeline], Traps: null or { Count: 0 } } } => pipeline,
+        _ => null
+    };
+
+    private static PipelineAst? FindAssignedPipeline(ExpressionAst access, VariableExpressionAst receiver, Func<VariablePath, bool>? hasLiveVariable)
+    {
+        if (!receiver.VariablePath.IsUnqualified || receiver.Splatted || hasLiveVariable is null || hasLiveVariable(receiver.VariablePath) ||
+            DraftMethodReceiver.FindBody(access) is not { } scope || scope.Scope.DynamicParamBlock is not null ||
+            scope.Scope.BeginBlock is not null || scope.Scope.ProcessBlock is not null || scope.Scope.CleanBlock is not null)
+            return null;
+
+        var name = receiver.VariablePath.UserPath;
+        bool SameVariable(VariableExpressionAst variable) => Names.Equals(variable.VariablePath.UserPath.Split(':')[^1], name);
+        var parameters = scope.Scope.ParamBlock?.Parameters ?? scope.Function?.Parameters;
+        if (parameters?.Any(parameter => SameVariable(parameter.Name)) == true || scope.Scope.Find(node =>
+                node is ConvertExpressionAst { Child: VariableExpressionAst variable, Parent: AssignmentStatementAst assignment } cast &&
+                ReferenceEquals(assignment.Left, cast) && SameVariable(variable), searchNestedScriptBlocks: false) is not null)
+            return null;
+
+        for (var index = scope.Index - 1; index >= 0 && scope.Index - index <= 16; index--)
+        {
+            var statement = scope.Block.Statements[index];
+            if (statement is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst target } assigned &&
+                SameVariable(target))
+            {
+                if (!target.VariablePath.IsUnqualified) return null;
+                return assigned.Right switch
+                {
+                    PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var initializer }] }
+                        => ResultPipeline(initializer),
+                    PipelineAst pipeline => pipeline,
+                    CommandExpressionAst { Redirections.Count: 0, Expression: var initializer } => ResultPipeline(initializer),
+                    _ => null
+                };
+            }
+
+            // An intervening call, control flow or member write can change the receiver or its field set.
+            if (statement is not FunctionDefinitionAst { IsWorkflow: false } && !WorkspaceModuleExports.IsLiteralInitializer(statement))
+                return null;
+        }
+        return null;
     }
 
     private static ShapeSlot? FindSlot(string source, int caret)
@@ -86,7 +181,7 @@ internal static class CalculatedPipelineCompletion
         if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out _, out var errors) is { } script && errors.Length == 0 &&
             script.FindAll(node => node is StringConstantExpressionAst word && word.Extent.StartOffset < caret && caret <= word.Extent.EndOffset,
                 searchNestedScriptBlocks: true).OfType<StringConstantExpressionAst>()
-                .FirstOrDefault(word => FindShapeConsumer(word) is not null) is { } target)
+                .FirstOrDefault(word => FindShapeConsumer(word) is not null || FindResultReceiver(word) is not null) is { } target)
         {
             var start = target.Extent.StartOffset;
             var end = target.Extent.EndOffset;
@@ -351,5 +446,6 @@ internal static class CalculatedPipelineCompletion
     internal sealed record StageBinding(string Name, Type ImplementingType);
     private sealed record ShapeSlot(ScriptBlockAst Script, StringConstantExpressionAst Target, string Prefix, int Start, int Length, bool IsQuoted);
     private sealed record ProjectedField(string Name, bool IsCalculated);
+    private sealed record ShapeStage(string Name, CommandAst Command, ProjectedField[]? Fields, bool FromAssignment);
     private sealed record Argument(string? Parameter, ExpressionAst Value);
 }

@@ -1810,7 +1810,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                         ReadLiveMethodReceiver, HasLiveDraftVariable, Complete, WitnessClrReceiver, cancellationToken) is { } repaired)
                     return repaired;
                 return CalculatedPipelineCompletion.CompleteIfMissing(
-                    workspace?.Caller.Text ?? scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken, WitnessPipelineShape);
+                    workspace?.Caller.Text ?? scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken,
+                    WitnessPipelineShape, HasLiveDraftVariable);
             });
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
@@ -1847,8 +1848,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     resolve() == expected ? expected : null, token).ConfigureAwait(false) is not null);
 
             IDefinitionDiskWitness WitnessPipelineShape(IReadOnlyList<CalculatedPipelineCompletion.StageBinding> bindings,
-                Func<string, bool> isDraftName) => new OutputTypeWitness(null, async token =>
-                    await ConfirmDefinitionAsync(commands => bindings.All(binding =>
+                Func<string, bool> isDraftName, VariablePath? receiver) => new OutputTypeWitness(null, async token =>
+                    await ConfirmDefinitionAsync(commands => (receiver is null || !HasLiveDraftVariable(receiver)) && bindings.All(binding =>
                         ResolveLoadedCommand(commands, binding.Name, token, out _, preferLive: true, isDraftName: isDraftName) is
                             CmdletInfo cmdlet && cmdlet.ImplementingType == binding.ImplementingType) ? bindings : null,
                         token).ConfigureAwait(false) is not null);
