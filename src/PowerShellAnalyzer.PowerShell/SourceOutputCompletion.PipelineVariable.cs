@@ -6,13 +6,14 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal static partial class SourceOutputCompletion
 {
-    private sealed record PipelineVariableCapture(CommandAst Command, CommandParameterAst Parameter, CommandAst[] Bridges);
+    private sealed record RecordCapture(CommandAst Command, CommandParameterAst Parameter, CommandAst[] Bridges,
+        bool StoredList = false, VariablePath? InputVariable = null);
 
     private static Slot? FromPipelineVariable(ExpressionAst access, VariableExpressionAst variable, int start, int length,
         string prefix, bool quoted, Func<VariablePath, bool> hasLiveVariable)
     {
         var name = variable.VariablePath.UserPath;
-        if (variable.Splatted || !variable.VariablePath.IsUnqualified || !IsPipelineVariableName(name) ||
+        if (variable.Splatted || !variable.VariablePath.IsUnqualified || !IsCaptureVariableName(name) ||
             CalculatedPipelineCompletion.FindPipelineItemUse(variable, access, namedVariable: true) is not { } consumer ||
             consumer.IsSelectorOnly || consumer.IsSortKey ||
             consumer.Command.Parent is not PipelineAst { Background: false } pipeline ||
@@ -33,7 +34,7 @@ internal static partial class SourceOutputCompletion
                 if (command.CommandElements[offset] is not CommandParameterAst parameter ||
                     !IsPossiblePipelineVariableParameter(parameter.ParameterName)) continue;
                 if (capture is not null || index == end || !IsPipelineVariableParameter(parameter.ParameterName) ||
-                    ReadPipelineVariableName(parameter.Argument ?? (++offset < command.CommandElements.Count
+                    ReadCaptureVariableName(parameter.Argument ?? (++offset < command.CommandElements.Count
                         ? command.CommandElements[offset] as ExpressionAst : null)) is not { } declared || !Names.Equals(declared, name))
                     return null;
                 capture = command;
@@ -48,31 +49,32 @@ internal static partial class SourceOutputCompletion
             ? source with
             {
                 IterationVariable = variable.VariablePath,
-                PipelineVariable = new(capture, option, bridges)
+                Capture = new(capture, option, bridges)
             }
             : null;
     }
 
-    private static bool IsPipelineVariableName(string name) =>
+    private static bool IsCaptureVariableName(string name) =>
         name.Length is > 0 and <= 64 && char.IsAsciiLetter(name[0]) &&
         name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_') &&
         !ReservedIterationVariables.Contains(name) && name.ToUpperInvariant() is not ("NULL" or "TRUE" or "FALSE");
 
-    internal static string? ReadPipelineVariableName(ExpressionAst? value) =>
+    internal static string? ReadCaptureVariableName(ExpressionAst? value) =>
         value is StringConstantExpressionAst
         {
             StringConstantType: StringConstantType.SingleQuoted or StringConstantType.DoubleQuoted or StringConstantType.BareWord,
             Value: var name
-        } && IsPipelineVariableName(name) ? name : null;
+        } && IsCaptureVariableName(name) ? name : null;
 
     private static bool IsPipelineVariableParameter(string name) => Names.Equals(name, "PipelineVariable") || Names.Equals(name, "pv");
 
     private static bool IsPossiblePipelineVariableParameter(string name) =>
         IsPipelineVariableParameter(name) || "PipelineVariable".StartsWith(name, StringComparison.OrdinalIgnoreCase);
 
-    private static CmdletInfo? ResolvePipelineVariableBridge(CommandAst bridge, Func<string, Func<string, bool>, CommandInfo?> find,
-        Func<string, bool> shadowed) =>
+    private static CmdletInfo? ResolveCaptureBridge(CommandAst bridge, Func<string, Func<string, bool>, CommandInfo?> find,
+        Func<string, bool> shadowed, bool storedList, bool terminal) =>
         bridge is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } &&
         bridge.GetCommandName() is { } command && find(command, shadowed) is CmdletInfo cmdlet &&
-        CalculatedPipelineCompletion.IsPipelineVariableBridge(cmdlet.ImplementingType, bridge) ? cmdlet : null;
+        (CalculatedPipelineCompletion.IsCaptureBridge(cmdlet.ImplementingType, bridge, storedList) ||
+            storedList && terminal && bridge.CommandElements.Count == 1 && cmdlet.ImplementingType == typeof(OutNullCommand)) ? cmdlet : null;
 }

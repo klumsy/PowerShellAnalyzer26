@@ -20,7 +20,7 @@ internal static partial class SourceOutputCompletion
             name.Value != name.Extent.Text || !IsJsonConverterName(name.Value) ||
             VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, typeof(ConvertFromJsonCommand)) is not { } pipeline ||
             !ReferenceEquals(pipeline.PipelineElements[0], slot.Producer) && !ReferenceEquals(LiteralDataPipelineProducer(pipeline), slot.Producer) ||
-            ReadJsonArgument(slot.Producer, pipeline, slot.PipelineVariable?.Parameter) is not { } argument ||
+            ReadJsonArgument(slot.Producer, pipeline, slot.CaptureOptionFor(slot.Producer)) is not { } argument ||
             SourceRecordOutput.ReadJson(argument.Text, argument.AsHashtable, token) is not { } output)
             return null;
 
@@ -39,7 +39,7 @@ internal static partial class SourceOutputCompletion
             switch (converter.CommandElements[index])
             {
                 case CommandParameterAst option when ReferenceEquals(option, capture):
-                    if (ReadPipelineVariableName(option.Argument ?? (++index < converter.CommandElements.Count
+                    if (ReadCaptureVariableName(option.Argument ?? (++index < converter.CommandElements.Count
                         ? converter.CommandElements[index] as ExpressionAst : null)) is null) return null;
                     break;
                 case CommandParameterAst { Argument: null } flag when Names.Equals(flag.ParameterName, "AsHashtable") && !asHashtable:

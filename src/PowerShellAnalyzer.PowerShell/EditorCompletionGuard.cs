@@ -37,7 +37,7 @@ internal static class EditorCompletionGuard
         return mayDiscover ? Route.NativeWithoutExtraParsing : Route.Native;
     }
 
-    internal static string? TryMaskInertText(string source, bool allowLiteralHereStrings = false)
+    internal static string? TryMaskInertText(string source, bool allowLiteralHereStrings = false, bool allowRecordSlotLiterals = false)
     {
         // This is a proof for a subset, not a PowerShell lexer. In particular,
         // smart quotes and non-ASCII whitespace can change token boundaries.
@@ -93,10 +93,17 @@ internal static class EditorCompletionGuard
             {
                 // Expandable strings with any possible interpolation are left
                 // entirely to the original guard, including nested code.
-                if (!(allowLiteralHereStrings ? StartsLiteral(source, index) : AfterWhitespace(source, index)) ||
-                    !TryReadQuoted(source, ref index))
+                var ordinary = allowLiteralHereStrings ? StartsLiteral(source, index) : AfterWhitespace(source, index);
+                if (!ordinary && (!allowRecordSlotLiterals || !StartsRecordSlot(source, index)) || !TryReadQuoted(source, ref index))
                 {
                     return null;
+                }
+                // Do not mask special-position tokens. They stay visible to the assembly/discovery
+                // checks; advancing past a simple quoted token just lets us mask earlier JSON/CSV.
+                if (!ordinary)
+                {
+                    if (source.AsSpan(start, index - start + 1).IndexOfAny("[](),#\u0060$") >= 0) return null;
+                    continue;
                 }
             }
             else
@@ -116,6 +123,17 @@ internal static class EditorCompletionGuard
 
     private static bool StartsLiteral(string source, int index) =>
         AfterWhitespace(source, index) || source[index - 1] == '(';
+
+    private static bool StartsRecordSlot(string source, int index)
+    {
+        if (index > 1 && source[index - 1] == '[') return true;
+        if (index < 4 || source[index - 1] != ':') return false;
+        var option = index - 2;
+        while (option >= 0 && char.IsAsciiLetter(source[option])) option--;
+        return option >= 0 && source[option] == '-' && AfterWhitespace(source, option) &&
+            (source.AsSpan(option + 1, index - option - 2).Equals("ov", StringComparison.OrdinalIgnoreCase) ||
+             source.AsSpan(option + 1, index - option - 2).Equals("OutVariable", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static bool TryReadLiteralHereString(string source, ref int index)
     {

@@ -161,24 +161,14 @@ internal static partial class CalculatedPipelineCompletion
     internal static AssignmentStatementAst? FindPriorAssignment(Ast access, VariableExpressionAst receiver,
         Func<VariablePath, bool>? hasLiveVariable, Func<StatementAst, bool>? allowsIntermediate = null)
     {
-        if (!receiver.VariablePath.IsUnqualified || receiver.Splatted || hasLiveVariable is null || hasLiveVariable(receiver.VariablePath) ||
-            DraftMethodReceiver.FindBody(access) is not { } scope || scope.Scope.DynamicParamBlock is not null ||
-            scope.Scope.BeginBlock is not null || scope.Scope.ProcessBlock is not null || scope.Scope.CleanBlock is not null)
-            return null;
-
+        if (FindUnboundReceiverScope(access, receiver, hasLiveVariable) is not { } scope) return null;
         var name = receiver.VariablePath.UserPath;
-        bool SameVariable(VariableExpressionAst variable) => Names.Equals(variable.VariablePath.UserPath.Split(':')[^1], name);
-        var parameters = scope.Scope.ParamBlock?.Parameters ?? scope.Function?.Parameters;
-        if (parameters?.Any(parameter => SameVariable(parameter.Name)) == true || scope.Scope.Find(node =>
-                node is ConvertExpressionAst { Child: VariableExpressionAst variable, Parent: AssignmentStatementAst assignment } cast &&
-                ReferenceEquals(assignment.Left, cast) && SameVariable(variable), searchNestedScriptBlocks: false) is not null)
-            return null;
 
         for (var index = scope.Index - 1; index >= 0 && scope.Index - index <= 16; index--)
         {
             var statement = scope.Block.Statements[index];
             if (statement is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst target } assigned &&
-                SameVariable(target))
+                SameVariableName(target, name))
             {
                 return target.VariablePath.IsUnqualified ? assigned : null;
             }
@@ -190,6 +180,27 @@ internal static partial class CalculatedPipelineCompletion
         }
         return null;
     }
+
+    internal static (NamedBlockAst Block, int Index)? FindUnboundReceiverScope(Ast access, VariableExpressionAst receiver,
+        Func<VariablePath, bool>? hasLiveVariable)
+    {
+        if (!receiver.VariablePath.IsUnqualified || receiver.Splatted || hasLiveVariable is null || hasLiveVariable(receiver.VariablePath) ||
+            DraftMethodReceiver.FindBody(access) is not { } scope || scope.Scope.DynamicParamBlock is not null ||
+            scope.Scope.BeginBlock is not null || scope.Scope.ProcessBlock is not null || scope.Scope.CleanBlock is not null)
+            return null;
+
+        var name = receiver.VariablePath.UserPath;
+        var parameters = scope.Scope.ParamBlock?.Parameters ?? scope.Function?.Parameters;
+        if (parameters?.Any(parameter => SameVariableName(parameter.Name, name)) == true || scope.Scope.Find(node =>
+                node is ConvertExpressionAst { Child: VariableExpressionAst variable, Parent: AssignmentStatementAst assignment } cast &&
+                ReferenceEquals(assignment.Left, cast) && SameVariableName(variable, name), searchNestedScriptBlocks: false) is not null)
+            return null;
+        return (scope.Block, scope.Index);
+    }
+
+    internal static bool SameVariableName(VariableExpressionAst variable, string name) =>
+        variable.VariablePath.UserPath.AsSpan()[(variable.VariablePath.UserPath.LastIndexOf(':') + 1)..]
+            .Equals(name, StringComparison.OrdinalIgnoreCase);
 
     private static ShapeSlot? FindSlot(string source, int caret)
     {
@@ -493,7 +504,7 @@ internal static partial class CalculatedPipelineCompletion
             }
             if (ReferenceEquals(parameter, capture))
             {
-                if (SourceOutputCompletion.ReadPipelineVariableName(value) is null) return false;
+                if (SourceOutputCompletion.ReadCaptureVariableName(value) is null) return false;
                 continue;
             }
             switch (name)
@@ -521,10 +532,10 @@ internal static partial class CalculatedPipelineCompletion
             type == typeof(SortObjectCommand) && (CanPassThroughSyntax(command) ||
                 TryReadPropertySelectors(command, SortProperties, target: null));
 
-    internal static bool IsPipelineVariableBridge(Type type, CommandAst command)
+    internal static bool IsCaptureBridge(Type type, CommandAst command, bool storedList)
     {
         if (type == typeof(SelectObjectCommand))
-            return TryReadSelectArguments(command, out var select) &&
+            return TryReadSelectArguments(command, out var select) && (!storedList || !CanStopSelectUpstream(command)) &&
                 (select.Properties is null or StringConstantExpressionAst ||
                     select.Properties is ArrayLiteralAst list && list.Elements.All(item => item is StringConstantExpressionAst)) &&
                 (select.Exclude is null or StringConstantExpressionAst ||
@@ -534,6 +545,13 @@ internal static partial class CalculatedPipelineCompletion
             return ReadSingleArgument(command) is { Value: ScriptBlockExpressionAst body } filter &&
                 (filter.Parameter is null || Names.Equals(filter.Parameter, "FilterScript")) && IsPassiveStageArgument(body);
         return type == typeof(SortObjectCommand) && TryReadPropertySelectors(command, SortProperties, target: null);
+
+        static bool CanStopSelectUpstream(CommandAst select)
+        {
+            // A later Select -First without -Wait can stop the earlier capture.
+            var parameters = select.CommandElements.OfType<CommandParameterAst>().Select(parameter => parameter.ParameterName).ToArray();
+            return parameters.Contains("First", Names) && !parameters.Contains("Wait", Names);
+        }
     }
 
     private static bool CanPassThroughSyntax(CommandAst command) => !HasExplicitInput(command) && command.CommandElements.Skip(1).All(element => element switch

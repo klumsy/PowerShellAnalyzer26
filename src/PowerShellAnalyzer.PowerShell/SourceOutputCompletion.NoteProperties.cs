@@ -9,7 +9,7 @@ internal static partial class SourceOutputCompletion
         string? Name, ExpressionAst Value);
 
     private sealed record AssignedOutput(CommandAst Producer, CommandAst[] Stages, VariablePath Source,
-        AssignmentStatementAst? Literal = null, CommandAst[]? Mutations = null);
+        AssignmentStatementAst? Literal = null, CommandAst[]? Mutations = null, RecordCapture? Capture = null);
 
     private static AssignedOutput? ReadAssignedOutput(Ast use, VariableExpressionAst receiver, CommandAst[] stages,
         Func<VariablePath, bool> hasLiveVariable, bool allowLiteral = false)

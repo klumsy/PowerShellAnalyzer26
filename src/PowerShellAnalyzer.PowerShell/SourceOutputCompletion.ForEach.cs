@@ -11,7 +11,7 @@ internal static partial class SourceOutputCompletion
     };
 
     private static (CommandAst Producer, CommandAst[] Stages, VariablePath? SourceVariable,
-        AssignmentStatementAst? Literal, CommandAst[]? Mutations)? FindForEachInput(
+        AssignmentStatementAst? Literal, CommandAst[]? Mutations, RecordCapture? Capture)? FindForEachInput(
         MemberExpressionAst access, VariableExpressionAst item, Func<VariablePath, bool> hasLiveVariable)
     {
         if (item.Splatted || !item.VariablePath.IsUnqualified || !CommandSignatureContext.IsBareName(item.VariablePath.UserPath))
@@ -28,7 +28,7 @@ internal static partial class SourceOutputCompletion
         }
         return null;
 
-        (CommandAst, CommandAst[], VariablePath?, AssignmentStatementAst?, CommandAst[]?)? ReadForEachInput(
+        (CommandAst, CommandAst[], VariablePath?, AssignmentStatementAst?, CommandAst[]?, RecordCapture?)? ReadForEachInput(
             ForEachStatementAst loop, StatementBlockAst body, StatementAst use)
         {
             if (!IsOrdinaryForEach(loop) || !SameItem(loop.Variable) || hasLiveVariable(item.VariablePath) ||
@@ -45,10 +45,10 @@ internal static partial class SourceOutputCompletion
 
             if (GetForEachInputPipeline(loop) is not { } input) return null;
             if (FromPipeline(input, input.PipelineElements.Count) is { } producer)
-                return (producer.Producer, producer.Stages, null, null, null);
+                return (producer.Producer, producer.Stages, null, null, null, null);
             if (input.PipelineElements[0] is CommandExpressionAst { Expression: VariableExpressionAst collection } &&
                 !SameItem(collection) && FromAssignedInput(input, input.PipelineElements.Count, hasLiveVariable, loop) is { } saved)
-                return (saved.Producer, saved.Stages, saved.Source, saved.Literal, saved.Mutations);
+                return (saved.Producer, saved.Stages, saved.Source, saved.Literal, saved.Mutations, saved.Capture);
             return null;
         }
 

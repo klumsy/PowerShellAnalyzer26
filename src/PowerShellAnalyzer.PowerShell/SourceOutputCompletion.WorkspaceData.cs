@@ -58,9 +58,10 @@ internal static partial class SourceOutputCompletion
         var loader = slot.Producer;
         var loaderName = producerName;
         var asHashtable = false;
+        var capture = slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(slot.Producer) : null;
         if (json)
         {
-            if (ReadJsonFileLoader(pipeline, slot.Producer) is not { } jsonInput ||
+            if (ReadJsonFileLoader(pipeline, slot.Producer, capture) is not { } jsonInput ||
                 !HasExactCommandSpelling(jsonInput.Loader, out loaderName) || !IsStockName(loaderName, "Management", GetContentName) ||
                 findCommand(loaderName, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo { ImplementingType: var type } ||
                 type != typeof(GetContentCommand))
@@ -69,7 +70,7 @@ internal static partial class SourceOutputCompletion
         }
         else if (!ReferenceEquals(pipeline.PipelineElements[0], loader)) return null;
 
-        if (ReadPathArgument(loader, requireRaw: json) is not { } input ||
+        if (ReadPathArgument(loader, requireRaw: json, capture: json ? null : capture) is not { } input ||
             ReadWorkspaceDataPath(workspace, input.Path, context, token, input.Literal, json ? ".json" : ".psd1") is not { } data ||
             DiskSiblingSource.Read(data.FullPath, token, allowBomUnicode: true) is not { } file ||
             (json ? SourceRecordOutput.ReadJson(file.Text, asHashtable, token) : SourceRecordOutput.ReadPowerShellDataFile(file.Text, token)) is not { } output)
@@ -82,7 +83,8 @@ internal static partial class SourceOutputCompletion
             new DataFileWitness(data, file.Version, binding));
     }
 
-    private static (CommandAst Loader, bool AsHashtable)? ReadJsonFileLoader(PipelineAst pipeline, CommandAst converter)
+    private static (CommandAst Loader, bool AsHashtable)? ReadJsonFileLoader(PipelineAst pipeline, CommandAst converter,
+        CommandParameterAst? capture)
     {
         var loader = ReferenceEquals(WorkspaceJsonPipelineProducer(pipeline), converter) ? pipeline.PipelineElements[0] as CommandAst : null;
         if (loader is null && !ReferenceEquals(pipeline.PipelineElements[0], converter)) return null;
@@ -91,6 +93,12 @@ internal static partial class SourceOutputCompletion
         for (var index = 1; index < converter.CommandElements.Count; index++)
         {
             CommandElementAst? argument = converter.CommandElements[index];
+            if (capture is not null && ReferenceEquals(argument, capture))
+            {
+                if (ReadCaptureVariableName(capture.Argument ?? (++index < converter.CommandElements.Count
+                    ? converter.CommandElements[index] as ExpressionAst : null)) is null) return null;
+                continue;
+            }
             if (argument is CommandParameterAst { Argument: null } flag && Names.Equals(flag.ParameterName, "AsHashtable") && !asHashtable)
             {
                 asHashtable = true;
@@ -106,7 +114,8 @@ internal static partial class SourceOutputCompletion
         return loader is null ? null : (loader, asHashtable);
     }
 
-    private static (ExpressionAst Path, bool Literal)? ReadPathArgument(CommandAst command, bool requireRaw)
+    private static (ExpressionAst Path, bool Literal)? ReadPathArgument(CommandAst command, bool requireRaw,
+        CommandParameterAst? capture = null)
     {
         ExpressionAst? path = null;
         var literal = false;
@@ -115,6 +124,12 @@ internal static partial class SourceOutputCompletion
         {
             if (command.CommandElements[index] is CommandParameterAst flag)
             {
+                if (ReferenceEquals(flag, capture))
+                {
+                    if (ReadCaptureVariableName(flag.Argument ?? (++index < command.CommandElements.Count
+                        ? command.CommandElements[index] as ExpressionAst : null)) is null) return null;
+                    continue;
+                }
                 if (requireRaw && !raw && flag.Argument is null && Names.Equals(flag.ParameterName, "Raw"))
                     raw = true;
                 else if (path is null && (Names.Equals(flag.ParameterName, "LiteralPath") || Names.Equals(flag.ParameterName, "Path")) &&

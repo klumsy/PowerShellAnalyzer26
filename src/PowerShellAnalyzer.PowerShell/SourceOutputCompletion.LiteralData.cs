@@ -14,7 +14,7 @@ internal static partial class SourceOutputCompletion
 
     internal static bool CanParseWithInertRecordLiteral(string source) =>
         !source.Contains("#requires", StringComparison.OrdinalIgnoreCase) && !CommandSignatureContext.MayDiscoverFromKeyword(source) &&
-        EditorCompletionGuard.TryMaskInertText(source, allowLiteralHereStrings: true) is { } code &&
+        EditorCompletionGuard.TryMaskInertText(source, allowLiteralHereStrings: true, allowRecordSlotLiterals: true) is { } code &&
         !CommandSignatureContext.MayProbeAssembly(code);
 
     private static CommandAst? LiteralDataPipelineProducer(PipelineAst pipeline) =>

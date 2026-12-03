@@ -24,7 +24,8 @@ internal static partial class SourceOutputCompletion
         if (import ? workspace is null : !IsCsvCommandName(name.Value, CsvConverterName)) return null;
         var expected = import ? typeof(ImportCsvCommand) : typeof(ConvertFromCsvCommand);
         if (VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, expected) is not { } pipeline ||
-            ReadCsvInput(slot.Producer, pipeline, import) is not { } input)
+            ReadCsvInput(slot.Producer, pipeline, import,
+                slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(slot.Producer) : null) is not { } input)
             return null;
 
         WorkspaceDataPath? dataPath = null;
@@ -56,7 +57,7 @@ internal static partial class SourceOutputCompletion
 
     private sealed record CsvInput(CommandElementAst Value, char Delimiter, IReadOnlyList<string>? Header, bool LiteralPath);
 
-    private static CsvInput? ReadCsvInput(CommandAst producer, PipelineAst pipeline, bool import)
+    private static CsvInput? ReadCsvInput(CommandAst producer, PipelineAst pipeline, bool import, CommandParameterAst? capture)
     {
         CommandElementAst? value = !import && ReferenceEquals(LiteralDataPipelineProducer(pipeline), producer) &&
             pipeline.PipelineElements[0] is CommandExpressionAst { Expression: StringConstantExpressionAst piped } ? piped : null;
@@ -75,6 +76,11 @@ internal static partial class SourceOutputCompletion
 
             var argument = parameter.Argument ?? (++index < producer.CommandElements.Count ? producer.CommandElements[index] : null);
             if (argument is not ExpressionAst expression) return null;
+            if (ReferenceEquals(parameter, capture))
+            {
+                if (ReadCaptureVariableName(expression) is null) return null;
+                continue;
+            }
             if (value is null && (import ? Names.Equals(parameter.ParameterName, "LiteralPath") || Names.Equals(parameter.ParameterName, "Path")
                 : Names.Equals(parameter.ParameterName, "InputObject")))
             {
