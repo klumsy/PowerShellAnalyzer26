@@ -5,28 +5,32 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class WorkspaceOutputTypeCompletion
+internal static class DeclaredOutputTypeCompletion
 {
     private const string EmptyMember = "PsaDeclaredOutputMember";
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
-    internal static CompletionItem[]? TryComplete(WorkspaceCompletionRequest request,
+    internal static CompletionItem[]? TryComplete(string source, int caret, WorkspaceCompletionRequest? request,
         Func<WorkspaceCompletionRequest, Declaration?> resolve, Func<VariablePath, bool> hasLiveVariable,
+        Func<string, VariablePath?, IDefinitionDiskWitness?> witnessDraftBinding,
+        Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
         CancellationToken token)
     {
-        var original = request.Caller.Text;
-        var caret = request.CaretOffset;
+        var original = request?.Caller.Text ?? source;
+        var mightBeLocal = original.Contains("OutputType", StringComparison.OrdinalIgnoreCase);
+        var mightBeExternal = request is not null && (PowerShellScriptParseService.MightImportWorkspaceModule(original) ||
+            original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase));
         if (original.Length > 65_536 || caret <= 0 || caret > original.Length ||
-            !PowerShellScriptParseService.MightImportWorkspaceModule(original) &&
-            !original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase) ||
+            !mightBeLocal && !mightBeExternal ||
             !original.AsSpan(0, caret).ContainsAny('.', '|'))
             return null;
 
-        var text = WorkspaceModuleCompletion.MaskWorkspacePreamble(original)?.Text ?? original;
+        var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(original);
+        var text = preamble?.Text ?? original;
         token.ThrowIfCancellationRequested();
-        var script = PowerShellScriptParseService.ParseGuardedEditorSource(text, out _, out var errors);
+        var script = PowerShellScriptParseService.ParseGuardedEditorSource(text, out var tokens, out var errors);
         var inserted = errors is [{ ErrorId: "MissingPropertyName", Extent: { } missing }] &&
             missing.StartOffset == caret && missing.EndOffset == caret;
         if (inserted)
@@ -34,7 +38,7 @@ internal static class WorkspaceOutputTypeCompletion
             // The binding proof needs a complete AST. The placeholder is strictly after the producer.
             text = text.Insert(caret, EmptyMember);
             original = original.Insert(caret, EmptyMember);
-            script = PowerShellScriptParseService.ParseGuardedEditorSource(text, out _, out errors);
+            script = PowerShellScriptParseService.ParseGuardedEditorSource(text, out tokens, out errors);
         }
         if (script is null || errors.Length != 0 ||
             (FindMember(script, text, caret, inserted, hasLiveVariable) ?? FindProperty(script, text, caret)) is not { } slot ||
@@ -43,9 +47,13 @@ internal static class WorkspaceOutputTypeCompletion
             name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(slot.Producer))
             return null;
 
-        var proof = request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset };
-        if (resolve(proof) is not { } declaration || GetDeclaredType(declaration.Function) is not { } type)
-            return null;
+        var declaration = mightBeLocal && preamble is null
+            ? ReadDraftDeclaration(script, slot, name, tokens, errors, witnessDraftBinding, token) : null;
+        // Existing SDK inference (and custom completion) wins for same-buffer declarations.
+        if (declaration is not null && readNative().Length > 0) return null;
+        if (declaration is null && mightBeExternal && request is not null)
+            declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset });
+        if (declaration is null || GetDeclaredType(declaration.Function) is not { } type) return null;
         var witness = declaration.Witness;
         if (slot.Consumer is { } consumer)
         {
@@ -76,6 +84,37 @@ internal static class WorkspaceOutputTypeCompletion
                 Names.Equals(CommandSignatureContext.UnqualifiedName(function), candidate[(candidate.LastIndexOf('\\') + 1)..]), true) is not null;
     }
 
+    private static Declaration? ReadDraftDeclaration(ScriptBlockAst script, Slot slot, StringConstantExpressionAst name,
+        Token[] tokens, ParseError[] errors, Func<string, VariablePath?, IDefinitionDiskWitness?> witnessBinding,
+        CancellationToken token)
+    {
+        if (name.Value != name.Extent.Text || !CommandSignatureContext.IsBareName(name.Value) ||
+            script.UsingStatements.Count != 0 || slot.Producer.Parent is not PipelineAst pipeline ||
+            EditorDraftScope.FindInvocationBody(script, slot.Producer, tokens, errors, allowNamedBlocks: false) is not { } body ||
+            FindProducerStatement(pipeline, body.Block) is not { } use ||
+            body.Block.Traps is { Count: > 0 } || body.Scope.Attributes.Count != 0 ||
+            (body.Scope.ParamBlock?.Parameters ?? (body.Scope.Parent as FunctionDefinitionAst)?.Parameters)?.Any(
+                parameter => parameter.DefaultValue is not null) == true)
+            return null;
+
+        // Only declarative setup in this scope can precede the selected call. Opaque
+        // commands, control flow and function/alias-provider writes can rebind it.
+        foreach (var statement in body.Block.Statements.TakeWhile(statement => !ReferenceEquals(statement, use)))
+        {
+            token.ThrowIfCancellationRequested();
+            if (WorkspaceModuleExports.IsLiteralInitializer(statement) ||
+                statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(body.Block, definition,
+                    CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, use.Extent.StartOffset, allowFilter: true))
+                continue;
+            return null;
+        }
+
+        if (CommandSignatureContext.FindDraftFunction(script, slot.Producer, name.Value, tokens, errors) is not { } function ||
+            GetDeclaredType(function, script) is null || witnessBinding(name.Value, slot.Receiver) is not { } witness)
+            return null;
+        return new(function, $"{function.Name} in this draft", new HashSet<string>(Names), witness);
+    }
+
     private static Slot? FindMember(ScriptBlockAst script, string text, int caret, bool inserted, Func<VariablePath, bool> hasLiveVariable)
     {
         var member = script.Find(node => node is MemberExpressionAst { Static: false, Member: StringConstantExpressionAst field } candidate &&
@@ -83,6 +122,7 @@ internal static class WorkspaceOutputTypeCompletion
             field.Extent.StartOffset == candidate.Expression.Extent.EndOffset + (candidate.NullConditional ? 2 : 1), true) as MemberExpressionAst;
         if (member?.Member is not StringConstantExpressionAst word || ReadWord(word, text, caret) is not { } span)
             return null;
+        VariablePath? receiverPath = null;
         var pipeline = member.Expression switch
         {
             ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandAst] } direct } => direct,
@@ -95,9 +135,10 @@ internal static class WorkspaceOutputTypeCompletion
                 } && Names.Equals(receiver.VariablePath.UserPath, target.VariablePath.UserPath) => assigned,
             _ => null
         };
+        if (pipeline is not null && member.Expression is VariableExpressionAst variable) receiverPath = variable.VariablePath;
         var length = inserted ? 0 : span.Length;
         if (pipeline?.PipelineElements[0] is CommandAst producer)
-            return new(producer, span.Start, length, span.Prefix, null);
+            return new(producer, span.Start, length, span.Prefix, null, receiverPath);
         return CalculatedPipelineCompletion.FindConsumer(word) is { IsMember: true } consumer && LeadingProducer(consumer.Command) is { } leading
             ? new(leading, span.Start, length, span.Prefix, consumer) : null;
     }
@@ -161,12 +202,14 @@ internal static class WorkspaceOutputTypeCompletion
         return null;
     }
 
-    private static string? GetDeclaredType(FunctionDefinitionAst function)
+    private static string? GetDeclaredType(FunctionDefinitionAst function, ScriptBlockAst? draft = null)
     {
         var attributes = function.Body.ParamBlock?.Attributes.Where(attribute => attribute.TypeName.FullName is var name &&
             (Names.Equals(name, "OutputType") || Names.Equals(name, "OutputTypeAttribute") ||
              Names.Equals(name, "System.Management.Automation.OutputTypeAttribute"))).Take(2).ToArray();
         if (attributes is not [{ NamedArguments.Count: 0, PositionalArguments: [TypeExpressionAst literal] } attribute] ||
+            draft?.Find(node => node is TypeDefinitionAst declared && (Names.Equals(declared.Name, "OutputType") ||
+                Names.Equals(declared.Name, "OutputTypeAttribute") || Names.Equals(declared.Name, literal.TypeName.FullName)), true) is not null ||
             attribute.TypeName.GetReflectionAttributeType() != typeof(OutputTypeAttribute) ||
             literal.TypeName is not TypeName || MethodSignatureContext.ResolveType(literal.TypeName) is not { FullName: { } name } type ||
             !MethodSignatureContext.SupportsDraftReceiver(type) || type.IsArray || !type.IsVisible ||
@@ -177,5 +220,6 @@ internal static class WorkspaceOutputTypeCompletion
 
     internal sealed record Declaration(FunctionDefinitionAst Function, string Path, IReadOnlySet<string> PossibleShadows,
         IDefinitionDiskWitness Witness);
-    private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer);
+    private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
+        VariablePath? Receiver = null);
 }

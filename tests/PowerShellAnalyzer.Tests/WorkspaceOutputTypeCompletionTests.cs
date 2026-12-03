@@ -15,6 +15,77 @@ public sealed class WorkspaceOutputTypeCompletionTests
         """;
 
     [Theory]
+    [InlineData("$route = Get-PsaRouteStatus; $route.Ex^Typos", "ExTypos", "Extension")]
+    [InlineData("(Get-PsaRouteStatus).Op^", "Op", "OpenRead(")]
+    [InlineData("$route = Get-PsaRouteStatus\n$route.^", "", "Extension")]
+    [InlineData("Get-PsaRouteStatus | Select-Object -Property Name,Ex^Typo", "ExTypo", "Extension")]
+    [InlineData("Get-PsaRouteStatus | Group-Object -Property ^", "", "Extension")]
+    [InlineData("Get-PsaRouteStatus | Where-Object { $_.Ex^Typo -eq '.txt' }", "ExTypo", "Extension")]
+    [InlineData("function Invoke-Outer {\n    function Get-PsaRouteStatus { [OutputType([System.IO.FileInfo])] param() }\n    (Get-PsaRouteStatus).Ex^\n}", "Ex", "Extension")]
+    public async Task CompletesAnUnsavedFunctionOutputWithoutExecutingTheFunctionOrItsSetup(string marked, string replaced, string expected)
+    {
+        const string setup = "$routeFilter = '*.txt'\n";
+        var source = (marked.StartsWith("function ", StringComparison.Ordinal) ? "" : Definition + "\n" + setup) + marked;
+        var caret = source.IndexOf('^');
+        source = source.Remove(caret, 1);
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("draft declared output");
+        var native = await session.CompleteAsync(source, caret, token);
+        var rows = await session.CompleteEditorAsync(source, caret, token);
+        if (native.Count > 0) Assert.Equal(native, rows);
+        else
+        {
+            var row = Assert.Single(rows, candidate => candidate.CompletionText == expected);
+            Assert.StartsWith("Declared output: Get-PsaRouteStatus in this draft", row.ToolTip);
+            Assert.Equal(replaced, source.Substring(row.ReplacementIndex, row.ReplacementLength));
+            Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(token));
+        }
+        var events = await session.ExecuteAsync(new ExecutionRequest(
+            "Get-Command Get-PsaRouteStatus,Invoke-Outer -ListImported -ErrorAction Ignore; Get-Variable routeFilter -ErrorAction Ignore"), token);
+        await foreach (var evt in events.ReadAllAsync(token))
+        {
+            Assert.IsNotType<ErrorReceivedEvent>(evt);
+            if (evt is ExecutionCompletedEvent completed) Assert.Empty(completed.Summary.OutputObjects);
+        }
+    }
+
+    [Theory]
+    [InlineData("Invoke-PossibleRebind\n(Get-PsaRouteStatus).Ex^")]
+    [InlineData("Set-Alias Get-PsaRouteStatus Get-Date\n(Get-PsaRouteStatus).Ex^")]
+    [InlineData("if ($true) { (Get-PsaRouteStatus).Ex^ }")]
+    [InlineData("function Get-PsaRouteStatus { param() }\n(Get-PsaRouteStatus).Ex^")]
+    [InlineData("function Select-Object {}\nGet-PsaRouteStatus | Select-Object -Property Ex^")]
+    [InlineData("Get-PsaRouteStatus | ForEach-Object { $_ } | Select-Object -Property Ex^")]
+    [InlineData("[string]$route = ''\n$route = Get-PsaRouteStatus\n$route.Ex^")]
+    public async Task DeclinesAnUnprovedLocalProducerOrConsumer(string marked)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = Definition + "\n" + marked;
+        var caret = source.IndexOf('^');
+        await using var session = new PowerShellSession("unproved draft output");
+        Assert.DoesNotContain(await session.CompleteEditorAsync(source.Remove(caret, 1), caret, token), Declared);
+    }
+
+    [Theory]
+    [InlineData("function Get-PsaRouteStatus {}", "$route = Get-PsaRouteStatus; $route.Ext^Typo")]
+    [InlineData("$route = 'other binding'", "$route = Get-PsaRouteStatus; $route.Ext^Typo")]
+    [InlineData("function Select-Object {}", "Get-PsaRouteStatus | Select-Object -Property Ext^Typo")]
+    public async Task DraftRowsExpireWhenAnExactLiveBindingChanges(string command, string marked)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = Definition + "\n" + marked;
+        var caret = source.IndexOf('^');
+        source = source.Remove(caret, 1);
+        await using var session = new PowerShellSession("draft output binding change");
+        var row = Assert.Single(await session.CompleteEditorAsync(source, caret, token), Declared);
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(token));
+        var events = await session.ExecuteAsync(new ExecutionRequest(command), token);
+        await foreach (var evt in events.ReadAllAsync(token)) Assert.IsNotType<ErrorReceivedEvent>(evt);
+        Assert.False(await row.SourceDiskWitness.IsCurrentAsync(token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(source, caret, token), Declared);
+    }
+
+    [Theory]
     [InlineData(Import, "$route = Get-PsaRouteStatus; $route.Ex^Typos", "ExTypos", "Extension")]
     [InlineData(Import, "(Get-PsaRouteStatus).Op^", "Op", "OpenRead(")]
     [InlineData(Import, "$route = Get-PsaRouteStatus\n$route.^", "", "Extension")]

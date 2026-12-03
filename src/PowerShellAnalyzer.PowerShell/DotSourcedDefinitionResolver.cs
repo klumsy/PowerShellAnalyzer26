@@ -52,7 +52,7 @@ internal static class DotSourcedDefinitionResolver
             name.Value != name.Extent.Text || !CommandSignatureContext.IsCommandName(name.Value) || name.Value.Contains('\\') ||
             EditorDraftScope.FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: true) is not { } body ||
             (resultProducer && command.Parent is PipelineAst producer
-                ? WorkspaceOutputTypeCompletion.FindProducerStatement(producer, body.Block)
+                ? DeclaredOutputTypeCompletion.FindProducerStatement(producer, body.Block)
                 : ReferenceEquals(command.Parent?.Parent, body.Block) ? command.Parent as PipelineAst : null) is not { } use ||
             body.Block.Traps is { Count: > 0 })
         {

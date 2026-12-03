@@ -12,7 +12,7 @@ public sealed partial class PowerShellSession
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindWorkspaceModuleDefinitionAsync(request, cancellationToken), cancellationToken);
 
-    private WorkspaceOutputTypeCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request,
+    private DeclaredOutputTypeCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request,
         Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm, CancellationToken token)
     {
         var source = request.Caller.Text;
@@ -32,18 +32,18 @@ public sealed partial class PowerShellSession
                 DotSourcedDefinitionResolver.CreateWitness(graph), site.Name.Value);
         return null;
 
-        WorkspaceOutputTypeCompletion.Declaration Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
+        DeclaredOutputTypeCompletion.Declaration Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
             IDefinitionDiskWitness witness, string invocation) => new(function, path, shadows, new OutputTypeWitness(witness, async cancellation =>
                 await ConfirmDefinitionAsync(commands => HasEditorCompletionCommand(commands, invocation) ? null : invocation,
                     cancellation).ConfigureAwait(false) is not null));
     }
 
-    private sealed record OutputTypeWitness(IDefinitionDiskWitness Source, Func<CancellationToken, Task<bool>> Binding)
+    private sealed record OutputTypeWitness(IDefinitionDiskWitness? Source, Func<CancellationToken, Task<bool>> Binding)
         : IDefinitionDiskWitness
     {
         public async Task<bool> IsCurrentAsync(CancellationToken cancellationToken) =>
-            await Source.IsCurrentAsync(cancellationToken).ConfigureAwait(false) &&
-            await Binding(cancellationToken).ConfigureAwait(false);
+            (Source is null || await Source.IsCurrentAsync(cancellationToken).ConfigureAwait(false)) &&
+            await Task.Run(() => Binding(cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     private IDefinitionDiskWitness WitnessOutputConsumer(IDefinitionDiskWitness source, string name, Type expected) =>

@@ -1771,16 +1771,16 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 if (editor && WorkspaceModuleCompletion.BlocksQualifiedNativeFallback(modulePreamble, cursorIndex))
                     return [];
 
-                if (editor && workspace is not null &&
-                    WorkspaceOutputTypeCompletion.TryComplete(workspace,
+                CompletionItem[]? nativeEditor = null;
+                CompletionItem[] ReadNativeEditor() => nativeEditor ??=
+                    EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
+                if (editor && DeclaredOutputTypeCompletion.TryComplete(scriptText, cursorIndex, workspace,
                         proof => ReadWorkspaceOutputDeclaration(proof, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
-                        path => _watchSessionState.PSVariable.Get(path.UserPath) is not null,
+                        HasLiveDraftVariable, WitnessDraftOutputBinding, ReadNativeEditor,
                         FindContextCommand, Complete, WitnessOutputConsumer, cancellationToken) is { } outputMembers)
                     return outputMembers;
 
-                var baseline = editor
-                    ? EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken)
-                    : Complete(scriptText, cursorIndex);
+                var baseline = editor ? ReadNativeEditor() : Complete(scriptText, cursorIndex);
                 if (baseline.Length == 0 && DraftIndex() is { Length: > 0 } draftKeys)
                     return draftKeys;
                 baseline = DraftObjectMemberCompletion.Append(scriptText, cursorIndex, baseline,
@@ -1829,6 +1829,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
 
             bool HasLiveCommand(string name) => HasEditorCompletionCommand(_runspace.SessionStateProxy.InvokeCommand, name);
+
+            IDefinitionDiskWitness? WitnessDraftOutputBinding(string name, VariablePath? receiver) => HasLiveCommand(name) ? null :
+                new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
+                    !HasEditorCompletionCommand(commands, name) && (receiver is null || !HasLiveDraftVariable(receiver)) ? name : null,
+                    token).ConfigureAwait(false) is not null);
 
             bool ConfirmWorkspaceBindings(WorkspaceModuleCompletion.ModuleBindings bindings) =>
                 ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, bindings, cancellationToken);

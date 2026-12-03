@@ -4,11 +4,70 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceOutputTypeCompletionUiTests
 {
+    [AvaloniaFact]
+    public async Task UnsavedDeclaredOutputCompletesInTheEditorAndRejectsAReboundProducerOnTab()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        var document = vm.SelectedDocument!;
+        var runspace = vm.SelectedRunspace!;
+        Assert.Null(document.SourcePath);
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        window.Width = 1000;
+        window.Height = 700;
+        const string prefix = WorkspaceOutputTypeCompletionTests.Definition +
+            "\n\nGet-PsaRouteStatus | Select-Object -Property Name,";
+        const string suffix = " # preserve this";
+        const string draft = prefix + "ExtTypo" + suffix;
+        Assert.Empty(await runspace.Session.CompleteAsync(draft, prefix.Length + 3, token));
+        SetDraft();
+        await CompleteAsync();
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("Declared output: Get-PsaRouteStatus in this draft", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "draft-output-type-completion.png", shell.ContentRoot)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => document.Text == prefix + "Extension" + suffix);
+        Assert.Equal(prefix.Length + "Extension".Length, document.CaretOffset);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        SetDraft();
+        await CompleteAsync();
+        var events = await runspace.Session.ExecuteAsync(new ExecutionRequest(
+            "function Get-PsaRouteStatus {}"), token);
+        await foreach (var item in events.ReadAllAsync(token)) Assert.IsNotType<ErrorReceivedEvent>(item);
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+        Assert.Equal(draft, document.Text);
+
+        void SetDraft()
+        {
+            document.Text = draft;
+            document.CaretOffset = prefix.Length + 3;
+            Assert.True(view.FocusEditor());
+        }
+
+        async Task CompleteAsync()
+        {
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => view.VisibleCompletionItems.Contains("Extension") &&
+                window.GetVisualDescendants().OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        }
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
     [AvaloniaFact]
     public async Task PipelineCompletionUsesAnUnopenedModuleAndTabRechecksItBeforeEditing()
     {
