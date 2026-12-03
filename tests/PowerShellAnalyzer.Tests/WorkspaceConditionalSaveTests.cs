@@ -10,6 +10,39 @@ public sealed class WorkspaceConditionalSaveTests : IDisposable
     private readonly WorkspaceFileService _files = new();
 
     [Fact]
+    public async Task AQueuedSaveRechecksDiskAfterAnInternalReaderAndDoesNotBlockAnotherFile()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var path = Path.Combine(_root.FullName, "survey.ps1");
+        var equivalentPath = Path.Combine(_root.FullName, ".", "survey.ps1");
+        var neighbor = Path.Combine(_root.FullName, "other.ps1");
+        const string baseline = "# original\r\n";
+        const string external = "# external editor\r\n";
+        await File.WriteAllTextAsync(path, baseline, Encoding.Unicode, token);
+        await File.WriteAllTextAsync(neighbor, "# other", token);
+        var access = new WorkspaceDocumentAccess();
+        var files = new WorkspaceFileService(access);
+        Task<WorkspaceFileWriteResult> save;
+        using (await access.AcquireAsync(path, token))
+        {
+            save = files.WriteExistingTextIfUnchangedAsync(equivalentPath, baseline, "# local", token);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var check = files.ReadOpenDocumentDiskStateAsync(equivalentPath, baseline, cancel.Token);
+            Assert.Equal(WorkspaceFileWriteResult.Saved, await files.WriteExistingTextIfUnchangedAsync(neighbor,
+                "# other", "# independent", token).WaitAsync(TimeSpan.FromSeconds(5), token));
+            Assert.False(save.IsCompleted);
+            Assert.False(check.IsCompleted);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check);
+            await File.WriteAllTextAsync(path, external, Encoding.Unicode, token);
+        }
+        Assert.Equal(WorkspaceFileWriteResult.Changed, await save);
+        Assert.Equal(external, (await files.ReadDocumentTextAsync(path, token)).Text);
+        Assert.Equal(WorkspaceFileWriteResult.Saved,
+            await files.WriteExistingTextIfUnchangedAsync(equivalentPath, external, "# next", token));
+    }
+
+    [Fact]
     public async Task EqualSizeAndTimestampDoNotHideAChangePastTheFirstReadBuffer()
     {
         var token = TestContext.Current.CancellationToken;

@@ -7,6 +7,12 @@ namespace PowerShellAnalyzer.Infrastructure;
 
 public sealed class WorkspaceFileService : IWorkspaceFileService
 {
+    private readonly WorkspaceDocumentAccess _documentAccess;
+
+    public WorkspaceFileService() : this(new()) { }
+
+    internal WorkspaceFileService(WorkspaceDocumentAccess documentAccess) => _documentAccess = documentAccess;
+
     public Task<IDisposable?> WatchDirectoryEntriesAsync(string workspaceRoot, string directoryPath, Action changed,
         CancellationToken cancellationToken = default) =>
         Task.Run(() => WorkspaceDirectoryWatcher.Open(workspaceRoot, directoryPath, changed, cancellationToken), cancellationToken);
@@ -21,7 +27,9 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
 
     public Task<OpenDocumentDiskState> ReadOpenDocumentDiskStateAsync(string filePath, WorkspaceDocumentText committed,
         CancellationToken cancellationToken = default) =>
-        Task.Run(() => OpenDocumentDiskMonitor.ReadAsync(filePath, committed, cancellationToken), cancellationToken);
+        Path.IsPathFullyQualified(filePath)
+            ? WithDocumentAccessAsync(filePath, path => OpenDocumentDiskMonitor.ReadAsync(path, committed, cancellationToken), cancellationToken)
+            : Task.FromResult(OpenDocumentDiskState.Unchecked);
 
     public Task<IReadOnlyList<WorkspaceFileEntry>> GetEntriesAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
@@ -88,16 +96,13 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
         }
     }
 
-    public Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return File.ReadAllTextAsync(filePath, cancellationToken);
-    }
+    public Task<string> ReadAllTextAsync(string filePath, CancellationToken cancellationToken = default) =>
+        WithDocumentAccessAsync(filePath, path => File.ReadAllTextAsync(path, cancellationToken), cancellationToken);
 
     public Task<WorkspaceDocumentText> ReadDocumentTextAsync(string filePath, CancellationToken cancellationToken = default) =>
-        Task.Run(async () =>
+        WithDocumentAccessAsync(filePath, async path =>
         {
-            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
             var (reader, encoding) = await WorkspaceDocumentCodec.OpenReaderAsync(stream, cancellationToken).ConfigureAwait(false);
             using (reader) return new WorkspaceDocumentText(await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), encoding);
         }, cancellationToken);
@@ -107,7 +112,7 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
 
     public Task<WorkspaceDocumentText?> ReadDocumentTextWithinLimitAsync(string filePath, int maxCharacters,
         CancellationToken cancellationToken = default) =>
-        Task.Run(() => ReadDocumentTextWithinLimitCoreAsync(filePath, maxCharacters, cancellationToken), cancellationToken);
+        WithDocumentAccessAsync(filePath, path => ReadDocumentTextWithinLimitCoreAsync(path, maxCharacters, cancellationToken), cancellationToken);
 
     private static async Task<WorkspaceDocumentText?> ReadDocumentTextWithinLimitCoreAsync(string filePath, int maxCharacters, CancellationToken cancellationToken)
     {
@@ -134,14 +139,15 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
     public Task WriteDocumentTextAsync(string filePath, WorkspaceDocumentText document, bool createNew,
         CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        var path = Path.GetFullPath(filePath);
+        using var lease = await _documentAccess.AcquireAsync(path, cancellationToken).ConfigureAwait(false);
         var encoding = WorkspaceDocumentCodec.ValidateForWrite(document);
-        if (!createNew && Path.GetDirectoryName(filePath) is { Length: > 0 } directory)
+        if (!createNew && Path.GetDirectoryName(path) is { Length: > 0 } directory)
         {
             Directory.CreateDirectory(directory);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        await using var stream = new FileStream(filePath, createNew ? FileMode.CreateNew : FileMode.Create,
+        await using var stream = new FileStream(path, createNew ? FileMode.CreateNew : FileMode.Create,
             FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
         // Once the destination has been created/truncated, complete the write.
         await using var writer = new StreamWriter(stream, encoding, leaveOpen: true);
@@ -154,13 +160,19 @@ public sealed class WorkspaceFileService : IWorkspaceFileService
 
     public Task<WorkspaceDocumentWriteResult> WriteExistingDocumentIfUnchangedAsync(string filePath, WorkspaceDocumentText expected,
         string content, CancellationToken cancellationToken = default) =>
-        Task.Run(() => WriteExistingTextCoreAsync(filePath, expected, content, cancellationToken), cancellationToken);
+        WithDocumentAccessAsync(filePath, path => WriteExistingTextCoreAsync(path, expected, content, cancellationToken), cancellationToken);
 
-    private static async Task<WorkspaceDocumentWriteResult> WriteExistingTextCoreAsync(string filePath, WorkspaceDocumentText expected, string content,
+    private Task<T> WithDocumentAccessAsync<T>(string filePath, Func<string, Task<T>> operation, CancellationToken token) => Task.Run(async () =>
+    {
+        var path = Path.GetFullPath(filePath);
+        using var lease = await _documentAccess.AcquireAsync(path, token).ConfigureAwait(false);
+        return await operation(path).ConfigureAwait(false);
+    }, token);
+
+    private static async Task<WorkspaceDocumentWriteResult> WriteExistingTextCoreAsync(string path, WorkspaceDocumentText expected, string content,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var path = Path.GetFullPath(filePath);
         var commitStarted = false;
         try
         {

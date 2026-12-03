@@ -8,6 +8,8 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.DesktopSmoke;
 
@@ -48,6 +50,7 @@ internal sealed partial class SmokeRun
 
         if (OperatingSystem.IsWindows())
         {
+            await VerifyConcurrentDiskProbeAndSaveAsync();
             Stage("Reject an NTFS sharing violation without truncating the file");
             using var reader = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             Press(editor.TextArea, Key.S, PhysicalKey.S, modifier);
@@ -135,5 +138,29 @@ internal sealed partial class SmokeRun
             await WaitUntilAsync(() => model.SelectedDocument?.SourcePath == file,
                 () => $"Explorer did not open {Path.GetFileName(file)}: {model.StatusText}");
         }
+    }
+
+    private async Task VerifyConcurrentDiskProbeAndSaveAsync()
+    {
+        Stage("Verify simultaneous app disk probes and exclusive saves");
+        var files = new WorkspaceFileService();
+        var path = Path.Combine(scratch, "Concurrent probe.ps1");
+        var text = new string('x', 1024 * 1024) + "\r\n";
+        await File.WriteAllTextAsync(path, text, Encoding.Unicode);
+        const int passes = 8;
+        const int probes = 4;
+        for (var i = 0; i < passes; i++)
+        {
+            var reads = Enumerable.Range(0, probes).Select(_ => files.ReadOpenDocumentDiskStateAsync(path, text)).ToArray();
+            var next = (i % 2 == 0 ? 'a' : 'b') + text[1..];
+            var save = files.WriteExistingTextIfUnchangedAsync(path, text, next);
+            var states = await Task.WhenAll(reads);
+            Require(await save == WorkspaceFileWriteResult.Saved &&
+                states.All(value => value is OpenDocumentDiskState.Matches or OpenDocumentDiskState.Changed) &&
+                (await files.ReadDocumentTextAsync(path)).Text == next,
+                "An app disk probe interfered with the exclusive conditional save.");
+            text = next;
+        }
+        _report["ConcurrentDiskProbes"] = new { Saves = passes, Probes = passes * probes, VerifiedBytes = true };
     }
 }
