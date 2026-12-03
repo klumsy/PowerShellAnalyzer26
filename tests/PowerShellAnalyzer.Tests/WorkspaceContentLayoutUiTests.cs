@@ -71,6 +71,14 @@ public sealed class WorkspaceContentLayoutUiTests
             Math.Abs(window.Bounds.Height - window.MinHeight) <= 1);
         var compactHeader = tabs.GetVisualDescendants().OfType<TabItem>().Single(tab => tab.IsSelected);
         AssertCenterEdges();
+        Assert.True(command.Bounds.Width >= commandBar.Bounds.Width / 2,
+            $"The command input only had {command.Bounds.Width:0.#} of {commandBar.Bounds.Width:0.#} DIP.");
+        foreach (var action in commandBar.Children.OfType<Button>().Where(child => child.Classes.Contains("command-action")))
+        {
+            Assert.True(action.IsEffectivelyVisible);
+            Assert.Equal(HorizontalAlignment.Center, action.HorizontalContentAlignment);
+            Assert.InRange(action.Bounds.Width, 34, 60);
+        }
         await AssertTabToCodeAsync(compactHeader);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-compact-content-minimum.png", shell.ContentRoot)));
 

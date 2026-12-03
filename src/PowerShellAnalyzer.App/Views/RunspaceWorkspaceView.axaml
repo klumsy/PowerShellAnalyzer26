@@ -65,6 +65,16 @@
       <Setter Property="MinHeight" Value="22"/>
       <Setter Property="FontSize" Value="11"/>
     </Style>
+    <Style Selector="Button.command-action">
+      <Setter Property="MinWidth" Value="34"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button#CommandDebugButton.paused-command">
+      <Setter Property="MinWidth" Value="66"/>
+    </Style>
+    <Style Selector="Button#CommandStopButton.paused-command">
+      <Setter Property="MinWidth" Value="78"/>
+    </Style>
     <Style Selector="Button#OutputPropertiesVisibilityButton:focus /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="BorderBrush" Value="#9CBDE4"/>
       <Setter Property="BorderThickness" Value="1"/>
@@ -2246,15 +2256,17 @@
             </ControlTemplate>
           </TextBox.Template>
         </TextBox>
-        <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
+        <Button Classes="compact command-action" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
                 IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 AutomationProperties.AutomationId="PsaConsoleRun" Command="{Binding RunCommandCommand}"/>
-        <Button x:Name="CommandDebugButton" Classes="compact" Grid.Row="1" Grid.Column="2" MinWidth="66"
+        <Button x:Name="CommandDebugButton" Classes="compact command-action" Grid.Row="1" Grid.Column="2"
+                Classes.paused-command="{Binding SelectedRunspace.IsDebuggerStopped}"
                 IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 Content="{Binding SelectedRunspace.CommandDebugButtonText, FallbackValue=Debug}"
                 ToolTip.Tip="Debug the editor script or continue the current stop (F5)"
                 Command="{Binding StartOrContinueDebugCommand}"/>
-        <Button x:Name="CommandStopButton" Classes="compact" Grid.Row="1" Grid.Column="3" MinWidth="78"
+        <Button x:Name="CommandStopButton" Classes="compact command-action" Grid.Row="1" Grid.Column="3"
+                Classes.paused-command="{Binding SelectedRunspace.IsDebuggerStopped}"
                 IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 Content="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}" Command="{Binding StopCommand}"
                 ToolTip.Tip="{Binding SelectedRunspace.StopActionHint}"/>

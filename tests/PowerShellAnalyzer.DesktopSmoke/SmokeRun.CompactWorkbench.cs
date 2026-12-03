@@ -168,6 +168,7 @@ internal sealed partial class SmokeRun
                 $"Inspector picker {pick} and filter {property} did not align.");
             Require(Math.Abs(code.Left - command.Left) <= tolerance && Math.Abs(code.Right - command.Right) <= tolerance,
                 $"The editor {code} and command bar {command} did not align.");
+            Require(input.Bounds.Width >= command.Width / 2, $"The command input has only {input.Bounds.Width:0.#} of {command.Width:0.#} DIP.");
             foreach (var tool in resultActions)
             {
                 var bounds = BoundsOf(tool);
@@ -178,7 +179,7 @@ internal sealed partial class SmokeRun
             CheckIdentity();
             layouts.Add(new { name, Width = window.ClientSize.Width, Height = window.ClientSize.Height, window.RenderScaling,
                 Explorer = left.Width, Center = middle.Width, Inspector = right.Width, Picker = pick.Width,
-                PropertyFilter = property.Width, ResultsToolbar = toolbar.Bounds.Width });
+                PropertyFilter = property.Width, ResultsToolbar = toolbar.Bounds.Width, CommandInput = input.Bounds.Width });
         }
 
         void CheckIdentity() => Require(ReferenceEquals(selectedResult, runspace.CurrentInspectorRawValue) &&
