@@ -8,11 +8,11 @@ public sealed partial class MainWindowViewModel
     internal NestedInspectorEditContext? CaptureNestedInspectorEdit(InspectorInlineRowViewModel row)
     {
         if (row.Node is not { CanEditNestedNote: true, CapturedPath: { } path } ||
-            SelectedRunspace is not { InspectedTarget: { DebuggerScope: null } target,
+            SelectedRunspace is not { InspectedTarget: { } target,
                 InspectorSessionSnapshot: { IsPreview: false } snapshot } runspace)
             return null;
 
-        var context = new NestedInspectorEditContext(runspace, target, snapshot, row, path);
+        var context = new NestedInspectorEditContext(runspace, target, snapshot, row, path, runspace.CurrentDebuggerStop);
         return IsNestedInspectorEditCurrent(context) ? context : null;
     }
 
@@ -23,6 +23,7 @@ public sealed partial class MainWindowViewModel
             ReferenceEquals(runspace.SelectedInspectorTarget, context.Target) &&
             ReferenceEquals(runspace.InspectedTarget, context.Target) &&
             ReferenceEquals(runspace.InspectorSessionSnapshot, context.Snapshot) &&
+            ReferenceEquals(runspace.CurrentDebuggerStop, context.Stop) &&
             runspace.InspectionRequest is null && !runspace.IsWatchResumePending && CanInspectTargetLive(runspace, context.Target) &&
             runspace.InlineSelectionPath == context.Path && ReferenceEquals(runspace.FindInlineSheetRow(context.Path), context.Row);
     }
@@ -40,10 +41,13 @@ public sealed partial class MainWindowViewModel
 
         await _uiDispatcher.InvokeAsync(() =>
         {
-            if (!token.IsCancellationRequested && IsNestedInspectorEditCurrent(context))
+            var refreshScopes = !_isDisposing && runspace.IsDebuggerStopped && !runspace.IsRetired && !runspace.IsWatchResumePending &&
+                context.Stop is not null && ReferenceEquals(runspace.CurrentDebuggerStop, context.Stop) && result.RefreshedStop is { };
+            context.IsPublishing = true;
+            try
             {
-                context.IsPublishing = true;
-                try
+                ObjectInspectionSnapshot? updatedInspector = null;
+                if (!token.IsCancellationRequested && IsNestedInspectorEditCurrent(context))
                 {
                     runspace.InspectorEvaluatesDeferred = false;
                     runspace.InspectionStatus = updated.HasDeferredReads ? RunspaceTabViewModel.DeferredInspectionStatus : string.Empty;
@@ -51,9 +55,11 @@ public sealed partial class MainWindowViewModel
                         result is not { Owner: { } edited, Confirmed: { } member } ? null :
                         ObjectInspectionService.ReplaceCapturedNestedScalar(projection, edited, member, draft.Original);
                     ApplyInspectorSnapshot(runspace, updated, CaptureInspectorSelection(runspace), displaySnapshot: displayed);
+                    updatedInspector = updated;
                 }
-                finally { context.IsPublishing = false; }
+                if (refreshScopes) RefreshDebuggerScopes(runspace, result.RefreshedStop!, updatedInspector);
             }
+            finally { context.IsPublishing = false; }
             if (_isDisposing || history.IsCancellationRequested || !ReferenceEquals(runspace.ResultHistory, history) ||
                 result is not { Owner: { } owner, Confirmed: { RawValue: { } value } confirmed })
                 return;
@@ -67,7 +73,7 @@ public sealed partial class MainWindowViewModel
     }
 
     internal sealed record NestedInspectorEditContext(RunspaceTabViewModel Runspace, InspectorTargetViewModel Target,
-        ObjectInspectionSnapshot Snapshot, InspectorInlineRowViewModel Row, string Path)
+        ObjectInspectionSnapshot Snapshot, InspectorInlineRowViewModel Row, string Path, DebugStopInfo? Stop)
     {
         internal bool IsPublishing { get; set; }
     }

@@ -192,6 +192,9 @@ public sealed partial class MainWindowViewModel
         var snapshotAtRequest = runspace.CurrentInspectorSnapshot;
         var resultHistoryAtRequest = committingEntry is not null && stopAtRequest is null ? runspace.ResultHistory : null;
         var previewOnly = !CanInspectTargetLive(runspace, target);
+        var debuggerLocal = !previewOnly && stopAtRequest is not null && target.DebuggerScope is { IsLocal: true }
+            ? runspace.DebuggerLocals.FirstOrDefault(local => local.Name == target.DetailText && ReferenceEquals(local.RawValue, value))?.VariableInfo
+            : null;
         if (stopAtRequest is not null && evaluateDeferred && !previewOnly)
         {
             runspace.InvalidateDebuggerCommandContext();
@@ -207,8 +210,10 @@ public sealed partial class MainWindowViewModel
             var applied = false;
             try
             {
-                var snapshot = await runspace.Session.InspectObjectAsync(value, previewOnly, stopAtRequest, frameAtRequest,
-                        request.Token, evaluateDeferred: evaluateDeferred && !previewOnly)
+                var snapshot = await (debuggerLocal is not null && stopAtRequest is not null
+                    ? runspace.Session.InspectDebuggerLocalAsync(stopAtRequest, frameAtRequest, debuggerLocal, request.Token, evaluateDeferred)
+                    : runspace.Session.InspectObjectAsync(value, previewOnly, stopAtRequest, frameAtRequest,
+                        request.Token, evaluateDeferred: evaluateDeferred && !previewOnly))
                     .ConfigureAwait(false);
                 if (_isDisposing || request.IsCancellationRequested)
                 {

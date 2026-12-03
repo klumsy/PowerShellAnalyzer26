@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -12,6 +13,90 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class NestedInspectorEditUiTests
 {
+    [AvaloniaFact]
+    public async Task EditsNestedActiveLocalFromPropertiesAndKeepsTheStopAndPinnedWatch()
+    {
+        using var file = new NestedInspectorEditIntegrationTests.PausedScript();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var owner = shell.ViewModel;
+        var runspace = Assert.Single(owner.Runspaces);
+        var token = TestContext.Current.CancellationToken;
+        window.Width = 1060;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(282);
+        owner.IsFileExplorerVisible = false;
+        await owner.OpenDocumentFromPathAsync(file.Path, token);
+        Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(file.Path, file.StopLine, cancellationToken: token));
+        await owner.DebugDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.IsDebuggerStopped && runspace.SelectedCallStackFrame is { Index: 0 });
+        var stop = runspace.CurrentDebuggerStop;
+        var frame = runspace.SelectedCallStackFrame;
+        var transcript = runspace.ConsoleTranscript;
+
+        runspace.WatchExpressionInput = "$psaRoot.Items[0].Timeout";
+        await owner.EvaluateWatchExpressionCommand.ExecuteAsync(null);
+        var watch = Assert.Single(runspace.WatchEntries);
+        watch.IsPinned = true;
+        Assert.Equal("7", watch.DisplayValue);
+        runspace.SelectedDebuggerLocal = Assert.Single(runspace.DebuggerLocals, local => local.Name == "psaRoot");
+        Click(window.FindControl<ToggleButton>("InspectorPropertiesModeButton")!);
+        var inspector = window.FindControl<InspectorToolView>("InspectorPropertiesView")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        await UiTestHost.WaitForAsync(() => runspace.InspectionRequest is null && list.IsEffectivelyVisible &&
+            runspace.InspectedTarget is { SourceKind: "Debugger local", DetailText: "psaRoot" });
+        var target = runspace.InspectedTarget;
+        var items = Assert.Single(runspace.InspectorEntries, entry => entry is { Name: "Items", CanExpandInline: true });
+        await UiTestHost.WaitForAsync(() => list.ContainerFromItem(items) is { Bounds.Height: > 0 });
+        Click(UiTestHost.FindRequiredDescendant<Button>((ListBoxItem)list.ContainerFromItem(items)!, "InspectorRootDisclosure"));
+        await UiTestHost.WaitForAsync(() => Row("$.Items[0]") is { IsEffectivelyVisible: true, Bounds.Height: > 0 });
+        Click(UiTestHost.FindRequiredDescendant<Button>(Row("$.Items[0]")!, "InspectorNestedDisclosure"));
+        const string path = NestedInspectorEditIntegrationTests.PausedPath;
+        await UiTestHost.WaitForAsync(() => runspace.FindInlineSheetRow(path) is { Node.CanEditNestedNote: true } &&
+            Row(path) is { IsEffectivelyVisible: true, Bounds.Height: > 0 });
+        Click(Row(path)!);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        DebuggerLocalValueWindow? editor = null;
+        await UiTestHost.WaitForAsync(() => (editor = window.OwnedWindows.OfType<DebuggerLocalValueWindow>().SingleOrDefault())?
+            .FindControl<TextBox>("VariableInput")?.IsFocused == true);
+        var dialog = editor!;
+        Assert.Contains("Paused local property", dialog.FindControl<TextBlock>("VariableContext")!.Text);
+        Assert.Equal("7", dialog.FindControl<TextBox>("VariableInput")!.SelectedText);
+        dialog.KeyTextInput("26");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "paused-inspector-set-value.png", shell.ContentRoot)));
+        Raise(dialog, "ApplyLocalValueButton");
+        try
+        {
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible && runspace.FindInlineSheetRow(path)?.Node.DisplayValue == "26" &&
+                watch.DisplayValue == "26" && Row(path)?.IsFocused == true);
+        }
+        catch (TimeoutException error)
+        {
+            throw new InvalidOperationException($"Dialog={dialog.IsVisible}; error={dialog.FindControl<TextBlock>("VariableError")?.Text}; " +
+                $"row={runspace.FindInlineSheetRow(path)?.Node.DisplayValue}; watch={watch.DisplayValue}; " +
+                $"focus={window.FocusManager?.GetFocusedElement()}; status={runspace.InspectionStatus}", error);
+        }
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Same(frame, runspace.SelectedCallStackFrame);
+        Assert.Same(target, runspace.InspectedTarget);
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+        Assert.True(runspace.FindInlineSheetRow(path)!.Node.CanEditNestedNote);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "paused-inspector-nested-value-refreshed.png", shell.ContentRoot)));
+
+        await owner.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        Assert.Equal(new object[] { 26, 0, 90 }, runspace.ResultRows.Skip(1));
+
+        ListBoxItem? Row(string p) => runspace.FindInlineSheetRow(p) is { } item ? list.ContainerFromItem(item) as ListBoxItem : null;
+
+        void Click(Control control)
+        {
+            var location = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(location, MouseButton.Left);
+            window.MouseUp(location, MouseButton.Left);
+        }
+    }
+
     [AvaloniaFact]
     public async Task ExpandedNestedValueAppliesWithoutRerunningAndRefreshesTheAliasedResult()
     {

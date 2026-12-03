@@ -9,8 +9,17 @@ public sealed partial class PowerShellSession
 {
     private readonly ConditionalWeakTable<ObjectInspectionSnapshot, InspectionOwner> _inspectorSnapshotOwners = new();
 
-    public async Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop,
-        int debuggerFrame, CancellationToken cancellationToken = default, bool evaluateDeferred = false)
+    public Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop,
+        int debuggerFrame, CancellationToken cancellationToken = default, bool evaluateDeferred = false) =>
+        InspectObjectAsync(target, previewOnly, debuggerStop, debuggerFrame, cancellationToken, evaluateDeferred, local: null);
+
+    public Task<ObjectInspectionSnapshot?> InspectDebuggerLocalAsync(DebugStopInfo stop, int frame, DebugVariableInfo local,
+        CancellationToken cancellationToken = default, bool evaluateDeferred = false) => local.RawValue is { } target
+            ? InspectObjectAsync(target, previewOnly: false, stop, frame, cancellationToken, evaluateDeferred, local)
+            : Task.FromResult<ObjectInspectionSnapshot?>(null);
+
+    private async Task<ObjectInspectionSnapshot?> InspectObjectAsync(object target, bool previewOnly, DebugStopInfo? debuggerStop,
+        int debuggerFrame, CancellationToken cancellationToken, bool evaluateDeferred, DebugVariableInfo? local)
     {
         ArgumentNullException.ThrowIfNull(target);
         cancellationToken.ThrowIfCancellationRequested();
@@ -27,6 +36,10 @@ public sealed partial class PowerShellSession
             {
                 snapshot = CaptureCollectionEdits(target, snapshot);
                 if (!evaluateDeferred) snapshot = CaptureNestedNoteEdits(target, snapshot, cancellationToken);
+            }
+            else if (!evaluateDeferred && local is not null && CaptureDebuggerNestedRoot(debuggerStop, debuggerFrame, local, target) is { } root)
+            {
+                snapshot = CaptureNestedNoteEdits(target, snapshot, cancellationToken, root);
             }
             return RememberInspectionOwner(snapshot, new(target, debuggerStop, debuggerFrame));
         }
@@ -96,6 +109,12 @@ public sealed partial class PowerShellSession
                 }
                 TransferCollectionEdits(snapshot, updated);
                 if (debuggerStop is null) updated = CaptureNestedNoteEdits(target, updated, cancellationToken);
+                else if (_nestedNoteAuthorities.TryGetValue(snapshot, out var authority) && authority.Debugger is { } root)
+                {
+                    _nestedNoteAuthorities.Remove(snapshot);
+                    updated = ClearNestedNoteAffordances(updated);
+                    if (TryMatchDebuggerNestedRoot(root)) updated = CaptureNestedNoteEdits(target, updated, cancellationToken, root);
+                }
                 return RememberInspectionOwner(updated, owner);
             });
 

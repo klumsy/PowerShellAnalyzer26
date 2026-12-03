@@ -49,7 +49,7 @@ public partial class DebuggerLocalValueWindow : Window
         Title = "Set Property Value";
         VariableName.Text = draft.Path;
         ToolTip.SetTip(VariableName, draft.Path);
-        VariableContext.Text = $"{draft.TypeName}  /  Live stored property";
+        VariableContext.Text = $"{draft.TypeName}  /  {(draft.IsPausedLocal ? "Paused local property" : "Live stored property")}";
         VariableFormat.Text = "Enter a literal, not an expression.";
         Avalonia.Automation.AutomationProperties.SetName(VariableInput, "New property value");
         Avalonia.Automation.AutomationProperties.SetName(VariableError, "Property value error");

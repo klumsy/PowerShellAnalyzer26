@@ -360,6 +360,11 @@ public interface IPowerShellSession : IAsyncDisposable
         DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default) =>
         Task.FromResult<ObjectInspectionSnapshot?>(null);
 
+    Task<ObjectInspectionSnapshot?> InspectDebuggerLocalAsync(DebugStopInfo stop, int frame, DebugVariableInfo local,
+        CancellationToken cancellationToken = default, bool evaluateDeferred = false) => local.RawValue is { } target
+            ? InspectObjectAsync(target, previewOnly: false, stop, frame, cancellationToken, evaluateDeferred)
+            : Task.FromResult<ObjectInspectionSnapshot?>(null);
+
     Task<InspectorNestedNoteDraft?> OpenInspectorNestedNoteEditAsync(object target, ObjectInspectionSnapshot snapshot,
         string path, CancellationToken cancellationToken = default) => Task.FromResult<InspectorNestedNoteDraft?>(null);
 

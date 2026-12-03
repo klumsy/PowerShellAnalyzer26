@@ -300,7 +300,8 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private void RefreshDebuggerScopes(RunspaceTabViewModel runspace, DebugStopInfo refreshedStop)
+    private void RefreshDebuggerScopes(RunspaceTabViewModel runspace, DebugStopInfo refreshedStop,
+        ObjectInspectionSnapshot? updatedInspector = null)
     {
         // A scope update is not a stop, frame selection, or editor navigation.
         var selectedLocal = runspace.SelectedDebuggerLocal?.Name;
@@ -313,7 +314,11 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        InvalidateWatchContext(runspace);
+        // A nested edit already patched this live local. Retire Watch reads without discarding that sheet.
+        var keepInspector = updatedInspector is not null && ReferenceEquals(updatedInspector, runspace.InspectorSessionSnapshot) &&
+            runspace.InspectedTarget is { DebuggerScope.IsLocal: true } target && ReferenceEquals(target, runspace.SelectedInspectorTarget) &&
+            runspace.CurrentDebuggerStop?.StopId == refreshedStop.StopId && CanInspectTargetLive(runspace, target);
+        InvalidateWatchContext(runspace, keepUpdatedInspector: keepInspector);
         PopulateDebuggerLocals(runspace, runspace.SelectedCallStackFrame?.FrameInfo.Locals ?? refreshedStop.Locals, selectedLocal);
         InvalidateDebuggerDataTips(runspace);
         _ = RefreshWatchEntriesAsync(runspace, WatchContext.Capture(runspace), DebuggerWatchEvaluationMode.Automatic);

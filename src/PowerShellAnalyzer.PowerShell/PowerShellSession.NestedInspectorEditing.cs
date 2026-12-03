@@ -14,10 +14,12 @@ public sealed partial class PowerShellSession
     private readonly ConditionalWeakTable<ObjectInspectionSnapshot, NestedNoteAuthority> _nestedNoteAuthorities = new();
     private readonly ConditionalWeakTable<InspectorNestedNoteDraft, NestedNoteLease> _nestedNoteLeases = new();
 
-    private ObjectInspectionSnapshot CaptureNestedNoteEdits(object target, ObjectInspectionSnapshot snapshot, CancellationToken token = default)
+    private ObjectInspectionSnapshot CaptureNestedNoteEdits(object target, ObjectInspectionSnapshot snapshot, CancellationToken token = default,
+        DebuggerNestedRoot? debugger = null)
     {
+        var stamp = debugger is null ? GetCollectionEditStamp() : null;
         if (snapshot is not { IsPreview: false, Tree: [var root] } ||
-            !ReferenceEquals(root.CapturedValue?.Value, target) || GetCollectionEditStamp() is not { } stamp)
+            !ReferenceEquals(root.CapturedValue?.Value, target) || stamp is null && debugger is null)
             return snapshot;
 
         var candidates = new Dictionary<string, NestedNoteSlot>(StringComparer.Ordinal);
@@ -27,7 +29,7 @@ public sealed partial class PowerShellSession
         var annotated = snapshot with { Tree = [tree] };
         TransferCollectionEdits(snapshot, annotated);
         if (candidates.Count > 0)
-            _nestedNoteAuthorities.Add(annotated, new(target, stamp, candidates));
+            _nestedNoteAuthorities.Add(annotated, new(target, stamp, debugger, candidates));
         return annotated;
 
         ObjectInspectionNode Visit(ObjectInspectionNode parent)
@@ -75,6 +77,34 @@ public sealed partial class PowerShellSession
             return updated is null ? parent : parent with { Children = updated };
         }
     }
+
+    private static ObjectInspectionSnapshot ClearNestedNoteAffordances(ObjectInspectionSnapshot snapshot) =>
+        snapshot with { Tree = snapshot.Tree.Select(Clear).ToArray() };
+
+    private static ObjectInspectionNode Clear(ObjectInspectionNode node) =>
+        node with { CanEditNestedNote = false, Children = node.Children.Select(Clear).ToArray() };
+
+    private DebuggerNestedRoot? CaptureDebuggerNestedRoot(DebugStopInfo stop, int frame, DebugVariableInfo local, object target)
+    {
+        if (frame != 0 || stop.ActiveFrameIndex != 0 || stop.IsAttachedRunspace || !TryClaimInspectorStop(stop) ||
+            _currentDebugStopInfo is not { } scope || !scope.Locals.Any(row => ReferenceEquals(row, local)) ||
+            !ReferenceEquals(local.RawValue, target) || FindDebuggerNestedRootVariable(local.Name, target) is not { } variable)
+            return null;
+        return new(stop, scope, target, variable);
+    }
+
+    private PSVariable? FindDebuggerNestedRootVariable(string name, object target) => _attachedStopDebugger is null &&
+        _runspace.Debugger.GetCallStack().FirstOrDefault() is { } frame && OwnsEditableLocalScope(frame)
+        ? RunWithoutBreakpoints(() => GetVerifiedDebuggerScope(1, frame))?.FirstOrDefault(variable =>
+            variable.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && IsUnrestrictedLocal(variable) &&
+            HasEditableLocalIdentity(variable) && ReferenceEquals(variable.Value, target)) : null;
+
+    private bool TryMatchDebuggerNestedRoot(DebuggerNestedRoot root) => IsDebuggerNestedStopCurrent(root) &&
+        FindDebuggerNestedRootVariable(root.Variable.Name, root.Target) is { } variable && SameEditableLocal(root.Variable, variable);
+
+    private bool IsDebuggerNestedStopCurrent(DebuggerNestedRoot root) => TryClaimInspectorStop(root.Stop) &&
+        ReferenceEquals(_currentDebugStopInfo, root.ScopeSnapshot) && _attachedStopDebugger is null &&
+        IsUnrestrictedLocal(root.Variable) && ReferenceEquals(root.Variable.Value, root.Target);
 
     private static Func<bool>? CaptureCollectionEdge(object container, string parentPath, string path, int index, object expected)
     {
@@ -128,88 +158,116 @@ public sealed partial class PowerShellSession
         _ => SameEditableScalar(original, current)
     };
 
-    public async Task<InspectorNestedNoteDraft?> OpenInspectorNestedNoteEditAsync(object target, ObjectInspectionSnapshot snapshot,
+    public Task<InspectorNestedNoteDraft?> OpenInspectorNestedNoteEditAsync(object target, ObjectInspectionSnapshot snapshot,
         string path, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_nestedNoteAuthorities.TryGetValue(snapshot, out var authority) || !ReferenceEquals(authority.Target, target) ||
-            !authority.Slots.TryGetValue(path, out var slot) || !TryClaimCollectionEditGate())
-            return null;
-        try
+            !authority.Slots.TryGetValue(path, out var slot))
+            return Task.FromResult<InspectorNestedNoteDraft?>(null);
+        return RunNestedNoteRequest<InspectorNestedNoteDraft?>(authority, null, cancellationToken, () =>
         {
-            return await Task.Run(() =>
+            lock (NestedNoteSync(authority))
             {
-                lock (_pipelineSync)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!MatchesNestedNote(authority, slot)) return null;
-                    var draft = new InspectorNestedNoteDraft(path, slot.Original.GetType().Name, slot.InitialText, slot.Original);
-                    _nestedNoteLeases.Add(draft, new(snapshot, authority, slot));
-                    return draft;
-                }
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        finally { _executionGate.Release(); }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!MatchesNestedNote(snapshot, authority, slot)) return null;
+                var draft = new InspectorNestedNoteDraft(path, slot.Original.GetType().Name, slot.InitialText, slot.Original)
+                { IsPausedLocal = authority.Debugger is not null };
+                _nestedNoteLeases.Add(draft, new(snapshot, authority, slot));
+                return draft;
+            }
+        });
     }
 
-    public async Task<InspectorNestedNoteEditResult> ApplyInspectorNestedNoteEditAsync(InspectorNestedNoteDraft draft, string text,
+    public Task<InspectorNestedNoteEditResult> ApplyInspectorNestedNoteEditAsync(InspectorNestedNoteDraft draft, string text,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_nestedNoteLeases.TryGetValue(draft, out var lease)) return new(null, NestedNoteChanged);
+        var retired = new InspectorNestedNoteEditResult(null, NestedNoteChanged);
+        if (!_nestedNoteLeases.TryGetValue(draft, out var lease)) return Task.FromResult(retired);
         if (!TryParseDebuggerScalar(text, lease.Slot.Original.GetType(), out var replacement))
-            return new(null, $"Enter a valid {draft.TypeName} literal. Expressions are not evaluated.");
-        if (!TryClaimCollectionEditGate()) return new(null, "Finish the running operation before setting this property.");
+            return Task.FromResult(new InspectorNestedNoteEditResult(null, $"Enter a valid {draft.TypeName} literal. Expressions are not evaluated."));
 
-        try
+        var (snapshot, authority, slot) = lease;
+        return RunNestedNoteRequest(authority, retired, cancellationToken, Apply, invalidatesSignatures: true,
+            onBusy: static () => new(null, "Finish the running operation before setting this property."));
+
+        InspectorNestedNoteEditResult Apply()
         {
-            return await Task.Run(() =>
+            var before = _objectInspection.Inspect(slot.Owner, maxDepth: 0, cancellationToken: cancellationToken, evaluateDeferred: false);
+            var original = before.SummaryEntries.FirstOrDefault(entry => entry is { IsDirectNote: true, IsError: false } &&
+                entry.Name == slot.Note.Name);
+            lock (NestedNoteSync(authority))
             {
-                var (snapshot, authority, slot) = lease;
-                var before = _objectInspection.Inspect(slot.Owner, maxDepth: 0, cancellationToken: cancellationToken, evaluateDeferred: false);
-                var original = before.SummaryEntries.FirstOrDefault(entry => entry is { IsDirectNote: true, IsError: false } &&
-                    entry.Name == slot.Note.Name);
-                lock (_pipelineSync)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!_nestedNoteLeases.Remove(draft) || original is null || !MatchesNestedNote(authority, slot))
-                        return new InspectorNestedNoteEditResult(null, NestedNoteChanged);
-                    if (SameNestedScalar(slot.Original, replacement))
-                        return new InspectorNestedNoteEditResult(snapshot);
-                    slot.Note.Value = replacement;
-                    _collectionEditWriteVersion++;
-                    _nestedNoteAuthorities.Remove(snapshot);
-                    _collectionEditOwners.Remove(snapshot);
-                    _inspectorSnapshotOwners.Remove(snapshot);
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_nestedNoteLeases.Remove(draft) || original is null || !MatchesNestedNote(snapshot, authority, slot)) return retired;
+                if (SameNestedScalar(slot.Original, replacement)) return new(snapshot);
+                slot.Note.Value = replacement;
+                if (authority.Debugger is null) _collectionEditWriteVersion++;
+                _nestedNoteAuthorities.Remove(snapshot);
+                _collectionEditOwners.Remove(snapshot);
+                _inspectorSnapshotOwners.Remove(snapshot);
+            }
 
-                var (confirmed, caption) = ObjectInspectionService.DescribeStoredScalarEdit(before, original, replacement!);
-                var updated = ObjectInspectionService.ReplaceCapturedNestedScalar(snapshot, slot.Owner, confirmed, slot.Original);
+            var (confirmed, caption) = ObjectInspectionService.DescribeStoredScalarEdit(before, original, replacement!);
+            var updated = ObjectInspectionService.ReplaceCapturedNestedScalar(snapshot, slot.Owner, confirmed, slot.Original);
+            DebugStopInfo? refreshed = null;
+            if (authority.Debugger is { } root)
+            {
+                refreshed = BuildCurrentDebugStopInfo();
+                var nextRoot = refreshed is null ? null : root with { ScopeSnapshot = refreshed };
+                if (nextRoot is not null && TryMatchDebuggerNestedRoot(nextRoot))
+                    updated = CaptureNestedNoteEdits(authority.Target, updated, debugger: nextRoot);
+                else updated = ClearNestedNoteAffordances(updated);
+                updated = RememberInspectionOwner(updated, new(authority.Target, root.Stop, 0));
+            }
+            else
+            {
                 updated = CaptureNestedNoteEdits(authority.Target, CaptureCollectionEdits(authority.Target, updated));
                 updated = RememberInspectionOwner(updated, new(authority.Target, null, 0));
-                return new InspectorNestedNoteEditResult(updated)
-                {
-                    Owner = slot.Owner,
-                    PreviousOwnerSnapshot = before,
-                    Confirmed = confirmed,
-                    OwnerCaption = caption
-                };
-            }, cancellationToken).ConfigureAwait(false);
+            }
+            return new(updated) { Owner = slot.Owner, PreviousOwnerSnapshot = before, Confirmed = confirmed,
+                OwnerCaption = caption, RefreshedStop = refreshed };
+        }
+    }
+
+    private async Task<T> RunNestedNoteRequest<T>(NestedNoteAuthority authority, T retired, CancellationToken cancellationToken,
+        Func<T> action, bool invalidatesSignatures = false, Func<T>? onBusy = null)
+    {
+        if (authority.Debugger is { } root)
+        {
+            var request = TryQueueDebuggerOperation(() => RunPrivateInspectorOperation(() =>
+                TryMatchDebuggerNestedRoot(root) ? action() : retired), cancellationToken,
+                invalidatesSignatures: invalidatesSignatures, expectedStopId: root.Stop.StopId, onRetired: () => retired);
+            return request is null ? retired : await request.ConfigureAwait(false);
+        }
+
+        if (!TryClaimCollectionEditGate()) return onBusy is null ? retired : onBusy();
+        try
+        {
+            return await Task.Run(action, cancellationToken).ConfigureAwait(false);
         }
         finally { _executionGate.Release(); }
     }
 
     public void DiscardInspectorNestedNoteEdit(InspectorNestedNoteDraft draft)
     {
-        lock (_pipelineSync) _nestedNoteLeases.Remove(draft);
+        if (_nestedNoteLeases.TryGetValue(draft, out var lease))
+            lock (NestedNoteSync(lease.Authority)) _nestedNoteLeases.Remove(draft);
     }
 
-    private bool MatchesNestedNote(NestedNoteAuthority authority, NestedNoteSlot slot) =>
-        GetCollectionEditStamp() == authority.Stamp && IsCollectionRunspaceIdle() && slot.Path.All(check => check()) &&
+    private object NestedNoteSync(NestedNoteAuthority authority) => authority.Debugger is null ? _pipelineSync : _debugSync;
+
+    private bool MatchesNestedNote(ObjectInspectionSnapshot snapshot, NestedNoteAuthority authority, NestedNoteSlot slot) =>
+        _nestedNoteAuthorities.TryGetValue(snapshot, out var currentAuthority) && ReferenceEquals(currentAuthority, authority) &&
+        (authority.Debugger is { } root ? IsDebuggerNestedStopCurrent(root) :
+            GetCollectionEditStamp() == authority.Stamp && IsCollectionRunspaceIdle()) && slot.Path.All(check => check()) &&
         ReferenceEquals(ReadCollectionNote(slot.Owner, slot.Note.Name), slot.Note) &&
         slot.Note.Value is { } current && current.GetType() == slot.Original.GetType() && SameNestedScalar(slot.Original, current);
 
-    private sealed record NestedNoteAuthority(object Target, CollectionEditStamp Stamp, IReadOnlyDictionary<string, NestedNoteSlot> Slots);
+    private sealed record DebuggerNestedRoot(DebugStopInfo Stop, DebugStopInfo ScopeSnapshot, object Target, PSVariable Variable);
+    private sealed record NestedNoteAuthority(object Target, CollectionEditStamp? Stamp, DebuggerNestedRoot? Debugger,
+        IReadOnlyDictionary<string, NestedNoteSlot> Slots);
     private sealed record NestedNoteSlot(object Owner, PSNoteProperty Note, object Original, string InitialText, Func<bool>[] Path);
     private sealed record NestedNoteLease(ObjectInspectionSnapshot Snapshot, NestedNoteAuthority Authority, NestedNoteSlot Slot);
 }

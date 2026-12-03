@@ -31,9 +31,9 @@ public sealed partial class MainWindowViewModel
             Entry.IsEnabled && Version == Entry.WatchRequestVersion && runspace.WatchEntries.Contains(Entry);
     }
 
-    private void InvalidateWatchContext(RunspaceTabViewModel runspace)
+    private void InvalidateWatchContext(RunspaceTabViewModel runspace, bool keepUpdatedInspector = false)
     {
-        if (runspace.IsDebuggerStopped || runspace.InspectedTarget?.DebuggerScope is not null)
+        if (!keepUpdatedInspector && (runspace.IsDebuggerStopped || runspace.InspectedTarget?.DebuggerScope is not null))
         {
             InvalidateInspectorSnapshot(runspace);
         }

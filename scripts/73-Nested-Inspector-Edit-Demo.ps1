@@ -23,3 +23,25 @@ $settings
     TimeoutByLocation = $fleet.ByLocation['east/relay'].Timeout
 }
 #endregion
+
+#region @3 Inspect a nested setting at a debugger stop
+function Invoke-StationReview {
+    $relay = [pscustomobject]@{ Name = 'West relay'; Timeout = 7 }
+    $station = [pscustomobject]@{
+        Name = 'Lake station'
+        Relays = [object[]]@($relay)
+    }
+
+    # Set a breakpoint on the next line and press F5. Pin $station.Relays[0].Timeout.
+    # Select station in Locals, switch to Properties, and expand Relays and [0].
+    # Edit Timeout with the pencil, then Continue to see the new value below.
+    $appliedTimeout = $station.Relays[0].Timeout
+    [pscustomobject]@{
+        Station = $station.Name
+        AppliedTimeout = $appliedTimeout
+        TimeoutThroughAlias = $relay.Timeout
+    }
+}
+
+Invoke-StationReview
+#endregion
