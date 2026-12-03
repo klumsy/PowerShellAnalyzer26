@@ -78,6 +78,7 @@ public sealed class WorkspaceModuleSourceUiTests
     [InlineData("folder")]
     [InlineData("recursive-folder")]
     [InlineData("file-lists")]
+    [InlineData("joined-paths")]
     [InlineData("required-module")]
     public async Task MultiFileModuleCompletesValuesShowsSignatureAndOpensTheExactChildSource(string layout)
     {
@@ -89,6 +90,7 @@ public sealed class WorkspaceModuleSourceUiTests
         var child = layout switch
         {
             "folder" => await WorkspaceModuleFolderLoadTests.WriteFixtureAsync(files, WorkspaceModuleFolderLoadTests.Loop, token),
+            "joined-paths" => await WorkspaceModuleFolderLoadTests.WriteJoinedFixtureAsync(files, token),
             "recursive-folder" => await WorkspaceModuleFolderLoadTests.WriteRecursiveFixtureAsync(files, WorkspaceModuleFolderLoadTests.RecursiveLoop, token),
             "file-lists" => await WorkspaceModuleFileListTests.WriteFixtureAsync(files, token),
             "required-module" => await WorkspaceModuleRequirementsTests.WriteFixtureAsync(files, token),
@@ -176,6 +178,51 @@ public sealed class WorkspaceModuleSourceUiTests
         {
             window.KeyPress(key, modifiers, physical, null);
             window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ShippedSignalSurveyDemoCompletesJoinedPublicFilesAndNavigatesWithoutImport()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        var scripts = Path.Combine(shell.ContentRoot, "scripts");
+        await vm.OpenFolderAsync(scripts, token);
+        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, "66b-Nested-Module-IntelliSense-Demo.ps1"), token);
+        var caller = vm.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        Assert.True(view.FocusEditor());
+        editor.CaretOffset = caller.Text.IndexOf("'North Lab'", StringComparison.Ordinal) + "'North".Length;
+
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["'North Lab'", "'North Ridge'"], view.VisibleCompletionItems);
+        Press(Key.Down, PhysicalKey.ArrowDown);
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => caller.Text.Contains("-Station 'North Ridge' -Batch 8", StringComparison.Ordinal));
+
+        editor.CaretOffset = caller.Text.IndexOf("'North Ridge'", StringComparison.Ordinal) + 3;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => shell.Window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text is { } origin &&
+            origin.StartsWith("Module file | SignalSurvey | ", StringComparison.Ordinal) &&
+            origin.EndsWith("/Get-PSASignalReading.ps1", StringComparison.Ordinal) &&
+            card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "intellisense-joined-module-demo.png", shell.ContentRoot)));
+
+        editor.CaretOffset = caller.Text.IndexOf("Get-PSASignalReading -Station", StringComparison.Ordinal) + 4;
+        Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+        var leaf = Path.Combine(scripts, "SignalSurvey", "Modules", "Public", "Readings", "Get-PSASignalReading.ps1");
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == leaf);
+        Assert.False(vm.SelectedDocument!.IsDirty);
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            shell.Window.KeyPress(key, modifiers, physical, null);
+            shell.Window.KeyRelease(key, modifiers, physical, null);
         }
     }
 

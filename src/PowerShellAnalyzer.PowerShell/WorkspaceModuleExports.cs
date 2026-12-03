@@ -336,12 +336,18 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 if (command.InvocationOperator == TokenKind.Dot)
                 {
                     // Read literal helpers into the same module binding table. Runtime code is never loaded.
-                    if (explicitExports || command.CommandElements is not [ExpandableStringExpressionAst helper] ||
-                        DotSourcedDefinitionResolver.GetHelperRelativePath(helper) is not { } relative ||
+                    if (explicitExports || command.CommandElements is not [ExpressionAst helper]) return false;
+                    var joined = WorkspaceModuleFolderLoad.ReadJoinedPath(helper);
+                    var relative = joined?.Relative ?? (helper is ExpandableStringExpressionAst interpolated
+                        ? DotSourcedDefinitionResolver.GetHelperRelativePath(interpolated) : null);
+                    if (relative is null || joined is not null &&
+                        (!relative.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || relative.Contains('*') || IsShadowed(joined.Command)) ||
                         DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
                             relative.Replace('/', Path.DirectorySeparatorChar))) is not { } child ||
+                        joined is not null && child.IndexOfAny(['[', ']', '*', '?', '`']) >= 0 ||
                         !IsInside(workspace, child) || !ReadScope(child, depth + 1, fromFolder))
                         return false;
+                    if (joined is not null) LoaderCommands.Add(joined.Command);
                     continue;
                 }
 
@@ -385,7 +391,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             if (explicitExports || _folderReads.Count >= MaximumNestedModules || load.Commands.Any(IsShadowed) ||
                 DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
                     load.FolderSuffix.Replace('/', Path.DirectorySeparatorChar))) is not { } folder ||
-                folder.IndexOfAny(['[', ']', '*', '?']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
+                folder.IndexOfAny(['[', ']', '*', '?', '`']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
                 WorkspaceModuleFolderLoad.Read(folder, token, load.Recursive) is not { } snapshot)
                 return null;
 
@@ -564,7 +570,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         IsLiteralData(expression.Expression);
 
     private static bool IsLoaderBinding(string name) => Names.Equals(name, WorkspaceModuleFolderLoad.Enumerate) ||
-        Names.Equals(name, WorkspaceModuleFolderLoad.ForEachItem) || Names.Equals(name, "Export-ModuleMember") ||
+        Names.Equals(name, WorkspaceModuleFolderLoad.ForEachItem) || Names.Equals(name, WorkspaceModuleFolderLoad.JoinPath) ||
+        Names.Equals(name, "Export-ModuleMember") ||
         Names.Equals(name, "Set-Alias") || Names.Equals(name, "New-Alias");
 
     private static bool IsCommand(CommandAst command, string name) =>

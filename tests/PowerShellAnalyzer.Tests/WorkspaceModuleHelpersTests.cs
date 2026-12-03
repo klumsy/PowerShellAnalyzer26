@@ -23,12 +23,25 @@ public sealed class WorkspaceModuleHelpersTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StaticExportsMatchAnExplicitPowerShellImport(bool manifest)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task StaticExportsMatchAnExplicitPowerShellImport(bool manifest, bool joined)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var target = await WriteFixtureAsync(files, Token);
+        if (joined)
+        {
+            await File.WriteAllTextAsync(files.ModulePath, """
+                . (Join-Path $PSScriptRoot 'Public/Load-Commands.ps1')
+                . (Join-Path -Path $PSScriptRoot -ChildPath 'Private/Get-Calibration.ps1')
+                """ + "\n" + Exports, Token);
+            await File.WriteAllTextAsync(Path.Combine(files.Root, "Public", "Load-Commands.ps1"), """
+                . (Microsoft.PowerShell.Management\Join-Path -ChildPath 'Commands/Get-PsaObservatoryReading.ps1' -Path $PSScriptRoot)
+                Set-Alias psareading Get-PsaObservatoryReading
+                """, Token);
+        }
         await using var session = new PowerShellSession("split-source-exports");
         var prefix = manifest ? ManifestImport : "Import-Module -Name \"$PSScriptRoot/Route.psm1\" -Force\n";
         var name = manifest ? "Network" : "Route";
@@ -102,6 +115,8 @@ public sealed class WorkspaceModuleHelpersTests
     [InlineData(". \"$PSScriptRoot/Missing.ps1\"")]
     [InlineData(". \"$PSScriptRoot/../Outside.ps1\"")]
     [InlineData(". \"$PSScriptRoot/Public/Load-Commands.ps1\"")]
+    [InlineData(". (Join-Path $PSScriptRoot 'Public/*.ps1')")]
+    [InlineData(". (Join-Path $PSScriptRoot '../Outside.ps1')")]
     [InlineData("function Get-PsaObservatoryReading {}")]
     [InlineData("if ($true) { . \"$PSScriptRoot/Other.ps1\" }")]
     public async Task DoesNotProjectAPartialModuleWhenOneBindingCannotBeProven(string unknown)

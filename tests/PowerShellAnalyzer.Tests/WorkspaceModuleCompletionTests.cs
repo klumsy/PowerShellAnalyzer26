@@ -243,15 +243,16 @@ public sealed class WorkspaceModuleCompletionTests
 
     internal sealed class Files : IDisposable
     {
-        private readonly DirectoryInfo _root = Directory.CreateDirectory(Path.Combine(TestPaths.FindRepoRoot(), "Agentworking",
-            $"module-intellisense-{Guid.NewGuid():N}"));
+        private readonly DirectoryInfo _root;
         internal string Root => _root.FullName;
         internal string CallerPath => Path.Combine(Root, "Caller.ps1");
         internal string ModulePath => Path.Combine(Root, "Route.psm1");
         internal string ManifestPath => Path.Combine(Root, "Network.psd1");
 
-        public Files()
+        public Files(string pathSuffix = "")
         {
+            _root = Directory.CreateDirectory(Path.Combine(TestPaths.FindRepoRoot(), "Agentworking",
+                $"module-intellisense-{Guid.NewGuid():N}{pathSuffix}"));
             File.WriteAllText(CallerPath, "# On disk");
             File.WriteAllText(ModulePath, Definition);
             File.WriteAllText(ManifestPath, Manifest);

@@ -9,6 +9,7 @@ public sealed class WorkspaceModuleFolderLoadTests
     private const string ManifestImport = WorkspaceModuleHelpersTests.ManifestImport;
     private const string Command = WorkspaceModuleHelpersTests.Command;
     internal const string Loop = "foreach ($part in Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File) { . $part.FullName }";
+    internal const string JoinedLoop = "foreach ($part in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Public') -Filter '*.ps1' -File) { . $part.FullName }";
     internal const string RecursiveLoop = "foreach ($part in Get-ChildItem -LiteralPath \"$PSScriptRoot/Public\" -Filter '*.ps1' -File -Recurse) { . $part.FullName }";
     private const string RecursivePipeline = "Microsoft.PowerShell.Management\\Get-ChildItem -File -Recurse -Filter '*.ps1' -LiteralPath \"${PSScriptRoot}/Public\" | " +
         "Microsoft.PowerShell.Core\\ForEach-Object { . $_.FullName }";
@@ -19,6 +20,9 @@ public sealed class WorkspaceModuleFolderLoadTests
 
     [Theory]
     [InlineData(Loop)]
+    [InlineData(JoinedLoop)]
+    [InlineData("Get-ChildItem -Path (Microsoft.PowerShell.Management\\Join-Path -ChildPath 'Public/*.ps1' -Path ${PSScriptRoot}) | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem (Join-Path -ChildPath 'Public/*.ps1' $PSScriptRoot) | ForEach-Object { . $_.FullName }")]
     [InlineData(Wildcard)]
     [InlineData(Qualified)]
     [InlineData("foreach ($part in (Get-ChildItem -File \"$PSScriptRoot/Public/*.ps1\")) { . $part.FullName }")]
@@ -100,6 +104,13 @@ public sealed class WorkspaceModuleFolderLoadTests
     [InlineData("foreach ($part in Get-ChildItem -Path \"$PSScriptRoot/Public\" -Filter '*.ps*') { . $part.FullName }")]
     [InlineData("foreach ($part in Get-ChildItem -LiteralPath \"$PSScriptRoot/../Public\" -Filter '*.ps1') { . $part.FullName }")]
     [InlineData("function Get-ChildItem { }\n" + Loop)]
+    [InlineData("function Join-Path { throw 'do not run' }\n" + JoinedLoop)]
+    [InlineData("Get-ChildItem (Join-Path $PSScriptRoot 'Public/*.ps1' -Resolve) | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem (Join-Path $PSScriptRoot ('Public/' + '*.ps1')) | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem (Join-Path $PSScriptRoot '../Public/*.ps1') | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem (Join-Path $PSScriptRoot '/Public/*.ps1') | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem (Join-Path $PSScriptRoot 'Public' '*.ps1') | ForEach-Object { . $_.FullName }")]
+    [InlineData("Get-ChildItem (Join-Path $PSScriptRoot 'Public/*.ps1' | Write-Output) | ForEach-Object { . $_.FullName }")]
     [InlineData("foreach ($PSHOME in Get-ChildItem \"$PSScriptRoot/Public/*.ps1\") { . $PSHOME.FullName }")]
     public async Task DoesNotInferUnprovenLoaderShapeOrScope(string loader)
     {
@@ -122,6 +133,39 @@ public sealed class WorkspaceModuleFolderLoadTests
         await ExecuteAsync(session, state);
         await AssertNoExportAsync(session, files);
         Assert.Equal(0, session.NativeRunspace.SessionStateProxy.PSVariable.GetValue("psaFullNameReads") ?? 0);
+    }
+
+    [Theory]
+    [InlineData("function Join-Path { throw 'Do not run' }")]
+    [InlineData("Set-Alias Join-Path Write-Output")]
+    [InlineData("$PSDefaultParameterValues['Join-Path:Resolve'] = $true")]
+    [InlineData("Set-Location Env:")]
+    public async Task JoinedPathsRecheckLiveBindingsBeforeAcceptingPreviouslyShownItems(string state)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WriteJoinedFixtureAsync(files, Token);
+        await using var session = WorkspaceSession("joined-loader-live-shadow");
+        var rows = await session.CompleteEditorAsync(files.Request(ManifestImport + $"Network\\{Command} -Station No^"), Token);
+        var row = Assert.Single(rows, item => item.CompletionText == "'North Lab'");
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+        await ExecuteAsync(session, state);
+        Assert.False(await row.SourceDiskWitness.IsCurrentAsync(Token));
+        await AssertNoExportAsync(session, files);
+    }
+
+    [Theory]
+    [InlineData("[Lab]")]
+    [InlineData("`Lab")]
+    public async Task JoinedFileSystemPathsDoNotTreatPowerShellPatternsAsLiteralRoots(string pathSuffix)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files(pathSuffix);
+        await WriteFixtureAsync(files, JoinedLoop, Token);
+        await using var session = WorkspaceSession("joined-loader-pattern-path");
+        await AssertNoExportAsync(session, files);
+
+        // Remove enumeration so a dot-sourced helper is the only join to verify.
+        await File.WriteAllTextAsync(files.ModulePath, ". (Join-Path $PSScriptRoot 'Public/Load-Commands.ps1')", Token);
+        await AssertNoExportAsync(session, files);
     }
 
     [Theory]
@@ -219,6 +263,15 @@ public sealed class WorkspaceModuleFolderLoadTests
                 "@('Get-PsaObservatoryReading', 'Get-PsaObservatorySummary')", StringComparison.Ordinal), token);
         }
         return path;
+    }
+
+    internal static async Task<string> WriteJoinedFixtureAsync(WorkspaceModuleCompletionTests.Files files, CancellationToken token)
+    {
+        var target = await WriteFixtureAsync(files, JoinedLoop, token);
+        var source = await File.ReadAllTextAsync(files.ModulePath, token);
+        await File.WriteAllTextAsync(files.ModulePath, source.Replace(". \"$PSScriptRoot/Private/Get-Calibration.ps1\"",
+            ". (Join-Path -Path $PSScriptRoot -ChildPath 'Private/Get-Calibration.ps1')", StringComparison.Ordinal), token);
+        return target;
     }
 
     internal static async Task<string> WriteRecursiveFixtureAsync(WorkspaceModuleCompletionTests.Files files, string loader,

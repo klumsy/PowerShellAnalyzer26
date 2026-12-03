@@ -7,6 +7,7 @@ internal static class WorkspaceModuleFolderLoad
 {
     internal const string Enumerate = "Get-ChildItem";
     internal const string ForEachItem = "ForEach-Object";
+    internal const string JoinPath = "Join-Path";
     private const int MaxEntries = 512;
     private const int MaxFiles = 48;
     private const int MaxDirectories = 64;
@@ -18,7 +19,8 @@ internal static class WorkspaceModuleFolderLoad
     internal sealed record Load(string FolderSuffix, bool Recursive, string[] Commands, string? LoopVariable = null);
     internal sealed record ListAssignment(string Variable, bool IsArray, Load Listing);
     internal sealed record ListLoop(string Variable, string[] Lists);
-    private sealed record Enumeration(string FolderSuffix, bool Recursive);
+    internal sealed record JoinedPath(string Relative, string Command);
+    private sealed record Enumeration(string FolderSuffix, bool Recursive, string[] Commands);
     internal sealed record DirectoryVersion(string Path, DiskSiblingSource.Stamp Stamp);
     internal sealed record Snapshot(string Path, bool Recursive, DirectoryVersion[] Directories, string[] Files)
     {
@@ -31,7 +33,7 @@ internal static class WorkspaceModuleFolderLoad
         if (ReadForEach(statement) is { } loop && ReadEnumerationCommand(loop.Condition) is { } enumerate)
         {
             return ReadEnumeration(enumerate) is { } listing
-                ? new(listing.FolderSuffix, listing.Recursive, [enumerate.GetCommandName()!], loop.Variable) : null;
+                ? new(listing.FolderSuffix, listing.Recursive, listing.Commands, loop.Variable) : null;
         }
         if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } &&
             IsCommand(each, ForEachItem, "Microsoft.PowerShell.Core") &&
@@ -40,7 +42,7 @@ internal static class WorkspaceModuleFolderLoad
                 UsingStatements.Count: 0, Attributes.Count: 0 } &&
             DotsFullName(action, name => Names.Equals(name, "_") || Names.Equals(name, "PSItem")) &&
             ReadEnumeration(list) is { } listingPipeline)
-            return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, [list.GetCommandName()!, each.GetCommandName()!]);
+            return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, [.. listingPipeline.Commands, each.GetCommandName()!]);
         return null;
     }
 
@@ -62,7 +64,7 @@ internal static class WorkspaceModuleFolderLoad
         // author omits -File. Recursive listings still require that switch.
         return command is not null && ReadEnumeration(command) is { } listing
             ? new(target.VariablePath.UserPath, assignment.Right is CommandExpressionAst,
-                new(listing.FolderSuffix, listing.Recursive, [command.GetCommandName()!])) : null;
+                new(listing.FolderSuffix, listing.Recursive, listing.Commands)) : null;
     }
 
     internal static ListLoop? ParseListLoop(StatementAst statement)
@@ -175,7 +177,7 @@ internal static class WorkspaceModuleFolderLoad
     private static Enumeration? ReadEnumeration(CommandAst command)
     {
         if (!IsCommand(command, Enumerate, "Microsoft.PowerShell.Management")) return null;
-        ExpandableStringExpressionAst? path = null;
+        ExpressionAst? path = null;
         var file = false;
         var filter = false;
         var literal = false;
@@ -189,7 +191,7 @@ internal static class WorkspaceModuleFolderLoad
                 if (Names.Equals(name, "File") && !file) file = true;
                 else if (Names.Equals(name, "Recurse") && !recursive) recursive = true;
                 else if ((Names.Equals(name, "Path") || Names.Equals(name, "LiteralPath")) && path is null &&
-                    ++index < command.CommandElements.Count && command.CommandElements[index] is ExpandableStringExpressionAst namedPath)
+                    ++index < command.CommandElements.Count && command.CommandElements[index] is ExpressionAst namedPath)
                 {
                     path = namedPath;
                     literal = Names.Equals(name, "LiteralPath");
@@ -201,25 +203,73 @@ internal static class WorkspaceModuleFolderLoad
                     (Names.Equals(action.Value, "SilentlyContinue") || Names.Equals(action.Value, "Stop"))) errorAction = true;
                 else return null;
             }
-            else if (path is null && command.CommandElements[index] is ExpandableStringExpressionAst positional)
+            else if (path is null && command.CommandElements[index] is ExpressionAst positional)
                 path = positional;
             else return null;
         }
-        if (path is not { StringConstantType: StringConstantType.DoubleQuoted or StringConstantType.BareWord,
-                NestedExpressions: [VariableExpressionAst { VariablePath.IsUnqualified: true } root] } ||
-            !Names.Equals(root.VariablePath.UserPath, "PSScriptRoot") ||
-            !(Names.Equals(root.Extent.Text, "$PSScriptRoot") || Names.Equals(root.Extent.Text, "${PSScriptRoot}"))) return null;
+        var joined = ReadJoinedPath(path);
+        var relative = joined is not null ? "/" + joined.Relative : ReadInterpolatedPath(path);
+        if (relative is null) return null;
+        var glob = relative.EndsWith("/*.ps1", StringComparison.Ordinal);
+        if (glob == filter || glob && literal || recursive && !(literal && file && filter)) return null;
+        var folder = glob ? relative[..^6] : relative;
+        return Folder.IsMatch(folder) ? new(folder.TrimStart('/'), recursive,
+            joined is null ? [command.GetCommandName()!] : [command.GetCommandName()!, joined.Command]) : null;
+    }
+
+    private static string? ReadInterpolatedPath(ExpressionAst? expression)
+    {
+        if (expression is not ExpandableStringExpressionAst { StringConstantType: StringConstantType.DoubleQuoted or StringConstantType.BareWord,
+                NestedExpressions: [VariableExpressionAst { VariablePath.IsUnqualified: true } root] } path ||
+            !IsScriptRoot(root)) return null;
 
         var quote = path.StringConstantType == StringConstantType.DoubleQuoted ? 1 : 0;
         var raw = path.Extent.Text;
         if (raw.Length > 4096 || root.Extent.StartOffset != path.Extent.StartOffset + quote ||
             quote == 1 && (raw[0] != '"' || raw[^1] != '"')) return null;
-        var relative = raw[(quote + root.Extent.Text.Length)..(raw.Length - quote)].Replace('\\', '/');
-        var glob = relative.EndsWith("/*.ps1", StringComparison.Ordinal);
-        if (glob == filter || glob && literal || recursive && !(literal && file && filter)) return null;
-        var folder = glob ? relative[..^6] : relative;
-        return Folder.IsMatch(folder) ? new(folder.TrimStart('/'), recursive) : null;
+        return raw[(quote + root.Extent.Text.Length)..(raw.Length - quote)].Replace('\\', '/');
     }
+
+    internal static JoinedPath? ReadJoinedPath(ExpressionAst? expression)
+    {
+        if (expression is not ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandAst command] } } ||
+            !IsCommand(command, JoinPath, "Microsoft.PowerShell.Management")) return null;
+
+        // Only the two-argument join is a proof, never -Resolve, an array, or a computed child.
+        ExpressionAst? root = null;
+        ExpressionAst? child = null;
+        var positional = new List<ExpressionAst>(2);
+        for (var index = 1; index < command.CommandElements.Count; index++)
+        {
+            if (command.CommandElements[index] is CommandParameterAst flag)
+            {
+                if (flag.Argument is not null || ++index >= command.CommandElements.Count ||
+                    command.CommandElements[index] is not ExpressionAst value) return null;
+                if (Names.Equals(flag.ParameterName, "Path") && root is null) root = value;
+                else if (Names.Equals(flag.ParameterName, "ChildPath") && child is null) child = value;
+                else return null;
+            }
+            else if (command.CommandElements[index] is ExpressionAst argument && positional.Count < 2) positional.Add(argument);
+            else return null;
+        }
+        foreach (var argument in positional)
+        {
+            if (root is null) root = argument;
+            else if (child is null) child = argument;
+            else return null;
+        }
+        if (root is not VariableExpressionAst variable || !IsScriptRoot(variable) ||
+            child is not StringConstantExpressionAst literal || literal.Value.Length is 0 or > 4096) return null;
+
+        var relative = literal.Value.Replace('\\', '/');
+        var suffix = relative == "*.ps1" ? string.Empty : relative.EndsWith("/*.ps1", StringComparison.Ordinal) ? relative[..^6] : relative;
+        return Folder.IsMatch(suffix.Length == 0 ? string.Empty : "/" + suffix) && !relative.StartsWith('/')
+            ? new(relative, command.GetCommandName()!) : null;
+    }
+
+    private static bool IsScriptRoot(VariableExpressionAst root) => !root.Splatted && root.VariablePath.IsUnqualified &&
+        Names.Equals(root.VariablePath.UserPath, "PSScriptRoot") &&
+        (Names.Equals(root.Extent.Text, "$PSScriptRoot") || Names.Equals(root.Extent.Text, "${PSScriptRoot}"));
 
     private static ScriptBlockAst? ReadProcessBody(CommandAst command) => command.CommandElements switch
     {

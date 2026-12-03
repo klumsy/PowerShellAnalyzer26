@@ -317,10 +317,11 @@ internal static class WorkspaceModuleCompletion
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
         var useVerifiedCompletion = hasRelativeImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests;
+        var usesPathJoin = reader.LoaderCommands.Any(name => Names.Equals(name[(name.LastIndexOf('\\') + 1)..], WorkspaceModuleFolderLoad.JoinPath));
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport),
-            hasRequirements || useVerifiedCompletion, useVerifiedCompletion);
+            hasRequirements || useVerifiedCompletion || usesPathJoin, useVerifiedCompletion);
 
         bool VerifyRequirementScope(ScriptBlockAst scope)
         {

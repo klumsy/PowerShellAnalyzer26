@@ -141,6 +141,7 @@ public sealed partial class PowerShellSession
             bindings.DependencyGraph.Count > 0 && !ConfirmWorkspaceModuleIdentities(bindings, token))
             return false;
         var hasFolderLoader = false;
+        var hasPathJoin = false;
         foreach (var name in bindings.Commands)
         {
             var simpleName = name[(name.LastIndexOf('\\') + 1)..];
@@ -149,6 +150,7 @@ public sealed partial class PowerShellSession
                 "IMPORT-MODULE" => typeof(Microsoft.PowerShell.Commands.ImportModuleCommand),
                 "EXPORT-MODULEMEMBER" => typeof(Microsoft.PowerShell.Commands.ExportModuleMemberCommand),
                 "GET-CHILDITEM" => typeof(Microsoft.PowerShell.Commands.GetChildItemCommand),
+                "JOIN-PATH" => typeof(Microsoft.PowerShell.Commands.JoinPathCommand),
                 "FOREACH-OBJECT" => typeof(Microsoft.PowerShell.Commands.ForEachObjectCommand),
                 "SET-ALIAS" => typeof(Microsoft.PowerShell.Commands.SetAliasCommand),
                 "NEW-ALIAS" => typeof(Microsoft.PowerShell.Commands.NewAliasCommand),
@@ -157,11 +159,12 @@ public sealed partial class PowerShellSession
             if (ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is not CmdletInfo { ImplementingType: var actual } ||
                 actual != expected) return false;
             hasFolderLoader |= expected == typeof(Microsoft.PowerShell.Commands.GetChildItemCommand);
+            hasPathJoin |= expected == typeof(Microsoft.PowerShell.Commands.JoinPathCommand);
         }
+        // Join-Path is provider-sensitive, and invocation defaults can change a literal loader.
+        if (hasPathJoin && ReadRequirementDirectory() is null ||
+            (hasFolderLoader || hasPathJoin) && !HasNoModuleInvocationDefaults()) return false;
         if (!hasFolderLoader) return true;
-
-        // Invocation defaults can inject filters, recursion, or script blocks even into a literal command.
-        if (!HasNoModuleInvocationDefaults()) return false;
 
         token.ThrowIfCancellationRequested();
         using var query = System.Management.Automation.PowerShell.Create();
