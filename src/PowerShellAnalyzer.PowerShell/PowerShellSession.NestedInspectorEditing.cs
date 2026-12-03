@@ -105,18 +105,29 @@ public sealed partial class PowerShellSession
         ReferenceEquals(_currentDebugStopInfo, root.ScopeSnapshot) && _attachedStopDebugger is null &&
         IsUnrestrictedLocal(root.Variable) && ReferenceEquals(root.Variable.Value, root.Target);
 
-    private static Func<bool>? CaptureCollectionEdge(object container, string parentPath, string path, int index, object expected)
+    private static Func<bool>? CaptureCollectionEdge(object container, string parentPath, string path, int index, object expected,
+        bool allowLists = false)
     {
         var raw = container is PSObject ps ? ps.BaseObject : container;
         if (raw is Array array && array.Rank == 1 && array.GetLowerBound(0) == 0 &&
             path == CapturedPropertyPath.Index(parentPath, index) && MatchesArray())
             return MatchesArray;
 
+        if (allowLists && raw is IList list && KnownClrList.GetElementType(list.GetType()) is not null &&
+            path == CapturedPropertyPath.Index(parentPath, index) && MatchesList(list))
+            return () => MatchesList(list);
+
         if (raw is IDictionary && IsStockInspectionMap(raw.GetType()) && MatchesMap())
             return MatchesMap;
         return null;
 
         bool MatchesArray() => raw is Array items && index < items.Length && ReferenceEquals(items.GetValue(index), expected);
+
+        bool MatchesList(IList items)
+        {
+            try { return index < items.Count && ReferenceEquals(items[index], expected); }
+            catch (ArgumentOutOfRangeException) { return false; }
+        }
 
         bool MatchesMap()
         {

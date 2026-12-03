@@ -25,8 +25,11 @@ public sealed class InspectorCollectionEditorUiTests
     private const string ItemPath = "$.Samples[1]";
     private const string OtherItemsPath = "$.OtherItems";
 
-    [AvaloniaFact]
-    public async Task MixedCollectionEditorShowsStoredMembersAndDoesNotLeaveStaleExpandedRowsAfterAMove()
+    [AvaloniaTheory]
+    [InlineData("array", "Value types vary by slot")]
+    [InlineData("list", "List<Object> | Value types vary by slot")]
+    [InlineData("array-list", "ArrayList | Value types vary by slot")]
+    public async Task MixedCollectionEditorShowsStoredMembersAndDoesNotLeaveStaleExpandedRowsAfterAMove(string kind, string typeLabel)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
@@ -36,10 +39,16 @@ public sealed class InspectorCollectionEditorUiTests
         var owner = Assert.Single(vm.Runspaces);
         owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
         owner.IsHierarchicalResultsMode = true;
-        owner.CommandText = """
+        var setup = kind switch
+        {
+            "list" => "$plan = [System.Collections.Generic.List[object]]::new(); $plan.Add($task); $plan.Add(7); $plan.Add('inspect')",
+            "array-list" => "$plan = [System.Collections.ArrayList]::new(); [void]$plan.Add($task); [void]$plan.Add(7); [void]$plan.Add('inspect')",
+            _ => "$plan = [object[]]@($task, 7, 'inspect')"
+        };
+        owner.CommandText = $$"""
             $task = [pscustomobject]@{ Station = 'North Pier'; Duty = 'Night relay'; Ready = $true }
             $task | Add-Member ScriptProperty Unread { throw 'not evaluated' }
-            $plan = [object[]]@($task, 7, 'inspect')
+            {{setup}}
             [pscustomobject]@{ Name = 'Relay plan'; Plan = $plan }
             [pscustomobject]@{ Name = 'Original plan'; Plan = $plan }
             """;
@@ -61,7 +70,7 @@ public sealed class InspectorCollectionEditorUiTests
                 DataContext: PropertyEntryViewModel { Name: "Plan" } })) is not null);
         var execution = owner.LatestExecutionRequestId;
         Click(edit!);
-        var dialog = await FindDialogAsync(window, "Plan", "Value types vary by slot");
+        var dialog = await FindDialogAsync(window, "Plan", typeLabel);
         var slots = DialogControl<ListBox>(dialog, "CollectionSlots");
         var value = DialogControl<TextBox>(dialog, "CollectionValue");
         var preview = DialogControl<TreeDataGrid>(dialog, "CollectionRetainedMembers");
@@ -78,7 +87,8 @@ public sealed class InspectorCollectionEditorUiTests
         Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(1)));
         await UiTestHost.WaitForAsync(() => preview.Source is HierarchicalTreeDataGridSource<ResultSnapshotNode> rendered &&
             rendered.Columns[0].ActualWidth >= 106 && rendered.Columns[1].ActualWidth >= 132);
-        await CaptureAsync(dialog, "inspector-retained-object-collection.png", shell.ContentRoot);
+        await CaptureAsync(dialog, kind == "array" ? "inspector-retained-object-collection.png" :
+            $"inspector-retained-{kind}.png", shell.ContentRoot);
         Assert.Same(original, plan.RawValue);
         Click(DialogControl<Button>(dialog, "CollectionApply"));
         await WaitForDismissalAsync(window, dialog);
@@ -90,8 +100,13 @@ public sealed class InspectorCollectionEditorUiTests
         Assert.Same(original, sibling.RawValue);
         Assert.Same(retained, sibling.Children[0].RawValue);
         Assert.Equal("7", sibling.Children[1].Contents);
+        Assert.Equal(Unwrap(original)!.GetType(), Unwrap(plan.RawValue)!.GetType());
         Assert.Equal(execution, owner.LatestExecutionRequestId);
         Assert.Same(source, owner.HierarchicalResultsTreeSource);
+        owner.IsHierarchicalResultsMode = false;
+        await UiTestHost.WaitForAsync(() => owner.VisibleResultRows.Count == 2 &&
+            owner.VisibleResultRows[0]["Plan"].StartsWith("46,", StringComparison.Ordinal));
+        Assert.Contains(", 7,", owner.VisibleResultRows[1]["Plan"]);
 
         async Task<(HierarchicalResultNodeViewModel Node, IndexPath Path)> ExpandPlanAsync(int index)
         {

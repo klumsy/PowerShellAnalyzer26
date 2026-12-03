@@ -11,6 +11,100 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class InspectorCollectionEditIntegrationTests
 {
     [Fact]
+    public async Task TypedListRetainsItsClrTypeAndOnlyReplacesTheSelectedProperty()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("live-typed-list");
+        var output = await RunAsync(session, """
+            $values = [System.Collections.Generic.List[int]]::new()
+            $values.Add(12)
+            $values.Add(24)
+            [pscustomobject]@{ Rates = $values; Original = $values }
+            """, token);
+        var target = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var original = Assert.IsType<List<int>>(Unwrap(target.Properties["Rates"].Value));
+        var snapshot = await CaptureAsync(session, target, token);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Rates", token));
+        Assert.Equal(["12", "24"], draft.Items);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["untyped", "7"], token)).Snapshot);
+        Assert.Same(original, Unwrap(target.Properties["Rates"].Value));
+
+        var result = await session.ApplyInspectorCollectionEditAsync(draft, ["24", "18", "36"], token);
+        var applied = Assert.IsType<ObjectInspectionSnapshot>(result.Snapshot);
+        var replacement = Assert.IsType<List<int>>(target.Properties["Rates"].Value);
+        Assert.NotSame(original, replacement);
+        Assert.Equal([24, 18, 36], replacement);
+        Assert.Same(original, Unwrap(target.Properties["Original"].Value));
+        Assert.Equal([12, 24], original);
+        Assert.Equal(["24", "18", "36"], Child(applied, "Rates").Children.Select(row => row.DisplayValue));
+
+        var reopened = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, applied, "Rates", token));
+        replacement[1] = 90;
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(reopened, ["31"], token)).Snapshot);
+        Assert.Same(replacement, target.Properties["Rates"].Value);
+        Assert.Equal([24, 90, 36], replacement);
+
+        static object? Unwrap(object? value) => value is PSObject ps ? ps.BaseObject : value;
+    }
+
+    [Fact]
+    public async Task NestedListEditRequiresTheSameContainingListItemAndRejectsAnUnsupportedCollection()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("nested-typed-list");
+        var first = new PSObject();
+        var original = new List<string?> { "ridge", null };
+        first.Properties.Add(new PSNoteProperty("Labels", original));
+        var people = new List<PSObject> { first };
+        var target = new PSObject();
+        var custom = new CustomList { 1 };
+        target.Properties.Add(new PSNoteProperty("People", people));
+        target.Properties.Add(new PSNoteProperty("Custom", custom));
+        target.Properties.Add(new PSNoteProperty("Oversized", Enumerable.Range(1, 21).ToList()));
+        var decorated = PSObject.AsPSObject(new List<int> { 10 });
+        decorated.TypeNames.Insert(0, "Custom.TelemetryValues");
+        target.Properties.Add(new PSNoteProperty("Decorated", decorated));
+
+        var snapshot = await CaptureAsync(session, target, token);
+        foreach (var name in new[] { "People", "Custom", "Oversized", "Decorated" })
+            Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, name, token));
+        Assert.Equal(0, custom.EnumerationCount);
+
+        const string path = "$.People[0].Labels";
+        var draft = await OpenNested(snapshot);
+        Assert.True(draft.AllowsNull);
+        Assert.Equal(new[] { "ridge", null }, draft.Items);
+        var other = new PSObject();
+        other.Properties.Add(new PSNoteProperty("Labels", original));
+        people[0] = other;
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["wrong owner"], token)).Snapshot);
+        Assert.Same(original, first.Properties["Labels"].Value);
+        people[0] = first;
+
+        draft = await OpenNested(await CaptureAsync(session, target, token));
+        var applied = await session.ApplyInspectorCollectionEditAsync(draft, [null, "harbor"], token);
+        Assert.Null(applied.Error);
+        Assert.Equal(new[] { null, "harbor" }, Assert.IsType<List<string?>>(first.Properties["Labels"].Value));
+        Assert.Same(original, other.Properties["Labels"].Value);
+
+        async Task<InspectorCollectionEditDraft> OpenNested(ObjectInspectionSnapshot capture) =>
+            Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorNestedCollectionEditAsync(target, capture, path, token));
+    }
+
+    private sealed class CustomList : List<int>, IEnumerable
+    {
+        public int EnumerationCount { get; private set; }
+
+        IEnumerator IEnumerable.GetEnumerator()
+        {
+            EnumerationCount++;
+            throw new InvalidOperationException("Passive inspection must not enumerate a custom list.");
+        }
+    }
+
+    [Fact]
     public async Task MixedArrayRetainsExactObjectsMovesAndEditsLiteralsWithoutRunningCode()
     {
         var token = TestContext.Current.CancellationToken;
@@ -744,7 +838,9 @@ public sealed class InspectorCollectionEditIntegrationTests
         var mixedMap = Assert.IsType<InspectorCollectionEditDraft>(
             await session.OpenInspectorCollectionEditAsync(target, snapshot, "Dictionary", ct));
         Assert.Single(mixedMap.RetainedItems!);
-        foreach (var name in new[] { "Partial", "Jagged", "Matrix", "Offset", "List", "Alias", "Computed", "TypeData" })
+        var knownList = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorCollectionEditAsync(target, snapshot, "List", ct));
+        Assert.Equal(["4", "7"], knownList.Items);
+        foreach (var name in new[] { "Partial", "Jagged", "Matrix", "Offset", "Alias", "Computed", "TypeData" })
         {
             Assert.Contains(snapshot.SummaryEntries, entry => entry.Name == name);
             Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, name, ct));

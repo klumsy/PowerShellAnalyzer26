@@ -14,9 +14,9 @@ public sealed partial class PowerShellSession
         typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(uint), typeof(ulong), typeof(float)
     ];
 
-    private static CollectionEditState? ReadEditableCollection(object raw, bool allowMixedArray = false, bool allowReferences = false)
+    private static CollectionEditState? ReadEditableCollection(object raw, bool allowMixedArray = false, bool allowReferences = false, bool allowLists = false)
     {
-        var collection = UnwrapEditableCollection(raw);
+        var collection = UnwrapEditableCollection(raw, allowLists);
         if (collection is Array { Length: <= MaxEditableCollectionItems } array &&
             array.GetType().IsSZArray && array.GetType().GetElementType() is { } element &&
             IsCollectionScalar(element))
@@ -32,6 +32,9 @@ public sealed partial class PowerShellSession
             return items.All(item => CanStageItem(item, collection, allowReferences))
                 ? new(typeof(object), items, ItemTypes: types, AllowsReferences: allowReferences) : null;
         }
+
+        if (allowLists && collection is IList list && KnownClrList.GetElementType(list.GetType()) is { } listElement)
+            return ReadEditableList(list, listElement, allowReferences);
 
         if (collection is not IDictionary map || GetEditableDictionaryValueType(map.GetType(), allowReferences) is not { } value ||
             map.IsReadOnly || map.Count is not (<= MaxEditableCollectionItems and var count))
@@ -173,13 +176,28 @@ public sealed partial class PowerShellSession
         return replacement;
     }
 
-    private static object? UnwrapEditableCollection(object value) => value switch
+    private static object? UnwrapEditableCollection(object value, bool allowLists = false)
     {
-        Array or IDictionary => value,
-        PSObject { BaseObject: Array or IDictionary } wrapper when
-            wrapper.TypeNames.SequenceEqual(new PSObject(wrapper.BaseObject).TypeNames, StringComparer.Ordinal) &&
-            wrapper.Members["PSExtended"] is PSMemberSet extended && !extended.Members.Any(static member => member.IsInstance)
-            => wrapper.BaseObject,
-        _ => null
-    };
+        var raw = value is PSObject wrapped ? wrapped.BaseObject : value;
+        if (allowLists && raw is IList list && KnownClrList.GetElementType(list.GetType()) is { } element)
+        {
+            if (element != typeof(object) && !IsCollectionScalar(element)) return null;
+            var objectView = PSObject.AsPSObject(value);
+            // Another wrapper around the same instance can share its ETS customizations.
+            var blank = new PSObject(Activator.CreateInstance(list.GetType())!);
+            return HasUnchangedWrapper(objectView, blank) ? list : null;
+        }
+
+        return value switch
+        {
+            Array or IDictionary => value,
+            PSObject { BaseObject: Array or IDictionary } wrapper when HasUnchangedWrapper(wrapper, new PSObject(wrapper.BaseObject))
+                => wrapper.BaseObject,
+            _ => null
+        };
+
+        static bool HasUnchangedWrapper(PSObject wrapper, PSObject blank) =>
+            wrapper.TypeNames.SequenceEqual(blank.TypeNames, StringComparer.Ordinal) &&
+            wrapper.Members["PSExtended"] is PSMemberSet extended && !extended.Members.Any(static member => member.IsInstance);
+    }
 }

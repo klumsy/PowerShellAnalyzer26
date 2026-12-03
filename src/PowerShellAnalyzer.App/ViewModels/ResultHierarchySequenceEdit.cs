@@ -12,20 +12,20 @@ internal interface IResultHierarchyCollectionEdit
     void Apply(HierarchicalResultNodeViewModel node);
 }
 
-internal sealed class ResultHierarchyArrayEdit : IResultHierarchyCollectionEdit
+internal sealed class ResultHierarchySequenceEdit : IResultHierarchyCollectionEdit
 {
     private readonly object _previous;
-    private readonly Array _replacement;
+    private readonly object _replacement;
     private readonly ConfirmedHierarchyItem[] _items;
     private readonly string _tablePreview;
 
-    public ResultHierarchyArrayEdit(object owner, string member, object previous, Array replacement, IReadOnlyList<object?> values)
+    public ResultHierarchySequenceEdit(object owner, string member, object previous, object replacement, IReadOnlyList<object?> values)
     {
         Owner = owner;
         Member = member;
         _previous = previous;
         _replacement = replacement;
-        _tablePreview = ResultTableProjectionService.DescribeConfirmedArrayItems(values);
+        _tablePreview = ResultTableProjectionService.DescribeConfirmedSequenceItems(values);
         _items = values.Select(static (value, index) => ConfirmedHierarchyItem.Capture(
             index.ToString(CultureInfo.InvariantCulture), value, ResultHierarchyRowShape.Sequence))
             .ToArray();
@@ -35,11 +35,11 @@ internal sealed class ResultHierarchyArrayEdit : IResultHierarchyCollectionEdit
     public string Member { get; }
 
     public ResultTableProjection ApplyToTable(ResultTableProjection table) =>
-        ResultTableProjectionService.ReplaceCapturedArrayPreview(table, Owner, Member, _previous, _replacement, _tablePreview);
+        ResultTableProjectionService.ReplaceCapturedSequencePreview(table, Owner, Member, _previous, _replacement, _tablePreview);
 
     public void Apply(HierarchicalResultNodeViewModel node)
     {
-        if (node.IsCapturedArrayNote && node.Name == Member && ReferenceEquals(node.RawValue, _previous))
+        if (node.IsCapturedSequenceNote && node.Name == Member && ReferenceEquals(node.RawValue, _previous))
         {
             node.RebindCapturedCollection(_replacement, _items);
             node.RefreshContents(ResultHierarchyProjection.DescribeCount(_items.Length));

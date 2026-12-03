@@ -74,3 +74,26 @@ $relayMap = [ordered]@{ 'Primary relay' = $relay; Limit = 7 }
 # and change 7 to 46. Open Relays and try renaming Primary relay. The second
 # result still points to the old collections; the relay object itself is unchanged.
 #endregion
+
+#region @6 Edit a typed list and a mixed ArrayList in a live report
+$relayRatesList = [System.Collections.Generic.List[int]]::new()
+$relayRatesList.AddRange([int[]](12, 24, 38))
+$relayQueue = [System.Collections.ArrayList]::new()
+[void]$relayQueue.Add([pscustomobject]@{ Station = 'North pier'; Task = 'Inspect mast'; Priority = 'High' })
+[void]$relayQueue.Add(12)
+[void]$relayQueue.Add('Confirm clearance')
+$relayPlan = [pscustomobject]@{ Rates = $relayRatesList; Queue = $relayQueue }
+[pscustomobject]@{ Station = 'Harbor maintenance'; Plan = $relayPlan }
+[pscustomobject]@{ Station = 'Original references'; Rates = $relayRatesList; Queue = $relayQueue }
+# Select Harbor maintenance in Properties. Expand Plan and open Edit Items on Rates or Queue.
+# Try moving the relay in Queue, or change 12 to 46 in Rates. The original reference still has 12.
+#endregion
+
+#region @7 Compare the edited list against the original
+[pscustomobject]@{
+    EditedRates = $relayPlan.Rates -join ', '
+    OriginalRates = $relayRatesList -join ', '
+    CollectionType = $relayPlan.Rates.GetType().Name
+    SameList = [object]::ReferenceEquals($relayPlan.Rates, $relayRatesList)
+}
+#endregion

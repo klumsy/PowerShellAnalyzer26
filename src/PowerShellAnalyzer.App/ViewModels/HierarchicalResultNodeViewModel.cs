@@ -58,7 +58,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
     }
 
     internal Type? CapturedScalarNoteType { get; set; }
-    internal bool IsCapturedArrayNote { get; set; }
+    internal bool IsCapturedSequenceNote { get; set; }
     internal bool IsCapturedDictionaryNote { get; set; }
     internal bool HasPassiveObjectCaption { get; init; }
 

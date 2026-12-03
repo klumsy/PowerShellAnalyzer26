@@ -114,7 +114,8 @@ internal static class ResultHierarchyProjection
                 {
                     child.CapturedScalarNoteType = GetScalarType(child.RawValue);
                     var stored = child.RawValue is PSObject wrapper ? wrapper.BaseObject : child.RawValue;
-                    child.IsCapturedArrayNote = stored is Array array && array.GetType().IsSZArray;
+                    child.IsCapturedSequenceNote = stored is Array array && array.GetType().IsSZArray ||
+                        stored is IList list && KnownClrList.GetElementType(list.GetType()) is not null;
                     child.IsCapturedDictionaryNote = stored is IDictionary && IsDictionaryNoteShape(stored.GetType());
                 }
                 return child;

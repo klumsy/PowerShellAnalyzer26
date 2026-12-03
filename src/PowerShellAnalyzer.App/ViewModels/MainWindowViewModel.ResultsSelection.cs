@@ -269,7 +269,7 @@ public sealed partial class MainWindowViewModel
         TrackHierarchyCaptions(history, page);
         foreach (var child in page)
         {
-            if (child.CapturedScalarNoteType is null && !child.IsCapturedArrayNote && !child.IsCapturedDictionaryNote)
+            if (child.CapturedScalarNoteType is null && !child.IsCapturedSequenceNote && !child.IsCapturedDictionaryNote)
             {
                 continue;
             }
@@ -367,11 +367,11 @@ public sealed partial class MainWindowViewModel
             }
             runspace.NotifyHierarchyFindChanged();
         }
-        if (edit is not ResultHierarchyArrayEdit array)
+        if (edit is not ResultHierarchySequenceEdit sequence)
         {
             return; // The grouped cell for a dictionary shows its unchanged CLR type, not its entries.
         }
-        RefreshCapturedResultTable(runspace, array.ApplyToTable);
+        RefreshCapturedResultTable(runspace, sequence.ApplyToTable);
     }
 
     private void RefreshCapturedResultTable(RunspaceTabViewModel runspace, Func<ResultTableProjection, ResultTableProjection> patch)

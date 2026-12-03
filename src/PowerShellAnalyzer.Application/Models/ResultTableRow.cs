@@ -4,7 +4,7 @@ public sealed class ResultTableRow
 {
     private readonly IReadOnlyDictionary<string, string> _cells;
     private readonly IReadOnlyDictionary<string, ResultSortKey>? _typedSortKeys;
-    private readonly IReadOnlyDictionary<string, object>? _capturedArrayNotes;
+    private readonly IReadOnlyDictionary<string, object>? _capturedSequenceNotes;
 
     public ResultTableRow(object? source, IReadOnlyDictionary<string, string> cells, int outputIndex)
         : this(source, cells, outputIndex, null)
@@ -13,12 +13,12 @@ public sealed class ResultTableRow
 
     internal ResultTableRow(object? source, IReadOnlyDictionary<string, string> cells, int outputIndex,
         IReadOnlyDictionary<string, ResultSortKey>? typedSortKeys, Type? outputClass = null,
-        IReadOnlyDictionary<string, object>? capturedArrayNotes = null)
+        IReadOnlyDictionary<string, object>? capturedSequenceNotes = null)
     {
         Source = source;
         _cells = cells;
         _typedSortKeys = typedSortKeys;
-        _capturedArrayNotes = capturedArrayNotes;
+        _capturedSequenceNotes = capturedSequenceNotes;
         OutputIndex = outputIndex;
         OutputClass = outputClass;
     }
@@ -42,15 +42,15 @@ public sealed class ResultTableRow
         _typedSortKeys.Where(pair => pair.Key != ResultTableColumn.OutputClassKey && pair.Value.FiniteNumber is not null)
             .Select(pair => pair.Key);
 
-    internal ResultTableRow WithConfirmedArray(string column, object previous, Array replacement, string display)
+    internal ResultTableRow WithConfirmedSequence(string column, object previous, object replacement, string display)
     {
-        if (_capturedArrayNotes?.TryGetValue(column, out var captured) != true || !ReferenceEquals(captured, previous))
+        if (_capturedSequenceNotes?.TryGetValue(column, out var captured) != true || !ReferenceEquals(captured, previous))
         {
             return this;
         }
         var cells = new Dictionary<string, string>(_cells, StringComparer.Ordinal) { [column] = display };
-        var arrays = new Dictionary<string, object>(_capturedArrayNotes, StringComparer.Ordinal) { [column] = replacement };
-        return new ResultTableRow(Source, cells, OutputIndex, _typedSortKeys, OutputClass, arrays);
+        var sequences = new Dictionary<string, object>(_capturedSequenceNotes, StringComparer.Ordinal) { [column] = replacement };
+        return new ResultTableRow(Source, cells, OutputIndex, _typedSortKeys, OutputClass, sequences);
     }
 
     internal ResultTableRow WithConfirmedScalar(string column, string previousDisplay, ResultSortKey previous,
@@ -65,7 +65,7 @@ public sealed class ResultTableRow
             new Dictionary<string, ResultSortKey>(_typedSortKeys, StringComparer.Ordinal);
         if (ResultSortKey.CaptureTyped(replacement, display) is { } key) sort[column] = key;
         else sort.Remove(column);
-        return new ResultTableRow(Source, cells, OutputIndex, sort, OutputClass, _capturedArrayNotes);
+        return new ResultTableRow(Source, cells, OutputIndex, sort, OutputClass, _capturedSequenceNotes);
     }
 
     internal ResultSortKey GetSortKey(string columnName) =>

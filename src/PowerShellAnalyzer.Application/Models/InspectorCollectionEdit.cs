@@ -4,6 +4,7 @@ namespace PowerShellAnalyzer.Application.Models;
 public sealed record InspectorCollectionEditDraft(
     string PropertyName, string ElementTypeName, bool AllowsNull, IReadOnlyList<string?> Items)
 {
+    public string? ContainerTypeName { get; init; }
     public IReadOnlyList<string>? Keys { get; init; }
     public IReadOnlyList<InspectorCollectionValueType>? ItemTypes { get; init; }
     public IReadOnlyDictionary<int, ResultSnapshotNode>? RetainedItems { get; init; }

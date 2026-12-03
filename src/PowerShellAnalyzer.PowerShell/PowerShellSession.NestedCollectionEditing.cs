@@ -9,7 +9,7 @@ public sealed partial class PowerShellSession
     {
         if (branch is not { CapturedPath: { } path, CollectionContinuation: null } ||
             ReadCollectionNote(container, branch.Name) is not { } note || !ReferenceEquals(note.Value, raw) ||
-            !ReferenceEquals(branch.CapturedValue?.Value, raw) || ReadEditableCollection(raw, allowReferences: true) is not { } state)
+            !ReferenceEquals(branch.CapturedValue?.Value, raw) || ReadEditableCollection(raw, allowReferences: true, allowLists: true) is not { } state)
             return null;
 
         // At the normal inspection depth limit, a nested note may have an unexpanded typed collection.
@@ -49,7 +49,7 @@ public sealed partial class PowerShellSession
                         route.RemoveAt(route.Count - 1);
                     }
                 }
-                else if (child.Children.Count > 0 && CaptureCollectionEdge(container, parentPath, path, index, raw) is { } step)
+                else if (child.Children.Count > 0 && CaptureCollectionEdge(container, parentPath, path, index, raw, allowLists: true) is { } step)
                 {
                     route.Add(step);
                     next = CaptureNestedCollectionSlots(next, slots, route, token);

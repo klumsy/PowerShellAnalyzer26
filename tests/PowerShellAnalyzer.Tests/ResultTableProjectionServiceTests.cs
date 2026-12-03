@@ -32,8 +32,8 @@ public sealed class ResultTableProjectionServiceTests
         var service = new ResultTableProjectionService();
         var before = service.Project([owner, other, observed, owner]);
         owner.Properties["Samples"].Value = replacement;
-        var display = ResultTableProjectionService.DescribeConfirmedArrayItems(replacement.Cast<object?>());
-        var after = ResultTableProjectionService.ReplaceCapturedArrayPreview(before, owner, "Samples", array, replacement, display);
+        var display = ResultTableProjectionService.DescribeConfirmedSequenceItems(replacement.Cast<object?>());
+        var after = ResultTableProjectionService.ReplaceCapturedSequencePreview(before, owner, "Samples", array, replacement, display);
 
         Assert.Same(before.Columns, after.Columns);
         Assert.Same(before.Rows[1], after.Rows[1]);
@@ -43,7 +43,7 @@ public sealed class ResultTableProjectionServiceTests
         Assert.Equal(new[] { 0, 1, 2, 3 }, after.Rows.Select(row => row.OutputIndex));
         Assert.NotEqual(before.Rows[0].GetGroupingKey("Samples"), after.Rows[0].GetGroupingKey("Samples"));
         Assert.Equal(before.Rows[0].GetGroupingKey("Rank"), after.Rows[0].GetGroupingKey("Rank"));
-        Assert.Same(after, ResultTableProjectionService.ReplaceCapturedArrayPreview(after, owner, "Samples", array, replacement, display));
+        Assert.Same(after, ResultTableProjectionService.ReplaceCapturedSequencePreview(after, owner, "Samples", array, replacement, display));
 
         PSObject ArrayOwner()
         {

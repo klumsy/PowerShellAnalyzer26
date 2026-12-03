@@ -48,6 +48,26 @@ public sealed class InspectorCollectionPagingTests
         AssertPages(InspectRoot(values), expected);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExactFrameworkListsPagePassivelyAndRejectSameLengthMutations(bool arrayList)
+    {
+        var values = Enumerable.Range(0, 58).Select(index => $"item-{index:D2}").ToList();
+        IList list = arrayList ? new ArrayList(values) : values;
+        var first = InspectRoot(list, evaluateDeferred: false);
+        Assert.NotNull(first.CollectionContinuation);
+        AssertPages(first, values.Select((value, index) => new Row($"$[{index}]", $"[{index}]", value)).ToArray());
+        var second = InspectRoot(list, evaluateDeferred: false);
+        var cursor = RequireContinuation(second.CollectionContinuation);
+        list[21] = "changed";
+        var stale = ReadNext(cursor);
+        Assert.Empty(stale.Items);
+        Assert.Null(stale.Continuation);
+        Assert.Contains("changed", stale.Notice);
+        Assert.Equal("item-00", second.Children[0].DisplayValue);
+    }
+
     [Fact]
     public void NestedArrayContinuationRetainsItsPathAndAncestorCycle()
     {

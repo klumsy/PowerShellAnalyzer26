@@ -115,6 +115,10 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         ObjectInspectionEntry original, IDictionary replacement, IReadOnlyList<object?> values, IReadOnlyList<string> keys) =>
         ReplaceCapturedCollection(snapshot, original, replacement, values, keys);
 
+    public static ObjectInspectionSnapshot ReplaceCapturedList(ObjectInspectionSnapshot snapshot,
+        ObjectInspectionEntry original, IList replacement, IReadOnlyList<object?> values) =>
+        ReplaceCapturedCollection(snapshot, original, replacement, values, null);
+
     public static (ObjectInspectionEntry Entry, string Caption) DescribeStoredScalarEdit(ObjectInspectionSnapshot before,
         ObjectInspectionEntry original, object replacement)
     {
@@ -388,7 +392,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             try
             {
                 var pageableDictionary = raw is IDictionary && IsPageableDictionary(type);
-                if (maxChildren > 0 && (raw is Array || pageableDictionary))
+                if (maxChildren > 0 && (raw is Array || pageableDictionary || KnownClrList.GetElementType(type) is not null))
                 {
                     capturingItems = true;
                     var page = ReadCollectionPage(new CollectionCursor((ICollection)raw), path, depth);
@@ -562,14 +566,19 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         public ObjectInspectionCollectionPage ReadNext() => _page.Value;
     }
 
-    // Only constructed for exact CLR arrays and the explicitly allowlisted dictionaries.
+    // Only constructed for CLR arrays and exact allowlisted collection types.
     private sealed class CollectionCursor(ICollection collection) : IDisposable
     {
         private readonly int _count = collection.Count;
         private readonly IDictionary? _dictionary = collection as IDictionary;
         private readonly IEnumerator _cursor = collection is IDictionary dictionary
             ? dictionary.GetEnumerator() : collection.GetEnumerator();
-        private readonly IEnumerator? _versionProbe = (collection as IDictionary)?.GetEnumerator();
+        private readonly IEnumerator? _versionProbe = collection switch
+        {
+            IDictionary map => map.GetEnumerator(),
+            Array => null,
+            _ => collection.GetEnumerator()
+        };
 
         public int Position { get; private set; }
         public int Remaining => _count - Position;
@@ -582,7 +591,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 // Reset checks the original version without advancing the paging cursor.
                 // Count also catches removals that don't invalidate Dictionary<TKey, TValue> enumerators.
                 _versionProbe?.Reset();
-                return _dictionary is null || _dictionary.Count == _count;
+                return collection.Count == _count;
             }
             catch (InvalidOperationException)
             {
@@ -601,9 +610,9 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                     return true;
                 }
             }
-            catch (InvalidOperationException) when (IsDictionary)
+            catch (InvalidOperationException) when (_versionProbe is not null)
             {
-                // The dictionary was modified between validation and reading the entry.
+                // The collection was modified between validation and reading the entry.
             }
             item = null;
             return false;
@@ -650,6 +659,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         {
             PSCustomObject => InspectionComparisonKind.PropertyBag,
             Array => InspectionComparisonKind.Array,
+            IList list when KnownClrList.GetElementType(list.GetType()) is not null => InspectionComparisonKind.Array,
             IDictionary dictionary when IsPageableDictionary(dictionary.GetType()) => InspectionComparisonKind.Dictionary,
             null => InspectionComparisonKind.Scalar,
             _ => IsScalar(raw.GetType()) ? InspectionComparisonKind.Scalar : InspectionComparisonKind.Opaque
@@ -691,6 +701,11 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         if (raw is Array array)
         {
             return $"[{array.Length} items]";
+        }
+
+        if (raw is IList list && KnownClrList.GetElementType(list.GetType()) is not null)
+        {
+            return $"[{list.Count} items]";
         }
 
         if (!evaluate && !IsScalar(raw.GetType()))

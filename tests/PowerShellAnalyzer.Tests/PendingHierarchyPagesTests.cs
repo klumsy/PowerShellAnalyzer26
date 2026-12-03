@@ -70,14 +70,16 @@ public sealed class PendingHierarchyPagesTests
         Assert.Equal("12", freshLeaf.Contents);
     }
 
-    [Fact]
-    public void RepairsAnArrayNoteInALatePageWithoutChangingAnAliasOrANewerCapture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RepairsASequenceNoteInALatePageWithoutChangingAnAliasOrANewerCapture(bool list)
     {
-        string?[] array = ["old", "stay"];
-        string?[] replacement = [null, "new"];
-        string?[] newer = ["external", "keep"];
-        var owner = ArrayOwner();
-        var peer = ArrayOwner();
+        var original = MakeSequence("old", "stay");
+        var replacement = MakeSequence(null, "new");
+        var newer = MakeSequence("external", "keep");
+        var owner = SequenceOwner();
+        var peer = SequenceOwner();
         var pages = new PendingHierarchyPages();
         var pendingOwner = pages.BeginRead();
         var pendingPeer = pages.BeginRead();
@@ -85,7 +87,7 @@ public sealed class PendingHierarchyPagesTests
         var oldNote = CaptureLeaf(owner);
         var aliasedNote = CaptureLeaf(peer);
         owner.Properties["Samples"].Value = replacement;
-        pages.RecordCollectionEdit(new ResultHierarchyArrayEdit(owner, "Samples", array, replacement, replacement));
+        pages.RecordCollectionEdit(new ResultHierarchySequenceEdit(owner, "Samples", original, replacement, replacement));
         owner.Properties["Samples"].Value = newer;
         var newerNote = CaptureLeaf(owner);
 
@@ -94,16 +96,18 @@ public sealed class PendingHierarchyPagesTests
         pages.CompleteRead(pendingNewer, owner, [newerNote]);
 
         Assert.Same(replacement, oldNote.RawValue);
-        Assert.Same(array, aliasedNote.RawValue);
+        Assert.Same(original, aliasedNote.RawValue);
         Assert.Same(newer, newerNote.RawValue);
         var loaded = oldNote.TakeLoader()!(TestContext.Current.CancellationToken);
         Assert.Equal(("null", "<null>", (object?)null), (loaded[0].TypeName, loaded[0].Contents, loaded[0].RawValue));
         Assert.Equal("new", loaded[1].RawValue);
 
-        PSObject ArrayOwner()
+        IReadOnlyList<string?> MakeSequence(params string?[] items) => list ? new List<string?>(items) : items;
+
+        PSObject SequenceOwner()
         {
             var value = new PSObject();
-            value.Properties.Add(new PSNoteProperty("Samples", array));
+            value.Properties.Add(new PSNoteProperty("Samples", original));
             return value;
         }
     }
@@ -120,7 +124,7 @@ public sealed class PendingHierarchyPagesTests
         var captured = oldLoad(TestContext.Current.CancellationToken);
         Assert.True(Assert.Single(node.Children).IsPlaceholder);
 
-        new ResultHierarchyArrayEdit(owner, "Samples", array, replacement, replacement).Apply(node);
+        new ResultHierarchySequenceEdit(owner, "Samples", array, replacement, replacement).Apply(node);
 
         Assert.Same(replacement, node.RawValue);
         Assert.Null(node.TakeLoader());

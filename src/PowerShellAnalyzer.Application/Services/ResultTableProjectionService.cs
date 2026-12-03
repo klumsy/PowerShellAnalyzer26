@@ -46,7 +46,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
             }
 
-            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys, outputClass, cells.ArrayNotes));
+            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys, outputClass, cells.SequenceNotes));
         }
 
         if (columns.Count == 1)
@@ -57,7 +57,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         return new ResultTableProjection(columns, rows);
     }
 
-    public static string DescribeConfirmedArrayItems(IEnumerable<object?> confirmedItems) =>
+    public static string DescribeConfirmedSequenceItems(IEnumerable<object?> confirmedItems) =>
         string.Join(", ", confirmedItems.Take(5).Select(DescribeConfirmedItem));
 
     public static string DescribeConfirmedItem(object? value)
@@ -67,12 +67,17 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         if (raw is null) return "<null>";
         if (raw is PSCustomObject) return PassiveLabels.DescribePassiveIdentity(value);
         if (IsScalar(raw)) return raw.ToString() ?? string.Empty;
-        return raw is Array array ? $"[{array.Length} items]" : raw.GetType().Name;
+        return raw switch
+        {
+            Array array => $"[{array.Length} items]",
+            IList list when KnownClrList.GetElementType(list.GetType()) is not null => $"[{list.Count} items]",
+            _ => raw.GetType().Name
+        };
     }
 
-    public static ResultTableProjection ReplaceCapturedArrayPreview(ResultTableProjection projection, object owner,
-        string member, object previous, Array replacement, string display) =>
-        ReplaceCapturedRows(projection, owner, row => row.WithConfirmedArray(ResultTableColumn.PropertyKey(member), previous, replacement, display));
+    public static ResultTableProjection ReplaceCapturedSequencePreview(ResultTableProjection projection, object owner,
+        string member, object previous, object replacement, string display) =>
+        ReplaceCapturedRows(projection, owner, row => row.WithConfirmedSequence(ResultTableColumn.PropertyKey(member), previous, replacement, display));
 
     public static ResultTableProjection ReplaceCapturedScalar(ResultTableProjection projection, object owner,
         string member, object previous, object replacement)
@@ -167,10 +172,12 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 {
                     var raw = property.Value;
                     cell = CaptureValue(raw);
-                    if (property.GetType() == typeof(PSNoteProperty) && raw is not null &&
-                        (raw is PSObject wrapper ? wrapper.BaseObject : raw) is Array array && array.GetType().IsSZArray)
+                    var baseValue = raw is PSObject wrapper ? wrapper.BaseObject : raw;
+                    if (property.GetType() == typeof(PSNoteProperty) &&
+                        (baseValue is Array array && array.GetType().IsSZArray ||
+                            baseValue is IList list && KnownClrList.GetElementType(list.GetType()) is not null))
                     {
-                        cell = cell with { ArrayNote = raw };
+                        cell = cell with { SequenceNote = raw };
                     }
                 }
                 else
@@ -191,18 +198,20 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
     {
         if (SensitiveOutputDisplay.GetMarker(value) is { } marker)
             return new(marker, null);
-        var display = DescribeValue(value);
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        var display = raw is IList list && KnownClrList.GetElementType(list.GetType()) is not null
+            ? DescribeConfirmedSequenceItems(list.Cast<object?>()) : DescribeValue(value);
         return new(display, ResultSortKey.CaptureTyped(value, display));
     }
 
-    private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey, object? ArrayNote = null);
+    private readonly record struct ProjectedCell(string Display, ResultSortKey? SortKey, object? SequenceNote = null);
 
     private sealed class RowCells(string outputClass)
     {
         public Dictionary<string, string> Display { get; } =
             new(StringComparer.Ordinal) { [ResultTableColumn.OutputClassKey] = outputClass };
         public Dictionary<string, ResultSortKey>? SortKeys { get; private set; }
-        public Dictionary<string, object>? ArrayNotes { get; private set; }
+        public Dictionary<string, object>? SequenceNotes { get; private set; }
 
         public void Set(string name, ProjectedCell cell)
         {
@@ -215,13 +224,13 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             {
                 SortKeys?.Remove(name);
             }
-            if (cell.ArrayNote is { } raw)
+            if (cell.SequenceNote is { } raw)
             {
-                (ArrayNotes ??= new(StringComparer.Ordinal))[name] = raw;
+                (SequenceNotes ??= new(StringComparer.Ordinal))[name] = raw;
             }
             else
             {
-                ArrayNotes?.Remove(name);
+                SequenceNotes?.Remove(name);
             }
         }
     }

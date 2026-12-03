@@ -148,16 +148,26 @@ public sealed partial class PowerShellSession
         if (!EqualsCollectionProposal(state, proposed))
         {
             confirmedItems = Array.AsReadOnly(parsed.Cast<object?>().ToArray());
-            if (proposed.Keys is { } keys)
+            if (proposed.Keys is not null)
             {
                 replacement = BuildReplacementDictionary(original.RawValue, proposed, confirmedItems);
+            }
+            else if (proposed.ListType is { } listType)
+            {
+                var list = (IList)Activator.CreateInstance(listType, confirmedItems.Count)!;
+                foreach (var item in confirmedItems) list.Add(item);
+                replacement = list;
             }
             change = new(original.Container, original.Note.Name, original.RawValue, replacement);
             updated = original.Entry is not { } entry
                 ? ObjectInspectionService.ReplaceCapturedNestedCollection(snapshot, change, confirmedItems, proposed.Keys)
-                : replacement is IDictionary map
-                    ? ObjectInspectionService.ReplaceCapturedDictionary(snapshot, entry, map, confirmedItems, proposed.Keys!)
-                    : ObjectInspectionService.ReplaceCapturedArray(snapshot, entry, parsed);
+                : replacement switch
+                {
+                    IDictionary map => ObjectInspectionService.ReplaceCapturedDictionary(snapshot, entry, map, confirmedItems, proposed.Keys!),
+                    Array array => ObjectInspectionService.ReplaceCapturedArray(snapshot, entry, array),
+                    IList list => ObjectInspectionService.ReplaceCapturedList(snapshot, entry, list, confirmedItems),
+                    _ => snapshot
+                };
             if (ReferenceEquals(updated, snapshot)) return new(null, CollectionChanged);
         }
         var recaptureSlots = ContainsRetainedItems(state);
@@ -216,6 +226,7 @@ public sealed partial class PowerShellSession
         return new(name, state.ElementType.Name, state.ElementType == typeof(string),
             Array.AsReadOnly(state.Values.Cast<object?>().Select(value => IsLiteralItem(value) ? FormatCollectionItem(value) : null).ToArray()))
         {
+            ContainerTypeName = state.ListType is null ? null : state.ListType == typeof(ArrayList) ? nameof(ArrayList) : $"List<{state.ElementType.Name}>",
             Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null,
             RetainedItems = retained.Count != 0 ? new ReadOnlyDictionary<int, ResultSnapshotNode>(retained) : null,
             MaximumItems = MaxEditableCollectionItems,
@@ -269,7 +280,7 @@ public sealed partial class PowerShellSession
         error = null;
         if (state.Keys is not null || state.ItemTypes is not { } originalTypes || entries.Count > MaxEditableCollectionItems)
         {
-            error = $"Edit a captured array with at most {MaxEditableCollectionItems} items.";
+            error = $"Edit a captured sequence with at most {MaxEditableCollectionItems} items.";
             return null;
         }
 
@@ -437,16 +448,15 @@ public sealed partial class PowerShellSession
     private static bool MatchesEditableCollection(object raw, CollectionEditState original)
     {
         if (ReadEditableCollection(raw, allowMixedArray: original.Keys is null && original.ItemTypes is not null,
-            allowReferences: original.AllowsReferences) is not { } live)
+            allowReferences: original.AllowsReferences, allowLists: original.ListType is not null) is not { } live)
             return false;
-        if (live.ElementType != original.ElementType || !ReferenceEquals(live.Comparer, original.Comparer))
+        if (live.ElementType != original.ElementType || live.ListType != original.ListType || !ReferenceEquals(live.Comparer, original.Comparer))
         {
             return false;
         }
 
         // Hashtable does not promise enumeration order, including after a same-type copy.
-        if (UnwrapEditableCollection(raw) is Hashtable && live.Keys is { } liveKeys &&
-            original.Keys is { } originalKeys)
+        if (live.Keys is { } liveKeys && original.Keys is { } originalKeys && UnwrapEditableCollection(raw) is Hashtable)
         {
             return liveKeys.Length == originalKeys.Length && originalKeys.Select((key, index) =>
                 Array.IndexOf(liveKeys, key) is >= 0 and var other &&
@@ -540,7 +550,7 @@ public sealed partial class PowerShellSession
     private sealed record CollectionEditSlot(string Path, object Container, PSNoteProperty Note, object RawValue,
         CollectionEditState State, Func<bool>[] Route, ObjectInspectionEntry? Entry = null);
     private sealed record CollectionEditState(Type ElementType, Array Values,
-        string[]? Keys = null, object? Comparer = null, Type[]? ItemTypes = null, bool AllowsReferences = false);
+        string[]? Keys = null, object? Comparer = null, Type[]? ItemTypes = null, bool AllowsReferences = false, Type? ListType = null);
     private sealed record CollectionEditLease(ObjectInspectionSnapshot Snapshot, CollectionEditOwner Owner,
         CollectionEditSlot Slot, CollectionEditStamp Stamp);
 }

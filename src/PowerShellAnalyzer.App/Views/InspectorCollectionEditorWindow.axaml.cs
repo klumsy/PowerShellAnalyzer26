@@ -60,6 +60,7 @@ public partial class InspectorCollectionEditorWindow : Window
         ToolTip.SetTip(CollectionPropertyName, draft.PropertyName);
         CollectionElementType.Text = _hasItemTypes ? (_isDictionary ? "Value types vary by key" : "Value types vary by slot") :
             $"{(_isDictionary ? "Value" : "Element")} type: {draft.ElementTypeName}";
+        if (draft.ContainerTypeName is { } listType) CollectionElementType.Text = $"{listType} | {CollectionElementType.Text}";
         ToolTip.SetTip(CollectionElementType, CollectionElementType.Text);
         ToolTip.SetTip(CollectionSlotCount, $"At most {_maximumItems} items can be staged.");
         if (_isDictionary)

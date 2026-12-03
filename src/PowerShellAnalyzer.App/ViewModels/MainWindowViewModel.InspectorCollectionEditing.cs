@@ -88,7 +88,9 @@ public sealed partial class MainWindowViewModel
             resultsEdit = change.Value switch
             {
                 Array replacement when values.Count == replacement.Length =>
-                    new ResultHierarchyArrayEdit(change.Owner, change.Member, change.Previous, replacement, values),
+                    new ResultHierarchySequenceEdit(change.Owner, change.Member, change.Previous, replacement, values),
+                IList replacement when KnownClrList.GetElementType(replacement.GetType()) is not null && values.Count == replacement.Count =>
+                    new ResultHierarchySequenceEdit(change.Owner, change.Member, change.Previous, replacement, values),
                 IDictionary replacement when result.ConfirmedKeys is { } keys && keys.Count == values.Count =>
                     new ResultHierarchyDictionaryEdit(change.Owner, change.Member, change.Previous, replacement, keys, values),
                 _ => null
