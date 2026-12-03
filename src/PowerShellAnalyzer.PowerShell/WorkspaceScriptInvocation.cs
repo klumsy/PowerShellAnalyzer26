@@ -102,12 +102,12 @@ internal static class WorkspaceScriptInvocation
         if (Find(request, onName: true, token, relative, resultProducer: true) is not { } call ||
             hasOverride(call.InvocationPath) || EditorDraftScope.HasUncertainParameters(call.Command) ||
             ReadTarget(call, request.OpenScripts, token) is not { Script.DynamicParamBlock: null } target ||
-            DeclaredOutputTypeCompletion.GetDeclaredType(target.Script, target.Script) is not { } type ||
+            SourceOutputCompletion.ReadShape(target.Script, target.Script, allowDeclaredType: true, token) is not { } shape ||
             !target.Witness.IsCurrent(token)) return null;
 
         var declarations = target.Script.FindAll(node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
             .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new(new(type, call.RelativePath, declarations, target.Witness), call.InvocationPath, call.Relative?.Directory);
+        return new(new(shape, call.RelativePath, declarations, target.Witness), call.InvocationPath, call.Relative?.Directory);
     }
 
     private static Call? Find(WorkspaceCompletionRequest request, bool onName, CancellationToken token,
@@ -187,7 +187,7 @@ internal static class WorkspaceScriptInvocation
         // Don't infer past an arbitrary command, nested scope or prior iteration.
         if (command.Parent is not PipelineAst pipeline || pipeline.PipelineElements[0] != command ||
             script.EndBlock is not { Unnamed: true, Traps: null or { Count: 0 } } root ||
-            (resultProducer ? DeclaredOutputTypeCompletion.FindProducerStatement(pipeline, root)
+            (resultProducer ? SourceOutputCompletion.FindProducerStatement(pipeline, root)
                 : ReferenceEquals(pipeline.Parent, root) ? pipeline : null) is not { } use ||
             script.ParamBlock?.Parameters.Any(parameter => IsScriptRoot(parameter.Name)) == true ||
             DraftFunctionSignature.Read(script, null, token, allowLiteralValidateSet: true) is null)
@@ -229,7 +229,7 @@ internal static class WorkspaceScriptInvocation
 
     public sealed record DefinitionProjection(WorkspaceScriptDefinitionLocation Location, string InvocationPath, string? Directory);
     public sealed record SignatureProjection(CommandSignatureHelp Help, string InvocationPath, string? Directory);
-    internal sealed record OutputProjection(DeclaredOutputTypeCompletion.Declaration Declaration, string InvocationPath, string? Directory);
+    internal sealed record OutputProjection(SourceOutputCompletion.Declaration Declaration, string InvocationPath, string? Directory);
     private sealed record Call(string CallerPath, string TargetPath, string InvocationPath, string RelativePath,
         ScriptBlockAst Caller, Token[] Tokens, CommandAst Command, RelativeContext? Relative);
     private sealed record Target(WorkspaceScriptSnapshot Source, ScriptBlockAst Script, Token[] Tokens, bool FromDraft, Witness Witness);

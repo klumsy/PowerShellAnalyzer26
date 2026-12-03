@@ -136,17 +136,17 @@ internal static class CalculatedPipelineCompletion
         ReferenceEquals(member.Member, word) && UnwrapResultIndex(member.Expression) is
             VariableExpressionAst or ParenExpressionAst or ArrayExpressionAst ? member : null;
 
-    private static ExpressionAst UnwrapResultIndex(ExpressionAst expression) => expression is
+    internal static ExpressionAst UnwrapResultIndex(ExpressionAst expression) => expression is
         IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 } } index ? index.Target : expression;
 
-    private static PipelineAst? ResultPipeline(Ast expression) => expression switch
+    internal static PipelineAst? ResultPipeline(Ast expression) => expression switch
     {
         ParenExpressionAst { Pipeline: PipelineAst pipeline } => pipeline,
         ArrayExpressionAst { SubExpression: { Statements: [PipelineAst pipeline], Traps: null or { Count: 0 } } } => pipeline,
         _ => null
     };
 
-    private static PipelineAst? FindAssignedPipeline(ExpressionAst access, VariableExpressionAst receiver, Func<VariablePath, bool>? hasLiveVariable)
+    internal static PipelineAst? FindAssignedPipeline(ExpressionAst access, VariableExpressionAst receiver, Func<VariablePath, bool>? hasLiveVariable)
     {
         if (!receiver.VariablePath.IsUnqualified || receiver.Splatted || hasLiveVariable is null || hasLiveVariable(receiver.VariablePath) ||
             DraftMethodReceiver.FindBody(access) is not { } scope || scope.Scope.DynamicParamBlock is not null ||
@@ -215,7 +215,7 @@ internal static class CalculatedPipelineCompletion
         return new(parsed, synthetic, string.Empty, caret, 0, false);
     }
 
-    private static Consumer? FindShapeConsumer(StringConstantExpressionAst target)
+    internal static Consumer? FindShapeConsumer(StringConstantExpressionAst target)
     {
         if (FindConsumer(target) is { } simple) return simple;
         var argument = target.Parent is ArrayLiteralAst array ? (ExpressionAst)array : target;
@@ -314,7 +314,7 @@ internal static class CalculatedPipelineCompletion
             (Names.Equals(use.Parameter, "MemberName") && type == typeof(ForEachObjectCommand));
     }
 
-    private static bool SupportsShapeConsumer(Type type, Consumer use) => SupportsConsumer(type, use) || !use.IsMember &&
+    internal static bool SupportsShapeConsumer(Type type, Consumer use) => SupportsConsumer(type, use) || !use.IsMember &&
         ((use.Parameter is null || Names.Equals(use.Parameter, "Property")) && (type == typeof(SelectObjectCommand) ||
             type == typeof(SortObjectCommand) || type == typeof(GroupObjectCommand) || type == typeof(WhereObjectCommand) ||
             type == typeof(MeasureObjectCommand)) || use.Parameter is null && type == typeof(ForEachObjectCommand));
@@ -418,7 +418,7 @@ internal static class CalculatedPipelineCompletion
         return true;
     }
 
-    private static bool IsPassThrough(Type type, CommandAst command) => type == typeof(SelectObjectCommand)
+    internal static bool IsPassThrough(Type type, CommandAst command) => type == typeof(SelectObjectCommand)
         ? TryReadSelectArguments(command, out var properties) && properties is null
         : (type == typeof(WhereObjectCommand) || type == typeof(SortObjectCommand)) && CanPassThroughSyntax(command);
 
@@ -430,7 +430,7 @@ internal static class CalculatedPipelineCompletion
     });
 
     // An explicit InputObject, including an abbreviation, may replace the pipeline input.
-    private static bool HasExplicitInput(CommandAst command) => command.CommandElements.OfType<CommandParameterAst>()
+    internal static bool HasExplicitInput(CommandAst command) => command.CommandElements.OfType<CommandParameterAst>()
         .Any(parameter => "InputObject".StartsWith(parameter.ParameterName, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsPassiveStageArgument(ExpressionAst value) => value switch
@@ -490,7 +490,7 @@ internal static class CalculatedPipelineCompletion
         return expression ? label : null;
     }
 
-    private static bool IsIdentifier(string value) =>
+    internal static bool IsIdentifier(string value) =>
         value.Length > 0 && (char.IsLetter(value[0]) || value[0] == '_') &&
         value.All(static ch => char.IsLetterOrDigit(ch) || ch == '_');
 

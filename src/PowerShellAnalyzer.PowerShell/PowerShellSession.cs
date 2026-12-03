@@ -1778,9 +1778,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 CompletionItem[]? nativeEditor = null;
                 CompletionItem[] ReadNativeEditor() => nativeEditor ??=
                     EditorDraftCompletion.Complete(scriptText, cursorIndex, Complete, HasLiveCommand, cancellationToken);
-                if (editor && DeclaredOutputTypeCompletion.TryComplete(scriptText, cursorIndex, workspace,
+                if (HasNoModuleInvocationDefaults() && SourceOutputCompletion.TryComplete(scriptText, cursorIndex, workspace, editor,
                         (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
-                        HasLiveDraftVariable, WitnessDraftOutputBinding, ReadNativeEditor,
+                        HasLiveDraftVariable, WitnessDraftOutputBinding, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
                         FindContextCommand, Complete, WitnessOutputConsumer, cancellationToken) is { } outputMembers)
                     return outputMembers;
 
@@ -1840,7 +1840,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
             IDefinitionDiskWitness? WitnessDraftOutputBinding(string name, VariablePath? receiver) => HasLiveCommand(name) ? null :
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
-                    !HasEditorCompletionCommand(commands, name) && (receiver is null || !HasLiveDraftVariable(receiver)) ? name : null,
+                    HasNoModuleInvocationDefaults() && !HasEditorCompletionCommand(commands, name) &&
+                    (receiver is null || !HasLiveDraftVariable(receiver)) ? name : null,
                     token).ConfigureAwait(false) is not null);
 
             IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>

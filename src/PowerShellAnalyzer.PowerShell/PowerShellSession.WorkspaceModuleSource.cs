@@ -12,7 +12,7 @@ public sealed partial class PowerShellSession
         WorkspaceCompletionRequest request, CancellationToken cancellationToken = default) =>
         Task.Run(() => FindWorkspaceModuleDefinitionAsync(request, cancellationToken), cancellationToken);
 
-    private DeclaredOutputTypeCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request, VariablePath? receiver,
+    private SourceOutputCompletion.Declaration? ReadWorkspaceOutputDeclaration(WorkspaceCompletionRequest request, VariablePath? receiver,
         Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm, CancellationToken token)
     {
         var source = request.Caller.Text;
@@ -25,13 +25,15 @@ public sealed partial class PowerShellSession
             {
                 Witness = new OutputTypeWitness(script.Declaration.Witness, async cancellation =>
                     await ConfirmDefinitionAsync(commands => CanUseWorkspaceScript(commands, script.InvocationPath, script.Directory) &&
-                        ReceiverUnbound() ? script.InvocationPath : null, cancellation).ConfigureAwait(false) is not null)
+                        HasNoModuleInvocationDefaults() && ReceiverUnbound() ? script.InvocationPath : null,
+                        cancellation).ConfigureAwait(false) is not null)
             };
         if (PowerShellScriptParseService.MightImportWorkspaceModule(source) &&
             WorkspaceModuleCompletion.Resolve(request, preamble?.Text ?? source, preamble, context: null, token,
                 ReadWorkspaceRequirementContext(preamble, source), resultProducer: true) is { } module)
             return !hasLiveCommand(module.InvocationName) && confirm(module.NativeBindings)
-                ? Project(module.Export.Function, module.Export.RelativePath, module.PossibleShadows!, module.Witness, module.InvocationName)
+                ? Project(module.Export.Function, module.Export.RelativePath, module.PossibleShadows!, module.Witness,
+                    module.InvocationName, module.NativeBindings)
                 : null;
         if (preamble is null && DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
                 token, resultProducer: true) is { } site && !site.LocalNames.Contains(site.Name.Value) && !hasLiveCommand(site.Name.Value) &&
@@ -44,10 +46,13 @@ public sealed partial class PowerShellSession
 
         bool ReceiverUnbound() => receiver is null || !HasLiveDraftVariable(receiver);
 
-        DeclaredOutputTypeCompletion.Declaration? Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
-            IDefinitionDiskWitness witness, string invocation) => DeclaredOutputTypeCompletion.GetDeclaredType(function.Body) is { } type
-            ? new(type, path, shadows, new OutputTypeWitness(witness, async cancellation =>
-                await ConfirmDefinitionAsync(commands => !HasEditorCompletionCommand(commands, invocation) && ReceiverUnbound()
+        SourceOutputCompletion.Declaration? Project(FunctionDefinitionAst function, string path, IReadOnlySet<string> shadows,
+            IDefinitionDiskWitness witness, string invocation, WorkspaceModuleCompletion.ModuleBindings? bindings = null) =>
+            SourceOutputCompletion.ReadShape(function.Body, null, allowDeclaredType: true, token) is { } shape
+            ? new(shape, path, shadows, new OutputTypeWitness(witness, async cancellation =>
+                await ConfirmDefinitionAsync(commands => HasNoModuleInvocationDefaults() &&
+                        !HasEditorCompletionCommand(commands, invocation) && ReceiverUnbound() &&
+                        (bindings is null || ConfirmNativeWorkspaceModuleCommands(commands, bindings, cancellation))
                         ? invocation : null, cancellation).ConfigureAwait(false) is not null)) : null;
     }
 
@@ -62,6 +67,7 @@ public sealed partial class PowerShellSession
     private IDefinitionDiskWitness WitnessOutputConsumer(IDefinitionDiskWitness source, string name, Type expected) =>
         new OutputTypeWitness(source, async token =>
             await ConfirmDefinitionAsync(commands =>
+                HasNoModuleInvocationDefaults() &&
                 ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is CmdletInfo { ImplementingType: var actual } &&
                 actual == expected ? name : null, token).ConfigureAwait(false) is not null);
 
