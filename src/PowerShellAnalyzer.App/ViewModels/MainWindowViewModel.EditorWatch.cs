@@ -56,7 +56,8 @@ public sealed partial class MainWindowViewModel
         {
             if (target.Tip is { } tip)
             {
-                entry = CreateCapturedWatch(target.Expression, tip.TypeName, tip.DisplayValue ?? $"<{tip.TypeName}>", target.Context);
+                entry = CreateCapturedWatch(target.Runspace, target.Expression, tip.TypeName, tip.DisplayValue ?? $"<{tip.TypeName}>",
+                    target.Context, recordValue: tip.DisplayValue is not null);
             }
             else
             {

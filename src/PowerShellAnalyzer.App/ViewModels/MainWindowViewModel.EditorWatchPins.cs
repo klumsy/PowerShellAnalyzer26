@@ -40,7 +40,8 @@ public sealed partial class MainWindowViewModel
 
         if (entry is null)
         {
-            entry = CreateCapturedWatch(target.Expression, tip.TypeName, tip.DisplayValue ?? $"<{tip.TypeName}>", target.Context);
+            entry = CreateCapturedWatch(target.Runspace, target.Expression, tip.TypeName, tip.DisplayValue ?? $"<{tip.TypeName}>",
+                target.Context, recordValue: tip.DisplayValue is not null);
             runspace.WatchEntries.Add(entry);
         }
         if (!entry.IsPinned)

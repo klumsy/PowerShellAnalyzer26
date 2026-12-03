@@ -17,7 +17,7 @@ public sealed partial class MainWindowViewModel
         var entry = runspace.WatchEntries.FirstOrDefault(row => string.Equals(row.Expression, expression, StringComparison.Ordinal));
         if (entry is null)
         {
-            entry = CreateCapturedWatch(expression, member.TypeName ?? string.Empty, member.Value, WatchContext.Capture(runspace));
+            entry = CreateCapturedWatch(runspace, expression, member.TypeName ?? string.Empty, member.Value, WatchContext.Capture(runspace));
             runspace.WatchEntries.Add(entry);
         }
         if (pin && !entry.IsPinned)

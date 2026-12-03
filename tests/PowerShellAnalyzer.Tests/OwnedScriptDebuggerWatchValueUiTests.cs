@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 
@@ -17,6 +18,47 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed partial class OwnedScriptDebuggerUiTests
 {
+    [AvaloniaFact]
+    public async Task PrivateWatchHistoryRetainsSteppedValuesAfterTheRunEnds()
+    {
+        using var files = new ScriptFile("$reading = 'Queued'\n$reading = 'Nominal'\n'work complete'\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        await shell.ViewModel.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
+        var (window, debugger) = OpenOwned(shell.Window);
+        var grid = window.FindControl<DataGrid>("OwnedDebugWatches")!;
+        var tab = Button(window, "OwnedDebugWatchTab");
+        await UiTestHost.WaitForAsync(() => tab.IsEffectivelyVisible && tab.Bounds.Width > 0);
+        Click(window, tab);
+        var input = window.FindControl<TextBox>("OwnedDebugWatchExpression")!;
+        await UiTestHost.WaitForAsync(() => input.IsFocused);
+        window.KeyTextInput("$reading");
+        PressWatchKey(window, Key.Enter, PhysicalKey.Enter);
+        var watch = Assert.Single(debugger.Watches);
+        Click(window, Button(window, "OwnedDebugLaunch"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && watch is { State: "Stored", Value: "Queued" });
+        Click(window, Button(window, "OwnedDebugStepOver"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && watch is { State: "Stored", Value: "Nominal" });
+        await debugger.ResumeAsync(DebugResumeActionKind.Continue);
+        await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
+        var output = debugger.Output;
+        Assert.True(grid.Focus());
+        PressWatchKey(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
+        ClickWatchPopupControl(grid.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Value History...")));
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<DebuggerWatchHistoryWindow>().Any(dialog => dialog.IsVisible));
+        var history = Assert.Single(window.OwnedWindows.OfType<DebuggerWatchHistoryWindow>());
+        var rows = history.FindControl<DataGrid>("WatchHistoryGrid")!.ItemsSource.Cast<DebuggerWatchHistoryRow>().Take(2).ToArray();
+        Assert.Equal(["Nominal", "Queued"], rows.Select(row => row.Value));
+        Assert.NotEqual(rows[0].Point, rows[1].Point);
+        Assert.All(rows, row => Assert.Equal("Stored", row.Source));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(history, "owned-debugger-watch-history.png", shell.ContentRoot)));
+        history.Close();
+        Assert.Null(debugger.StopId);
+        Assert.Equal(output, debugger.Output);
+    }
+
     [AvaloniaFact]
     public async Task PrivateWatchViewerReadsAndCopiesTheRealMultilineCaptureAndRetainedPin()
     {

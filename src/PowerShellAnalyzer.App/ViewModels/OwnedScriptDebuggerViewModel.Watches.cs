@@ -180,7 +180,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             return null;
         }
-        return PublishCapturedWatch(capture, expression, capture.Local.Value, FindLocalWatch(expression), pin);
+        return PublishCapturedWatch(capture, expression, capture.Local.Value, FindLocalWatch(expression), pin,
+            recordValue: capture.Local.CapturedVariable?.IsTypeOnly != true);
     }
 
     internal bool CanWatchLocalMember(LocalCapture capture, DebugCapturedLocalMember member) =>
@@ -213,7 +214,8 @@ public sealed partial class OwnedScriptDebuggerViewModel
             members.Any(current => ReferenceEquals(current, expected) || OwnsMember(current.Children, expected));
     }
 
-    private WatchRow PublishCapturedWatch(LocalCapture capture, string expression, string value, WatchRow? row, bool pin)
+    private WatchRow PublishCapturedWatch(LocalCapture capture, string expression, string value, WatchRow? row, bool pin,
+        bool recordValue = true)
     {
         if (row is null)
         {
@@ -225,7 +227,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             // Use this exact capture, not a preceding read that is still in flight.
             row.RetireRead();
-            row.ShowCapture(value, "Captured", capture.Frame);
+            ShowWatchCapture(row, value, "Captured", capture.Frame, recordValue);
         }
         if (pin && !row.IsPinned)
         {
@@ -437,7 +439,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         {
             if (result is { Kind: OwnedDebuggerWatchValueKind.Value } value)
             {
-                row.ShowCapture(value.Text, mode == DebuggerWatchEvaluationMode.Explicit ? "Evaluated" : "Stored", context.Frame);
+                ShowWatchCapture(row, value.Text, mode == DebuggerWatchEvaluationMode.Explicit ? "Evaluated" : "Stored", context.Frame);
             }
             else
             {
@@ -456,6 +458,14 @@ public sealed partial class OwnedScriptDebuggerViewModel
         !_closing && _phase == Phase.Paused &&
         (SelectedFrame ?? ActiveFrame) is { HasVerifiedLocalScope: true } frame && frame.StopId == StopId && _invocation is { } invocation
             ? new(invocation, frame, _watchFrameRevision) : null;
+
+    private void ShowWatchCapture(WatchRow row, string value, string source, Frame frame, bool recordValue = true)
+    {
+        if (recordValue)
+            row.History.Record(_launchGeneration, frame.StopId, frame.Index, $"#{frame.Index}  {frame.Location}", source,
+                value, CaptureCurrentDebuggerSnapshot());
+        row.ShowCapture(value, source, frame);
+    }
 
     private WatchRow? SelectedWatchForCapture => !_closing && IsWatchPaneOpen && !IsEditingWatch &&
         SelectedWatch is { } row && Watches.Contains(row) ? row : null;
@@ -522,6 +532,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
         internal long Version { get; private set; }
         internal CancellationTokenSource? PassiveRead { get; set; }
         internal long DisplayRevision { get; private set; }
+        internal DebuggerWatchHistory History { get; } = new();
 
         internal WatchValueCapture? CaptureValue(long frameRevision) => _currentCapture is { } current
             ? new(this, frameRevision, DisplayRevision, "Captured Watch Value", Expression, $"{_state} in {_captureFrame}", current, null)
@@ -538,6 +549,7 @@ public sealed partial class OwnedScriptDebuggerViewModel
             RetireRead();
             Expression = expression;
             _lastCapture = _captureFrame = null;
+            History.Clear();
             ShowUnavailable(IsEnabled ? "Reading..." : "Disabled");
             OnPropertyChanged(nameof(Expression));
         }

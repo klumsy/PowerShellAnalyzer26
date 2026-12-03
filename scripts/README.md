@@ -55,6 +55,7 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 - `99e-Edit-Script-Locals-Demo.ps1`: set the marked top-level breakpoint and press **F5**. Edit `retryCount`, `retryDelay`, or `startedAt` with **Locals > View Value > Set Value**, then Continue to see the updated fields in the pipeline output.
 - `99g-Debugger-Caller-History-Demo.ps1`: break on the marked line and continue through both stops. Open **Stop History**, pick `Invoke-RelaySurvey` in **Frame** for Stop 1, and set the baseline. Select Stop 2 and its caller again to see its reading change from 12 to 34, while the executing function's reading stays at 90.
 - `99h-Owned-Named-Breakpoints-Demo.ps1`: add the listed command or variable rules with **Current saved script only** selected. Start the **Owned Script Debugger**, review the optional condition, and choose **Hits** at the `Write-Output` command or second write to `reading`. The workbench retains its own breakpoint counts.
+- `99i-Watch-Value-History-Demo.ps1`: add `$relay.Status` to Watch, break at the first update, and Step Over twice. Open **Value History** from the Watch row to compare **Queued**, **Calibrating**, and **Nominal**. You can reopen the history after continuing.
 
 Recommended first file:
 

@@ -191,8 +191,8 @@ public sealed partial class MainWindowViewModel
         }
 
         var context = WatchContext.Capture(runspace);
-        entry = CreateCapturedWatch(expression, local.TypeName,
-            local.VariableInfo.IsTypeOnly ? $"<{local.TypeName}>" : local.DisplayValue, context);
+        entry = CreateCapturedWatch(runspace, expression, local.TypeName,
+            local.VariableInfo.IsTypeOnly ? $"<{local.TypeName}>" : local.DisplayValue, context, recordValue: !local.VariableInfo.IsTypeOnly);
         runspace.WatchEntries.Add(entry);
         if (runspace.EditingWatchEntry is null)
         {
@@ -201,7 +201,8 @@ public sealed partial class MainWindowViewModel
         SetWatchStatus(runspace, $"Added {expression} to Watch from Locals.");
     }
 
-    private static DebuggerWatchEntryViewModel CreateCapturedWatch(string expression, string typeName, string value, WatchContext context)
+    private static DebuggerWatchEntryViewModel CreateCapturedWatch(RunspaceTabViewModel runspace, string expression,
+        string typeName, string value, WatchContext context, bool recordValue = true)
     {
         // Seed with display text only. The ordinary Watch refresh owns all later reads.
         var entry = new DebuggerWatchEntryViewModel(expression)
@@ -218,6 +219,7 @@ public sealed partial class MainWindowViewModel
             CanEvaluateInRunspace = false
         };
         entry.RememberCapture();
+        if (recordValue) RecordWatchCapture(runspace, entry, context, "Captured");
         return entry;
     }
 
@@ -412,7 +414,7 @@ public sealed partial class MainWindowViewModel
             result = result with { DisplayValue = string.Join(", ", result.OutputObjects.Select(_objectDisplayTextService.DescribeIdentity)) };
         }
 
-        ApplyWatchResult(runspace, request.Entry, result, context);
+        ApplyWatchResult(runspace, request.Entry, result, context, mode);
         if (ReferenceEquals(runspace.SelectedWatchEntry, request.Entry) &&
             runspace.SelectedInspectorTarget is { SourceKind: "Watch" } inspected &&
             inspected.DetailText == request.Expression)

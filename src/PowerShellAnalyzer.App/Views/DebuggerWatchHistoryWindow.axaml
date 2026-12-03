@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.DebuggerWatchHistoryWindow"
+        Title="Watch Value History" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Width="690" Height="440" MinWidth="510" MinHeight="360"
+        RequestedThemeVariant="Dark" Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Background" Value="#1C2836"/>
+      <Setter Property="Foreground" Value="#B6C9DD"/>
+      <Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Padding" Value="7,0"/>
+    </Style>
+    <Style Selector="TextBlock#CellTextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="Margin" Value="7,0"/>
+    </Style>
+    <Style Selector="TextBox.history-value">
+      <Setter Property="FontFamily" Value="Cascadia Code, Menlo, Monaco, Consolas, monospace"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="7,4"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,1.2*,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
+    <StackPanel Spacing="2">
+      <TextBlock Text="DEBUGGER / WATCH HISTORY" FontSize="10" FontWeight="SemiBold" Foreground="#9CD2FA"/>
+      <TextBlock x:Name="WatchHistoryExpression" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                 FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"/>
+      <TextBlock x:Name="WatchHistoryCoverage" FontSize="11" Foreground="#B6C9DD" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Border Grid.Row="1" BorderBrush="#304053" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <DataGrid x:Name="WatchHistoryGrid" Classes="compact-grid" IsReadOnly="True" AutoGenerateColumns="False"
+                SelectionMode="Single" HeadersVisibility="Column" CanUserSortColumns="False"
+                ClipboardCopyMode="None" RowHeight="25" SelectionChanged="OnSelectionChanged"
+                AutomationProperties.Name="Watch captures, newest first">
+        <DataGrid.Columns>
+          <DataGridTextColumn x:DataType="vm:DebuggerWatchHistoryRow" Header="Point" Width="116" Binding="{Binding Point}"/>
+          <DataGridTextColumn x:DataType="vm:DebuggerWatchHistoryRow" Header="Frame" Width="1.4*" MinWidth="135" Binding="{Binding Frame}"/>
+          <DataGridTextColumn x:DataType="vm:DebuggerWatchHistoryRow" Header="Source" Width="82" Binding="{Binding Source}"/>
+          <DataGridTextColumn x:DataType="vm:DebuggerWatchHistoryRow" Header="Value" Width="*" MinWidth="105" Binding="{Binding ValuePreview}"/>
+        </DataGrid.Columns>
+      </DataGrid>
+    </Border>
+    <Grid Grid.Row="2" x:Name="HistoryDetails">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="0"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Grid x:Name="HistoryBaselinePanel" IsVisible="False" RowDefinitions="Auto,Auto,*" RowSpacing="3">
+        <TextBlock Text="BASELINE" FontSize="10" FontWeight="SemiBold" Foreground="#F5CF94"/>
+        <TextBlock x:Name="HistoryBaselineLabel" Grid.Row="1" FontSize="11" TextTrimming="CharacterEllipsis"/>
+        <TextBox x:Name="HistoryBaselineValue" Grid.Row="2" Classes="workbench-input history-value" IsReadOnly="True" AcceptsReturn="True"
+                 TextWrapping="Wrap" AutomationProperties.Name="Baseline captured Watch value"/>
+      </Grid>
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*" RowSpacing="3">
+        <TextBlock Text="SELECTED CAPTURE" FontSize="10" FontWeight="SemiBold" Foreground="#88DDD5"/>
+        <TextBlock x:Name="HistorySelectedLabel" Grid.Row="1" FontSize="11" TextTrimming="CharacterEllipsis"/>
+        <TextBox x:Name="HistorySelectedValue" Grid.Row="2" Classes="workbench-input history-value" IsReadOnly="True" AcceptsReturn="True"
+                 TextWrapping="Wrap" AutomationProperties.Name="Selected captured Watch value"/>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button x:Name="HistorySetBaseline" Classes="workbench toolbar" Content="Set Baseline" Click="OnSetBaselineClick"/>
+        <Button x:Name="HistoryClearBaseline" Classes="workbench toolbar" Content="Clear Baseline" IsVisible="False" Click="OnClearBaselineClick"/>
+        <Button x:Name="HistoryCopyValue" Classes="workbench toolbar" Content="Copy Value" Click="OnCopyClick"/>
+      </StackPanel>
+      <Button Grid.Column="1" x:Name="HistoryClose" Classes="workbench toolbar" Content="Close" IsCancel="True" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

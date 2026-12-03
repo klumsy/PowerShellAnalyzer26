@@ -23,6 +23,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
 
             WatchRequestVersion++;
             _lastCapture = null;
+            History.Clear();
             _retainedDisplayState = null;
             SetProperty(ref _expression, value);
             OnPropertyChanged(nameof(ExpressionPreview));
@@ -33,6 +34,7 @@ public sealed class DebuggerWatchEntryViewModel : ViewModelBase
     internal long WatchRequestVersion { get; set; }
     internal DebugStopInfo? ValueDebuggerStop { get; set; }
     internal HashSet<CancellationTokenSource> ActiveWatchEvaluations { get; } = [];
+    internal DebuggerWatchHistory History { get; } = new();
 
     private WatchCapture? _lastCapture;
     private DebuggerWatchEvaluationState? _retainedDisplayState;

@@ -33,6 +33,7 @@ public sealed class DebuggerWatchCopyUiTests
         Assert.Contains("Station not available", entry.DisplayValue, StringComparison.Ordinal);
         var menu = await OpenMenuAsync(grid, "WatchRowActionsButton", entry, window);
         Assert.False(FindAction(menu, "CopyWatchValueAction").IsEffectivelyEnabled);
+        Assert.False(FindAction(menu, "WatchHistoryAction").IsEffectivelyEnabled);
         var viewAction = FindAction(menu, "ViewWatchValueAction");
         Assert.Equal("View Error", viewAction.Header);
         ClickMenu(viewAction);

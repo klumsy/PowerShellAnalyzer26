@@ -604,6 +604,7 @@
                               <MenuItem Name="ToggleWatchEnabledAction" Header="Disable Watch" Click="OnToggleWatchEnabledClick"/>
                               <Separator/>
                               <MenuItem Name="ViewWatchValueAction" Header="View Value" Click="OnViewWatchValueClick"/>
+                              <MenuItem Name="WatchHistoryAction" Header="Value History..." Click="OnWatchHistoryClick"/>
                               <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
                               <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
                               <Separator/>
@@ -680,6 +681,7 @@
                           <MenuItem Name="PinWatchAction" Header="Unpin Watch"/>
                           <Separator/>
                           <MenuItem Name="ViewWatchValueAction" Header="View Value" Click="OnViewWatchValueClick"/>
+                          <MenuItem Name="WatchHistoryAction" Header="Value History..." Click="OnWatchHistoryClick"/>
                           <MenuItem Name="CopyWatchValueAction" Header="Copy Value" Click="OnCopyWatchMenuClick"/>
                           <MenuItem Name="CopyWatchDetailsAction" Header="Copy Watch Details" Click="OnCopyWatchMenuClick"/>
                           <Separator/>

@@ -85,6 +85,23 @@ public partial class DebuggerToolView
         }, DispatcherPriority.Background);
     }
 
+    private void OnWatchHistoryClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem item || GetCurrentWatchMenu(item) is not { } opened ||
+            opened.Entry.Expression != opened.Capture.Expression) return;
+
+        var list = opened.Button.Name == "PinnedWatchActionsButton" ? (Control)PinnedWatchList : WatchList;
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (_openWatchActions is not null || !IsCurrentWatchList(list, opened.Runspace, opened.Entry) ||
+                opened.Entry.Expression != opened.Capture.Expression || opened.Runspace.WatchContextVersion != opened.ContextVersion ||
+                TopLevel.GetTopLevel(this) is not Window { IsVisible: true } owner ||
+                opened.Entry.History.Capture(opened.Entry.Expression) is not { } history) return;
+            await new DebuggerWatchHistoryWindow(history).ShowDialog(owner);
+            if (IsCurrentWatchList(list, opened.Runspace, opened.Entry)) list.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Background);
+    }
+
     private bool ShowWatchValue(WatchValuePresentation presentation)
     {
         if (_watchValue is not null || !IsCurrentWatchValue(presentation) ||

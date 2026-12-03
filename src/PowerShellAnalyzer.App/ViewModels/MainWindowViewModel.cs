@@ -1583,7 +1583,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RunspaceTabViewModel runspace,
         DebuggerWatchEntryViewModel existing,
         DebuggerWatchResult result,
-        WatchContext context)
+        WatchContext context,
+        DebuggerWatchEvaluationMode mode = DebuggerWatchEvaluationMode.Explicit)
     {
         if (result.WasCanceled)
         {
@@ -1639,6 +1640,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (result.Errors.Count == 0)
         {
             existing.RememberCapture();
+            if (existing.EvaluationState == DebuggerWatchEvaluationState.Ready)
+                RecordWatchCapture(runspace, existing, context, mode == DebuggerWatchEvaluationMode.Explicit ? "Evaluated" : "Stored");
+        }
+    }
+
+    private static void RecordWatchCapture(RunspaceTabViewModel runspace, DebuggerWatchEntryViewModel entry, WatchContext context, string mode)
+    {
+        if (context.Source == DebuggerWatchEvaluationSource.DebuggerFrame && context.IsCurrent(runspace))
+        {
+            var frame = runspace.SelectedCallStackFrame;
+            var location = frame?.Index == context.FrameIndex ? frame.Location : context.FrameDisplay;
+            entry.History.Record(runspace.ExecutionDeliveryId, context.StopId, context.FrameIndex, $"#{context.FrameIndex}  {location}",
+                mode, entry.DisplayValue, runspace.CaptureCurrentDebuggerSnapshot());
         }
     }
 

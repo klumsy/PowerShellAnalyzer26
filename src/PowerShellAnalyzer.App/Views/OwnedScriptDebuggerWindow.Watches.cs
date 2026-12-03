@@ -302,6 +302,20 @@ public partial class OwnedScriptDebuggerWindow
                         }
                     }, DispatcherPriority.Background));
                 }
+                if (item is OwnedScriptDebuggerViewModel.WatchRow { History.HasCaptures: true } historyRow)
+                {
+                    var expression = historyRow.Expression;
+                    AddAction("Value History...", () => Dispatcher.UIThread.Post(async () =>
+                    {
+                        if (!IsVisible || grid.ContextMenu is not null || !grid.IsEffectivelyVisible ||
+                            !ReferenceEquals(_debuggerOwner, owner) || !ReferenceEquals(owner.SelectedWatch, historyRow) ||
+                            !ReferenceEquals(grid.SelectedItem, historyRow) || owner.IsEditingWatch || historyRow.Expression != expression ||
+                            historyRow.History.Capture(expression) is not { } history) return;
+                        await new DebuggerWatchHistoryWindow(history).ShowDialog(this);
+                        if (IsVisible && ReferenceEquals(_debuggerOwner, owner) && ReferenceEquals(owner.SelectedWatch, historyRow) &&
+                            grid.IsEffectivelyVisible) grid.Focus(NavigationMethod.Tab);
+                    }, DispatcherPriority.Background));
+                }
                 AddAction("Edit Expression (F2)", () => Dispatcher.UIThread.Post(() =>
                 {
                     if (ReferenceEquals(_debuggerOwner, owner) && owner.IsWatchPaneOpen && ReferenceEquals(owner.SelectedWatch, item))

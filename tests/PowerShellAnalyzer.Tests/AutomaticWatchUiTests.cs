@@ -3,6 +3,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -66,6 +67,39 @@ public sealed class AutomaticWatchUiTests
         await UiTestHost.WaitForAsync(() => pinned.IsEffectivelyVisible && pinned.GetVisualDescendants().OfType<TextBlock>()
             .Any(block => block is { IsEffectivelyVisible: true, Text: "34" }));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debugger-pinned-literal-array-watch.png", shell.ContentRoot)));
+
+        var stop = runspace.CurrentDebuggerStop;
+        var transcript = runspace.TranscriptBlocks.Count;
+        runspace.SelectedWatchEntry = first;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(pinned.SelectedItem, first));
+        var pinAction = pinned.GetVisualDescendants().OfType<Button>().Single(button =>
+            button.Name == "PinnedWatchActionsButton" && ReferenceEquals(button.DataContext, first));
+        var menu = Assert.IsType<MenuFlyout>(pinAction.Flyout);
+        menu.ShowAt(pinAction);
+        await UiTestHost.WaitForAsync(() => menu.IsOpen);
+        var historyAction = menu.Items.OfType<MenuItem>().Single(item => item.Name == "WatchHistoryAction");
+        Assert.True(historyAction.IsEffectivelyEnabled);
+        historyAction.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        // Directly raising the menu event does not dismiss the presenter as a click does.
+        menu.Hide();
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<DebuggerWatchHistoryWindow>().Any(dialog => dialog.IsVisible));
+        var history = Assert.Single(window.OwnedWindows.OfType<DebuggerWatchHistoryWindow>());
+        history.Width = history.MinWidth;
+        var historyGrid = history.FindControl<DataGrid>("WatchHistoryGrid")!;
+        Assert.Equal(["34", "12"], historyGrid.ItemsSource.Cast<DebuggerWatchHistoryRow>().Select(row => row.Value));
+        Assert.All(historyGrid.ItemsSource.Cast<DebuggerWatchHistoryRow>(), row => Assert.Equal("Stored", row.Source));
+        historyGrid.SelectedIndex = 1;
+        history.FindControl<Button>("HistorySetBaseline")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        historyGrid.SelectedIndex = 0;
+        Assert.Equal("12", history.FindControl<TextBox>("HistoryBaselineValue")!.Text);
+        Assert.Equal("34", history.FindControl<TextBox>("HistorySelectedValue")!.Text);
+        history.FindControl<Button>("HistoryCopyValue")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("34", await window.Clipboard!.TryGetTextAsync());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(history, "debugger-watch-history-compare.png", shell.ContentRoot)));
+        history.Close();
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(transcript, runspace.TranscriptBlocks.Count);
+        Assert.False(computed.History.HasCaptures);
 
         Press(Key.F5, PhysicalKey.F5, RawInputModifiers.Shift);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.IsDebuggerStopped);

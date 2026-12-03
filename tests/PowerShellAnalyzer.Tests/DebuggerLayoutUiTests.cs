@@ -129,8 +129,9 @@ public sealed class DebuggerLayoutUiTests
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var items = flyout.Items.OfType<MenuItem>().ToArray();
-            Assert.Equal(new[] { "Unpin Watch", "Refresh Watch", "Edit Watch", "Disable Watch", "View Value", "Copy Value", "Copy Watch Details", "Remove Watch" },
+            Assert.Equal(new[] { "Unpin Watch", "Refresh Watch", "Edit Watch", "Disable Watch", "View Value", "Value History...", "Copy Value", "Copy Watch Details", "Remove Watch" },
                 items.Select(item => Assert.IsType<string>(item.Header)));
+            Assert.False(Assert.Single(items, item => item.Name == "WatchHistoryAction").IsEffectivelyEnabled);
             Assert.Equal(2, flyout.Items.OfType<Separator>().Count());
             Assert.All(items, item => Assert.Same(entry, item.CommandParameter));
             flyout.Hide();

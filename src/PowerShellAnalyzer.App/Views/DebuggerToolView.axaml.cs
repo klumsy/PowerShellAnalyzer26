@@ -437,6 +437,7 @@ public partial class DebuggerToolView : UserControl
                 "RefreshWatchAction" => entry.IsEnabled,
                 "CopyWatchValueAction" => capture.Value is not null,
                 "ViewWatchValueAction" => capture.Value is not null || capture.Error is not null,
+                "WatchHistoryAction" => entry.History.HasCaptures,
                 _ => true
             };
             if (item.Name == "PinWatchAction")
