@@ -216,6 +216,7 @@ public partial class RunspaceWorkspaceView : UserControl
             AttachProviderSource(_trackedRunspace.ProviderTreeSource);
         }
 
+        RefreshResultHierarchyPath();
         SyncXmlSurface();
         SyncHtmlSurface();
         ResetHelpArticleScroll(force: true);
@@ -249,6 +250,11 @@ public partial class RunspaceWorkspaceView : UserControl
                 HelpSectionsButton.Flyout?.Hide();
         }
         UpdateResultsFindContext(e.PropertyName);
+        if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowHierarchicalResults)
+            or nameof(RunspaceTabViewModel.HierarchicalResultsTreeSource) or nameof(RunspaceTabViewModel.SelectedHierarchicalResultNode))
+        {
+            RefreshResultHierarchyPath();
+        }
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
         {
             CloseResultColumnChooser();

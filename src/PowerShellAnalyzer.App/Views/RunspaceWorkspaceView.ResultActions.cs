@@ -77,6 +77,13 @@ public partial class RunspaceWorkspaceView
 
     private async void OnResultRowKeyDown(object? sender, KeyEventArgs e)
     {
+        if (ReferenceEquals(sender, HierarchicalResultsTreeGrid) && e is { Key: Key.Up, KeyModifiers: KeyModifiers.Alt } &&
+            TryGoToHierarchyParent(e.Source))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (sender is TreeDataGrid childGrid && e is { Key: Key.Right, KeyModifiers: KeyModifiers.None } &&
             TryEnterResultChild(childGrid, e.Source as Control))
         {

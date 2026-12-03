@@ -1171,6 +1171,20 @@
             </Border>
             <!-- Keep Tab from the toolbar on the results grid before the summary action. -->
             <Panel Grid.Row="1" IsVisible="{Binding #ResultsFindSummarySlot.IsVisible}">
+              <Button x:Name="ResultHierarchyPathButton" Classes="workbench toolbar"
+                      IsVisible="False" MinWidth="0" MinHeight="20" Padding="4,1"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                      AutomationProperties.Name="Selected result path"
+                      AutomationProperties.HelpText="Open to go to an ancestor or copy the path. Alt+Up in the grid selects the parent."
+                      Click="OnResultHierarchyPathClick">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
+                  <PathIcon Data="{StaticResource ResultsHierarchyGlyph}" Width="11" Height="11"/>
+                  <TextBlock x:Name="ResultHierarchyPathText" Grid.Column="1" Classes="explorer-meta"
+                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                  <Path Grid.Column="2" Data="M0,0 L4,4 L8,0" Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1.25" VerticalAlignment="Center"/>
+                </Grid>
+              </Button>
               <Button x:Name="ResultFilterButton" Classes="workbench toolbar" Width="22" MinHeight="18" Height="18"
                       Margin="0,-3,25,-3" Padding="4,1" HorizontalAlignment="Right" VerticalAlignment="Center"
                       AutomationProperties.Name="Filter grouped results" ToolTip.Tip="Filter captured grouped rows"
