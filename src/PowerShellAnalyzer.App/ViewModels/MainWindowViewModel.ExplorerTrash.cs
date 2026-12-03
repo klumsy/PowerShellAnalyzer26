@@ -10,131 +10,225 @@ public sealed partial class MainWindowViewModel
     internal bool CanReviewExplorerTrash(FileExplorerItemViewModel item) =>
         _workspaceTrashService.IsSupported && CaptureExplorerRow(item) is not null;
 
-    internal async Task<ExplorerTrashReview?> ReviewExplorerTrashAsync(FileExplorerItemViewModel item)
+    internal Task<ExplorerTrashReview?> ReviewExplorerTrashAsync(FileExplorerItemViewModel item) => ReviewExplorerTrashAsync([item]);
+
+    internal async Task<ExplorerTrashReview?> ReviewExplorerTrashAsync(IReadOnlyList<FileExplorerItemViewModel> selected,
+        Func<bool>? selectionIsCurrent = null)
     {
-        const string stale = "The Explorer item or an affected tab changed. Open a new Trash review.";
+        const string stale = "The Explorer selection or an affected tab changed. Open a new Trash review.";
+        if (!_workspaceTrashService.IsSupported || selected.Count == 0) return null;
         var root = WorkspaceFolderPath;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var executionIntent = Interlocked.Read(ref _sourceRunIntent);
         var refresh = _explorerRefreshRevision;
-        if (!_workspaceTrashService.IsSupported || CaptureExplorerRow(item) is not { } row ||
-            GetMoveSegments(root, item.FullPath) is not { Length: > 0 } segments)
-            return null;
-        var scope = new ExplorerTrashScope(item.FullPath, item.IsDirectory);
-        if (GetBlocker() is { } blocker)
+        var items = selected.DistinctBy(item => item.FullPath, ExplorerPathComparer).ToArray();
+        var directories = items.Where(item => item.IsDirectory).Select(item => item.FullPath).ToHashSet(ExplorerPathComparer);
+        var checks = new List<Func<bool>>(items.Length);
+        var sources = new List<TrashSource>();
+        foreach (var item in items)
+        {
+            if (CaptureExplorerRow(item) is not { } row || GetMoveSegments(root, item.FullPath) is not { Length: > 0 } segments)
+                return null;
+            checks.Add(row.IsCurrent);
+            if (HasSelectedExplorerAncestor(root, item.FullPath, directories)) continue;
+            if (sources.Count == ExplorerTransferLimit)
+            {
+                StatusText = $"Move up to {ExplorerTransferLimit} top-level Explorer items to Trash at a time.";
+                return null;
+            }
+            sources.Add(new(new(item.FullPath, item.IsDirectory), segments, new(item.Name, row.RelativePath, item.IsDirectory)));
+        }
+
+        var scope = new ExplorerTrashScope(sources.Select(source => source.Path).ToArray());
+        if (!IsOriginCurrent()) return null;
+        if (GetBlocker(scope) is { } blocker)
         {
             StatusText = blocker;
             return null;
         }
 
-        WorkspaceTrashTicket ticket;
-        try { ticket = await _workspaceTrashService.InspectAsync(root, segments, item.IsDirectory); }
-        catch (Exception error) when (IsWorkspaceFileError(error))
+        var plan = new List<(TrashSource Source, WorkspaceTrashTicket Ticket)>(sources.Count);
+        foreach (var source in sources)
         {
-            if (IsOriginCurrent()) StatusText = $"Could not review {item.Name}: {error.Message}";
-            return null;
+            try
+            {
+                var ticket = await _workspaceTrashService.InspectAsync(root, source.Segments, source.Path.IsDirectory);
+                if (!IsOriginCurrent()) return null;
+                plan.Add((source, ticket));
+            }
+            catch (Exception error) when (IsWorkspaceFileError(error))
+            {
+                if (IsOriginCurrent()) StatusText = $"Could not review {source.Entry.RelativePath}: {error.Message}";
+                return null;
+            }
         }
-        if (!IsOriginCurrent()) return null;
 
-        var reviewedTabs = AffectedTabs();
+        var reviewedTabs = AffectedTabs(scope);
         var visibleTabs = reviewedTabs.Select(tab => new ExplorerTrashReview.OpenTab(
             Path.GetRelativePath(root, tab.Document.SourcePath!), tab.Document.IsDirty ? "Unsaved edits" : "Open")).ToArray();
-        return new(item.Name, row.RelativePath, item.IsDirectory, visibleTabs, ApplyAsync);
+        var applied = false;
+        return new(sources.Select(source => source.Entry).ToArray(), visibleTabs, ApplyAsync);
 
-        async Task<string?> ApplyAsync()
+        async Task<string?> ApplyAsync(CancellationToken token)
         {
-            if (!IsOriginCurrent() || !reviewedTabs.SequenceEqual(AffectedTabs())) return stale;
-            if (GetBlocker() is { } reason) return reason;
+            if (applied) return "This Trash review was already used. Open a new review.";
+            if (!ReviewIsCurrent()) return stale + " Nothing was moved.";
+            applied = true;
+            if (GetBlocker(scope) is { } reason) return reason;
 
-            string? error = null;
+            string? issue = null;
+            var moved = new List<TrashPath>(plan.Count);
             await RunDocumentFileOperationAsync(async () =>
             {
                 _activeExplorerTrash = scope;
-                var fallback = SelectionFallback();
-                var selectionRevision = _fileExplorerSelectionRevision;
-                if (_pendingExplorerFileOpen is { } pending && scope.Contains(pending.Item.FullPath))
-                    _pendingExplorerFileOpen = null;
+                var selection = _fileExplorerSelectionRevision;
+                var selectedPath = SelectedFileExplorerItem?.FullPath;
+                var subject = string.Empty;
                 try
                 {
-                    try { await _workspaceTrashService.MoveAsync(ticket); }
-                    catch (Exception failure) when (IsWorkspaceFileError(failure))
+                    // Check the entire set before the first native move. Each native recycle also rechecks its own ticket.
+                    foreach (var (source, ticket) in plan)
                     {
-                        error = $"Could not move {item.Name} to Trash. {failure.Message}";
-                        return;
+                        subject = source.Entry.RelativePath;
+                        token.ThrowIfCancellationRequested();
+                        if (!ReviewIsCurrent()) { issue = stale; return; }
+                        await _workspaceTrashService.ValidateAsync(ticket, token);
                     }
-
-                    if (_isDisposing) return;
-                    foreach (var tab in AffectedTabs())
+                    foreach (var (source, ticket) in plan)
                     {
-                        tab.Document.KeepOpen();
-                        tab.Document.DiskState = OpenDocumentDiskState.Missing;
-                        if (_openDiskDocuments.TryGetValue(tab.Document, out var watcher)) QueueOpenDiskCheck(watcher);
-                    }
-                    if (_explorerTransfer is { } transfer && transfer.Sources.Any(source => scope.Contains(source.Item.FullPath)))
-                        ClearExplorerTransfer();
-
-                    if (workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath)
-                    {
-                        RefreshFileExplorerCommand.Cancel();
-                        ++_fileExplorerRevealRevision;
-                        await RefreshFileExplorerAsync(CancellationToken.None);
-                        if (selectionRevision == _fileExplorerSelectionRevision &&
-                            (SelectedFileExplorerItem is null || scope.Contains(SelectedFileExplorerItem.FullPath)) && fallback is not null &&
-                            EnumerateFileExplorerItems(FileExplorerItems).FirstOrDefault(candidate =>
-                                !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, fallback)) is { } surviving)
-                            SetFileExplorerSelection(surviving);
-                        StatusText = $"Moved {item.Name} to Trash." +
-                            (reviewedTabs.Length > 0 ? " Open tabs were kept. Use Save As to keep editing at a new path." : "");
+                        subject = source.Entry.RelativePath;
+                        token.ThrowIfCancellationRequested();
+                        if (!ReviewIsCurrent()) { issue = stale; break; }
+                        if (GetBlocker(scope, applying: true) is { } blocked) { issue = blocked; break; }
+                        if (_pendingExplorerFileOpen is { } pending && source.Path.Contains(pending.Item.FullPath))
+                            _pendingExplorerFileOpen = null;
+                        StatusText = $"Moving {moved.Count + 1} of {plan.Count} to Trash: {subject}";
+                        await _workspaceTrashService.MoveAsync(ticket, token);
+                        // Reconcile a successful native move even if Stop was requested while it was in flight.
+                        moved.Add(source.Path);
+                        if (_isDisposing) break;
+                        foreach (var document in Documents.Where(tab => tab.SourcePath is { } path && source.Path.Contains(path)))
+                        {
+                            document.KeepOpen();
+                            document.DiskState = OpenDocumentDiskState.Missing;
+                            if (_openDiskDocuments.TryGetValue(document, out var watcher)) QueueOpenDiskCheck(watcher);
+                        }
                     }
                 }
-                finally { _activeExplorerTrash = null; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { issue = "Move to Trash stopped."; }
+                catch (Exception failure) when (IsWorkspaceFileError(failure))
+                {
+                    issue = $"Could not move {subject} to Trash. {failure.Message}";
+                }
+                finally
+                {
+                    try
+                    {
+                        if (!_isDisposing && moved.Count != 0)
+                        {
+                            var actual = new ExplorerTrashScope(moved.ToArray());
+                            if (_explorerTransfer is { } transfer && transfer.Sources.Any(source => moved.Any(path =>
+                                path.Contains(source.Item.FullPath) || source.Item.IsDirectory && GetMoveSegments(source.Item.FullPath, path.Path) is not null)))
+                                ClearExplorerTransfer();
+
+                            if (IsWorkspaceCurrent())
+                            {
+                                var fallback = selectedPath is not null && actual.Contains(selectedPath)
+                                    ? TrashSelectionFallback(root, selectedPath, actual) : null;
+                                RefreshFileExplorerCommand.Cancel();
+                                ++_fileExplorerRevealRevision;
+                                await RefreshFileExplorerAsync(CancellationToken.None);
+                                if (selection == _fileExplorerSelectionRevision && fallback is not null &&
+                                    (SelectedFileExplorerItem is null || actual.Contains(SelectedFileExplorerItem.FullPath)) &&
+                                    EnumerateFileExplorerItems(FileExplorerItems).FirstOrDefault(candidate =>
+                                        !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, fallback)) is { } surviving)
+                                    SetFileExplorerSelection(surviving);
+                            }
+                        }
+                    }
+                    finally { _activeExplorerTrash = null; }
+                }
             });
-            return error;
+
+            if (moved.Count == 0)
+            {
+                var failureMessage = (issue ?? "The Trash review is no longer available.") + " Nothing was moved.";
+                if (IsWorkspaceCurrent()) StatusText = failureMessage;
+                return failureMessage;
+            }
+            var summary = moved.Count == plan.Count
+                ? plan.Count == 1 ? $"Moved {plan[0].Source.Entry.Name} to Trash." : $"Moved {moved.Count} items to Trash."
+                : $"Moved {moved.Count} of {plan.Count} items to Trash. {issue} Remaining items were not moved.";
+            if (reviewedTabs.Length > 0)
+                summary += " Open tabs were kept. Use Save As for drafts whose files were moved.";
+            if (!_isDisposing && IsWorkspaceCurrent()) StatusText = summary;
+            return moved.Count == plan.Count ? null : summary;
         }
 
-        bool IsOriginCurrent() => row.IsCurrent() && refresh == _explorerRefreshRevision &&
-            workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath &&
-            executionIntent == Interlocked.Read(ref _sourceRunIntent);
-
-        string? GetBlocker()
-        {
-            if (_documentFileOperationInProgress || NewRunspaceCommand.IsRunning || ToggleBreakpointCommand.IsRunning)
-                return "Finish the current file action before moving an item to Trash.";
-            if (Runspaces.Any(runspace => runspace.IsBusy || runspace.IsDebuggerStopped) ||
-                OwnedScriptDebugger is { CanReplace: false } debugger && scope.Contains(debugger.SourcePath))
-                return "Stop the active script or debugger before moving this item to Trash.";
-            return null;
-        }
-
-        TrashTabWitness[] AffectedTabs() => Documents.Where(document => document.SourcePath is { } path && scope.Contains(path))
-            .Select(document => new TrashTabWitness(document, document.SourcePathRevision, document.TextRevision, document.IsDirty)).ToArray();
-
-        string? SelectionFallback()
-        {
-            if (SelectedFileExplorerItem is not { } selected || !scope.Contains(selected.FullPath)) return null;
-            if (FindSiblings(root, segments[..^1]) is not { } siblings) return null;
-            var index = siblings.IndexOf(item);
-            if (index < 0) return null;
-            var neighbor = siblings.Skip(index + 1).FirstOrDefault(candidate => !candidate.IsPlaceholder) ??
-                siblings.Take(index).LastOrDefault(candidate => !candidate.IsPlaceholder);
-            return neighbor?.FullPath ?? (segments.Length > 1 ? Path.GetDirectoryName(item.FullPath) : null);
-        }
+        bool IsWorkspaceCurrent() => !_isDisposing && workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && root == WorkspaceFolderPath;
+        bool IsOriginCurrent() => IsWorkspaceCurrent() && refresh == _explorerRefreshRevision &&
+            executionIntent == Interlocked.Read(ref _sourceRunIntent) && selectionIsCurrent?.Invoke() != false && checks.All(check => check());
+        bool ReviewIsCurrent() => IsOriginCurrent() && reviewedTabs.SequenceEqual(AffectedTabs(scope));
     }
 
-    private sealed record ExplorerTrashScope(string Path, bool IsDirectory)
+    private string? GetBlocker(ExplorerTrashScope scope, bool applying = false)
+    {
+        if (!applying && _documentFileOperationInProgress || NewRunspaceCommand.IsRunning || ToggleBreakpointCommand.IsRunning)
+            return "Finish the current file action before moving items to Trash.";
+        if (Runspaces.Any(runspace => runspace.IsBusy || runspace.IsDebuggerStopped) ||
+            OwnedScriptDebugger is { CanReplace: false } debugger && scope.Contains(debugger.SourcePath))
+            return "Stop the active script or debugger before moving items to Trash.";
+        return null;
+    }
+
+    private TrashTabWitness[] AffectedTabs(ExplorerTrashScope scope) => Documents
+        .Where(document => document.SourcePath is { } path && scope.Contains(path))
+        .Select(document => new TrashTabWitness(document, document.SourcePathRevision, document.TextRevision, document.IsDirty)).ToArray();
+
+    private string? TrashSelectionFallback(string root, string selectedPath, ExplorerTrashScope moved)
+    {
+        for (var path = selectedPath; GetMoveSegments(root, path) is { Length: > 0 } segments; path = Path.GetDirectoryName(path)!)
+        {
+            if (!moved.Contains(path)) return path;
+            if (FindSiblings(root, segments[..^1]) is not { } siblings) continue;
+            var index = siblings.ToList().FindIndex(row => PathsEqual(row.FullPath, path));
+            if (index < 0) continue;
+            bool Survives(FileExplorerItemViewModel row) => !row.IsPlaceholder && !moved.Contains(row.FullPath);
+            var neighbor = siblings.Skip(index + 1).FirstOrDefault(Survives) ?? siblings.Take(index).LastOrDefault(Survives);
+            if (neighbor is not null) return neighbor.FullPath;
+        }
+        return null;
+    }
+
+    private sealed record ExplorerTrashScope(TrashPath[] Paths)
+    {
+        internal bool Contains(string path) => Paths.Any(entry => entry.Contains(path));
+    }
+
+    private sealed record TrashPath(string Path, bool IsDirectory)
     {
         internal bool Contains(string path) => PathsEqual(Path, path) || IsDirectory && GetMoveSegments(Path, path) is not null;
     }
 
+    private sealed record TrashSource(TrashPath Path, string[] Segments, ExplorerTrashReview.ReviewedEntry Entry);
     private sealed record TrashTabWitness(DocumentTabViewModel Document, long PathRevision, long TextRevision, bool IsDirty);
 }
 
-public sealed record ExplorerTrashReview(string Name, string RelativePath, bool IsDirectory,
-    IReadOnlyList<ExplorerTrashReview.OpenTab> Tabs, Func<Task<string?>> Apply)
+public sealed record ExplorerTrashReview(IReadOnlyList<ExplorerTrashReview.ReviewedEntry> Entries,
+    IReadOnlyList<ExplorerTrashReview.OpenTab> Tabs, Func<CancellationToken, Task<string?>> Apply)
 {
-    public string Description => IsDirectory
-        ? "Move this folder and its contents to the operating system's Trash."
+    public bool IsBatch => Entries.Count > 1;
+    public string Name => Entries[0].Name;
+    public string RelativePath => Entries[0].RelativePath;
+    public bool IsDirectory => Entries[0].IsDirectory;
+    public string Title => IsBatch ? $"Move {Entries.Count} items to Trash?" : "Move to Trash?";
+    public string Description => IsBatch ? "Move the reviewed files and folders to the operating system's Trash."
+        : IsDirectory ? "Move this folder and its contents to the operating system's Trash."
         : "Move this file to the operating system's Trash.";
     public bool HasTabs => Tabs.Count > 0;
+    public sealed record ReviewedEntry(string Name, string RelativePath, bool IsDirectory)
+    {
+        public string Kind => IsDirectory ? "Folder" : "File";
+    }
     public sealed record OpenTab(string Path, string State);
 }

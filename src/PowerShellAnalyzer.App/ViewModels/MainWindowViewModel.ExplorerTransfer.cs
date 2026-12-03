@@ -40,7 +40,7 @@ public sealed partial class MainWindowViewModel
         foreach (var item in items)
         {
             if (CaptureExplorerTransferSource(item) is not { } source) return false;
-            if (HasSelectedAncestor(item.FullPath)) continue;
+            if (HasSelectedExplorerAncestor(WorkspaceFolderPath, item.FullPath, directories)) continue;
             if (sources.Count == ExplorerTransferLimit)
             {
                 StatusText = $"{(cut ? "Cut" : "Copy")} up to {ExplorerTransferLimit} top-level Explorer items at a time.";
@@ -53,14 +53,14 @@ public sealed partial class MainWindowViewModel
         StatusText = cut ? $"Cut {count}. Paste into a workspace folder to move {(sources.Count == 1 ? "it" : "them")}."
             : $"Copied {count} for pasting saved bytes inside this workspace.";
         return true;
+    }
 
-        bool HasSelectedAncestor(string path)
-        {
-            for (var parent = Path.GetDirectoryName(path); parent is not null &&
-                !ExplorerPathComparer.Equals(parent, WorkspaceFolderPath); parent = Path.GetDirectoryName(parent))
-                if (directories.Contains(parent)) return true;
-            return false;
-        }
+    private static bool HasSelectedExplorerAncestor(string root, string path, IReadOnlySet<string> directories)
+    {
+        for (var parent = Path.GetDirectoryName(path); parent is not null && !ExplorerPathComparer.Equals(parent, root);
+            parent = Path.GetDirectoryName(parent))
+            if (directories.Contains(parent)) return true;
+        return false;
     }
 
     private ExplorerTransferSource? CaptureExplorerTransferSource(FileExplorerItemViewModel item) =>

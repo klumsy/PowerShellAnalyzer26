@@ -46,8 +46,10 @@ public sealed class WorkspaceTrashTests
             var service = new WorkspaceTrashService();
             Assert.SkipUnless(service.IsSupported, "This platform has no supported native Trash.");
             var ticket = await service.InspectAsync(folder.FullName, [name], false, token);
+            await service.ValidateAsync(ticket, token);
             File.Move(path, preserved);
             await File.WriteAllTextAsync(path, "'new'", token);
+            await Assert.ThrowsAsync<IOException>(() => service.ValidateAsync(ticket, token));
             var wasCalled = false;
             var error = Assert.Throws<IOException>(() => WorkspaceEntryMutation.RecycleTrashEntry(ticket, token, _ => wasCalled = true));
             Assert.Contains("changed", error.Message, StringComparison.OrdinalIgnoreCase);

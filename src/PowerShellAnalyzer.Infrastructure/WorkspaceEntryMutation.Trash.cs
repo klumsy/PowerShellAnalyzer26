@@ -14,7 +14,13 @@ internal static partial class WorkspaceEntryMutation
         return WithTrashIdentity(root, segments, directory, token, (_, stamp) => new TrashTicket(root, segments, directory, stamp));
     }
 
-    internal static void RecycleTrashEntry(WorkspaceTrashTicket ticket, CancellationToken token, Action<string> recycle)
+    internal static void ValidateTrashEntry(WorkspaceTrashTicket ticket, CancellationToken token) =>
+        WithValidatedTrashTicket(ticket, token, static _ => { });
+
+    internal static void RecycleTrashEntry(WorkspaceTrashTicket ticket, CancellationToken token, Action<string> recycle) =>
+        WithValidatedTrashTicket(ticket, token, recycle);
+
+    private static void WithValidatedTrashTicket(WorkspaceTrashTicket ticket, CancellationToken token, Action<string> action)
     {
         if (ticket is not TrashTicket item) throw new ArgumentException("This item was not reviewed for Trash.");
         WithTrashIdentity(item.Root, item.Segments, item.IsDirectory, token, (path, current) =>
@@ -22,7 +28,7 @@ internal static partial class WorkspaceEntryMutation
             if (!Equals(current, item.Stamp)) throw new IOException("The item or its folder changed. Reopen the Trash review.");
             token.ThrowIfCancellationRequested();
             // A system recycle API must receive the original path so the OS can restore it there.
-            recycle(path);
+            action(path);
             return true;
         });
     }

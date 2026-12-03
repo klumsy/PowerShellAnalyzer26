@@ -17,6 +17,9 @@ public sealed class WorkspaceTrashService : IWorkspaceTrashService
             WorkspaceEntryMutation.InspectTrashEntry(workspace, components, directory, cancellationToken), cancellationToken);
     }
 
+    public Task ValidateAsync(WorkspaceTrashTicket ticket, CancellationToken cancellationToken = default) =>
+        Task.Run(() => WorkspaceEntryMutation.ValidateTrashEntry(ticket, cancellationToken), cancellationToken);
+
     public Task MoveAsync(WorkspaceTrashTicket ticket, CancellationToken cancellationToken = default) =>
         OperatingSystem.IsWindows()
             ? RunOnWindowsStaAsync(() => Move(ticket, cancellationToken))

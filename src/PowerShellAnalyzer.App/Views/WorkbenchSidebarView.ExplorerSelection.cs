@@ -108,6 +108,15 @@ public partial class WorkbenchSidebarView
         if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift })
             return e.Handled = OpenExplorerRowMenu(row, item, owner, fromPointer: false);
 
+        if (e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers)
+        {
+            e.Handled = true;
+            if (owner.CanReviewExplorerTrash(item) && CaptureExplorerSelection(owner) is { } trash &&
+                TopLevel.GetTopLevel(this) is MainWindow trashOwner)
+                await trashOwner.ShowExplorerTrashAsync(trash.Items, trash.IsCurrent);
+            return true;
+        }
+
         var open = e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None };
         var stage = command && e.Key is Key.C or Key.X;
         var copyPath = e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or
@@ -126,8 +135,7 @@ public partial class WorkbenchSidebarView
             }
             return true;
         }
-        if (command && e.Key is Key.V or Key.Enter || e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } ||
-            e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers)
+        if (command && e.Key is Key.V or Key.Enter || e is { Key: Key.F2, KeyModifiers: KeyModifiers.None })
         {
             owner.StatusText = "Select one Explorer item for this action.";
             return e.Handled = true;
@@ -157,7 +165,18 @@ public partial class WorkbenchSidebarView
         {
             if (IsCurrent()) SidebarExplorerTree.SelectedItem = item;
         };
-        ShowExplorerRowMenu(row, menu, [open, StageAction(true), StageAction(false), CopyPathAction(false), CopyPathAction(true), new Separator(), clear]);
+        var trash = new MenuItem
+        {
+            Header = "Move Selected Items to Trash...", InputGesture = ExplorerTrashGesture,
+            IsEnabled = owner.CanReviewExplorerTrash(item)
+        };
+        trash.Click += async (_, _) =>
+        {
+            if (IsCurrent() && topLevel is MainWindow window)
+                await window.ShowExplorerTrashAsync(selection.Items, selection.IsCurrent);
+        };
+        ShowExplorerRowMenu(row, menu,
+            [open, StageAction(true), StageAction(false), CopyPathAction(false), CopyPathAction(true), new Separator(), trash, clear]);
         return true;
 
         bool IsCurrent() => ReferenceEquals(_explorerRowMenu, menu) && ReferenceEquals(row.DataContext, item) && selection.IsCurrent();

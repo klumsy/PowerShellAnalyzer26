@@ -57,7 +57,8 @@ public sealed class ExplorerActivationUiTests
         ContextMenu? menu = null;
         await UiTestHost.WaitForAsync(() => (menu = betaRow.ContextMenu) is { IsOpen: true });
         var menuItems = menu!.ItemsSource!.OfType<MenuItem>().ToArray();
-        Assert.Equal(["Open Selected Files (2)", "Cut Selected Items", "Copy Selected Items", "Copy Paths", "Copy Relative Paths", "Clear Multi-Selection"],
+        Assert.Equal(["Open Selected Files (2)", "Cut Selected Items", "Copy Selected Items", "Copy Paths", "Copy Relative Paths",
+            "Move Selected Items to Trash...", "Clear Multi-Selection"],
             menuItems.Select(action => (string?)action.Header));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-multi-selection.png", shell.ContentRoot)));
         ClickExplorerMenuItem(Assert.Single(menuItems, item => Equals(item.Header, "Copy Relative Paths")));
