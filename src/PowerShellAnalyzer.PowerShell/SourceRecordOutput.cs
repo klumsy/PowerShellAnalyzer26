@@ -35,11 +35,26 @@ internal static class SourceRecordOutput
         foreach (var block in new[] { body.BeginBlock, body.ProcessBlock, body.EndBlock })
         {
             if (block is null) continue;
-            if (block.Traps is { Count: > 0 }) return null;
-            foreach (var statement in block.Statements)
+            if (block.Traps is { Count: > 0 } || ReadStatements(block.Statements, 0) is not { } flow) return null;
+            maxRecords += Math.Max(flow.Continuing, flow.Returned);
+        }
+        return fields is null ? null : new Output(fields, maxRecords);
+
+        Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth)
+        {
+            if (depth >= 8) return null;
+            var flow = Flow.Empty;
+            foreach (var statement in statements)
             {
+                if (flow.Continuing < 0) break;
                 token.ThrowIfCancellationRequested();
                 if (--remaining < 0) return null;
+                if (statement is IfStatementAst conditional)
+                {
+                    if (ReadIf(conditional, depth + 1) is not { } branch) return null;
+                    flow = flow.Then(branch);
+                    continue;
+                }
                 if (statement is AssignmentStatementAst
                     {
                         Left: VariableExpressionAst { VariablePath.IsUnqualified: true },
@@ -47,17 +62,59 @@ internal static class SourceRecordOutput
                     } assignment && Expression(assignment.Right) is { } value && ReadValue(value, 0) is not null)
                     continue;
 
-                // Only emit a shape when all ordinary success-stream records have the same keys.
+                var isReturn = statement is ReturnStatementAst;
+                if (statement is ReturnStatementAst { Pipeline: null })
+                {
+                    flow = flow.Then(new(-1, 0));
+                    continue;
+                }
                 var expression = statement is ReturnStatementAst { Pipeline: { } result } ? Expression(result) : Expression(statement);
                 if (expression is not ConvertExpressionAst cast || !Names.Equals(cast.Type.TypeName.FullName, "pscustomobject") ||
                     ReadValue(cast, 0) is not Fields { IsDictionary: false, Members.Count: > 0 } record)
                     return null;
                 fields = fields is null ? record : Common(fields, record) as Fields;
-                if (fields is null) return null;
-                maxRecords++;
+                if (fields is not { Members.Count: > 0 }) return null;
+                flow = flow.Then(isReturn ? new(-1, 1) : new(1, -1));
             }
+            return flow;
         }
-        return fields is null ? null : new Output(fields, maxRecords);
+
+        Flow? ReadIf(IfStatementAst conditional, int depth)
+        {
+            // An if without an else has an additional path that emits nothing and continues.
+            var result = conditional.ElseClause is { } otherwise ? ReadBranch(otherwise, depth) : Flow.Empty;
+            if (result is null) return null;
+            foreach (var (condition, block) in conditional.Clauses)
+            {
+                if (Expression(condition) is not { } predicate || !IsPredicate(predicate, 0) ||
+                    ReadBranch(block, depth) is not { } branch)
+                    return null;
+                result = result.Value.Or(branch);
+            }
+            return result;
+        }
+
+        Flow? ReadBranch(StatementBlockAst branch, int depth) => branch.Traps is { Count: > 0 }
+            ? null : ReadStatements(branch.Statements, depth);
+
+        bool IsPredicate(ExpressionAst expression, int depth)
+        {
+            token.ThrowIfCancellationRequested();
+            if (depth >= 12 || --valueBudget < 0) return false;
+            return expression switch
+            {
+                ConstantExpressionAst or VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } => true,
+                ParenExpressionAst paren when Expression(paren.Pipeline) is { } inner => IsPredicate(inner, depth + 1),
+                UnaryExpressionAst { TokenKind: TokenKind.Not or TokenKind.Exclaim } not => IsPredicate(not.Child, depth + 1),
+                BinaryExpressionAst { Operator: TokenKind.And or TokenKind.Or or TokenKind.Xor or
+                    TokenKind.Ieq or TokenKind.Ceq or TokenKind.Ine or TokenKind.Cne or
+                    TokenKind.Ilt or TokenKind.Clt or TokenKind.Ile or TokenKind.Cle or
+                    TokenKind.Igt or TokenKind.Cgt or TokenKind.Ige or TokenKind.Cge or
+                    TokenKind.Ilike or TokenKind.Clike or TokenKind.Inotlike or TokenKind.Cnotlike } binary =>
+                    IsPredicate(binary.Left, depth + 1) && IsPredicate(binary.Right, depth + 1),
+                _ => false
+            };
+        }
 
         Value? ReadValue(ExpressionAst value, int depth)
         {
@@ -150,12 +207,24 @@ internal static class SourceRecordOutput
     // Keep a nested branch only when all possible result records agree on its shape.
     private static Value Common(Value first, Value next) => (first, next) switch
     {
-        (Fields left, Fields right) when left.IsDictionary == right.IsDictionary && left.Members.Count == right.Members.Count &&
-            left.Members.Keys.All(right.Members.ContainsKey) => new Fields(
-                left.Members.ToDictionary(field => field.Key, field => Common(field.Value, right.Members[field.Key]), Names),
+        (Fields left, Fields right) when left.IsDictionary == right.IsDictionary => new Fields(
+                left.Members.Where(field => right.Members.ContainsKey(field.Key))
+                    .ToDictionary(field => field.Key, field => Common(field.Value, right.Members[field.Key]), Names),
                 left.IsDictionary),
         (Items left, Items right) when left.Elements.Count == right.Elements.Count =>
             new Items(left.Elements.Select((item, index) => Common(item, right.Elements[index])).ToArray()),
         _ => Unknown
     };
+
+    // Each number is an upper bound for that kind of exit; -1 means no such path.
+    private readonly record struct Flow(int Continuing, int Returned)
+    {
+        internal static Flow Empty => new(0, -1);
+
+        internal Flow Then(Flow next) => new(
+            next.Continuing < 0 ? -1 : Continuing + next.Continuing,
+            next.Returned < 0 ? Returned : Math.Max(Returned, Continuing + next.Returned));
+
+        internal Flow Or(Flow other) => new(Math.Max(Continuing, other.Continuing), Math.Max(Returned, other.Returned));
+    }
 }

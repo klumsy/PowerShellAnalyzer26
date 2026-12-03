@@ -10,12 +10,15 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceOutputTypeCompletionUiTests
 {
-    [AvaloniaFact]
-    public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting(bool conditional)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
-        await File.WriteAllTextAsync(files.ModulePath, SourceRecordOutputCompletionTests.NestedProducer, token);
+        var producer = conditional ? SourceRecordOutputCompletionTests.ConditionalProducer : SourceRecordOutputCompletionTests.NestedProducer;
+        await File.WriteAllTextAsync(files.ModulePath, producer, token);
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
         window.Width = 1180;
@@ -24,23 +27,26 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var document = vm.SelectedDocument!;
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
-        const string prefix = """
+        var prefix = conditional ? """
+            Import-Module -Name "$PSScriptRoot/Route.psm1"
+            $report = Get-PsaBranchReading -Band Harbor
+            """ + "\n\n$report.Survey.Metrics[0]." : """
             Import-Module -Name "$PSScriptRoot/Route.psm1"
             $report = Get-PsaRelaySurvey | Sort-Object -Property Zone
             """ + "\n\n$report[0].Survey.Readings[1].";
         const string suffix = " # preserve this comment";
-        const string draft = prefix + "SigTypo" + suffix;
+        var draft = prefix + "SigTypo" + suffix;
         SetDraft();
         await CompleteAsync("SignalDb");
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "nested-record-source-intellisense.png", shell.ContentRoot)));
+        var screenshot = conditional ? "conditional-record-source-intellisense.png" : "nested-record-source-intellisense.png";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshot, shell.ContentRoot)));
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => document.Text == prefix + "SignalDb" + suffix);
         Assert.Equal(prefix.Length + "SignalDb".Length, document.CaretOffset);
 
         SetDraft();
         await CompleteAsync("SignalDb");
-        await File.WriteAllTextAsync(files.ModulePath, SourceRecordOutputCompletionTests.NestedProducer
-            .Replace("SignalDb", "SignalLevelDb", StringComparison.Ordinal), token);
+        await File.WriteAllTextAsync(files.ModulePath, producer.Replace("SignalDb", "SignalLevelDb", StringComparison.Ordinal), token);
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
         Assert.Equal(draft, document.Text);

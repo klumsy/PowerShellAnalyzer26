@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
@@ -39,6 +40,27 @@ public sealed class SourceRecordOutputCompletionTests
                     'Relay''s status' = [pscustomobject]@{ Ready = $true; FirmwareVersion = '2.9' }
                 }
                 Zone = 'Harbor'
+            }
+        }
+        """;
+    internal const string ConditionalProducer = """
+        function Get-PsaBranchReading {
+            param([string]$Band)
+
+            if ($Band -eq 'Ridge') {
+                return [pscustomobject]@{
+                    Band = 'Ridge'
+                    Survey = @{ Metrics = @([pscustomobject]@{ SignalDb = 42; TemperatureC = 8 }) }
+                    RidgeOnly = $true
+                }
+            } elseif (-not $Band) {
+                return
+            }
+
+            [pscustomobject]@{
+                Band = 'Harbor'
+                Survey = @{ Metrics = @([pscustomobject]@{ SignalDb = 19; HumidityPercent = 72 }) }
+                HarborOnly = $true
             }
         }
         """;
@@ -90,6 +112,72 @@ public sealed class SourceRecordOutputCompletionTests
         Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaRelaySurvey", CommandTypes.Function, false));
     }
 
+    [Theory]
+    [InlineData("(Get-PsaBranchReading -Band Ridge).Survey.Metrics[0].Sig^Typo", "SigTypo", "SignalDb")]
+    [InlineData("$reading = Get-PsaBranchReading -Band Harbor\n$reading.Survey.Metrics[0].Sig^Typo", "SigTypo", "SignalDb")]
+    [InlineData("Get-PsaBranchReading -Band Ridge | Select-Object -Property Su^Old", "SuOld", "Survey")]
+    [InlineData("Get-PsaBranchReading -Band Harbor | Where-Object { $_.Survey.Metrics[0].Sig^Typo -gt 10 }", "SigTypo", "SignalDb")]
+    public async Task OrdinaryConditionalProducerCompletesOnlyCommonFields(string query, string replaced, string field)
+    {
+        var (text, caret) = RemoveMarker(ConditionalProducer + "\n\n" + query);
+        await using var session = new PowerShellSession("conditional-record-output");
+        foreach (var rows in new[] { await session.CompleteEditorAsync(text, caret, Token), await session.CompleteAsync(text, caret, Token) })
+        {
+            var match = Assert.Single(rows, IsRecord);
+            Assert.Equal(field, match.CompletionText);
+            Assert.Equal(replaced, text.Substring(match.ReplacementIndex, match.ReplacementLength));
+            Assert.True(await match.SourceDiskWitness!.IsCurrentAsync(Token));
+        }
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaBranchReading", CommandTypes.Function, false));
+    }
+
+    [Theory]
+    [InlineData("if ($mode) { return [pscustomobject]@{ Reading = 1 } } else { [pscustomobject]@{ Reading = 2 } }", 1)]
+    [InlineData("if ($mode) { [pscustomobject]@{ Reading = 1 }; return }; [pscustomobject]@{ Reading = 2 }", 1)]
+    [InlineData("if (($mode -eq 1) -or $true) { [pscustomobject]@{ Reading = 1 } }; [pscustomobject]@{ Reading = 2 }", 2)]
+    [InlineData("if ($mode) { return [pscustomobject]@{ Reading = 1 } }; [pscustomobject]@{ Reading = 2 }; [pscustomobject]@{ Reading = 3 }", 2)]
+    [InlineData("if ($mode) { if (!$mode) { return }; [pscustomobject]@{ Reading = 1 } } elseif ($alternate) { [pscustomobject]@{ Reading = 2 } }; [pscustomobject]@{ Reading = 3 }", 2)]
+    [InlineData("return; [pscustomobject]@{ Reading = 1 }", 0)]
+    [InlineData("if ($mode) { return } else { return }; [pscustomobject]@{ Reading = 1 }", 0)]
+    public void CardinalitySeparatesReturningPathsFromThoseThatReachLaterOutput(string source, int maximum)
+    {
+        var body = Parser.ParseInput(source, out _, out var errors);
+        Assert.Empty(errors);
+        var output = SourceRecordOutput.Read(body, Token);
+        if (maximum == 0) Assert.Null(output);
+        else
+        {
+            Assert.Equal(maximum, output!.MaxRecords);
+            Assert.Equal("Reading", Assert.Single(output.Record.Members).Key);
+        }
+    }
+
+    [Fact]
+    public async Task ModuleConditionalFieldsMatchPowerShellOutputsAndRetireWhenEitherBranchChanges()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await File.WriteAllTextAsync(files.ModulePath, ConditionalProducer, Token);
+        var request = files.Request(Import + "(Get-PsaBranchReading -Band Ridge).Survey.Metrics[0].Sig^Old");
+        await using var completion = new PowerShellSession("conditional-module-completion");
+        var row = Assert.Single(await completion.CompleteEditorAsync(request, Token), IsRecord);
+        Assert.Equal("SignalDb", row.CompletionText);
+        Assert.Empty(completion.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaBranchReading", CommandTypes.Function, false));
+
+        await using var native = new PowerShellSession("real-conditional-module");
+        var path = files.ModulePath.Replace("'", "''", StringComparison.Ordinal);
+        var records = await ReadOutputAsync(native, $"Import-Module -Name '{path}'; " +
+            "(Get-PsaBranchReading -Band Ridge).Survey.Metrics[0].SignalDb; " +
+            "(Get-PsaBranchReading -Band Harbor).Survey.Metrics[0].SignalDb; Get-PsaBranchReading -Band ''");
+        Assert.Equal(new object?[] { 42, 19 }, records);
+
+        var last = ConditionalProducer.LastIndexOf("SignalDb", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(files.ModulePath, ConditionalProducer.Remove(last, "SignalDb".Length).Insert(last, "SignalStrength"), Token);
+        Assert.False(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await completion.CompleteEditorAsync(request, Token), IsRecord);
+        var root = files.Request(Import + "Get-PsaBranchReading -Band Ridge | Select-Object -Property ^");
+        Assert.Equal(["Band", "Survey"], (await completion.CompleteEditorAsync(root, Token)).Where(IsRecord).Select(item => item.ListItemText));
+    }
+
     [Fact]
     public async Task CheckedInDemoShowsNestedCompletionBeforeTheRegionRuns()
     {
@@ -100,6 +188,21 @@ public sealed class SourceRecordOutputCompletionTests
         var row = Assert.Single(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
         Assert.Equal("SignalDb", row.CompletionText);
         Assert.Equal("SigTypo", text.Substring(row.ReplacementIndex, row.ReplacementLength));
+    }
+
+    [Fact]
+    public async Task CheckedInConditionalDemoCompletesBeforeExecutionAndReturnsTheNativeReading()
+    {
+        var demo = await File.ReadAllTextAsync(Path.Combine(TestPaths.FindRepoRoot(),
+            "scripts", "66t-Conditional-Record-Completion-Demo.ps1"), Token);
+        var (text, caret) = RemoveMarker(demo.Replace("$reading.Survey.Metrics[0].SignalDb",
+            "$reading.Survey.Metrics[0].Sig^Typo", StringComparison.Ordinal));
+        await using var session = new PowerShellSession("conditional-record-demo");
+        var row = Assert.Single(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+        Assert.Equal("SignalDb", row.CompletionText);
+        Assert.Equal("SigTypo", text.Substring(row.ReplacementIndex, row.ReplacementLength));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PSADemoRelayReading", CommandTypes.Function, false));
+        Assert.Equal(19, Assert.Single(await ReadOutputAsync(session, demo)));
     }
 
     [Theory]
@@ -258,10 +361,14 @@ public sealed class SourceRecordOutputCompletionTests
 
     [Theory]
     [InlineData("Write-Output 'unrelated output'; [pscustomobject]@{ SignalDb = 7 }")]
-    [InlineData("[pscustomobject]@{ SignalDb = 7 }; [pscustomobject]@{ SignalDb = 8; Region = 'East' }")]
+    [InlineData("[pscustomobject]@{ SignalDb = 7 }; [pscustomobject]@{ SignalPower = 8; Region = 'East' }")]
     [InlineData("[pscustomobject]@{ SignalDb = (Get-Item /) }")]
     [InlineData("[pscustomobject]@{ SignalDb = 7; PSTypeName = 'Tower' }")]
-    [InlineData("if ($true) { [pscustomobject]@{ SignalDb = 7 } }")]
+    [InlineData("if (Get-Date) { [pscustomobject]@{ SignalDb = 7 } }")]
+    [InlineData("if ($true) { [pscustomobject]@{ SignalDb = 7 } } else { Write-Output 'Other possible output' }")]
+    [InlineData("if ($false) { [pscustomobject]@{ SignalDb = 7 } } else { [pscustomobject]@{ Band = 'Ridge' } }")]
+    [InlineData("if ($unknown.Value) { [pscustomobject]@{ SignalDb = 7 } }")]
+    [InlineData("if ($true) { [pscustomobject]@{ SignalDb = 7 }; return 'not a record' }")]
     public async Task DoesNotInferAnUnprovedProducerBody(string body)
     {
         var (text, caret) = RemoveMarker("function Get-PsaTowerReading { " + body + " }\n(Get-PsaTowerReading).Sig^");

@@ -14,21 +14,29 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class CommandCompletionPopupUiTests
 {
-    [AvaloniaFact]
-    public async Task CommandDraftCompletesALiteralRecordWithoutSubmittingIt()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommandDraftCompletesALiteralRecordWithoutSubmittingIt(bool conditional)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var window = shell.Window;
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
         var (commandBox, popup) = GetCommandControls(window);
-        const string prefix = "$r = [pscustomobject]@{ Radio = [pscustomobject]@{ SignalDb = -44 } }; $r.Radio.";
+        var prefix = conditional
+            ? "function Get-PsaDraftSignal { param([bool]$Ridge); " +
+              "if ($Ridge) { return [pscustomobject]@{ Radio = @{ SignalDb = 42 }; RidgeOnly = $true } }; " +
+              "[pscustomobject]@{ Radio = @{ SignalDb = 19 }; HarborOnly = $true } }; (Get-PsaDraftSignal -Ridge $false).Radio."
+            : "$r = [pscustomobject]@{ Radio = [pscustomobject]@{ SignalDb = -44 } }; $r.Radio.";
         const string suffix = " | Out-Null # keep";
         SetDraft(commandBox, prefix + "SigTypo" + suffix, prefix.Length + 3);
         RequestCompletion(window);
         await UiTestHost.WaitForAsync(() => popup.IsOpen);
         Assert.Equal("SignalDb", Assert.Single(runspace.CommandSuggestions).CompletionText);
+        if (conditional)
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "conditional-record-repl-intellisense.png", shell.ContentRoot)));
         Press(window, Key.Tab, PhysicalKey.Tab);
-        Assert.Equal(prefix + "SignalDb" + suffix, commandBox.Text);
+        await UiTestHost.WaitForAsync(() => commandBox.Text == prefix + "SignalDb" + suffix);
         Assert.False(popup.IsOpen);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
     }
