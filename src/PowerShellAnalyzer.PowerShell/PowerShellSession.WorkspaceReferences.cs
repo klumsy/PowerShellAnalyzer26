@@ -13,11 +13,12 @@ public sealed partial class PowerShellSession
         if (ParseReferenceSource(request.Origin.Text) is not { } origin)
             return null;
 
-        var anchor = ReadReferenceDeclaration(origin, request.Origin.Text, request.Caret) is { } declaration
-            ? new ReferenceTarget(request.Origin, declaration.Text, declaration.Extent.StartOffset, null)
-            : await ResolveReferenceCallAsync(request.Origin, origin.Script.FindAll(IsReferenceCall, true)
+        var declaration = ReadReferenceDeclaration(origin, request.Origin.Text, request.Caret);
+        var originWord = declaration is not null ? null : origin.Script.FindAll(IsReferenceCall, true)
                 .Cast<CommandAst>().Select(GetReferenceWord)
-                .FirstOrDefault(word => ContainsOffset(word.Extent, request.Caret)), request, cancellationToken).ConfigureAwait(false);
+                .FirstOrDefault(word => ContainsOffset(word.Extent, request.Caret));
+        var anchor = declaration is not null ? new ReferenceTarget(request.Origin, declaration.Text, declaration.Extent.StartOffset, null)
+            : await ResolveReferenceCallAsync(request.Origin, originWord, request, cancellationToken).ConfigureAwait(false);
         if (anchor is null || ParseReferenceSource(anchor.Source.Text) is not { } target ||
             ReadReferenceDeclaration(target, anchor.Source.Text, anchor.Offset) is not { } name ||
             name.Extent.StartOffset != anchor.Offset ||
@@ -32,10 +33,15 @@ public sealed partial class PowerShellSession
         var limited = request.Sources.LimitReached;
         var candidates = 0;
         var unresolvedCalls = 0;
+        var imported = new List<(WorkspaceSource Source, StringConstantExpressionAst Word)>();
+        var canSearchImports = request.Root is { } root && anchor.Source.Path is { } targetPath &&
+            WorkspaceModuleExports.IsInside(root, targetPath);
+        if (originWord is not null) AddSite(request.Origin, originWord, anchor);
         foreach (var source in request.Sources.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!source.Text.Contains(name.Text, StringComparison.OrdinalIgnoreCase))
+            var mayImport = canSearchImports && source.Path is not null && HasModuleImportSyntax(source.Text);
+            if (!mayImport && !source.Text.Contains(name.Text, StringComparison.OrdinalIgnoreCase))
                 continue;
             var parsed = ReferenceEquals(source, request.Origin) ? origin :
                 ReferenceEquals(source, anchor.Source) ? target : ParseReferenceSource(source.Text);
@@ -48,25 +54,56 @@ public sealed partial class PowerShellSession
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var word = GetReferenceWord(command);
+                if (ReferenceEquals(word, originWord)) continue;
                 if (!word.Value.AsSpan(word.Value.LastIndexOf('\\') + 1).Equals(name.Text, StringComparison.OrdinalIgnoreCase))
+                {
+                    // A different spelling is a candidate, not an unresolved call. Check it only
+                    // against a verified import, and leave direct references first in the scan budget.
+                    if (mayImport && !SameName(word.Value, "Import-Module"))
+                    {
+                        if (imported.Count < MaxReferenceCandidates) imported.Add((source, word));
+                        else limited = true;
+                    }
                     continue;
+                }
                 if (++candidates > MaxReferenceCandidates)
                 {
                     limited = true;
                     break;
                 }
                 var binding = await ResolveReferenceCallAsync(source, word, request, cancellationToken).ConfigureAwait(false);
-                if (binding is not null && ReferenceEquals(binding.Source, anchor.Source) && binding.Offset == anchor.Offset)
-                    entries.Add(ReferenceRow(source, word.Extent, false, binding.Witness));
-                else if (binding is null)
-                    unresolvedCalls++;
+                if (binding is null) unresolvedCalls++;
+                else AddSite(source, word, binding);
             }
             if (candidates > MaxReferenceCandidates)
                 break;
         }
+        foreach (var (source, word) in imported)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++candidates > MaxReferenceCandidates)
+            {
+                limited = true;
+                break;
+            }
+            if (await ResolveImportedReferenceAsync(source, word.Extent.StartOffset, request, cancellationToken).ConfigureAwait(false) is { } binding)
+                AddSite(source, word, binding);
+        }
         if (anchor.Witness is { } witness && !await witness.IsCurrentAsync(cancellationToken).ConfigureAwait(false))
             return null;
-        return new WorkspaceReferences(name.Text, entries, skipped, limited, anchor.Witness) { UnresolvedCalls = unresolvedCalls };
+        var sitesInOrder = entries.Skip(1).ToLookup(site => site.Source, ReferenceEqualityComparer.Instance);
+        return new WorkspaceReferences(name.Text, [entries[0], .. request.Sources.Entries.SelectMany(source => sitesInOrder[source].OrderBy(site => site.Offset))],
+            skipped, limited, anchor.Witness)
+        {
+            UnresolvedCalls = unresolvedCalls,
+            IsModuleExport = anchor.ModuleImport is not null || entries.Any(entry => entry.ModuleImport is not null)
+        };
+
+        void AddSite(WorkspaceSource source, StringConstantExpressionAst word, ReferenceTarget binding)
+        {
+            if (ReferenceEquals(binding.Source, anchor.Source) && binding.Offset == anchor.Offset)
+                entries.Add(ReferenceRow(source, word.Extent, false, binding.Witness) with { ModuleImport = binding.ModuleImport });
+        }
     }, cancellationToken);
 
     private async Task<ReferenceTarget?> ResolveReferenceCallAsync(WorkspaceSource source, CommandElementAst? word,
@@ -84,10 +121,11 @@ public sealed partial class PowerShellSession
                 request.OpenScripts.Where(open => !ReferencePathsEqual(path, open.SourcePath)).ToArray());
             if (callsScript && await GetWorkspaceScriptDefinitionAsync(new(root, workspace.Caller, offset, workspace.OpenScripts), token)
                 .ConfigureAwait(false) is { } companion)
-                return FindTarget(companion.Target, companion.Target.SourcePath, companion.Offset, companion.DiskWitness, isScriptEntry: true);
+                return FindReferenceTarget(request, companion.Target, companion.Target.SourcePath, companion.Offset,
+                    companion.DiskWitness, isScriptEntry: true);
         }
 
-        if (word is not StringConstantExpressionAst commandName) return null;
+        if (word is not StringConstantExpressionAst) return null;
 
         if (await GetBufferDefinitionAsync(source.Text, offset, workspace, token).ConfigureAwait(false) is { } local)
             return WorkspaceModuleCompletion.MaskLocalUsingPreamble(source.Text) is not null
@@ -95,18 +133,30 @@ public sealed partial class PowerShellSession
         if (workspace is null || !usesImports)
             return null;
         if (await GetDotSourcedDefinitionAsync(workspace, token).ConfigureAwait(false) is { } helper)
-            return FindTarget(helper.Target, helper.Name, helper.NameOffset, helper.DiskWitness);
-        if (await GetWorkspaceModuleDefinitionAsync(
-                new(workspace.WorkspaceRoot, workspace.Caller, offset, workspace.OpenScripts), token).ConfigureAwait(false) is { IsLoaded: false } module &&
-            (parameter || commandName.Value.AsSpan(commandName.Value.LastIndexOf('\\') + 1).Equals(module.Name, StringComparison.OrdinalIgnoreCase)))
-            return FindTarget(module.Target, module.Name, module.NameOffset, module.DiskWitness);
-        return null;
-
-        ReferenceTarget? FindTarget(WorkspaceScriptSnapshot target, string name, int nameOffset, IDefinitionDiskWitness? witness,
-            bool isScriptEntry = false) =>
-            request.Sources.Entries.FirstOrDefault(entry => ReferencePathsEqual(entry.Path, target.SourcePath) &&
-                entry.Text == target.Text) is { } matching ? new(matching, name, nameOffset, witness, isScriptEntry) : null;
+            return FindReferenceTarget(request, helper.Target, helper.Name, helper.NameOffset, helper.DiskWitness);
+        return await ResolveImportedReferenceAsync(source, offset, request, token).ConfigureAwait(false);
     }
+
+    private async Task<ReferenceTarget?> ResolveImportedReferenceAsync(WorkspaceSource source, int offset,
+        WorkspaceReferenceRequest request, CancellationToken token)
+    {
+        if (request.Root is not { } root || source.Path is not { } path) return null;
+        var workspace = new WorkspaceCompletionRequest(root, new(path, source.Text, 0), offset,
+            request.OpenScripts.Where(open => !ReferencePathsEqual(path, open.SourcePath)).ToArray());
+        return await FindWorkspaceModuleDefinitionAsync(workspace, token, allowCapturedPipeline: true).ConfigureAwait(false) is { IsLoaded: false } module
+            ? FindReferenceTarget(request, module.Target, module.Name, module.NameOffset, module.DiskWitness, moduleImport: module.ImportKind) : null;
+    }
+
+    private static ReferenceTarget? FindReferenceTarget(WorkspaceReferenceRequest request, WorkspaceScriptSnapshot target,
+        string name, int offset, IDefinitionDiskWitness? witness, bool isScriptEntry = false, WorkspaceModuleImportKind? moduleImport = null) =>
+        request.Sources.Entries.FirstOrDefault(entry => ReferencePathsEqual(entry.Path, target.SourcePath) && entry.Text == target.Text)
+            is { } matching ? new(matching, name, offset, witness, isScriptEntry, moduleImport) : null;
+
+    private static bool HasModuleImportSyntax(string text) => text.Contains("Import-Module", StringComparison.OrdinalIgnoreCase) ||
+        (text.Contains("using", StringComparison.OrdinalIgnoreCase) && text.Contains("module", StringComparison.OrdinalIgnoreCase) ||
+         text.Contains("#requires", StringComparison.OrdinalIgnoreCase) && text.Contains("-Modules", StringComparison.OrdinalIgnoreCase)) &&
+        WorkspaceModuleCompletion.MaskWorkspacePreamble(text) is { } preamble &&
+        (preamble.Imports.Count > 0 || preamble.Requirements?.Modules.Length > 0);
 
     private static bool ReferencePathsEqual(string? left, string right) =>
         string.Equals(left, right, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
@@ -152,5 +202,6 @@ public sealed partial class PowerShellSession
     }
 
     private sealed record ParsedReferenceSource(ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
-    private sealed record ReferenceTarget(WorkspaceSource Source, string Name, int Offset, IDefinitionDiskWitness? Witness, bool IsScriptEntry = false);
+    private sealed record ReferenceTarget(WorkspaceSource Source, string Name, int Offset, IDefinitionDiskWitness? Witness,
+        bool IsScriptEntry = false, WorkspaceModuleImportKind? ModuleImport = null);
 }

@@ -89,7 +89,7 @@ public sealed partial class PowerShellSession
                 Parse(target.Source) is { } parsed && ReadReferenceDeclaration(parsed, target.Source.Text, target.Offset) is { } token &&
                 token.Extent.StartOffset == target.Offset && token.Text.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
                 outgoing.Add((token.Text, ReferenceRow(target.Source, token.Extent, true, target.Witness),
-                    ReferenceRow(anchor.Source, word.Extent, false, target.Witness)));
+                    ReferenceRow(anchor.Source, word.Extent, false, target.Witness) with { ModuleImport = target.ModuleImport }));
             else if (Candidate(anchor.Source, call) is { } lexical)
                 outgoing.Add((lexical.Text, ReferenceRow(anchor.Source, lexical.Extent, true, null),
                     ReferenceRow(anchor.Source, word.Extent, false, null) with { IsSourceCandidate = true }));

@@ -13,6 +13,42 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceReferenceUiTests
 {
     [AvaloniaFact]
+    public async Task FindReferencesFromAPrefixedCallSelectsTheExactAliasInAnotherFile()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        const string import = "Import-Module -Name \"$PSScriptRoot/Network.psd1\" -Prefix Lab\n";
+        const string alias = "LabgpRoute";
+        const string qualified = "Network\\Get-LabPsaRouteStatus";
+        var other = Path.Combine(files.Root, "Night.ps1");
+        await File.WriteAllTextAsync(files.CallerPath, import + qualified + " -Region 'East Lab'", token);
+        await File.WriteAllTextAsync(other, import + alias + " -Region West", token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var caller = vm.SelectedDocument!;
+        var area = window.FindControl<DocumentAreaView>("DocumentArea")!;
+        Assert.True(area.FocusActiveEditor());
+        ActiveEditor(window).CaretOffset = import.Length + 12;
+        Press(window, Key.F12, PhysicalKey.F12, RawInputModifiers.Shift);
+        var dialog = Assert.Single(window.OwnedWindows.OfType<WorkspaceReferencesWindow>());
+        var list = dialog.FindControl<ListBox>("ReferenceList")!;
+        await UiTestHost.WaitForAsync(() => list.ItemCount == 3 && list.IsKeyboardFocusWithin);
+        var selected = Assert.Single(list.Items.OfType<WorkspaceReference>(), row => row.Kind == "Prefixed alias");
+        Assert.Equal(other, selected.Source.Path);
+        Assert.Equal(alias, selected.Source.Text.Substring(selected.Offset, selected.Length));
+        list.SelectedItem = selected;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "prefixed-workspace-references.png", shell.ContentRoot)));
+        Press(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument?.SourcePath == other && ActiveEditor(window).SelectedText == alias);
+        vm.NavigateSourceBackCommand.Execute(null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(caller, vm.SelectedDocument) && area.ActiveEditorHasFocus());
+        Assert.Equal(import.Length + 12, ActiveEditor(window).CaretOffset);
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task ParameterReferenceShortcutSelectsTheExactSplatKeyInAnotherFile()
     {
         var token = TestContext.Current.CancellationToken;

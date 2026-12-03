@@ -65,8 +65,11 @@ public partial class WorkspaceReferencesWindow : Window
             else
             {
                 ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "call" : "calls")}";
+                if (result.IsModuleExport)
+                    ReferenceScope.Text = "Verified workspace imports, including prefixed calls and exported aliases. No module was loaded.";
                 ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
                     ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
+                    : result.UnresolvedCalls > 0 ? $"{result.UnresolvedCalls:N0} same-name call(s) could not be linked."
                     : "Searched open PowerShell drafts and available workspace scripts.";
             }
             ReferenceList.ItemsSource = result.Entries;

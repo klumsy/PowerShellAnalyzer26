@@ -25,7 +25,7 @@ public sealed partial class PowerShellSession
             return Failure("Choose a different name. PowerShell command names are case-insensitive.");
         if (references.LimitReached || references.SkippedSources != 0)
             return Failure("The workspace scan is incomplete. Nothing can be renamed safely.");
-        if (references.Entries[0].Source.Path is not { } declaration ||
+        if (references.IsModuleExport || references.Entries[0].Source.Path is not { } declaration ||
             !Path.GetExtension(declaration).Equals(".ps1", StringComparison.OrdinalIgnoreCase))
             return Failure("Rename supports file-backed script functions and filters, not module exports.");
         if (references.Entries.Any(entry => entry.Source.Path is not { } path || !WorkspaceModuleExports.IsInside(root, path)))

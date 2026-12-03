@@ -23,7 +23,10 @@ public sealed record LoadedDefinitionLocation(WorkspaceScriptSnapshot Target, st
     IDefinitionDiskWitness DiskWitness);
 
 public sealed record WorkspaceModuleDefinitionLocation(WorkspaceScriptSnapshot Target, string Name, int NameOffset,
-    string? ModuleName, bool FromOpenDraft, bool IsLoaded, IDefinitionDiskWitness DiskWitness);
+    string? ModuleName, bool FromOpenDraft, bool IsLoaded, IDefinitionDiskWitness DiskWitness)
+{
+    public WorkspaceModuleImportKind ImportKind { get; init; }
+}
 
 public sealed record WorkspaceScriptDefinitionLocation(WorkspaceScriptSnapshot Target, int Offset,
     bool FromOpenDraft, IDefinitionDiskWitness DiskWitness);

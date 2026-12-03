@@ -101,12 +101,12 @@ public sealed partial class PowerShellSession
     }
 
     private async Task<WorkspaceModuleDefinitionLocation?> FindWorkspaceModuleDefinitionAsync(
-        WorkspaceCompletionRequest request, CancellationToken cancellationToken)
+        WorkspaceCompletionRequest request, CancellationToken cancellationToken, bool allowCapturedPipeline = false)
     {
         var preamble = WorkspaceModuleCompletion.MaskWorkspacePreamble(request.Caller.Text);
         var requirements = await CaptureWorkspaceRequirementsAsync(preamble, request.Caller.Text, cancellationToken).ConfigureAwait(false);
         if (WorkspaceModuleCompletion.Resolve(request, preamble?.Text ?? request.Caller.Text, preamble,
-                context: null, cancellationToken, requirements) is not { } bound)
+                context: null, cancellationToken, requirements, resultProducer: allowCapturedPipeline) is not { } bound)
             return null;
 
         // Capture loaded metadata inside the gate, but do not read source files there.
@@ -128,7 +128,16 @@ public sealed partial class PowerShellSession
             return null;
 
         return new(export.Export.Source, export.Export.Function.Name, export.Export.NameOffset,
-            export.Export.Module, export.Export.FromDraft, false, export.Witness);
+            export.Export.Module, export.Export.FromDraft, false, export.Witness)
+        {
+            ImportKind = (export.Export.IsPrefixed, export.Export.IsAlias) switch
+            {
+                (true, true) => WorkspaceModuleImportKind.PrefixedAlias,
+                (true, false) => WorkspaceModuleImportKind.Prefixed,
+                (false, true) => WorkspaceModuleImportKind.Alias,
+                _ => WorkspaceModuleImportKind.Direct
+            }
+        };
     }
 
     private bool ConfirmNativeWorkspaceModuleCommands(CommandInvocationIntrinsics commands, WorkspaceModuleCompletion.ModuleBindings bindings,

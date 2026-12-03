@@ -8,7 +8,7 @@
     <StackPanel Spacing="3">
       <TextBlock x:Name="ReferenceHeading" Text="Finding verified references..." FontWeight="SemiBold"
                  AutomationProperties.LiveSetting="Polite"/>
-      <TextBlock x:Name="ReferenceScope" Text="Literal source calls only. Aliases, dynamic calls and unverified bindings are not counted."
+      <TextBlock x:Name="ReferenceScope" Text="Verified source bindings only. Dynamic calls and runtime aliases are excluded."
                  FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"/>
     </StackPanel>
     <Border Grid.Row="1" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
@@ -32,7 +32,7 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:WorkspaceReference">
               <Grid ColumnDefinitions="84,*,1.2*" ColumnSpacing="8">
-                <TextBlock Text="{Binding Kind}" Foreground="#8BC5DA"/>
+                <TextBlock Text="{Binding Kind}" Foreground="#8BC5DA" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Kind}"/>
                 <TextBlock Grid.Column="1" Text="{Binding Location}" TextTrimming="LeadingCharacterEllipsis"
                            ToolTip.Tip="{Binding Location}"/>
                 <TextBlock Grid.Column="2" Text="{Binding Preview}" TextTrimming="CharacterEllipsis"

@@ -11,10 +11,19 @@ public sealed record WorkspaceSources(IReadOnlyList<WorkspaceSource> Entries, in
 public sealed record WorkspaceReferenceRequest(string? Root, WorkspaceSource Origin, int Caret,
     WorkspaceSources Sources, IReadOnlyList<WorkspaceScriptSnapshot> OpenScripts);
 
+public enum WorkspaceModuleImportKind { Direct, Alias, Prefixed, PrefixedAlias }
+
 public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int Length, int Line, int Column,
     string Preview, bool IsDeclaration, IDefinitionDiskWitness? Witness)
 {
-    public string Kind => ParameterAccess ?? VariableAccess ?? (IsDeclaration ? "Declaration" : "Call");
+    public string Kind => ParameterAccess ?? VariableAccess ?? (IsDeclaration ? "Declaration" : ModuleImport switch
+    {
+        WorkspaceModuleImportKind.Alias => "Module alias",
+        WorkspaceModuleImportKind.Prefixed => "Prefixed call",
+        WorkspaceModuleImportKind.PrefixedAlias => "Prefixed alias",
+        _ => "Call"
+    });
+    public WorkspaceModuleImportKind? ModuleImport { get; init; }
     public string? VariableAccess { get; init; }
     public string? ParameterAccess { get; init; }
     public string Location => $"{Source.DisplayPath}:{Line}:{Column}";
@@ -26,6 +35,7 @@ public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceRef
     int SkippedSources, bool LimitReached, IDefinitionDiskWitness? AnchorWitness)
 {
     public int UnresolvedCalls { get; init; }
+    public bool IsModuleExport { get; init; }
     public bool IsSourceVariable { get; init; }
     public bool IsSourceParameter { get; init; }
     public int OmittedVariableSites { get; init; }
