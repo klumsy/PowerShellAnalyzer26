@@ -434,6 +434,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch)
             _report["VersionedDependencyDiagnostics"] = new { issue.Line, issue.Column, issue.StartOffset, SyntaxOnly = true };
 
             await VerifyOwnedDebuggerAsync(window, vm);
+            await VerifyExplorerTransferAsync(window, vm);
 
             _report["Status"] = "Passed";
             Stage("Complete");

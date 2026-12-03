@@ -195,9 +195,15 @@ public partial class WorkbenchSidebarView
         bool relative)
     {
         if (!selection.IsCurrent()) return;
-        await clipboard.SetTextAsync(string.Join(Environment.NewLine, relative ? selection.RelativePaths :
+        await CopyExplorerPathTextAsync(clipboard, string.Join(Environment.NewLine, relative ? selection.RelativePaths :
             selection.Items.Select(item => item.FullPath)));
         if (selection.IsCurrent()) owner.StatusText = $"Copied {selection.Items.Length} Explorer paths.";
+    }
+
+    private static async Task CopyExplorerPathTextAsync(IClipboard clipboard, string text)
+    {
+        await clipboard.SetTextAsync(text);
+        await clipboard.FlushAsync();
     }
 
     private ExplorerSelection? CaptureExplorerSelection(MainWindowViewModel owner)

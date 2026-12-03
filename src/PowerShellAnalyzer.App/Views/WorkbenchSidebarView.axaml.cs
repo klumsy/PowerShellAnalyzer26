@@ -250,7 +250,7 @@ public partial class WorkbenchSidebarView : UserControl
             viewModel.CaptureExplorerRow(item) is not null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
             e.Handled = true;
-            await clipboard.SetTextAsync(item.FullPath);
+            await CopyExplorerPathTextAsync(clipboard, item.FullPath);
         }
     }
 
@@ -546,7 +546,7 @@ public partial class WorkbenchSidebarView : UserControl
             {
                 if (IsCurrent() && topLevel.Clipboard is { } clipboard)
                 {
-                    await clipboard.SetTextAsync(text);
+                    await CopyExplorerPathTextAsync(clipboard, text);
                 }
             };
             return copy;

@@ -39,7 +39,7 @@ jobs:
         if: always() && !cancelled() && steps.sdk.outcome == 'success'
         env:
           PSA_WINDOWS_TEST_FILTER: >-
-            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
+            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
         run: >
           dotnet test tests/PowerShellAnalyzer.Tests -c Release
           --filter "$env:PSA_WINDOWS_TEST_FILTER"
@@ -56,7 +56,7 @@ jobs:
           -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64"
           -ReportDirectory TestResults/windows-release/native
 
-      - name: Exercise Properties, both debuggers and WebView on the Windows backend
+      - name: Exercise Properties, Explorer, both debuggers and WebView on the Windows backend
         if: always() && !cancelled() && steps.publish.outcome == 'success'
         timeout-minutes: 5
         env:
@@ -65,6 +65,8 @@ jobs:
         run: |
           $env:PSModulePath = Join-Path $env:RUNNER_TEMP 'psa-win-x64/Modules'
           dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/windows-release/desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./eng/windows/Test-ExplorerClipboard.ps1 -ReportDirectory TestResults/windows-release/desktop
 
       - name: Replay native Windows keyboard shortcuts in the published app
         if: always() && !cancelled() && steps.publish.outcome == 'success'
