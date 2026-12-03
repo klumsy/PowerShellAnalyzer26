@@ -186,8 +186,23 @@ public partial class WorkbenchSidebarView
         };
         var copyFiles = CreateExplorerFileClipboardAction("Copy Items to System Clipboard", owner, selection.Items,
             IsCurrent, selection.IsCurrent);
-        ShowExplorerRowMenu(row, menu,
-            [open, StageAction(true), StageAction(false), copyFiles, CopyPathAction(false), CopyPathAction(true), new Separator(), trash, clear]);
+        var actions = new List<Control> { open };
+        if (selection.Items.Length == 2 && fileCount == 2 && owner.CanCompareExplorerFiles && topLevel is MainWindow compareOwner &&
+            selection.Items.Contains(item))
+        {
+            var other = selection.Items.Single(entry => !ReferenceEquals(entry, item));
+            var compare = new MenuItem { Header = "Compare Selected Files..." };
+            ToolTip.SetTip(compare, "Use this row as Current and the other file as Baseline.");
+            compare.Click += async (_, _) =>
+            {
+                if (IsCurrent())
+                    await compareOwner.ShowExplorerComparisonAsync(other, item, selection.IsCurrent,
+                        () => selection.IsCurrent() && row.IsEffectivelyVisible && row.Focus(NavigationMethod.Tab));
+            };
+            actions.Add(compare);
+        }
+        actions.AddRange([StageAction(true), StageAction(false), copyFiles, CopyPathAction(false), CopyPathAction(true), new Separator(), trash, clear]);
+        ShowExplorerRowMenu(row, menu, actions);
         return true;
 
         bool IsCurrent() => ReferenceEquals(_explorerRowMenu, menu) && ReferenceEquals(row.DataContext, item) && selection.IsCurrent();

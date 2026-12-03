@@ -4,16 +4,11 @@ using PowerShellAnalyzer.Application.Services;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
-public sealed class DocumentDiskComparisonViewModel : ViewModelBase, IDisposable
+public sealed class DocumentDiskComparisonViewModel : DocumentComparisonViewModel
 {
     private readonly IWorkspaceFileService _files;
-    private readonly CancellationTokenSource _cancellation = new();
     private readonly string _editorText;
     private readonly WorkspaceDocumentText _lastSaved;
-    private bool _canMerge;
-    private bool _isEncodingOnlyChange;
-    private string _summary = "Reading the disk snapshot...";
-    private IReadOnlyList<DocumentTextComparison.Line> _rows = [];
 
     internal DocumentDiskComparisonViewModel(IWorkspaceFileService files, string path, string editorText, WorkspaceDocumentText lastSaved)
     {
@@ -22,27 +17,13 @@ public sealed class DocumentDiskComparisonViewModel : ViewModelBase, IDisposable
         FileName = Path.GetFileName(path);
         _editorText = editorText;
         _lastSaved = lastSaved;
+        Summary = "Reading the disk snapshot...";
     }
 
-    public string FilePath { get; }
-    public string FileName { get; }
-    public bool CanMerge { get => _canMerge; private set => SetProperty(ref _canMerge, value); }
-    public bool IsEncodingOnlyChange { get => _isEncodingOnlyChange; private set => SetProperty(ref _isEncodingOnlyChange, value); }
-    public string Summary
-    {
-        get => _summary;
-        private set => SetProperty(ref _summary, value);
-    }
-    public IReadOnlyList<DocumentTextComparison.Line> Rows
-    {
-        get => _rows;
-        private set => SetProperty(ref _rows, value);
-    }
-
-    internal async Task LoadAsync()
+    internal override async Task LoadAsync()
     {
         const string tooLarge = "The file or the changed region is too large for this comparison.";
-        var token = _cancellation.Token;
+        var token = Token;
         try
         {
             if (_editorText.Length > DocumentTextComparison.CharacterLimit)
@@ -81,11 +62,5 @@ public sealed class DocumentDiskComparisonViewModel : ViewModelBase, IDisposable
                     : "Could not read the file on disk: " + error.Message;
             }
         }
-    }
-
-    public void Dispose()
-    {
-        _cancellation.Cancel();
-        _cancellation.Dispose();
     }
 }

@@ -25,4 +25,8 @@ public interface IWorkspaceFolderSearchRoot : IDisposable
         WorkspaceSearchPathFilter? files = null, WorkspaceRegexOptions? regex = null);
 
     Task<WorkspaceFolderTextSource?> ReadSourceAsync(string folder, string path, CancellationToken cancellationToken);
+
+    // Read one explicit Explorer file, without the search extension filter.
+    Task<WorkspaceDocumentText?> ReadExplicitFileAsync(string path, CancellationToken cancellationToken) =>
+        Task.FromResult<WorkspaceDocumentText?>(null);
 }

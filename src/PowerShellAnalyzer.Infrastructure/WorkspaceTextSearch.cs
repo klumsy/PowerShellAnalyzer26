@@ -388,6 +388,17 @@ public sealed class WorkspaceTextSearch : IWorkspaceTextSearch
             return source is { Text: { } text, Witness: { } witness } ? new WorkspaceFolderTextSource(text, witness.Identity) : null;
         }, token);
 
+        public Task<WorkspaceDocumentText?> ReadExplicitFileAsync(string path, CancellationToken token) => Task.Run(async () =>
+        {
+            if (string.IsNullOrEmpty(anchor.GetRelativePath(path))) return null;
+            anchor.CheckCurrent(token);
+            var source = await ReadDiskSourceAsync(root, path, new byte[MaxFileBytes + 1], token, anchor).ConfigureAwait(false);
+            anchor.CheckCurrent(token);
+            return source is { Text: { } text, Witness: not null } &&
+                !text.Any(ch => char.IsControl(ch) && ch is not ('\r' or '\n' or '\t' or '\f'))
+                ? new WorkspaceDocumentText(text, source.Encoding) : null;
+        }, token);
+
         private string Scope(string folder) =>
             anchor.GetRelativePath(Path.TrimEndingDirectorySeparator(folder)) is { } relative &&
             !relative.Split('/').Any(IgnoredDirectories.Contains) ? relative :

@@ -9,6 +9,38 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceTextSearchTests
 {
     [Fact]
+    public async Task ExplicitExplorerReadAllowsOtherTextExtensionsWithoutFollowingLinks()
+    {
+        if (!HasAnchoredFolderSearch) return;
+        using var files = new SearchFiles();
+        using var outside = new SearchFiles();
+        var token = TestContext.Current.CancellationToken;
+        var config = files.Write("settings/relay.yaml", "");
+        await File.WriteAllTextAsync(config, "station: Beacon\r\n", new UnicodeEncoding(false, true), token);
+        var binary = files.Write("payload.bin", "");
+        await File.WriteAllBytesAsync(binary, [1, 2, 3, 127], token);
+        var large = files.Write("large.txt", new string('a', 512 * 1024 + 1));
+        var outOfScope = outside.Write("private.txt", "not exposed");
+        using var anchor = (await new WorkspaceTextSearch().CaptureFolderSearchRootAsync(files.Root, token))!;
+
+        var text = Assert.IsType<WorkspaceDocumentText>(await anchor.ReadExplicitFileAsync(config, token));
+        Assert.Equal("station: Beacon\r\n", text.Text);
+        Assert.Equal(WorkspaceTextEncoding.Utf16LittleEndian, text.Encoding);
+        Assert.Null(await anchor.ReadExplicitFileAsync(binary, token));
+        Assert.Null(await anchor.ReadExplicitFileAsync(large, token));
+        Assert.Null(await anchor.ReadExplicitFileAsync(outOfScope, token));
+        Assert.Null(await anchor.ReadExplicitFileAsync(Path.GetDirectoryName(config)!, token));
+        if (!OperatingSystem.IsWindows())
+        {
+            var linked = Path.Combine(files.Root, "linked.yaml");
+            File.CreateSymbolicLink(linked, outOfScope);
+            Assert.Null(await anchor.ReadExplicitFileAsync(linked, token));
+            var linkedFolder = Path.Combine(files.Root, "linked-folder");
+            Directory.CreateSymbolicLink(linkedFolder, outside.Root);
+            Assert.Null(await anchor.ReadExplicitFileAsync(Path.Combine(linkedFolder, "private.txt"), token));
+        }
+    }
+    [Fact]
     public async Task RegexMatchesDraftsAndExpandsEachCaptureAgainstItsOriginalLine()
     {
         using var files = new SearchFiles();

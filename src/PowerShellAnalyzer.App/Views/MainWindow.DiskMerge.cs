@@ -17,7 +17,7 @@ public partial class MainWindow
     private async Task ShowDiskMergeAsync(DocumentTabViewModel document)
     {
         if (DataContext is not MainWindowViewModel owner || !IsVisible || _isWorkspacePickerOpen ||
-            _documentDiskComparisonWindow is not null) return;
+            _documentComparisonWindow is not null) return;
         if (_documentMergeWindow is { } existing)
         {
             existing.Activate();

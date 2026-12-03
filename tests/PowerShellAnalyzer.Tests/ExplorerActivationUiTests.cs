@@ -10,8 +10,10 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.Infrastructure;
 
 namespace PowerShellAnalyzer.Tests;
@@ -57,9 +59,11 @@ public sealed class ExplorerActivationUiTests
         ContextMenu? menu = null;
         await UiTestHost.WaitForAsync(() => (menu = betaRow.ContextMenu) is { IsOpen: true });
         var menuItems = menu!.ItemsSource!.OfType<MenuItem>().ToArray();
-        Assert.Equal(["Open Selected Files (2)", "Cut Selected Items", "Copy Selected Items", "Copy Items to System Clipboard", "Copy Paths", "Copy Relative Paths",
-            "Move Selected Items to Trash...", "Clear Multi-Selection"],
-            menuItems.Select(action => (string?)action.Header));
+        var expectedMenu = new List<string> { "Open Selected Files (2)" };
+        if (vm.CanCompareExplorerFiles) expectedMenu.Add("Compare Selected Files...");
+        expectedMenu.AddRange(["Cut Selected Items", "Copy Selected Items", "Copy Items to System Clipboard", "Copy Paths", "Copy Relative Paths",
+            "Move Selected Items to Trash...", "Clear Multi-Selection"]);
+        Assert.Equal(expectedMenu, menuItems.Select(action => (string?)action.Header));
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-multi-selection.png", shell.ContentRoot)));
         ClickExplorerMenuItem(Assert.Single(menuItems, item => Equals(item.Header, "Copy Relative Paths")));
         await UiTestHost.WaitForAsync(() => !menu.IsOpen);
@@ -93,6 +97,124 @@ public sealed class ExplorerActivationUiTests
         Assert.Equal(3, vm.Documents.Count);
         Press(window, Key.Escape, PhysicalKey.Escape);
         Assert.Same(second, Assert.Single(tree.SelectedItems));
+    }
+
+    [AvaloniaFact]
+    public async Task ExplorerComparisonUsesTheRightClickedDraftAndKeepsBothFilesAndTabsIntact()
+    {
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+        using var workspace = new Workspace();
+        var token = TestContext.Current.CancellationToken;
+        const string baseline = "# Relay survey\n$Station = 'North Pier'\n$MinSignal = -65\n$IncludeOffline = $true\n";
+        const string saved = "# Relay survey\n$Station = 'North Pier'\n$MinSignal = -60\n$IncludeOffline = $true\n";
+        const string revised = "# Relay survey\n$Station = 'Beacon Point'\n$MinSignal = -45\n$IncludeOffline = $false\n";
+        await File.WriteAllTextAsync(workspace.Alpha, baseline, token);
+        await File.WriteAllTextAsync(workspace.Beta, saved, new System.Text.UnicodeEncoding(false, true), token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        await vm.OpenFolderAsync(workspace.First, token);
+        await vm.OpenDocumentFromPathAsync(workspace.Beta, token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = revised;
+        var tabs = vm.Documents.ToArray();
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        var baseItem = FindItem(vm, workspace.Alpha);
+        var currentItem = FindItem(vm, workspace.Beta);
+        await FocusRowAsync(window, baseItem);
+        var row = FindRow(tree, currentItem);
+        ClickExplorerRow(row, MouseButton.Left, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => tree.SelectedItems.Count == 2);
+
+        ClickExplorerRow(row, MouseButton.Right);
+        MenuItem? action = null;
+        await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true } menu &&
+            (action = menu.ItemsSource!.OfType<MenuItem>().SingleOrDefault(item => Equals(item.Header, "Compare Selected Files..."))) is { Bounds.Width: > 0 });
+        ClickExplorerMenuItem(action!);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<DocumentDiskComparisonWindow>().Any());
+        var dialog = Assert.Single(window.OwnedWindows.OfType<DocumentDiskComparisonWindow>());
+        var compare = Assert.IsType<ExplorerFileComparisonViewModel>(dialog.DataContext);
+        var rows = dialog.FindControl<ListBox>("ComparisonRows")!;
+        await UiTestHost.WaitForAsync(() => rows.SelectedItem is DocumentTextComparison.Line);
+        Assert.Equal("Compare Explorer Files", dialog.Title);
+        Assert.Equal("Baseline (disk)", compare.BaselineLabel);
+        Assert.Equal("Current (unsaved draft)", compare.CurrentLabel);
+        Assert.Equal("alpha.ps1", dialog.FindControl<TextBlock>("BaselineFilePath")!.Text);
+        Assert.Equal("beta.ps1", dialog.FindControl<TextBlock>("CurrentFilePath")!.Text);
+        Assert.Contains("+3 current  /  -3 baseline", compare.Summary);
+        Assert.Contains("UTF-16 LE", compare.Summary);
+        Assert.Contains(compare.Rows, entry => entry.IsAdded && entry.Text == "$MinSignal = -45");
+        Assert.DoesNotContain(compare.Rows, entry => entry.Text == "$MinSignal = -60");
+        Assert.False(dialog.FindControl<Button>("ReviewMergeButton")!.IsEffectivelyVisible);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "explorer-file-comparison.png", shell.ContentRoot)));
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        await UiTestHost.WaitForAsync(() => dialog.ClientSize == new Size(dialog.MinWidth, dialog.MinHeight));
+        var baselinePath = dialog.FindControl<TextBlock>("BaselineFilePath")!;
+        var currentPath = dialog.FindControl<TextBlock>("CurrentFilePath")!;
+        Assert.True(baselinePath.TranslatePoint(new Point(baselinePath.Bounds.Width, 0), dialog)!.Value.X <
+            currentPath.TranslatePoint(default, dialog)!.Value.X);
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && row.IsKeyboardFocusWithin);
+        Assert.Equal(2, tree.SelectedItems.Count);
+        Assert.Equal(tabs, vm.Documents);
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.True(draft.IsDirty);
+        Assert.Equal(revised, draft.Text);
+        Assert.Equal(saved, await File.ReadAllTextAsync(workspace.Beta, token));
+        Assert.Equal(baseline, await File.ReadAllTextAsync(workspace.Alpha, token));
+    }
+
+    [AvaloniaFact]
+    public async Task PendingExplorerComparisonDoesNotPublishAfterADraftChangesAndReturns()
+    {
+        using var workspace = new Workspace();
+        var token = TestContext.Current.CancellationToken;
+        var fileRead = new GatedComparisonRead();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceTextSearch>(fileRead));
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(workspace.First, token);
+        await vm.OpenDocumentFromPathAsync(workspace.Beta, token);
+        var draft = vm.SelectedDocument!;
+        const string initial = "# Unsaved draft";
+        draft.Text = initial;
+        using var comparison = Assert.IsType<ExplorerFileComparisonViewModel>(vm.CaptureExplorerComparison(
+            FindItem(vm, workspace.Alpha), FindItem(vm, workspace.Beta), () => true));
+        var pending = comparison.LoadAsync();
+        Assert.Equal(workspace.Alpha, Assert.Single(fileRead.RequestedPaths));
+        draft.Text = "# An intervening edit";
+        draft.Text = initial;
+        fileRead.Result.SetResult(new WorkspaceDocumentText("# Baseline on disk"));
+        await pending;
+        Assert.Empty(comparison.Rows);
+        Assert.Contains("changed. Compare the files again", comparison.Summary);
+        Assert.Equal(initial, draft.Text);
+    }
+
+    private sealed class GatedComparisonRead : IWorkspaceTextSearch, IWorkspaceFolderSearchRoot
+    {
+        public List<string> RequestedPaths { get; } = [];
+        public TaskCompletionSource<WorkspaceDocumentText?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IWorkspaceFolderSearchRoot?> CaptureFolderSearchRootAsync(string root, CancellationToken token) =>
+            Task.FromResult<IWorkspaceFolderSearchRoot?>(this);
+
+        public Task<WorkspaceDocumentText?> ReadExplicitFileAsync(string path, CancellationToken token)
+        {
+            RequestedPaths.Add(path);
+            return Result.Task.WaitAsync(token);
+        }
+
+        public Task<WorkspaceTextSearchResults> FindAsync(string root, string query, bool matchCase,
+            IReadOnlyList<WorkspaceTextBuffer> buffers, CancellationToken token, WorkspaceSearchPathFilter? files = null,
+            WorkspaceRegexOptions? regex = null) => throw new NotSupportedException();
+
+        public Task<string?> ReadSourceAsync(string root, string path, CancellationToken token) => throw new NotSupportedException();
+
+        Task<WorkspaceFolderTextSource?> IWorkspaceFolderSearchRoot.ReadSourceAsync(string folder, string path, CancellationToken token) =>
+            throw new NotSupportedException();
+
+        public void Dispose() { }
     }
 
     [AvaloniaFact]

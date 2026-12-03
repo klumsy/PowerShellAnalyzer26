@@ -23,7 +23,7 @@ public partial class DocumentDiskComparisonWindow : Window
     private async void OnComparisonOpened(object? sender, EventArgs e)
     {
         CloseComparisonButton.Focus(NavigationMethod.Tab);
-        if (DataContext is not DocumentDiskComparisonViewModel comparison)
+        if (DataContext is not DocumentComparisonViewModel comparison)
         {
             return;
         }
