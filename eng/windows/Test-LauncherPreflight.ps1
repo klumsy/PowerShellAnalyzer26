@@ -1,6 +1,9 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([Parameter(Mandatory)] [string] $PublishDirectory)
+param(
+    [Parameter(Mandatory)] [string] $PublishDirectory,
+    [switch] $RequirePackagedLauncher
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -9,6 +12,11 @@ if ($env:OS -ne 'Windows_NT') { throw 'Run the batch launcher contract on Window
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).ProviderPath
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa startup preflight ' + [Guid]::NewGuid().ToString('N'))
 $launcher = 'Start PowerShell Analyzer.cmd'
+$launcherPath = Join-Path $publish $launcher
+if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) {
+    if ($RequirePackagedLauncher) { throw "The extracted package is missing '$launcher'." }
+    $launcherPath = Join-Path $PSScriptRoot $launcher
+}
 $management = 'Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1'
 $utility = 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1'
 $files = @(
@@ -49,7 +57,7 @@ function Invoke-Preflight([int] $Expected, [string] $Witness, [string] $Mode = '
 
 try {
     $null = [IO.Directory]::CreateDirectory($sandbox)
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $launcher) -Destination $sandbox
+    Copy-Item -LiteralPath $launcherPath -Destination $sandbox
     foreach ($item in $files) {
         $target = Join-Path $sandbox $item
         $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
@@ -72,6 +80,7 @@ try {
     Set-Content -LiteralPath (Join-Path $sandbox $utility) -Value 'this is not a PowerShell module manifest'
     Invoke-Preflight 0 'bundled startup files found'
     Invoke-Preflight 78 'Installing .NET or PowerShell separately will not repair it.' '--check-runtime'
+    Write-Output "Verified launcher: $launcherPath"
     Write-Output 'Windows launcher names missing dependencies and detects a broken embedded engine without opening a window.'
 }
 finally {

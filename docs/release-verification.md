@@ -29,6 +29,8 @@ powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirec
 
 To check a release ZIP instead, extract the entire trusted archive and point `-PublishDirectory` at the folder containing `PowerShellAnalyzer.App.exe`. The probe uses built-in Windows PowerShell for UI Automation, but the command runs inside the app's **embedded** PowerShell.
 
+When verifying startup from a release ZIP, also pass `-RequirePackagedLauncher` to `Test-LauncherPreflight.ps1`. This requires and tests the actual extracted `.cmd`, rather than using the repository copy as a fallback for a bare `dotnet publish` directory.
+
 On a Windows 11 ARM64 development VM, the same command with `-AllowArm64Host` checks the x64 package under Windows emulation. The report labels this separately from the Windows x64 runner and verifies the executable's PE architecture before launching it. This does not replace the x64 release gate.
 
 The probe opens one workbench using a temporary working directory and an absolute `PSA_PROFILE_ROOT`. It does not load the operator's saved workspace or use installed PowerShell modules in place of the packaged modules. The separate test profile is removed when the run finishes.
@@ -39,13 +41,16 @@ For release packaging, RID-specific self-contained `dotnet publish` stages the S
 
 ## Check Startup Messages Without The Desktop
 
-After building the release ZIPs on Apple Silicon, run:
+To rebuild without replacing a previous release's artifacts, set `PSA_RELEASE_OUTPUT_ROOT`. From the repository root on Apple Silicon:
 
 ```sh
-bash eng/test-release-launchers.sh artifacts/releases/1.1.0 1.1.0
+PSA_RELEASE_OUTPUT_ROOT="$PWD/artifacts/startup-check" bash eng/package-release.sh
+bash eng/test-release-launchers.sh artifacts/startup-check/1.1.0 1.1.0
 ```
 
-This verifies the signed macOS bundle and the Linux launcher's file checks in extracted scratch copies. It removes .NET startup files (including `System.Runtime.dll`, `System.Console.dll`, and the native Unix runtime helper) and PowerShell files to check the failure messages in normal and diagnostic launches. On macOS it also runs a PowerShell pipeline in the bundled .NET host with a minimal `PATH`, then checks the error for an invalid module manifest. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. No desktop window or real dialog opens. Run `./launch-psa.sh --check-runtime` on a supported Linux x64 host to test that archive's embedded engine. The Windows launcher check above runs on Windows CI separately.
+The build validates all three ZIPs against their SHA-256 checksums and checks each apphost architecture, bundled runtime metadata, launcher, modules, and license notices. You can rerun the archive-only gate with `bash eng/verify-release-archives.sh <release-directory> <version>`. The launcher suite also checks that a changed checksum fails, and that supplying a fresh checksum does not disguise a missing Windows launcher.
+
+The launcher suite verifies the signed macOS bundle and Linux file checks in extracted scratch copies. It removes .NET and PowerShell files to check the failure messages in normal and diagnostic launches. On macOS it also runs a PowerShell pipeline in the bundled .NET host with a minimal `PATH`, then checks the error for an invalid module manifest. Test substitutes check Linux alert invocation, fallback, and suppression without a Linux desktop. No desktop window or real dialog opens. Run `./launch-psa.sh --check-runtime` on a supported Linux x64 host to test that archive's embedded engine. The Windows launcher check runs separately on Windows.
 
 ## Run The Native Workbench Smoke
 

@@ -27,13 +27,17 @@ jobs:
 
       - name: Publish Windows x64 with its embedded runtime
         id: publish
-        run: dotnet publish src/PowerShellAnalyzer.App -c Release -r win-x64 --self-contained true -o "$env:RUNNER_TEMP/psa-win-x64"
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP 'psa-win-x64'
+          dotnet publish src/PowerShellAnalyzer.App -c Release -r win-x64 --self-contained true -o $publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath './eng/windows/Start PowerShell Analyzer.cmd' -Destination $publish -ErrorAction Stop
 
       - name: Check package dependency messages before starting the app
         if: always() && !cancelled() && steps.publish.outcome == 'success'
         timeout-minutes: 2
         shell: powershell
-        run: ./eng/windows/Test-LauncherPreflight.ps1 -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64"
+        run: ./eng/windows/Test-LauncherPreflight.ps1 -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64" -RequirePackagedLauncher
 
       - name: Run Windows workbench integration and headless UI tests
         if: always() && !cancelled() && steps.sdk.outcome == 'success'

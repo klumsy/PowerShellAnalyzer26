@@ -17,8 +17,9 @@ if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! -f $notes ]]; then
     exit 1
 fi
 
-output="$PWD/artifacts/releases/$version"
+output="${PSA_RELEASE_OUTPUT_ROOT:-$PWD/artifacts/releases}/$version"
 mkdir -p "$output"
+output=$(cd "$output" && pwd -P)
 staging=$(mktemp -d "$output/.staging.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 
@@ -130,11 +131,11 @@ for rid in "${rids[@]}"; do
         fi
         (cd "$staging" && zip -q -r "$archive" "$name")
     fi
-    unzip -tq "$staging/$archive"
     archives+=("$archive")
 done
 
 (cd "$staging" && shasum -a 256 "${archives[@]}" > SHA256SUMS.txt)
+bash eng/verify-release-archives.sh "$staging" "$version"
 for artifact in "${archives[@]}" SHA256SUMS.txt; do
     mv "$staging/$artifact" "$output/"
 done

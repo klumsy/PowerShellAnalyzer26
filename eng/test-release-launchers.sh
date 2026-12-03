@@ -8,13 +8,34 @@ fi
 
 release=$(cd "$1" && pwd -P)
 version=$2
+bash "$(dirname "$0")/verify-release-archives.sh" "$release" "$version"
 scratch=$(mktemp -d -t psa-launcher)
 trap 'rm -rf -- "$scratch"' EXIT
 mac_name="PowerShellAnalyzer26-$version-osx-arm64"
 linux_name="PowerShellAnalyzer26-$version-linux-x64"
+windows_name="PowerShellAnalyzer26-$version-win-x64"
 mac_app="$scratch/$mac_name/PowerShell Analyzer 2026.app"
 mac="$mac_app/Contents/MacOS"
 linux="$scratch/$linux_name"
+
+probe="$scratch/archive-probe"
+mkdir "$probe"
+ln -s "$release/$mac_name.zip" "$release/$linux_name.zip" "$probe/"
+cp "$release/$windows_name.zip" "$probe/"
+zip -qd "$probe/$windows_name.zip" "$windows_name/Start PowerShell Analyzer.cmd"
+reject_archive() {
+    local expected=$1 output
+    if output=$(bash "$(dirname "$0")/verify-release-archives.sh" "$probe" "$version" 2>&1) ||
+        [[ $output != *"$expected"* ]]; then
+        printf 'Expected archive rejection "%s", got:\n%s\n' "$expected" "$output" >&2
+        exit 1
+    fi
+    printf 'Verified archive rejection: %s\n' "$expected"
+}
+cp "$release/SHA256SUMS.txt" "$probe/"
+reject_archive 'SHA256SUMS.txt does not match'
+(cd "$probe" && shasum -a 256 "$mac_name.zip" "$windows_name.zip" "$linux_name.zip" > SHA256SUMS.txt)
+reject_archive "missing payload entry $windows_name/Start PowerShell Analyzer.cmd"
 
 ditto -x -k "$release/$mac_name.zip" "$scratch"
 unzip -q "$release/$linux_name.zip" -d "$scratch"
