@@ -93,6 +93,37 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         return ReplaceCapturedRows(projection, owner, row => row.WithConfirmedScalar(column, previousDisplay, previousSortKey, replacement, display));
     }
 
+    public static bool MatchesCapturedScalar(ResultTableRow row, string member, object previous)
+    {
+        if (row.Source is not PSObject { BaseObject: PSCustomObject } || previous is PSObject || !IsScalar(previous)) return false;
+        var display = DescribeInlineValue(previous);
+        return row.MatchesCapturedScalar(ResultTableColumn.PropertyKey(member), display,
+            ResultSortKey.CaptureTyped(previous, display) ?? ResultSortKey.Display(display));
+    }
+
+    public static ResultTableProjection ReplaceCapturedScalars(ResultTableProjection projection, IReadOnlyList<ResultSharedPropertyChange> changes)
+    {
+        var byOwner = new Dictionary<object, (string Column, string PreviousDisplay, ResultSortKey Previous, object Value, string Display)>(
+            ReferenceEqualityComparer.Instance);
+        foreach (var change in changes)
+        {
+            if (change.Confirmed.RawValue is not { } value || change.Previous.GetType() != value.GetType() ||
+                !IsScalar(value) || value is PSObject || change.Owner is not PSObject { BaseObject: PSCustomObject }) continue;
+            var previous = DescribeInlineValue(change.Previous);
+            byOwner.Add(change.Owner, (ResultTableColumn.PropertyKey(change.Confirmed.Name), previous,
+                ResultSortKey.CaptureTyped(change.Previous, previous) ?? ResultSortKey.Display(previous), value, DescribeInlineValue(value)));
+        }
+        ResultTableRow[]? rows = null;
+        for (var index = 0; index < projection.Rows.Count; index++)
+        {
+            var row = projection.Rows[index];
+            if (row.Source is not { } owner || !byOwner.TryGetValue(owner, out var edit)) continue;
+            var updated = row.WithConfirmedScalar(edit.Column, edit.PreviousDisplay, edit.Previous, edit.Value, edit.Display);
+            if (!ReferenceEquals(updated, row)) (rows ??= projection.Rows.ToArray())[index] = updated;
+        }
+        return rows is null ? projection : projection with { Rows = rows };
+    }
+
     private static ResultTableProjection ReplaceCapturedRows(ResultTableProjection projection, object owner,
         Func<ResultTableRow, ResultTableRow> patch)
     {

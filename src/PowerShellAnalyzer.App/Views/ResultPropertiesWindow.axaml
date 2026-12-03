@@ -1,0 +1,94 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:model="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.ResultPropertiesWindow" x:DataType="model:ResultPropertyReview"
+        Title="Properties for Selected Outputs" Width="740" Height="445" MinWidth="470" MinHeight="330"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Background" Value="#1C2836"/>
+      <Setter Property="Foreground" Value="#B6C9DD"/>
+      <Setter Property="Padding" Value="8,0"/>
+    </Style>
+    <Style Selector="TextBlock.review-cell">
+      <Setter Property="Margin" Value="8,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,*,Auto" RowSpacing="10" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Spacing="3">
+        <TextBlock Text="RESULTS / PROPERTIES" Foreground="#8ABEEB" FontSize="10" FontWeight="SemiBold"/>
+        <TextBlock Text="Properties for Selected Outputs" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap"/>
+        <TextBlock Text="Shows fields captured on every selected row." Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Border Grid.Column="1" VerticalAlignment="Center" Background="#182B3C" BorderBrush="#354F68" BorderThickness="1"
+              CornerRadius="4" Padding="9,5">
+        <StackPanel Spacing="2">
+          <TextBlock x:Name="OutputCoverage" Foreground="#DDEEFF" FontSize="12" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ObjectCoverage" Foreground="#ADBED1" FontSize="10"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Border Grid.Row="1" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <Grid>
+        <DataGrid x:Name="SharedPropertiesGrid" Classes="compact-grid" ItemsSource="{Binding Properties}" IsReadOnly="True"
+                  AutoGenerateColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False" HeadersVisibility="Column"
+                  SelectionMode="Single" RowHeight="25" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#273647"
+                  AutomationProperties.Name="Common output properties" SelectionChanged="OnPropertySelected">
+          <DataGrid.Columns>
+            <DataGridTemplateColumn Header="Property" Width="1.2*" MinWidth="86">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="model:ResultSharedProperty">
+                  <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Name}" FontWeight="SemiBold" Classes="review-cell"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="Captured Value" Width="1.8*" MinWidth="125">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="model:ResultSharedProperty">
+                  <TextBlock Text="{Binding DisplayValue}" ToolTip.Tip="{Binding DisplayValue}" Classes="review-cell"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="Type" Width="0.75*" MinWidth="60">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="model:ResultSharedProperty">
+                  <TextBlock Text="{Binding TypeName}" Foreground="#AEBBCD" ToolTip.Tip="{Binding TypeName}" Classes="review-cell"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="State" Width="0.65*" MinWidth="67">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="model:ResultSharedProperty">
+                  <TextBlock Text="{Binding Availability}" Foreground="#97BDE0" Classes="review-cell"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock x:Name="NoCommonProperties" Text="No properties were captured on every selected output."
+                   IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#AEBBCD"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+      <TextBlock x:Name="SharedPropertyLabel" FontWeight="SemiBold" Text="Select a stored property to edit"
+                 TextTrimming="CharacterEllipsis"/>
+      <TextBox Grid.Row="1" x:Name="SharedPropertyLiteral" PlaceholderText="New literal value" TextChanging="OnLiteralChanged"
+               IsEnabled="False" AutomationProperties.Name="New property value"/>
+      <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <TextBlock x:Name="ResultPropertyNotice" Foreground="#AEBBCD" FontSize="11" VerticalAlignment="Center"
+                   TextWrapping="Wrap" Text="Only stored scalar notes with matching types can be edited."
+                   AutomationProperties.LiveSetting="Polite"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button x:Name="CloseResultProperties" Classes="workbench" Content="Close" Click="OnCloseClick"/>
+          <Button x:Name="ApplyResultProperties" Classes="workbench accent"
+                  Content="Apply" Click="OnApplyClick" IsEnabled="False"/>
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

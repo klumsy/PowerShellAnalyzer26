@@ -14,6 +14,9 @@ public static class ResultTableColumn
             ? PropertyEscape + name
             : name;
 
+    public static string? PropertyName(string key) => key is OutputClassKey or GroupByOutputClass or NoGrouping
+        ? null : key.StartsWith(PropertyEscape) ? key[1..] : key;
+
     public static string Label(string key, bool compact = false)
     {
         if (key is OutputClassKey or GroupByOutputClass) return compact ? "Class" : "Output class";

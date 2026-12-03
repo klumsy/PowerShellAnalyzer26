@@ -25,6 +25,90 @@ public sealed class GroupedResultBatchUiTests
         """;
     private const string Store = "Store Selected Outputs in Variable...";
     private const string Visualize = "Visualize Selected Rows";
+    private const string SharedProperties = "Properties for Selected Outputs...";
+
+    [AvaloniaFact]
+    public async Task SharedPropertiesEditsAnExactSelectionAndRefreshesItsLiveViews()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        var originalOutputs = runspace.ResultRows.ToArray();
+        runspace.IsHierarchicalResultsMode = true;
+        var hierarchy = runspace.HierarchicalResultsTreeSource!;
+        hierarchy.Expand(0);
+        hierarchy.Expand(2);
+        var roots = hierarchy.Items.ToArray();
+        await UiTestHost.WaitForAsync(() => roots[0].Children.Any(node => node.Name == "Signal") && roots[2].Children.Any(node => node.Name == "Signal"));
+        runspace.IsHierarchicalResultsMode = false;
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!);
+        Press(window, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 1, 2]));
+        var selectedObject = runspace.CurrentInspectorRawValue;
+        var command = runspace.CommandText;
+        var execution = runspace.LatestExecutionRequestId;
+        var dialog = await OpenPropertiesAsync(window, grid, 0);
+        Assert.Equal(3, Assert.IsType<ResultPropertyReview>(dialog.DataContext).OutputCount);
+        Assert.Equal(2, Assert.IsType<ResultPropertyReview>(dialog.DataContext).ObjectCount);
+        SelectSignal(dialog);
+        var input = dialog.FindControl<TextBox>("SharedPropertyLiteral")!;
+        var apply = dialog.FindControl<Button>("ApplyResultProperties")!;
+        Assert.True(input.Focus());
+        Assert.False(apply.IsEnabled);
+        input.Text = "10+20";
+        Click(dialog, apply);
+        await UiTestHost.WaitForAsync(() => dialog.FindControl<TextBlock>("ResultPropertyNotice")!.Text?.Contains("valid Int32", StringComparison.Ordinal) == true);
+        Assert.Equal(["10", "20", "10", "40", "30"], runspace.VisibleResultRows.OrderBy(row => row.OutputIndex).Select(row => row["Signal"]));
+
+        input.Text = "31";
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-shared-property-review.png", shell.ContentRoot)));
+        Press(dialog, Key.Enter, PhysicalKey.Enter, PlatformCommand(dialog));
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && !runspace.IsGroupedResultsUpdating &&
+            runspace.VisibleResultRows.Count(row => row["Signal"] == "31") == 3 &&
+            runspace.InspectorEntries.Any(row => row.Name == "Signal" && row.Value == "31"));
+        Assert.Equal([0, 1, 2], Selected(runspace));
+        Assert.Same(selectedObject, runspace.CurrentInspectorRawValue);
+        Assert.True(originalOutputs.SequenceEqual(runspace.ResultRows, ReferenceEqualityComparer.Instance));
+        Assert.Equal(["31", "31", "31", "40", "30"], runspace.VisibleResultRows.OrderBy(row => row.OutputIndex).Select(row => row["Signal"]));
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Equal(command, runspace.CommandText);
+        Assert.Equal("Updated Signal on 2 objects.", owner.StatusText);
+        Assert.True(grid.IsKeyboardFocusWithin);
+        Assert.Equal("31", roots[0].Children.Single(node => node.Name == "Signal").Contents);
+        Assert.Equal("31", roots[2].Children.Single(node => node.Name == "Signal").Contents);
+    }
+
+    [AvaloniaFact]
+    public async Task SharedPropertiesDoesNotRetargetAfterTheSelectionChanges()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, _, runspace, grid) = await PopulateAsync(shell);
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 1]));
+        var dialog = await OpenPropertiesAsync(window, grid, 0);
+        SelectSignal(dialog);
+        var input = dialog.FindControl<TextBox>("SharedPropertyLiteral")!;
+        var apply = dialog.FindControl<Button>("ApplyResultProperties")!;
+        dialog.Width = 480;
+        dialog.Height = 350;
+        await UiTestHost.WaitForAsync(() => dialog.Bounds.Width == 480 && input.Bounds.Width > 390);
+        Assert.True(apply.TranslatePoint(default, dialog) is { } topLeft &&
+            topLeft.X + apply.Bounds.Width <= dialog.Bounds.Width && topLeft.Y + apply.Bounds.Height <= dialog.Bounds.Height);
+        Assert.True(input.Focus());
+        input.Text = "99";
+        Assert.True(apply.IsEnabled);
+        var selection = runspace.GroupedResultsTreeSource!.RowSelection!;
+        var original = selection.SelectedIndexes.ToArray();
+        selection.Clear();
+        foreach (var path in original) selection.Select(path);
+        await UiTestHost.WaitForAsync(() => !apply.IsEnabled && !input.IsEnabled);
+        Assert.Contains("selection", dialog.FindControl<TextBlock>("ResultPropertyNotice")!.Text, StringComparison.OrdinalIgnoreCase);
+        Press(dialog, Key.Enter, PhysicalKey.Enter, PlatformCommand(dialog));
+        Assert.True(dialog.IsVisible);
+        Assert.DoesNotContain(runspace.VisibleResultRows, row => row["Signal"] == "99");
+        dialog.Close();
+    }
 
     [AvaloniaFact]
     public async Task KeyboardRangeAndPointerToggleCopyAndStoreInDisplayedOrder()
@@ -234,6 +318,28 @@ public sealed class GroupedResultBatchUiTests
         return Assert.Single(window.OwnedWindows.OfType<ResultVariableWindow>());
     }
 
+    private static async Task<ResultPropertiesWindow> OpenPropertiesAsync(MainWindow window, TreeDataGrid grid, int index)
+    {
+        var row = await LeafAsync(grid, index);
+        Assert.True(row.TryGetCell(0)!.Focus());
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        MenuItem? item = null;
+        await UiTestHost.WaitForAsync(() => (item = row.ContextMenu?.Items.OfType<MenuItem>()
+            .FirstOrDefault(candidate => Equals(candidate.Header, SharedProperties))) is { Bounds.Width: > 0 });
+        Assert.True(item!.IsEnabled);
+        item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultPropertiesWindow>().Any(dialog =>
+            dialog.IsVisible && dialog.FindControl<DataGrid>("SharedPropertiesGrid") is { Bounds.Width: > 0 }));
+        return Assert.Single(window.OwnedWindows.OfType<ResultPropertiesWindow>());
+    }
+
+    private static void SelectSignal(ResultPropertiesWindow dialog)
+    {
+        var signal = Assert.Single(Assert.IsType<ResultPropertyReview>(dialog.DataContext).Properties, property => property.Name == "Signal");
+        Assert.True(signal.CanEdit && signal.IsMixed);
+        dialog.FindControl<DataGrid>("SharedPropertiesGrid")!.SelectedItem = signal;
+    }
+
     private static async Task InvokeVisualizationAsync(MainWindow window, TreeDataGridRow row, string command)
     {
         Click(window, row.TryGetCell(0)!, button: MouseButton.Right);
@@ -262,6 +368,6 @@ public sealed class GroupedResultBatchUiTests
     private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers)
     {
         window.KeyPress(key, modifiers, physical, null);
-        window.KeyRelease(key, modifiers, physical, null);
+        if (window.IsVisible) window.KeyRelease(key, modifiers, physical, null);
     }
 }

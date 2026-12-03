@@ -320,6 +320,17 @@ public partial class RunspaceWorkspaceView
                 if (current) await CopyGroupedResultBatchAsync(batch);
             };
             menu.Items.Add(copy);
+            var properties = new MenuItem { Header = "Properties for Selected Outputs...", StaysOpenOnClick = true,
+                IsEnabled = batch.Outputs.Length <= ResultPropertyReview.MaximumOutputs && !runspace.IsBusy && !runspace.IsDebuggerStopped };
+            properties.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current) await ShowGroupedResultPropertiesAsync(grid, runspace, batch);
+            };
+            if (batch.Outputs.Length > ResultPropertyReview.MaximumOutputs)
+                ToolTip.SetTip(properties, $"Select up to {ResultPropertyReview.MaximumOutputs} output rows to review together.");
+            menu.Items.Add(properties);
         }
         if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
         {

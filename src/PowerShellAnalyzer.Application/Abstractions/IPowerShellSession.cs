@@ -367,6 +367,15 @@ public interface IPowerShellSession : IAsyncDisposable
         string currentLabel, object? current, CancellationToken cancellationToken = default) =>
         Task.FromResult<CapturedPropertyComparison.Pair?>(null);
 
+    Task<ResultPropertyReview?> OpenResultPropertyReviewAsync(IReadOnlyList<ResultTableRow> rows,
+        CancellationToken cancellationToken = default) => Task.FromResult<ResultPropertyReview?>(null);
+
+    Task<ResultPropertyApplyResult> ApplyResultPropertyReviewAsync(ResultPropertyReview review, ResultSharedProperty property,
+        string literal, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ResultPropertyApplyResult([], "This session cannot edit selected outputs.", IsRetired: true));
+
+    void DiscardResultPropertyReview(ResultPropertyReview review) { }
+
     // Returns null if the capture or its owning execution context can no longer be used.
     Task<ObjectInspectionSnapshot?> ReadInspectorPropertyAsync(object target, ObjectInspectionSnapshot snapshot, string propertyName,
         DebugStopInfo? debuggerStop, int debuggerFrame, CancellationToken cancellationToken = default) =>

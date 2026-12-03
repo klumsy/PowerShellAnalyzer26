@@ -62,8 +62,7 @@ public sealed class ResultTableRow
     internal ResultTableRow WithConfirmedScalar(string column, string previousDisplay, ResultSortKey previous,
         object replacement, string display)
     {
-        if (!_cells.TryGetValue(column, out var captured) || captured != previousDisplay ||
-            !GetSortKey(column).ToGroupingKey().Equals(previous.ToGroupingKey()))
+        if (!MatchesCapturedScalar(column, previousDisplay, previous))
             return this;
 
         var cells = new Dictionary<string, string>(_cells, StringComparer.Ordinal) { [column] = display };
@@ -73,6 +72,10 @@ public sealed class ResultTableRow
         else sort.Remove(column);
         return new ResultTableRow(Source, cells, OutputIndex, sort, OutputClass, _capturedSequenceNotes);
     }
+
+    internal bool MatchesCapturedScalar(string column, string display, ResultSortKey previous) =>
+        _cells.TryGetValue(column, out var captured) && captured == display &&
+        GetSortKey(column).ToGroupingKey().Equals(previous.ToGroupingKey());
 
     internal ResultSortKey GetSortKey(string columnName) =>
         columnName == ResultTableColumn.OutputClassKey && _cells.TryGetValue(columnName, out var outputClass)
