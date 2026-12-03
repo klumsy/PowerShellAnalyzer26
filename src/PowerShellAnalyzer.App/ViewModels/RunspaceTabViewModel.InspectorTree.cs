@@ -113,6 +113,24 @@ public sealed partial class RunspaceTabViewModel
 
     internal PropertyNodeViewModel? FindInspectorTreeNode(string path) => FindByPath(PropertyTree, path);
 
+    internal IReadOnlyList<PropertyNodeViewModel> FindInspectorTreeTrail(string capturedPath)
+    {
+        var trail = new List<PropertyNodeViewModel>();
+        Visit(PropertyTree);
+        return trail;
+
+        bool Visit(IEnumerable<PropertyNodeViewModel> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                trail.Add(node);
+                if (node.CapturedPath == capturedPath || Visit(node.Children)) return true;
+                trail.RemoveAt(trail.Count - 1);
+            }
+            return false;
+        }
+    }
+
     private static PropertyNodeViewModel? FindByPath(IEnumerable<PropertyNodeViewModel> nodes, string path)
     {
         foreach (var node in nodes)

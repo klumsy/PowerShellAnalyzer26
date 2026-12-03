@@ -51,6 +51,33 @@ public sealed partial class RunspaceTabViewModel
 
     internal void NotifyInlineSheetSelection() => OnPropertyChanged(nameof(InspectorSheetSelection));
 
+    internal bool CanRevealInspectorSheetTrail(IReadOnlyList<PropertyNodeViewModel> trail)
+    {
+        if (trail.Count < 2 || trail[^1].CapturedPath is not { } path ||
+            trail[1].CapturedPath is not { } root || !CapturedInspectorEntries.Any(entry => entry.CapturedPath == root))
+            return false;
+
+        return string.IsNullOrWhiteSpace(InspectorSearchText) || FindInspectorSheetPath(path) is not null;
+    }
+
+    internal object? FindInspectorSheetPath(string path) =>
+        (object?)FindInlineSheetRow(path) ?? InspectorEntries.FirstOrDefault(entry => entry.CapturedPath == path);
+
+    internal object? ExpandInspectorSheetTrail(IReadOnlyList<PropertyNodeViewModel> trail)
+    {
+        if (!CanRevealInspectorSheetTrail(trail) || trail[^1].CapturedPath is not { } path ||
+            !InspectorEntries.Any(entry => entry.CapturedPath == trail[1].CapturedPath)) return null;
+        if (FindInspectorSheetPath(path) is { } existing) return existing;
+
+        // Publish once after opening only the needed ancestors, so selection never follows an intermediate row.
+        for (var index = 1; index < trail.Count - 1; index++)
+        {
+            if (trail[index].CapturedPath is { } ancestor) _expandedInlinePropertyPaths.Add(ancestor);
+        }
+        RefreshInlineInspectorSheet();
+        return FindInspectorSheetPath(path);
+    }
+
     internal bool SetInlineInspectorExpanded(object item, bool expanded)
     {
         if (!InspectorSheetItems.Any(candidate => ReferenceEquals(item, candidate))) return false;

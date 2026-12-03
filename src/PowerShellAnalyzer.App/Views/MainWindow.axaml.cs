@@ -596,6 +596,11 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.G && InspectorPropertiesView.TryHandleInspectorPathShortcut())
+        {
+            e.Handled = true;
+            return;
+        }
         if (DataContext is not MainWindowViewModel { SelectedDocument: not null })
         {
             return;

@@ -47,7 +47,7 @@ public partial class InspectorToolView
     }
 
     private bool RevealInspectorTreePath(MainWindowViewModel owner, RunspaceTabViewModel runspace,
-        IReadOnlyList<PropertyNodeViewModel> path, bool selectNode)
+        IReadOnlyList<PropertyNodeViewModel> path, bool selectNode, bool requireCurrentSelection = false)
     {
         if (path.Count == 0 || TopLevel.GetTopLevel(this) is not { FocusManager: { } focus } topLevel)
         {
@@ -75,7 +75,7 @@ public partial class InspectorToolView
             if (request != _inspectorTreeReveal || !ReferenceEquals(DataContext, owner) ||
                 !ReferenceEquals(owner.SelectedRunspace, runspace) || !ReferenceEquals(runspace.PropertyTree, tree) ||
                 !ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) || !ReferenceEquals(runspace.InspectedTarget, target) ||
-                (!selectNode && (!ReferenceEquals(runspace.SelectedInspectorEntry, sheetSelection) ||
+                ((!selectNode || requireCurrentSelection) && (!ReferenceEquals(runspace.SelectedInspectorEntry, sheetSelection) ||
                     !ReferenceEquals(runspace.SelectedPropertyNode, treeSelection) || runspace.InspectorSelectionSource != selectionSource)) ||
                 !InspectorDetailsTree.IsEffectivelyVisible || !ReferenceEquals(InspectorDetailsTree.ItemsSource, tree) ||
                 !ReferenceEquals(TopLevel.GetTopLevel(this), topLevel) || !ReferenceEquals(focus.GetFocusedElement(), origin) ||

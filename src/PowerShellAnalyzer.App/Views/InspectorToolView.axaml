@@ -344,6 +344,8 @@
                   <MenuItem Header="Clear Comparison Baseline"
                             IsEnabled="{Binding !!SelectedRunspace.InspectorBaseline}" Click="OnClearInspectorBaselineClick"/>
                   <Separator/>
+                  <MenuItem Header="Go to Captured Path..." InputGesture="Ctrl+G"
+                            IsEnabled="{Binding !!SelectedRunspace.CurrentInspectorSnapshot}" Click="OnGoToCapturedInspectorPathClick"/>
                   <MenuItem x:Name="ShareInspectorSheetMenuItem" Header="Share Visible Properties..." Click="OnShareInspectorSheetClick">
                     <MenuItem.IsEnabled>
                       <MultiBinding Converter="{x:Static converters:BoolConverters.And}">

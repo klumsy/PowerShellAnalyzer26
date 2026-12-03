@@ -1,0 +1,49 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        x:Class="PowerShellAnalyzer.App.Views.InspectorPathPickerWindow"
+        Title="Go to Captured Path" Width="530" Height="355" MinWidth="360" MinHeight="260"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <StackPanel Spacing="2">
+        <TextBlock Text="Go to Captured Path" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock x:Name="InspectorPathSource" Foreground="#AEBBCD" FontSize="11"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #InspectorPathSource.Text}"/>
+      </StackPanel>
+      <TextBlock Grid.Column="1" Text="CAPTURED ONLY" FontSize="10" FontWeight="SemiBold" Foreground="#8BB4DE"
+                 VerticalAlignment="Center"/>
+    </Grid>
+    <TextBox Grid.Row="1" x:Name="InspectorPathQuery" Classes="workbench-input" MinHeight="27" Padding="7,3"
+             PlaceholderText="Type or paste a path, e.g. $.Settings"
+             AutomationProperties.Name="Find a captured path"
+             AutomationProperties.HelpText="Type a path or part of a path. Up and Down select a match; Enter reveals it."
+             TextChanged="OnQueryChanged"/>
+    <Border Grid.Row="2" Background="#121C28" BorderBrush="#304255" BorderThickness="1" CornerRadius="4"
+            ClipToBounds="True">
+      <ListBox x:Name="InspectorPathChoices" Classes="compact-list" Background="Transparent"
+               Padding="3" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               AutomationProperties.Name="Captured paths" SelectionChanged="OnPathSelectionChanged"
+               DoubleTapped="OnPathDoubleTapped">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="views:InspectorPathChoice">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MinHeight="24"
+                  ToolTip.Tip="{Binding Path}">
+              <TextBlock Text="{Binding Path}" FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                         FontSize="12" VerticalAlignment="Center" TextTrimming="LeadingCharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="{Binding Type}" FontSize="10" Foreground="#B5CADE"
+                         VerticalAlignment="Center" MaxWidth="100" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock x:Name="InspectorPathStatus" Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="InspectorPathCancel" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
+      <Button Grid.Column="2" x:Name="InspectorPathAccept" Classes="workbench toolbar" Content="Go to Path" Click="OnAcceptClick"/>
+    </Grid>
+  </Grid>
+</Window>

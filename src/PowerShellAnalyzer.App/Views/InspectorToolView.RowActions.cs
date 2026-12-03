@@ -123,7 +123,8 @@ public partial class InspectorToolView
         var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.Bottom };
         var origin = topLevel.FocusManager?.GetFocusedElement() as Control;
         var action = new InspectorRowAction(owner, runspace, snapshot, target, projection, item, capture, surface, row, anchor, topLevel,
-            origin, menu, runspace.SelectedInspectorEntry, runspace.SelectedPropertyNode, runspace.InspectorSelectionSource);
+            origin, menu, runspace.SelectedInspectorEntry, runspace.SelectedPropertyNode, runspace.InspectorSelectionSource,
+            runspace.InlineSelectionPath);
         _rowAction = action;
         if (!IsCurrentInspectorRowAction(action))
         {
@@ -134,6 +135,13 @@ public partial class InspectorToolView
         var view = new MenuItem { Header = "View Captured Value", StaysOpenOnClick = true };
         view.Click += (_, _) => BeginInspectorValueHandoff(action);
         menu.Items.Add(view);
+        var trail = runspace.FindInspectorTreeTrail(capture.Path);
+        if (isSheet ? trail.Count > 0 : ReferenceEquals(trail.LastOrDefault(), item) && runspace.CanRevealInspectorSheetTrail(trail))
+        {
+            var reveal = new MenuItem { Header = isSheet ? "Reveal in Details Tree" : "Reveal in Properties", StaysOpenOnClick = true };
+            reveal.Click += (_, _) => BeginInspectorPathHandoff(action, toTree: isSheet);
+            menu.Items.Add(reveal);
+        }
         if (!isSheet && item is PropertyNodeViewModel { CanOpenTreeEditor: true } editable &&
             !runspace.IsBusy && !runspace.IsDebuggerStopped)
         {
@@ -244,6 +252,7 @@ public partial class InspectorToolView
         ReferenceEquals(action.Runspace.CurrentInspectorSnapshot, action.Snapshot) && ReferenceEquals(action.Surface.ItemsSource, action.Projection) &&
         ReferenceEquals(action.Runspace.SelectedInspectorEntry, action.SheetSelection) &&
         ReferenceEquals(action.Runspace.SelectedPropertyNode, action.TreeSelection) && action.Runspace.InspectorSelectionSource == action.SelectionSource &&
+        action.Runspace.InlineSelectionPath == action.InlinePath &&
         action.Anchor.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(action.Anchor), action.TopLevel) &&
         ReferenceEquals(action.Row.DataContext, action.Item) &&
         (action.Item is not PropertyEntryViewModel entry || entry.DisplayValue == action.Capture.Value);
@@ -275,6 +284,20 @@ public partial class InspectorToolView
             {
                 CloseInspectorRowActions();
             }
+        }, DispatcherPriority.Background);
+    }
+
+    private void BeginInspectorPathHandoff(InspectorRowAction action, bool toTree)
+    {
+        if (!action.Menu.IsOpen || !IsCurrentInspectorRowAction(action)) return;
+        action.Menu.Close();
+        Dispatcher.UIThread.Post(() =>
+        {
+            var focus = action.TopLevel.FocusManager?.GetFocusedElement();
+            if (IsCurrentInspectorRowCapture(action) &&
+                (focus is null or TopLevel || ReferenceEquals(focus, action.Origin) || action.Surface.IsKeyboardFocusWithin))
+                RevealInspectorCapturedPath(action.Owner, action.Runspace, action.Capture.Path,
+                    toTree ? InspectorPathDestination.Tree : InspectorPathDestination.Sheet);
         }, DispatcherPriority.Background);
     }
 
@@ -338,7 +361,8 @@ public partial class InspectorToolView
     private sealed record InspectorRowAction(MainWindowViewModel Owner, RunspaceTabViewModel Runspace,
         ObjectInspectionSnapshot Snapshot, InspectorTargetViewModel Target, object Projection, INotifyPropertyChanged Item,
         InspectorRowCapture Capture, ItemsControl Surface, Control Row, Control Anchor, TopLevel TopLevel, Control? Origin,
-        ContextMenu Menu, PropertyEntryViewModel? SheetSelection, PropertyNodeViewModel? TreeSelection, InspectorSelectionOrigin SelectionSource)
+        ContextMenu Menu, PropertyEntryViewModel? SheetSelection, PropertyNodeViewModel? TreeSelection,
+        InspectorSelectionOrigin SelectionSource, string? InlinePath)
     {
         public bool OpeningValue { get; set; }
     }

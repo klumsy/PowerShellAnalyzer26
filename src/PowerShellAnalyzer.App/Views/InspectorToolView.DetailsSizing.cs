@@ -74,16 +74,7 @@ public partial class InspectorToolView
             runspace.InspectorEntries.Any(entry => entry.HasCapturedCollectionItems);
         if (requested || treeMatchAvailable || hasCollection)
         {
-            // Budget for the actual chrome and status/error text before giving space to the shelf.
-            var unboundedHeight = new Size(availableSize.Width, double.PositiveInfinity);
-            var sheetReserve = Math.Max(EditableRowReserve, MeasureHeight(InspectorSheetEmptyState, unboundedHeight));
-            var reserved = MeasureHeight(InspectorTargetBar, unboundedHeight)
-                + MeasureHeight(InspectorActionBar, unboundedHeight)
-                + MeasureHeight(InspectorColumnHeader, unboundedHeight)
-                + MeasureHeight(InspectorStatusBar, unboundedHeight)
-                + MeasureHeight(InspectorEditErrorBar, unboundedHeight)
-                + sheetReserve + InspectorDetailsGrip.Height;
-            _maximumDetailsHeight = Math.Max(0, Math.Floor(availableSize.Height - reserved));
+            _maximumDetailsHeight = CalculateInspectorTreeBudget(availableSize);
         }
 
         var fits = _maximumDetailsHeight >= MinimumDetailsHeight;
@@ -121,6 +112,22 @@ public partial class InspectorToolView
         InspectorDetailsPanel.MaxHeight = height is null ? Math.Min(_maximumDetailsHeight, AutoDetailsLimit) : _maximumDetailsHeight;
         InspectorDetailsPanel.Height = show && height is double pixels ? ClampDetailsHeight(pixels) : double.NaN;
         return base.MeasureOverride(availableSize);
+    }
+
+    private bool HasRoomForInspectorTree() => CalculateInspectorTreeBudget(Bounds.Size) >= MinimumDetailsHeight;
+
+    private double CalculateInspectorTreeBudget(Size availableSize)
+    {
+        // Budget for the actual chrome and status/error text before giving space to the shelf.
+        var unboundedHeight = new Size(availableSize.Width, double.PositiveInfinity);
+        var sheetReserve = Math.Max(EditableRowReserve, MeasureHeight(InspectorSheetEmptyState, unboundedHeight));
+        var reserved = MeasureHeight(InspectorTargetBar, unboundedHeight)
+            + MeasureHeight(InspectorActionBar, unboundedHeight)
+            + MeasureHeight(InspectorColumnHeader, unboundedHeight)
+            + MeasureHeight(InspectorStatusBar, unboundedHeight)
+            + MeasureHeight(InspectorEditErrorBar, unboundedHeight)
+            + sheetReserve + InspectorDetailsGrip.Height;
+        return Math.Max(0, Math.Floor(availableSize.Height - reserved));
     }
 
     private static double MeasureHeight(Control control, Size constraint)
