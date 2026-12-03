@@ -16,6 +16,7 @@ public sealed record ExecutionRequest(
 {
     public bool AllowHostInteraction { get; init; }
     public bool CaptureOutputHistory { get; init; }
+    public int? ConsoleOutputColumns { get; init; }
     public Guid? DebugLaunchId { get; init; }
     public LocalRunspaceAttachTarget? LocalRunspaceAttach { get; init; }
     public ScriptLaunchOptions? ScriptLaunch { get; init; }

@@ -1698,6 +1698,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
         if (!startupProfile) runspace.LastExecutionScriptText = request.ScriptText;
+        var consoleColumns = request.StartInDebugger || request.LocalRunspaceAttach is not null ? null : runspace.ConsoleColumnsForExecution;
         var deliveryId = runspace.ReserveExecutionRequest();
         if (_pendingDebugRestart is not null && restarting is null)
         {
@@ -1714,7 +1715,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             request with
             {
                 AllowHostInteraction = true, DebugLaunchId = restartableDelivery?.LaunchId,
-                CaptureOutputHistory = !startupProfile
+                CaptureOutputHistory = !startupProfile, ConsoleOutputColumns = consoleColumns
             },
             restarting?.Cancellation.Token ?? default)
             .ConfigureAwait(false);

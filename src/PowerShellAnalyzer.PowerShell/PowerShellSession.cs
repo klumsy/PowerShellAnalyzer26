@@ -342,6 +342,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             using var processOutput = processAttach ? new PSDataCollection<PSObject>() : null;
             try
             {
+                _host.SetOutputColumns(request.ConsoleOutputColumns);
                 using var entryCancellation = debuggerEntry is null ? default :
                     cancellationToken.Register(() => TryStopDebuggerEntry(debuggerEntry));
                 using var hostCancellation = hostInteraction is null ? default :
@@ -562,6 +563,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             }
             finally
             {
+                _host.SetOutputColumns(null);
                 lock (_pipelineSync)
                 {
                     if (pickerAttachReserved)
@@ -3892,6 +3894,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         private readonly Guid _instanceId = Guid.NewGuid();
         private readonly SessionPsHostUserInterface _ui = new(session);
 
+        public void SetOutputColumns(int? columns) => _ui.SetOutputColumns(columns);
+
         public override CultureInfo CurrentCulture => CultureInfo.CurrentCulture;
 
         public override CultureInfo CurrentUICulture => CultureInfo.CurrentUICulture;
@@ -3934,6 +3938,8 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private sealed class SessionPsHostUserInterface(PowerShellSession session) : PSHostUserInterface, IHostUISupportsMultipleChoiceSelection
     {
         private readonly SessionRawUserInterface _rawUi = new(session);
+
+        public void SetOutputColumns(int? columns) => _rawUi.SetOutputColumns(columns);
 
         public override PSHostRawUserInterface RawUI => _rawUi;
 
@@ -3996,11 +4002,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
     private sealed class SessionRawUserInterface(PowerShellSession session) : PSHostRawUserInterface
     {
         private ConsoleColor _backgroundColor = ConsoleColor.Black;
-        private Size _bufferSize = new(200, 9000);
+        private Size _bufferSize = new(ConsoleOutputWidth.Default, 9000);
+        private int? _bufferColumns;
         private Coordinates _cursorPosition = new(0, 0);
         private int _cursorSize = 1;
         private ConsoleColor _foregroundColor = ConsoleColor.Gray;
-        private Size _windowSize = new(200, 60);
+        private Size _windowSize = new(ConsoleOutputWidth.Default, 60);
+        private int? _windowColumns;
         private Coordinates _windowPosition = new(0, 0);
         private string _windowTitle = "PowerShell Analyzer";
 
@@ -4012,8 +4020,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         public override Size BufferSize
         {
-            get => _bufferSize;
-            set => _bufferSize = value;
+            get => _bufferColumns is { } columns ? new(columns, _bufferSize.Height) : _bufferSize;
+            set
+            {
+                _bufferColumns = null;
+                _bufferSize = value;
+            }
         }
 
         public override Coordinates CursorPosition
@@ -4036,9 +4048,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         public override bool KeyAvailable => false;
 
-        public override Size MaxPhysicalWindowSize => _windowSize;
+        public override Size MaxPhysicalWindowSize => WindowSize;
 
-        public override Size MaxWindowSize => _windowSize;
+        public override Size MaxWindowSize => WindowSize;
 
         public override Coordinates WindowPosition
         {
@@ -4048,9 +4060,17 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         public override Size WindowSize
         {
-            get => _windowSize;
-            set => _windowSize = value;
+            get => _windowColumns is { } columns ? new(columns, _windowSize.Height) : _windowSize;
+            set
+            {
+                _windowColumns = null;
+                _windowSize = value;
+            }
         }
+
+        // A display override lasts one invocation. Explicit writes by a script still update its native host geometry.
+        internal void SetOutputColumns(int? columns) => _bufferColumns = _windowColumns =
+            columns is { } width ? ConsoleOutputWidth.Clamp(width) : null;
 
         public override string WindowTitle
         {

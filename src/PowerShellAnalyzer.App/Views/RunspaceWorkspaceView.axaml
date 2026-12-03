@@ -679,9 +679,9 @@
                             <TextBlock Name="TranscriptHeaderText"
                                        Text="{Binding HeaderPreview}"
                                        Foreground="{Binding HeaderForeground}"
-                                       FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
+                                       FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}"
                                        FontWeight="SemiBold"
-                                       FontSize="11"
+                                       FontSize="{Binding $parent[views:RunspaceWorkspaceView].((vm:MainWindowViewModel)DataContext).SelectedRunspace.ConsoleFontSize}"
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center"/>
                             <Button Grid.Column="1" Name="TranscriptRuntimeErrorsButton" Classes="workbench toolbar"
@@ -711,20 +711,20 @@
                         <StackPanel IsVisible="{Binding IsExpanded}" Spacing="0" Margin="6,3,6,4">
                           <SelectableTextBlock Name="TranscriptInputText" Focusable="False" IsHitTestVisible="False" Text="{Binding InputDisplay}"
                                      TextWrapping="Wrap"
-                                     FontSize="11"
-                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                                     FontSize="{Binding $parent[views:RunspaceWorkspaceView].((vm:MainWindowViewModel)DataContext).SelectedRunspace.ConsoleFontSize}"
+                                     FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}"/>
                           <SelectableTextBlock Name="TranscriptOutputText" Text="{Binding OutputTranscriptText}"
                                      Focusable="False" IsHitTestVisible="False"
                                      AutomationProperties.AutomationId="PsaConsoleOutput"
                                      Margin="0"
                                      TextWrapping="Wrap"
-                                     FontSize="11"
-                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                                     FontSize="{Binding $parent[views:RunspaceWorkspaceView].((vm:MainWindowViewModel)DataContext).SelectedRunspace.ConsoleFontSize}"
+                                     FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}"/>
                           <SelectableTextBlock Name="TranscriptCompletionPrompt" IsVisible="{Binding HasCompletionPrompt}"
                                      Focusable="False" IsHitTestVisible="False"
                                      Text="{Binding CompletionPromptText}"
-                                     FontSize="11"
-                                     FontFamily="Cascadia Code, Menlo, Monaco, Consolas"/>
+                                     FontSize="{Binding $parent[views:RunspaceWorkspaceView].((vm:MainWindowViewModel)DataContext).SelectedRunspace.ConsoleFontSize}"
+                                     FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}"/>
                         </StackPanel>
                       </StackPanel>
                     </Border>
@@ -2198,8 +2198,9 @@
         </Border>
         <TextBox x:Name="CommandBox" Grid.Row="1"
                  Classes="workbench-input"
-                 FontFamily="Consolas, Menlo, Monaco, monospace" VerticalContentAlignment="Center"
-                 Height="{DynamicResource WorkbenchControlHeight}" Padding="8,2"
+                 FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}" VerticalContentAlignment="Center"
+                 FontSize="{Binding SelectedRunspace.ConsoleInputFontSize, FallbackValue=11.5}"
+                 Height="{Binding SelectedRunspace.ConsoleInputHeight, FallbackValue=24}" Padding="8,2"
                  IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                  AutomationProperties.AutomationId="PsaConsoleInput"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"

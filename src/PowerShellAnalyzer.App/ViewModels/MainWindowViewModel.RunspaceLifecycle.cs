@@ -114,6 +114,7 @@ public sealed partial class MainWindowViewModel
                 _unopenedBreakpointSlots.Remove(runspace.WorkspaceSlot);
                 if (replacement is not null)
                 {
+                    replacement.ConsoleDisplaySettings = runspace.ConsoleDisplaySettings;
                     InitializeRunspaceProjection(replacement, restored!);
                     Runspaces.Insert(index, replacement);
                     TrackRunspaceWatchWorkspace(replacement);

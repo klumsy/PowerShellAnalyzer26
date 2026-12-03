@@ -40,6 +40,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureHostPrompt();
         ConfigureHelpKeyboard();
         ConfigureOutputTabs();
+        ConfigureConsoleDisplay();
         ConfigureOutputPropertiesDock();
         ConfigureXmlViewer();
         ConfigureResultRowActions(ResultsTreeGrid);
@@ -225,6 +226,7 @@ public partial class RunspaceWorkspaceView : UserControl
         SyncHtmlSurface();
         ResetHelpArticleScroll(force: true);
         SyncOutputPropertiesLayout();
+        RefreshConsoleFit();
         SyncChartSizeColumn();
         SyncHostPrompt(focusNewRequest: false);
         RestoreConsoleViewport();
@@ -232,6 +234,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RunspaceTabViewModel.ConsoleDisplaySettings)) RefreshConsoleFit();
         if (e.PropertyName == nameof(RunspaceTabViewModel.ChartDataRows)) SyncChartSizeColumn();
         if (_replHistory is { } history && (!IsCurrentQuickCommandHistory(history) ||
             e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab)))

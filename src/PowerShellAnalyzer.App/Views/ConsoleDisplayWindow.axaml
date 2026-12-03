@@ -1,0 +1,49 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:PowerShellAnalyzer.App.Views"
+        x:Class="PowerShellAnalyzer.App.Views.ConsoleDisplayWindow"
+        Title="Console Display" Width="488" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="18,15" Spacing="11">
+    <StackPanel Spacing="3">
+      <TextBlock Text="WORKBENCH / CONSOLE" FontSize="10" FontWeight="Bold" Foreground="#9CBDE4"/>
+      <TextBlock x:Name="ConsoleDisplayHeading" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="Choose how PowerShell formats new output, and size the text in the transcript and command box."
+                 Foreground="#AEBBCD" TextWrapping="Wrap"/>
+    </StackPanel>
+
+    <Grid ColumnDefinitions="126,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+      <Label Content="Output width" Target="{Binding #ConsoleWidthModePicker}" VerticalAlignment="Center"/>
+      <ComboBox x:Name="ConsoleWidthModePicker" Grid.Column="1" HorizontalAlignment="Stretch"
+                AutomationProperties.Name="Console output width mode">
+        <ComboBoxItem Content="Use PowerShell host width"/>
+        <ComboBoxItem Content="Fit to output pane"/>
+        <ComboBoxItem Content="Fixed columns"/>
+      </ComboBox>
+      <Label x:Name="FixedConsoleColumnsLabel" Grid.Row="1" Content="Columns" Target="{Binding #FixedConsoleColumns}"
+             VerticalAlignment="Center"/>
+      <NumericUpDown x:Name="FixedConsoleColumns" Grid.Row="1" Grid.Column="1" Width="122" HorizontalAlignment="Left"
+                     Increment="1" FormatString="0" ClipValueToMinMax="True" AutomationProperties.Name="Fixed output columns"/>
+      <Label Grid.Row="2" Content="Console font size" Target="{Binding #ConsoleDisplayFontSize}" VerticalAlignment="Center"/>
+      <NumericUpDown x:Name="ConsoleDisplayFontSize" Grid.Row="2" Grid.Column="1" Width="122" HorizontalAlignment="Left"
+                     Increment="1" FormatString="0" ClipValueToMinMax="True" AutomationProperties.Name="Console font size"/>
+    </Grid>
+
+    <Border Background="#101A29" BorderBrush="#32445B" BorderThickness="1" CornerRadius="5" Padding="10,8">
+      <StackPanel Spacing="5">
+        <TextBlock x:Name="ConsoleWidthSummary" Foreground="#ACCAE7" FontWeight="SemiBold" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="ConsoleDisplayPreview" Text="PSA26&gt; Get-Process | Select-Object Name, Id" Foreground="#E2E8F0"
+                   FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Border>
+    <TextBlock Text="Width takes effect on the next run. Earlier output and captured objects stay unchanged."
+               Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+    <Grid ColumnDefinitions="*,Auto">
+      <Button x:Name="ResetConsoleDisplay" Content="Restore Defaults" Click="OnRestoreDefaults"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+        <Button x:Name="ApplyConsoleDisplay" Content="Apply" Classes="accent" IsDefault="True" Click="OnApplyClick"/>
+      </StackPanel>
+    </Grid>
+  </StackPanel>
+</Window>

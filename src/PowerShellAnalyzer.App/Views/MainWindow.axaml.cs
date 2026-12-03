@@ -113,6 +113,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     {
         CloseCommandPalette();
         CloseEditorAppearance();
+        CloseConsoleDisplay();
         CancelExternalWorkspaceDrop();
         _debuggerSessionsWindow?.Close();
         _resultSummaryWindow?.Close();
@@ -151,6 +152,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     {
         CloseCommandPalette();
         CloseEditorAppearance();
+        CloseConsoleDisplay();
         CancelExternalWorkspaceDrop();
         _debuggerSessionsWindow?.Close();
         _scriptLaunchWindow?.Close();

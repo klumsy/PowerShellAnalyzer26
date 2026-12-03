@@ -119,6 +119,7 @@ public partial class MainWindow
         Add(ToggleSidebarMenuItem, "View", "show hide file explorer");
         Add(ToggleInspectorMenuItem, "View", "show hide properties grid");
         Add(EditorAppearanceMenuItem, "View", "editor settings font size syntax highlighting colors word wrap line numbers");
+        Add(ConsoleDisplayMenuItem, "View", "console repl transcript output width fit pane columns font size");
         Add(CenterShowBothMenuItem, "View", "restore split layout");
         Add(CenterMaximizeRunspaceMenuItem, "View", "focus output console");
         Add(CenterMaximizeEditorMenuItem, "View", "focus source script");
