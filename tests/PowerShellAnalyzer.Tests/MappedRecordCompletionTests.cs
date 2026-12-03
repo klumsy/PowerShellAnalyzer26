@@ -22,6 +22,10 @@ public sealed class MappedRecordCompletionTests
     [InlineData("$survey = Get-StationSurvey | MAP\n($survey | % { [pscustomobject]@{ Details = $_.Stats } }).Details.Sig^Old", "SigOld", "'Signal Strength'")]
     [InlineData("(Get-StationSurvey | % { [pscustomobject]@{ Name = $_.Name; Stats = $_.Link } } | Group-Object Name)[0].Group[0].Stats.Sig^Old", "SigOld", "'Signal Strength'")]
     [InlineData("Get-StationSurvey | MAP | Where-Object { $_.Stats.Sig^Old -gt -90 }", "SigOld", "'Signal Strength'")]
+    [InlineData("Get-StationSurvey | MAP | ? { ($PSItem.Stats.Sig^Old -gt -90) -and -not ($_.Samples[0].Unit -eq 'mV') }", "SigOld", "'Signal Strength'")]
+    [InlineData("Get-StationSurvey | MAP | Where-Object -FilterScript:{ (-90 -lt $_.Stats.Sig^Old) -or ($_.Samples[1].Reading -ge 40) }", "SigOld", "'Signal Strength'")]
+    [InlineData("Get-StationSurvey | MAP | Sort-Object -Descending -Stable -Property { $_.Samples[0].Rea^Old }, { $_.Stats.Band }", "ReaOld", "Reading")]
+    [InlineData("(Get-StationSurvey | MAP | ? { ($_.Stats.Band -eq 'VHF') -and ($_.Samples[0].Reading -gt 10) } | sort-object -Property { $_.Samples[1].Reading }, { $_.Stats.Band } -Descending).Stats.Sig^Old", "SigOld", "'Signal Strength'")]
     public async Task RecordMapsCarryVerifiedNestedFieldsAcrossPipelineUses(string draft, string replaced, string insertion)
     {
         var (source, caret) = Unmark(Producer + draft.Replace("MAP", Map, StringComparison.Ordinal));
@@ -86,6 +90,13 @@ public sealed class MappedRecordCompletionTests
     [InlineData("(Get-StationSurvey | % { [pscustomobject]@{ Stats = $_.Link } })[1].Stats.Sig^Old")]
     [InlineData("function ForEach-Object {}; (Get-StationSurvey | MAP).Stats.Sig^Old")]
     [InlineData("(Get-StationSurvey | Select-Object Name | MAP).Stats.Sig^Old")]
+    [InlineData("Get-StationSurvey | MAP | ? { $( $_ = 0; $true ) -and $_.Stats.Sig^Old }")]
+    [InlineData("Get-StationSurvey | MAP | ? { $_.Stats.Sig^Old -and $_.Reset() }")]
+    [InlineData("Get-StationSurvey | MAP | Sort-Object -Property { $_.Samples[0].Rea^Old }, { $_.Reset() }")]
+    [InlineData("Get-StationSurvey | MAP | Sort-Object -InputObject @{} -Property { $_.Samples[0].Rea^Old }")]
+    [InlineData("Get-StationSurvey | MAP | Sort-Object -Descending -Property { $global:_.Stats.Sig^Old }")]
+    [InlineData("(Get-StationSurvey | MAP | ? { $_.Reset(); $true }).Stats.Sig^Old")]
+    [InlineData("function Sort-Object {}; (Get-StationSurvey | MAP | Sort-Object { $_.Stats.Band }).Stats.Sig^Old")]
     public async Task AmbiguousMapsDoNotContributeNestedFields(string draft)
     {
         var (source, caret) = Unmark(Producer + draft.Replace("MAP", Map, StringComparison.Ordinal));
@@ -135,6 +146,19 @@ public sealed class MappedRecordCompletionTests
         var row = Assert.Single(await session.CompleteEditorAsync(source, caret, Token), IsMapped);
         Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
         await ExecuteAsync(session, "Set-Alias psa-map Out-String");
+        Assert.False(await row.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(source, caret, Token), IsMapped);
+    }
+
+    [Fact]
+    public async Task RetargetingAFilterInvalidatesAQueuedDownstreamRecordSuggestion()
+    {
+        var (source, caret) = Unmark(Producer + $"(Get-StationSurvey | {Map} | psa-filter {{ ($_.Stats.Band -eq 'VHF') -and ($_.Samples[0].Reading -ge 10) }}).Stats.Sig^Old");
+        await using var session = new PowerShellSession("predicate-witness");
+        await ExecuteAsync(session, "Set-Alias psa-filter Where-Object");
+        var row = Assert.Single(await session.CompleteEditorAsync(source, caret, Token), IsMapped);
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+        await ExecuteAsync(session, "Set-Alias psa-filter Out-String");
         Assert.False(await row.SourceDiskWitness.IsCurrentAsync(Token));
         Assert.DoesNotContain(await session.CompleteEditorAsync(source, caret, Token), IsMapped);
     }

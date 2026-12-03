@@ -19,3 +19,15 @@ $mappedRelays
 #region @2 Inspect the mapped telemetry in Results Explorer
 $mappedRelays | Select-Object -ExpandProperty Telemetry
 #endregion
+
+#region @3 Complete a compound filter and a nested sort key
+# Try Ctrl+Space inside the signal member or after Ch in Channel before running.
+@(
+    [pscustomobject]@{ Relay = 'Alder'; Online = $true; Link = @{ 'Signal Strength' = -66; Channel = 14 } }
+    [pscustomobject]@{ Relay = 'Beacon'; Online = $true; Link = @{ 'Signal Strength' = -38; Channel = 12 } }
+    [pscustomobject]@{ Relay = 'North Pier'; Online = $false; Link = @{ 'Signal Strength' = -31; Channel = 9 } }
+    [pscustomobject]@{ Relay = 'Breakwater'; Online = $true; Link = @{ 'Signal Strength' = -54; Channel = 14 } }
+) | Where-Object {
+    $_.Online -and ($_.Link.'Signal Strength' -gt -60)
+} | Sort-Object -Descending -Stable -Property { $_.Link.Channel }, Relay
+#endregion

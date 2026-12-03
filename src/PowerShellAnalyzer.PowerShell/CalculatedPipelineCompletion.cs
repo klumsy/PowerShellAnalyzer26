@@ -246,20 +246,25 @@ internal static class CalculatedPipelineCompletion
 
     internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, MemberExpressionAst access)
     {
-        if (!variable.VariablePath.IsUnqualified || !(Names.Equals(variable.VariablePath.UserPath, "_") ||
-            Names.Equals(variable.VariablePath.UserPath, "PSItem")))
-            return null;
+        if (!IsPipelineItem(variable)) return null;
 
-        // A single expression (or literal comparison) in the consumer's
-        // own block leaves no preceding statement to change the pipeline item.
+        // Recognize the whole callback, not just the branch containing the caret.
+        // A sibling expression may mutate the item before this property is read.
+        for (Ast? parent = access.Parent, child = access; parent is not null && parent is not ScriptBlockAst;
+             child = parent, parent = parent.Parent)
+        {
+            if (parent is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
+                { Background: false, PipelineElements.Count: 1 } pipeline }) continue;
+            if (FindSingleBodyArgument(pipeline) is { } callback && child is ExpressionAst body && IsPassiveExpression(body, 0))
+                return FindArgumentUse(callback, isMember: true) ?? FindSortKeyUse(callback);
+        }
+
+        // Map initializers need a separate check of all preceding keys and values.
         var clause = access.Parent is BinaryExpressionAst comparison &&
             ReferenceEquals(comparison.Left, access) && comparison.Right is ConstantExpressionAst
             ? comparison.Parent : access.Parent;
         if (clause is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
             { Background: false, PipelineElements.Count: 1 } bodyPipeline }) return null;
-        if (FindSingleBodyArgument(bodyPipeline) is { } argument)
-            return FindArgumentUse(argument, isMember: true);
-
         var value = bodyPipeline;
         for (var depth = 0; depth < 8; depth++)
         {
@@ -286,7 +291,7 @@ internal static class CalculatedPipelineCompletion
         Parent: ScriptBlockAst
         {
             ParamBlock: null, BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null, CleanBlock: null,
-            UsingStatements.Count: 0, Parent: ScriptBlockExpressionAst argument
+            UsingStatements.Count: 0, Attributes.Count: 0, Parent: ScriptBlockExpressionAst argument
         } scriptBlock
     } block && ReferenceEquals(scriptBlock.EndBlock, block) ? argument : null;
 
@@ -300,6 +305,42 @@ internal static class CalculatedPipelineCompletion
         };
         return command is not null && ReadSingleArgument(command) is { } argument && ReferenceEquals(argument.Value, expression)
             ? new Consumer(command, argument.Parameter, isMember) : null;
+    }
+
+    private static Consumer? FindSortKeyUse(ScriptBlockExpressionAst callback)
+    {
+        var argument = callback.Parent is ArrayLiteralAst array ? (ExpressionAst)array : callback;
+        var command = argument.Parent switch
+        {
+            CommandAst direct => direct,
+            CommandParameterAst { Parent: CommandAst attached } => attached,
+            _ => null
+        };
+        if (command is null || !CanPassThroughSyntax(command)) return null;
+
+        ExpressionAst? keys = null;
+        var seen = new HashSet<string>(Names);
+        var elements = command.CommandElements;
+        for (var index = 1; index < elements.Count; index++)
+        {
+            if (elements[index] is not CommandParameterAst parameter)
+            {
+                if (keys is not null || elements[index] is not ExpressionAst positional) return null;
+                keys = positional;
+                continue;
+            }
+            if (!seen.Add(parameter.ParameterName)) return null;
+            if (Names.Equals(parameter.ParameterName, "Property"))
+            {
+                if (keys is not null) return null;
+                keys = parameter.Argument ?? (++index < elements.Count ? elements[index] as ExpressionAst : null);
+                if (keys is null) return null;
+            }
+            else if (parameter.Argument is not null || parameter.ParameterName.ToUpperInvariant() is not
+                     ("DESCENDING" or "STABLE" or "UNIQUE" or "CASESENSITIVE")) return null;
+        }
+
+        return ReferenceEquals(keys, argument) ? new(command, "Property", IsMember: true, IsSortKey: true) : null;
     }
 
     private static string? GetCommandName(CommandAst command) =>
@@ -319,7 +360,9 @@ internal static class CalculatedPipelineCompletion
     {
         if (use.IsMember)
         {
+            if (use.IsSortKey) return type == typeof(SortObjectCommand);
             return (!use.IsRecordMap && type == typeof(WhereObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "FilterScript"))) ||
+                (!use.IsRecordMap && type == typeof(SortObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "Property"))) ||
                 (type == typeof(ForEachObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "Process")));
         }
 
@@ -459,14 +502,16 @@ internal static class CalculatedPipelineCompletion
     internal static bool HasExplicitInput(CommandAst command) => command.CommandElements.OfType<CommandParameterAst>()
         .Any(parameter => "InputObject".StartsWith(parameter.ParameterName, StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsPassiveStageArgument(ExpressionAst value) => value switch
+    private static bool IsPassiveStageArgument(ExpressionAst value, int depth = 0) => depth < 12 && (value switch
     {
         ScriptBlockExpressionAst { ScriptBlock: { ParamBlock: null, BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null,
-            CleanBlock: null, UsingStatements.Count: 0, EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var statement] } } } =>
+            CleanBlock: null, UsingStatements.Count: 0, Attributes.Count: 0,
+            EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var statement] } } } =>
             statement is PipelineAst { Background: false, PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var body }] } &&
             IsPassiveExpression(body, 0),
+        ArrayLiteralAst { Elements.Count: <= 16 } array => array.Elements.All(item => IsPassiveStageArgument(item, depth + 1)),
         _ => IsPassiveExpression(value, 0)
-    };
+    });
 
     private static bool IsPassiveExpression(ExpressionAst expression, int depth) => depth < 12 && (expression switch
     {
@@ -474,15 +519,27 @@ internal static class CalculatedPipelineCompletion
         VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable =>
             Names.Equals(variable.VariablePath.UserPath, "true") || Names.Equals(variable.VariablePath.UserPath, "false") ||
             Names.Equals(variable.VariablePath.UserPath, "null"),
-        MemberExpressionAst { Static: false, Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } item,
-            Member: StringConstantExpressionAst } member when member is not InvokeMemberExpressionAst =>
-            item.VariablePath.UserPath == "_" || Names.Equals(item.VariablePath.UserPath, "PSItem"),
+        MemberExpressionAst or IndexExpressionAst => IsPipelineItemPath(expression, depth),
+        UnaryExpressionAst { TokenKind: TokenKind.Not or TokenKind.Exclaim } unary => IsPassiveExpression(unary.Child, depth + 1),
         BinaryExpressionAst binary => IsPassiveExpression(binary.Left, depth + 1) && IsPassiveExpression(binary.Right, depth + 1),
         ArrayLiteralAst array => array.Elements.All(value => IsPassiveExpression(value, depth + 1)),
         ParenExpressionAst { Pipeline: PipelineAst { Background: false,
             PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var inner }] } } => IsPassiveExpression(inner, depth + 1),
         _ => false
     });
+
+    private static bool IsPipelineItemPath(ExpressionAst expression, int depth) => depth < 12 && (expression switch
+    {
+        VariableExpressionAst item => IsPipelineItem(item),
+        MemberExpressionAst { Static: false, Member: StringConstantExpressionAst } field when field is not InvokeMemberExpressionAst =>
+            IsPipelineItemPath(field.Expression, depth + 1),
+        IndexExpressionAst { Index: StringConstantExpressionAst or ConstantExpressionAst { Value: int and >= 0 } } index =>
+            IsPipelineItemPath(index.Target, depth + 1),
+        _ => false
+    });
+
+    private static bool IsPipelineItem(VariableExpressionAst item) => item.VariablePath.IsUnqualified && !item.Splatted &&
+        (Names.Equals(item.VariablePath.UserPath, "_") || Names.Equals(item.VariablePath.UserPath, "PSItem"));
 
     internal static (string Name, ExpressionAst Expression)? ReadCalculatedSelector(HashtableAst table)
     {
@@ -519,7 +576,7 @@ internal static class CalculatedPipelineCompletion
         value.Length > 0 && (char.IsLetter(value[0]) || value[0] == '_') &&
         value.All(static ch => char.IsLetterOrDigit(ch) || ch == '_');
 
-    internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember, bool IsRecordMap = false);
+    internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember, bool IsRecordMap = false, bool IsSortKey = false);
     internal sealed record StageBinding(string Name, Type ImplementingType);
     internal readonly record struct SelectArguments(ExpressionAst? Properties, ExpressionAst? Exclude, ExpressionAst? Expand, int? RowLimit);
     private sealed record ShapeSlot(ScriptBlockAst Script, StringConstantExpressionAst Target, string Prefix, int Start, int Length, bool IsQuoted);
