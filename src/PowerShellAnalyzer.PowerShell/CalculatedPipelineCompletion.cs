@@ -10,57 +10,124 @@ internal static class CalculatedPipelineCompletion
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     public static CompletionItem[] CompleteIfMissing(string source, int caret, CompletionItem[] baseline,
-        Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken)
+        Func<string, Func<string, bool>, CommandInfo?> resolveLoaded, CancellationToken cancellationToken,
+        Func<IReadOnlyList<StageBinding>, Func<string, bool>, IDefinitionDiskWitness>? witness = null)
     {
-        if (baseline.Length != 0 || source.Length > 32_768 || caret <= 0 || caret > source.Length ||
-            !char.IsLetterOrDigit(source[caret - 1]) && source[caret - 1] != '_' ||
-            !source.AsSpan(0, caret).Contains('|') ||
-            !source.AsSpan(0, caret).Contains("@{", StringComparison.Ordinal))
+        if (source.Length > 32_768 || caret <= 0 || caret > source.Length ||
+            baseline.Any(item => item.Kind is not (CompletionKind.Property or CompletionKind.Method)) ||
+            !source.AsSpan(0, caret).Contains('|'))
         {
             return baseline;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out _, out var errors) is not { } script ||
-            errors.Length != 0 ||
-            script.Find(node => node is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } word &&
-                word.Extent.StartOffset < caret && caret <= word.Extent.EndOffset &&
-                word.Extent.Text == word.Value && IsIdentifier(word.Value), searchNestedScriptBlocks: true)
-                is not StringConstantExpressionAst target ||
-            FindConsumer(target) is not { } use ||
+        if (FindSlot(source, caret) is not { } slot ||
+            baseline.Any(item => item.ReplacementIndex != slot.Start || item.ReplacementLength != slot.Length) ||
+            FindShapeConsumer(slot.Target) is not { } use || HasExplicitInput(use.Command) ||
+            GetCommandName(use.Command) is not { } consumerName ||
             use.Command.Parent is not PipelineAst pipeline)
         {
             return baseline;
         }
 
         var stage = pipeline.PipelineElements.IndexOf(use.Command);
-        if (stage < 2 || pipeline.PipelineElements[stage - 1] is not CommandAst projection ||
-            GetCommandName(projection) is not { } projectionName ||
-            GetCommandName(use.Command) is not { } consumerName ||
-            ReadCalculatedNames(projection) is not { Length: > 0 } labels)
+        if (stage is < 2 or > 16)
         {
             return baseline;
         }
+        if (slot.Script.Find(node => node.Extent.StartOffset < use.Command.Extent.StartOffset &&
+                (node is CommandAst { InvocationOperator: TokenKind.Dot } || EditorDraftScope.ChangesCommandBindings(node)),
+                searchNestedScriptBlocks: true) is not null) return baseline;
 
-        var declarations = script.FindAll(static node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
+        var declarations = slot.Script.FindAll(static node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true)
             .Cast<FunctionDefinitionAst>().Select(CommandSignatureContext.UnqualifiedName).ToHashSet(Names);
         bool IsDraftName(string name) => declarations.Contains(name[(name.LastIndexOf('\\') + 1)..]);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (resolveLoaded(projectionName, IsDraftName) is not CmdletInfo projectionCmdlet ||
-            projectionCmdlet.ImplementingType != typeof(SelectObjectCommand) ||
-            resolveLoaded(consumerName, IsDraftName) is not CmdletInfo consumerCmdlet ||
-            !SupportsConsumer(consumerCmdlet.ImplementingType, use))
+
+        var stages = new List<(string Name, CommandAst Command, ProjectedField[]? Fields)>();
+        for (var index = stage - 1; index >= 1; index--)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (pipeline.PipelineElements[index] is not CommandAst command || GetCommandName(command) is not { } name) break;
+            var fields = ReadProjection(command);
+            if (fields is null && !CanPassThroughSyntax(command)) break;
+            stages.Add((name, command, fields));
+        }
+        if (!stages.Any(item => item.Fields is not null)) return baseline;
+
+        if (resolveLoaded(consumerName, IsDraftName) is not CmdletInfo consumer || !SupportsShapeConsumer(consumer.ImplementingType, use))
             return baseline;
+        var bindings = new List<StageBinding> { new(consumerName, consumer.ImplementingType) };
+        foreach (var stageInfo in stages)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (resolveLoaded(stageInfo.Name, IsDraftName) is not CmdletInfo cmdlet) break;
+            var type = cmdlet.ImplementingType;
+            bindings.Add(new(stageInfo.Name, type));
+            if (type == typeof(SelectObjectCommand) && stageInfo.Fields is { } fields)
+            {
+                var nativeFields = baseline.Where(item => item.Kind == CompletionKind.Property).Select(item => item.ListItemText).ToHashSet(Names);
+                var matching = fields.Where(field => field.Name.StartsWith(slot.Prefix, StringComparison.OrdinalIgnoreCase) &&
+                    !nativeFields.Contains(field.Name)).ToArray();
+                if (matching.Length == 0) return baseline;
+                var proof = witness?.Invoke(bindings.ToArray(), IsDraftName);
+                var projected = matching.OrderBy(field => field.Name, Names).Select(field => new CompletionItem(
+                    IsIdentifier(field.Name) && !slot.IsQuoted ? field.Name : $"'{CodeGeneration.EscapeSingleQuotedStringContent(field.Name)}'",
+                    field.Name, field.IsCalculated ? "Calculated property from Select-Object" : "Projected property from Select-Object",
+                    slot.Start, slot.Length, CompletionKind.Property) { SourceDiskWitness = proof });
+                return [.. projected, .. baseline];
+            }
+            if (!IsPassThrough(type, stageInfo.Command)) break;
+        }
+        return baseline;
+    }
+
+    private static ShapeSlot? FindSlot(string source, int caret)
+    {
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out _, out var errors) is { } script && errors.Length == 0 &&
+            script.FindAll(node => node is StringConstantExpressionAst word && word.Extent.StartOffset < caret && caret <= word.Extent.EndOffset,
+                searchNestedScriptBlocks: true).OfType<StringConstantExpressionAst>()
+                .FirstOrDefault(word => FindShapeConsumer(word) is not null) is { } target)
+        {
+            var start = target.Extent.StartOffset;
+            var end = target.Extent.EndOffset;
+            if (target.StringConstantType == StringConstantType.BareWord && target.Extent.Text == target.Value && IsIdentifier(target.Value))
+                return new(script, target, source[start..caret], start, end - start, false);
+            if (target.StringConstantType == StringConstantType.SingleQuoted && source[start] == '\'' && source[end - 1] == '\'')
+                return new(script, target, source[(start + 1)..Math.Min(caret, end - 1)].Replace("''", "'", StringComparison.Ordinal), start, end - start, true);
+            if (target.StringConstantType == StringConstantType.DoubleQuoted && source[start] == '"' && source[end - 1] == '"' &&
+                !source.AsSpan(start, end - start).Contains('`'))
+                return new(script, target, source[(start + 1)..Math.Min(caret, end - 1)].Replace("\"\"", "\"", StringComparison.Ordinal), start, end - start, true);
+            return null;
         }
 
-        var start = target.Extent.StartOffset;
-        var prefix = source[start..caret];
-        return labels.Where(label => label.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Order(Names)
-            .Select(label => new CompletionItem(
-                IsIdentifier(label) ? label : $"'{CodeGeneration.EscapeSingleQuotedStringContent(label)}'",
-                label, "Calculated property from Select-Object", start, target.Extent.EndOffset - start,
-                CompletionKind.Property)).ToArray();
+        if (source[caret - 1] is not ('.' or ':' or ' ' or '\t') ||
+            caret < source.Length && (char.IsLetterOrDigit(source[caret]) || source[caret] is '_' or '\'' or '"')) return null;
+        const string placeholder = "PsaPipelinePropertySlot";
+        var probe = source.Insert(caret, placeholder);
+        if (PowerShellScriptParseService.ParseGuardedEditorSource(probe, out _, out errors) is not { } parsed || errors.Length != 0 ||
+            parsed.Find(node => node is StringConstantExpressionAst { Value: placeholder } word && word.Extent.StartOffset == caret &&
+                word.Extent.EndOffset == caret + placeholder.Length, searchNestedScriptBlocks: true) is not StringConstantExpressionAst synthetic)
+            return null;
+        return new(parsed, synthetic, string.Empty, caret, 0, false);
+    }
+
+    private static Consumer? FindShapeConsumer(StringConstantExpressionAst target)
+    {
+        if (FindConsumer(target) is { } simple) return simple;
+        var argument = target.Parent is ArrayLiteralAst array ? (ExpressionAst)array : target;
+        var command = argument.Parent switch
+        {
+            CommandAst direct => direct,
+            CommandParameterAst { Parent: CommandAst attached } => attached,
+            _ => null
+        };
+        if (command is null || command.CommandElements.OfType<VariableExpressionAst>().Any(variable => variable.Splatted)) return null;
+        if (argument.Parent is CommandParameterAst parameter)
+            return new(command, parameter.ParameterName, false);
+        var index = command.CommandElements.IndexOf(argument);
+        if (index == 1) return new(command, null, false);
+        return index > 1 && command.CommandElements[index - 1] is CommandParameterAst { Argument: null } named
+            ? new(command, named.ParameterName, false) : null;
     }
 
     internal static Consumer? FindConsumer(StringConstantExpressionAst target)
@@ -136,17 +203,18 @@ internal static class CalculatedPipelineCompletion
             (Names.Equals(use.Parameter, "MemberName") && type == typeof(ForEachObjectCommand));
     }
 
-    private static string[]? ReadCalculatedNames(CommandAst command)
+    private static bool SupportsShapeConsumer(Type type, Consumer use) => SupportsConsumer(type, use) || !use.IsMember &&
+        ((use.Parameter is null || Names.Equals(use.Parameter, "Property")) && (type == typeof(SelectObjectCommand) ||
+            type == typeof(SortObjectCommand) || type == typeof(GroupObjectCommand) || type == typeof(WhereObjectCommand) ||
+            type == typeof(MeasureObjectCommand)) || use.Parameter is null && type == typeof(ForEachObjectCommand));
+
+    private static ProjectedField[]? ReadProjection(CommandAst command)
     {
-        if (ReadSingleArgument(command) is not { } argument ||
-            argument.Parameter is not null && !Names.Equals(argument.Parameter, "Property"))
-        {
-            return null;
-        }
+        if (!TryReadSelectArguments(command, out var properties) || properties is null) return null;
 
         var names = new HashSet<string>(Names);
-        var calculated = new List<string>();
-        IEnumerable<ExpressionAst> selectors = argument.Value is ArrayLiteralAst array ? array.Elements : [argument.Value];
+        var fields = new List<ProjectedField>();
+        IEnumerable<ExpressionAst> selectors = properties is ArrayLiteralAst array ? array.Elements : [properties];
         foreach (var selector in selectors)
         {
             var name = selector switch
@@ -160,13 +228,88 @@ internal static class CalculatedPipelineCompletion
             {
                 return null;
             }
-            if (selector is HashtableAst)
-            {
-                calculated.Add(name);
-            }
+            fields.Add(new(name, selector is HashtableAst));
         }
-        return calculated.ToArray();
+        return fields.ToArray();
     }
+
+    private static bool TryReadSelectArguments(CommandAst command, out ExpressionAst? properties)
+    {
+        properties = null;
+        var elements = command.CommandElements;
+        var seen = new HashSet<string>(Names);
+        for (var index = 1; index < elements.Count; index++)
+        {
+            if (elements[index] is not CommandParameterAst parameter)
+            {
+                if (properties is not null || elements[index] is not ExpressionAst candidate) return false;
+                properties = candidate;
+                continue;
+            }
+
+            if (!seen.Add(parameter.ParameterName)) return false;
+            var name = parameter.ParameterName.ToUpperInvariant();
+            if (name is "UNIQUE" or "WAIT")
+            {
+                if (parameter.Argument is not null) return false;
+                continue;
+            }
+            if (name is not ("PROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST")) return false;
+            var value = parameter.Argument;
+            if (value is null)
+            {
+                if (++index >= elements.Count || elements[index] is CommandParameterAst || elements[index] is not ExpressionAst expression) return false;
+                value = expression;
+            }
+            if (name == "PROPERTY")
+            {
+                if (properties is not null) return false;
+                properties = value;
+            }
+            else if (value is not ConstantExpressionAst { Value: int and >= 0 }) return false;
+        }
+        return true;
+    }
+
+    private static bool IsPassThrough(Type type, CommandAst command) => type == typeof(SelectObjectCommand)
+        ? TryReadSelectArguments(command, out var properties) && properties is null
+        : (type == typeof(WhereObjectCommand) || type == typeof(SortObjectCommand)) && CanPassThroughSyntax(command);
+
+    private static bool CanPassThroughSyntax(CommandAst command) => !HasExplicitInput(command) && command.CommandElements.Skip(1).All(element => element switch
+    {
+        CommandParameterAst parameter => parameter.Argument is null || IsPassiveStageArgument(parameter.Argument),
+        ExpressionAst value => IsPassiveStageArgument(value),
+        _ => false
+    });
+
+    // An explicit InputObject, including an abbreviation, may replace the pipeline input.
+    private static bool HasExplicitInput(CommandAst command) => command.CommandElements.OfType<CommandParameterAst>()
+        .Any(parameter => "InputObject".StartsWith(parameter.ParameterName, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsPassiveStageArgument(ExpressionAst value) => value switch
+    {
+        ScriptBlockExpressionAst { ScriptBlock: { ParamBlock: null, BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null,
+            CleanBlock: null, UsingStatements.Count: 0, EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var statement] } } } =>
+            statement is PipelineAst { Background: false, PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var body }] } &&
+            IsPassiveExpression(body, 0),
+        _ => IsPassiveExpression(value, 0)
+    };
+
+    private static bool IsPassiveExpression(ExpressionAst expression, int depth) => depth < 12 && (expression switch
+    {
+        ConstantExpressionAst => true,
+        VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable =>
+            Names.Equals(variable.VariablePath.UserPath, "true") || Names.Equals(variable.VariablePath.UserPath, "false") ||
+            Names.Equals(variable.VariablePath.UserPath, "null"),
+        MemberExpressionAst { Static: false, Expression: VariableExpressionAst { VariablePath.IsUnqualified: true } item,
+            Member: StringConstantExpressionAst } member when member is not InvokeMemberExpressionAst =>
+            item.VariablePath.UserPath == "_" || Names.Equals(item.VariablePath.UserPath, "PSItem"),
+        BinaryExpressionAst binary => IsPassiveExpression(binary.Left, depth + 1) && IsPassiveExpression(binary.Right, depth + 1),
+        ArrayLiteralAst array => array.Elements.All(value => IsPassiveExpression(value, depth + 1)),
+        ParenExpressionAst { Pipeline: PipelineAst { Background: false,
+            PipelineElements: [CommandExpressionAst { Redirections.Count: 0, Expression: var inner }] } } => IsPassiveExpression(inner, depth + 1),
+        _ => false
+    });
 
     private static string? ReadCalculatedName(HashtableAst table)
     {
@@ -205,5 +348,8 @@ internal static class CalculatedPipelineCompletion
         value.All(static ch => char.IsLetterOrDigit(ch) || ch == '_');
 
     internal sealed record Consumer(CommandAst Command, string? Parameter, bool IsMember);
+    internal sealed record StageBinding(string Name, Type ImplementingType);
+    private sealed record ShapeSlot(ScriptBlockAst Script, StringConstantExpressionAst Target, string Prefix, int Start, int Length, bool IsQuoted);
+    private sealed record ProjectedField(string Name, bool IsCalculated);
     private sealed record Argument(string? Parameter, ExpressionAst Value);
 }

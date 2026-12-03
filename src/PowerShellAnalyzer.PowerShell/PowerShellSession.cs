@@ -1810,7 +1810,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                         ReadLiveMethodReceiver, HasLiveDraftVariable, Complete, WitnessClrReceiver, cancellationToken) is { } repaired)
                     return repaired;
                 return CalculatedPipelineCompletion.CompleteIfMissing(
-                    scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken);
+                    workspace?.Caller.Text ?? scriptText, cursorIndex, baseline, FindContextCommand, cancellationToken, WitnessPipelineShape);
             });
 
             InvocationOperatorCompletion.MarkVerifiedTargets(scriptText, items, cancellationToken);
@@ -1845,6 +1845,13 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(_ =>
                     resolve() == expected ? expected : null, token).ConfigureAwait(false) is not null);
+
+            IDefinitionDiskWitness WitnessPipelineShape(IReadOnlyList<CalculatedPipelineCompletion.StageBinding> bindings,
+                Func<string, bool> isDraftName) => new OutputTypeWitness(null, async token =>
+                    await ConfirmDefinitionAsync(commands => bindings.All(binding =>
+                        ResolveLoadedCommand(commands, binding.Name, token, out _, preferLive: true, isDraftName: isDraftName) is
+                            CmdletInfo cmdlet && cmdlet.ImplementingType == binding.ImplementingType) ? bindings : null,
+                        token).ConfigureAwait(false) is not null);
 
             bool ConfirmWorkspaceBindings(WorkspaceModuleCompletion.ModuleBindings bindings) =>
                 ConfirmNativeWorkspaceModuleCommands(_runspace.SessionStateProxy.InvokeCommand, bindings, cancellationToken);

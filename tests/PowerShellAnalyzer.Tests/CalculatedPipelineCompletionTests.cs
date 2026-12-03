@@ -42,7 +42,9 @@ public sealed class CalculatedPipelineCompletionTests
         Assert.Equal(CompletionKind.Property, result.Kind);
         Assert.Equal(caret - 3, result.ReplacementIndex);
         Assert.Equal(3, result.ReplacementLength);
-        Assert.Equal(result, Assert.Single(await session.CompleteEditorAsync(text, caret, Token)));
+        var editor = Assert.Single(await session.CompleteEditorAsync(text, caret, Token));
+        Assert.Equal(result with { SourceDiskWitness = null }, editor with { SourceDiskWitness = null });
+        Assert.True(await result.SourceDiskWitness!.IsCurrentAsync(Token));
         Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
     }
 
@@ -98,10 +100,12 @@ public sealed class CalculatedPipelineCompletionTests
     [Theory]
     [InlineData("$rows | Select-Object @{n=$label;e={ 1 }} | Sort-Object -Property Psa^")]
     [InlineData("$rows | Select-Object @{n='PsaName';e={ 1 }},PsaName | Sort-Object -Property Psa^")]
-    [InlineData("$rows | Select-Object @{n='PsaName';e={ 1 }} | Out-String | Sort-Object -Property Psa^")]
     [InlineData("$rows | Select-Object @{n='PsaName';e={ 1 }} | Where-Object { $_ = 1; $_.Psa^ }")]
     [InlineData("$rows | Select-Object @{n='PsaName';e={ 1 }} | Where-Object { & { $_.Psa^ } }")]
     [InlineData("$rows | & $command @{n='PsaName';e={ 1 }} | Where-Object { $_.Psa^ }")]
+    [InlineData("Set-Alias sort Out-String\n$rows | Select-Object @{n='PsaName';e={ 1 }} | sort -Property Psa^")]
+    [InlineData(". ./switch-commands.ps1\n$rows | Select-Object @{n='PsaName';e={ 1 }} | Sort-Object -Property Psa^")]
+    [InlineData("$rows | Select-Object @{n='PsaName';e={ 1 }} | Sort-Object -InputObject 'not the pipeline row' -Property Psa^")]
     [InlineData("using module './not-loaded.psm1'\n$rows | Select-Object @{n='PsaName';e={ 1 }} | Sort-Object -Property Psa^")]
     [InlineData("[System.Int32, PsaAbsentAssembly]\n$rows | Select-Object @{n='PsaName';e={ 1 }} | Sort-Object -Property Psa^")]
     public void UnverifiedShapesDoNotReachLoadedLookup(string marked)
@@ -109,6 +113,76 @@ public sealed class CalculatedPipelineCompletionTests
         var (source, caret) = Unmark(marked);
         Assert.Empty(CalculatedPipelineCompletion.CompleteIfMissing(source, caret, [],
             (_, _) => throw new InvalidOperationException("An unverified pipeline cannot reach loaded lookup."), Token));
+    }
+
+    [Fact]
+    public async Task CarriesLiteralAndCalculatedFieldsThroughFilterSortAndRowLimitWithoutRunningThePipeline()
+    {
+        await using var session = new PowerShellSession("projected-pipeline-shape");
+        await LoadAsync(session);
+        var chain = Producer + "Where-Object -Property 'Psa Invoice Total' -gt 0 | Sort-Object -Property Total -Descending | Select-Object -First 5 | ";
+        foreach (var (consumer, replaced, insertion) in new[]
+        {
+            ("Sort-Object -Property Psa^Typo", "PsaTypo", "'Psa Invoice Total'"),
+            ("Group-Object -Property \"Psa Inv^oice typo\"", "\"Psa Invoice typo\"", "'Psa Invoice Total'"),
+            ("Where-Object { $_.Psa^Typo -gt 1 }", "PsaTypo", "'Psa Invoice Total'"),
+            ("Where-Object -Property ^ -gt 1", "", "'Psa Invoice Total'"),
+            ("Select-Object -Property Total,Psa^Typo", "PsaTypo", "'Psa Invoice Total'"),
+            ("Where-Object { $_.^ }", "", "'Psa Invoice Total'")
+        })
+        {
+            var (source, caret) = Unmark(chain + consumer);
+            var native = NativeRows(session, source, caret);
+            Assert.DoesNotContain(native, candidate => candidate.ListItemText == "Psa Invoice Total");
+            var matches = await session.CompleteEditorAsync(source, caret, Token);
+            Assert.Equal(native.Select(candidate => candidate.CompletionText),
+                matches.Where(candidate => candidate.SourceDiskWitness is null).Select(candidate => candidate.CompletionText));
+            var item = Assert.Single(matches, candidate => candidate.ListItemText == "Psa Invoice Total");
+            if (replaced.Length == 0) Assert.Contains(matches, candidate => candidate.ListItemText == "Total");
+            Assert.Equal(insertion, item.CompletionText);
+            Assert.Equal(replaced, source.Substring(item.ReplacementIndex, item.ReplacementLength));
+            Assert.NotNull(item.SourceDiskWitness);
+            Assert.True(await item.SourceDiskWitness.IsCurrentAsync(Token));
+        }
+
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+        var execution = await session.ExecuteAsync(new ExecutionRequest(chain + "Select-Object -ExpandProperty 'Psa Invoice Total'"), Token);
+        var events = new List<SessionEvent>();
+        await foreach (var item in execution.ReadAllAsync(Token)) events.Add(item);
+        Assert.DoesNotContain(events, item => item is ErrorReceivedEvent);
+        Assert.Equal(5, Assert.Single(Assert.Single(events.OfType<ExecutionCompletedEvent>()).Summary.OutputObjects));
+        Assert.Equal(1, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [Theory]
+    [InlineData("Out-String")]
+    [InlineData("Select-Object -ExpandProperty 'Psa Invoice Total'")]
+    [InlineData("Select-Object -Property Total")]
+    [InlineData("Select-Object -ExcludeProperty 'Psa Invoice Total'")]
+    [InlineData("Where-Object -InputObject 'other' -Property Total")]
+    [InlineData("Where-Object { $_ = 0; $_ -eq 0 }")]
+    [InlineData("Sort-Object -Property { $_.PSObject.Properties.Remove('Psa Invoice Total'); 1 }")]
+    public async Task StopsInferringWhenThePipelineReplacesOrMayMutateTheShape(string interveningStage)
+    {
+        await using var session = new PowerShellSession("projected-pipeline-boundaries");
+        await LoadAsync(session);
+        var (text, caret) = Unmark(Producer + interveningStage + " | Sort-Object -Property Psa^");
+        Assert.Empty(NativeRows(session, text, caret));
+        Assert.Empty(await session.CompleteEditorAsync(text, caret, Token));
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [Fact]
+    public async Task ANewProjectionEstablishesItsOwnLiteralFieldsAlongsideRowLimits()
+    {
+        await using var session = new PowerShellSession("reprojected-pipeline-shape");
+        await LoadAsync(session);
+        var (text, caret) = Unmark(Producer + "Select-Object -First 3 -Property 'Verified label' | Where-Object { $_.Ver^Typo }");
+        var result = Assert.Single(await session.CompleteEditorAsync(text, caret, Token));
+        Assert.Equal("'Verified label'", result.CompletionText);
+        Assert.Equal("VerTypo", text.Substring(result.ReplacementIndex, result.ReplacementLength));
+        Assert.Contains("Projected property", result.ToolTip);
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
     }
 
     [AvaloniaTheory]
@@ -140,7 +214,7 @@ public sealed class CalculatedPipelineCompletionTests
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-calculated-pipeline-property.png", shell.ContentRoot)));
         }
         AcceptTab(shell);
-        Assert.Equal(expected, document.Text);
+        await UiTestHost.WaitForAsync(() => document.Text == expected);
         Assert.Equal(expectedCaret, editor.CaretOffset);
 
         var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
@@ -156,9 +230,56 @@ public sealed class CalculatedPipelineCompletionTests
         Assert.Equal(start, row.ReplacementIndex);
         Assert.Equal("PsaInvoiceTypo".Length, row.ReplacementLength);
         AcceptTab(shell);
-        Assert.Equal(expected, command.Text);
+        await UiTestHost.WaitForAsync(() => command.Text == expected);
         Assert.Equal(expectedCaret, command.CaretIndex);
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
+    }
+
+    [AvaloniaFact]
+    public async Task AcceptRetiresANowShadowedIntermediateCommandAndLeavesTheDraftUntouched()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var session = Assert.IsType<PowerShellSession>(runspace.Session);
+        await LoadAsync(session);
+        using (var engine = System.Management.Automation.PowerShell.Create())
+        {
+            engine.Runspace = session.NativeRunspace;
+            engine.AddScript("Set-Alias psa-filter Where-Object -Scope Global");
+            engine.Invoke();
+            Assert.False(engine.HadErrors);
+        }
+
+        var (source, caret) = Unmark("""
+            #region @1 Filter projected invoice totals
+            $psaPipelineRows |
+                psa-select -Property Total, @{ n = 'Psa Invoice Total'; e = { $_.Total } } |
+                psa-filter -Property 'Psa Invoice Total' -gt 0 |
+                Sort-Object -Property Psa^Typo
+            #endregion
+            """);
+        var document = Assert.Single(shell.ViewModel.Documents);
+        document.Text = source;
+        document.CaretOffset = caret;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        Assert.True(editor.FocusEditor());
+        RequestCompletion(shell);
+        await UiTestHost.WaitForAsync(() => editor.IsCompletionWindowOpen);
+        Assert.Equal("'Psa Invoice Total'", Assert.Single(editor.VisibleCompletionItems));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "editor-multistage-projected-property.png", shell.ContentRoot)));
+
+        using (var engine = System.Management.Automation.PowerShell.Create())
+        {
+            engine.Runspace = session.NativeRunspace;
+            engine.AddScript("Set-Alias psa-filter Out-String -Scope Global");
+            engine.Invoke();
+            Assert.False(engine.HadErrors);
+        }
+        AcceptTab(shell);
+        await UiTestHost.WaitForAsync(() => !editor.IsCompletionWindowOpen);
+        Assert.Equal(source, document.Text);
+        Assert.Equal(caret, document.CaretOffset);
         Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaProjectionRuns"));
     }
 
