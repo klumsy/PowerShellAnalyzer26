@@ -10,7 +10,7 @@ public sealed class ResultTableProjection
     private readonly ImmutableDictionary<object, Occurrences> _positions;
 
     public ResultTableProjection(IReadOnlyList<string> columns, IReadOnlyList<ResultTableRow> rows)
-        : this(columns, ImmutableList<ResultTableRow>.Empty, EmptyIndex)
+        : this(columns.ToImmutableArray(), ImmutableList<ResultTableRow>.Empty, EmptyIndex)
     {
         (_rows, _positions) = CaptureAppend(rows);
     }
@@ -18,7 +18,7 @@ public sealed class ResultTableProjection
     private ResultTableProjection(IReadOnlyList<string> columns, ImmutableList<ResultTableRow> rows,
         ImmutableDictionary<object, Occurrences> positions)
     {
-        Columns = columns.ToImmutableArray();
+        Columns = columns;
         _rows = rows;
         _positions = positions;
     }
@@ -30,7 +30,7 @@ public sealed class ResultTableProjection
     {
         if (rows.Count == 0) return this;
         var (appended, positions) = CaptureAppend(rows);
-        return new(columns, appended, positions);
+        return new(columns.ToImmutableArray(), appended, positions);
     }
 
     internal ResultTableProjection PatchOccurrences(IEnumerable<object> owners, Func<ResultTableRow, ResultTableRow> patch)
