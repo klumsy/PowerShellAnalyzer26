@@ -126,13 +126,15 @@ internal static class EditorCompletionGuard
 
     private static bool StartsRecordSlot(string source, int index)
     {
-        if (index > 1 && source[index - 1] == '[') return true;
+        if (index > 1 && source[index - 1] is '[' or '.') return true;
         if (index < 4 || source[index - 1] != ':') return false;
         var option = index - 2;
         while (option >= 0 && char.IsAsciiLetter(source[option])) option--;
-        return option >= 0 && source[option] == '-' && AfterWhitespace(source, option) &&
-            (source.AsSpan(option + 1, index - option - 2).Equals("ov", StringComparison.OrdinalIgnoreCase) ||
-             source.AsSpan(option + 1, index - option - 2).Equals("OutVariable", StringComparison.OrdinalIgnoreCase));
+        if (option < 0 || source[option] != '-' || !AfterWhitespace(source, option)) return false;
+        var name = source.AsSpan(option + 1, index - option - 2);
+        return name.Equals("ov", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("OutVariable", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("MemberName", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryReadLiteralHereString(string source, ref int index)

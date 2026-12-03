@@ -75,6 +75,17 @@ public sealed partial class PowerShellSession
         HasPlainRecordTypeData(names) ? new OutputTypeWitness(source, async token =>
             await ConfirmDefinitionAsync(_ => HasPlainRecordTypeData(names) ? names : null, token).ConfigureAwait(false) is not null) : null;
 
+    private IDefinitionDiskWitness? TryWitnessForEachPreference(IDefinitionDiskWitness source) =>
+        ForEachMemberReadDoesNotPrompt() ? new OutputTypeWitness(source, async token =>
+            await ConfirmDefinitionAsync(_ => ForEachMemberReadDoesNotPrompt() ? source : null, token).ConfigureAwait(false) is not null) : null;
+
+    private bool ForEachMemberReadDoesNotPrompt()
+    {
+        var variables = _runspace.SessionStateProxy.PSVariable;
+        return variables.GetValue("WhatIfPreference") is false &&
+            variables.GetValue("ConfirmPreference") is ConfirmImpact.None or ConfirmImpact.Medium or ConfirmImpact.High;
+    }
+
     private bool HasPlainRecordTypeData(IReadOnlyList<string> names)
     {
         if (!HasNoModuleInvocationDefaults()) return false;

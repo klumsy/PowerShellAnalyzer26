@@ -18,6 +18,7 @@ internal static partial class SourceOutputCompletion
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
         StockProducerWitness watchStockProducer, Func<IDefinitionDiskWitness, IReadOnlyList<string>, IDefinitionDiskWitness?> watchNotes,
+        Func<IDefinitionDiskWitness, IDefinitionDiskWitness?> watchForEachPreference,
         DataWorkspaceContext dataWorkspace,
         CancellationToken token)
     {
@@ -96,6 +97,7 @@ internal static partial class SourceOutputCompletion
         var groupedOutput = false;
         var projectedOutput = false;
         var mappedOutput = false;
+        var expandedOutput = false;
         var addedNotes = new HashSet<string>(Names);
         // Filtering or sorting retires exact positions, but every surviving row still comes from this set.
         var possibleNoteInputs = (shape as Shape.Record)?.ExactRows;
@@ -144,6 +146,23 @@ internal static partial class SourceOutputCompletion
                 shape = mapInput with { Fields = mapped, ExactRows = null };
                 possibleNoteInputs = null;
                 mappedOutput = true;
+            }
+            else if (shape is Shape.Record projectionInput && stock.ImplementingType == typeof(ForEachObjectCommand) &&
+                     CalculatedPipelineCompletion.ReadForEachProjection(stage) is { } selector)
+            {
+                if (ApplyForEachProjection(projectionInput, selector, token) is not { } expanded) return null;
+                if (selector.IsMemberName)
+                {
+                    if (script.Find(node => node is VariableExpressionAst variable &&
+                            variable.Extent.StartOffset < stage.Extent.StartOffset &&
+                            (CalculatedPipelineCompletion.SameVariableName(variable, "WhatIfPreference") ||
+                             CalculatedPipelineCompletion.SameVariableName(variable, "ConfirmPreference")), true) is not null ||
+                        watchForEachPreference(witness) is not { } preference) return null;
+                    witness = preference;
+                }
+                shape = expanded;
+                possibleNoteInputs = null;
+                expandedOutput = true;
             }
             else if (!CalculatedPipelineCompletion.IsPassThrough(stock.ImplementingType, stage))
             {
@@ -208,7 +227,7 @@ internal static partial class SourceOutputCompletion
             if (maxRecords <= 0) return null;
             var storedList = slot.Capture is { StoredList: true };
             var materialized = storedList || IsMaterializedArray(slot.Producer);
-            if ((storedList || groupedOutput || projectedOutput || mappedOutput || addedNotes.Count > 0 || json is not null || csv is not null || dataFile is not null) &&
+            if ((storedList || groupedOutput || projectedOutput || mappedOutput || expandedOutput || addedNotes.Count > 0 || json is not null || csv is not null || dataFile is not null) &&
                 slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || (record.CaseSensitive || dataFile is not null && record.IsDictionary) &&
                     !materialized && (maxRecords == 1 || slot.Stages.Length != 0)))
@@ -218,11 +237,13 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     materialized || maxRecords != 1))
                 return null;
-            if (storedList && slot.RootIndex is { } position && shape is Shape.Record { ExactRows: { } exactRows } &&
+            if ((storedList || expandedOutput && materialized) && slot.RootIndex is { } position &&
+                shape is Shape.Record { ExactRows: { } exactRows } &&
                 position < exactRows.Count)
                 record = exactRows[position];
             var origin = storedList ? "OutVariable rows" : slot.Capture is not null ? "Pipeline variable output" :
-                addedNotes.Count > 0 ? "Note property output" : mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
+                addedNotes.Count > 0 ? "Note property output" : expandedOutput ? "Expanded record output" :
+                mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
                 projectedOutput ? "Projected record output" : "Source record output";
             return ReadFieldCandidates(record, origin);
         }
