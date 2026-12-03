@@ -17,6 +17,8 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     private (DebuggerStopArchive.RecordedStop Stop, DebuggerStopArchive.RecordedFrame Frame)? _baseline;
     private bool _showUnchanged;
     private IReadOnlyList<DebuggerStopComparison.ComparedLocal> _comparison = [];
+    private DebuggerStopComparison.ComparedLocal? _selectedComparisonRow;
+    private DebuggerStopComparison.ComparedLocal? _comparedStructure;
 
     internal DebuggerStopHistoryViewModel(IReadOnlyList<DebuggerStopArchive.RecordedStop> stops, string contextLabel,
         long? initialBreakpointStopId = null,
@@ -211,6 +213,39 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
             : $"{CaptureLabel(baseline.Stop)} vs {CaptureLabel(selected)}"
         : "Compare locals";
 
+    public string ComparisonHeading => _comparedStructure is { } row ? "$" + row.Name + " members" : ComparisonTitle;
+    public bool ShowMemberDifferences => _comparedStructure is not null;
+    public bool OfferCompareMembers => ShowComparison && !ShowMemberDifferences && _comparison.Any(row => row.Members is not null);
+    public bool CanCompareMembers => OfferCompareMembers && SelectedComparisonRow?.Members is not null;
+
+    public DebuggerStopComparison.ComparedLocal? SelectedComparisonRow
+    {
+        get => _selectedComparisonRow;
+        set
+        {
+            if (value is not null && !CurrentComparison.Any(row => ReferenceEquals(row, value))) return;
+            if (SetProperty(ref _selectedComparisonRow, value)) OnPropertyChanged(nameof(CanCompareMembers));
+        }
+    }
+
+    internal bool OpenMemberDifferences()
+    {
+        if (!CanCompareMembers) return false;
+        _comparedStructure = SelectedComparisonRow;
+        SelectedComparisonRow = null;
+        NotifyComparisonRows();
+        return true;
+    }
+
+    internal DebuggerStopComparison.ComparedLocal? CloseMemberDifferences()
+    {
+        if (_comparedStructure is not { } structure) return null;
+        _comparedStructure = null;
+        SelectedComparisonRow = null;
+        NotifyComparisonRows();
+        return structure;
+    }
+
     private string CaptureLabel(DebuggerStopArchive.RecordedStop stop) => HasMultipleRuns ? $"{stop.RunLabel} / {stop.Label}" : stop.Label;
 
     public sealed record RunFilter(long? RunNumber, string Label);
@@ -225,17 +260,19 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
     {
         get
         {
-            var differences = _comparison.Count(row => row.IsDifference);
-            var unknown = _comparison.Count(row => row.IsUncertain);
+            var differences = CurrentComparison.Count(row => row.IsDifference);
+            var unknown = CurrentComparison.Count(row => row.IsUncertain);
             return $"{differences} {(differences == 1 ? "difference" : "differences")}" +
                 (unknown == 0 ? "" : $" / {unknown} not compared");
         }
     }
+    private IReadOnlyList<DebuggerStopComparison.ComparedLocal> CurrentComparison => _comparedStructure?.Members ?? _comparison;
     public IReadOnlyList<DebuggerStopComparison.ComparedLocal> ComparisonRows => ShowUnchanged
-        ? _comparison : _comparison.Where(row => row.Result != DebuggerStopComparison.Difference.Same).ToArray();
-    public bool HasComparisonRows => _comparison.Any(row => ShowUnchanged || row.Result != DebuggerStopComparison.Difference.Same);
-    public string EmptyComparisonMessage => _comparison.Count == 0
-        ? "No captured locals in these frames." : "No differences in the recorded values.";
+        ? CurrentComparison : CurrentComparison.Where(row => row.Result != DebuggerStopComparison.Difference.Same).ToArray();
+    public bool HasComparisonRows => CurrentComparison.Any(row => ShowUnchanged || row.Result != DebuggerStopComparison.Difference.Same);
+    public string EmptyComparisonMessage => CurrentComparison.Count == 0
+        ? ShowMemberDifferences ? "No recorded members to compare." : "No captured locals in these frames."
+        : "No differences in the recorded values.";
 
     public bool ShowUnchanged
     {
@@ -243,6 +280,7 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         set
         {
             if (!SetProperty(ref _showUnchanged, value)) return;
+            if (!value && SelectedComparisonRow?.Result == DebuggerStopComparison.Difference.Same) SelectedComparisonRow = null;
             OnPropertyChanged(nameof(ComparisonRows));
             OnPropertyChanged(nameof(HasComparisonRows));
         }
@@ -264,6 +302,8 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
 
     private void RefreshComparison()
     {
+        _comparedStructure = null;
+        SelectedComparisonRow = null;
         _comparison = IsComparing && _baseline is { } baseline ? DebuggerStopComparison.Compare(baseline.Frame, SelectedFrame!) : [];
         OnPropertyChanged(nameof(HasBaseline));
         OnPropertyChanged(nameof(CanSetBaseline));
@@ -273,19 +313,31 @@ public sealed class DebuggerStopHistoryViewModel : ViewModelBase
         OnPropertyChanged(nameof(ComparisonTitle));
         OnPropertyChanged(nameof(HasComparisonFrames));
         OnPropertyChanged(nameof(ComparisonFrames));
+        NotifyComparisonRows();
+        NotifyDetailsMode();
+    }
+
+    private void NotifyComparisonRows()
+    {
+        OnPropertyChanged(nameof(ComparisonHeading));
+        OnPropertyChanged(nameof(ShowMemberDifferences));
+        OnPropertyChanged(nameof(OfferCompareMembers));
+        OnPropertyChanged(nameof(CanCompareMembers));
         OnPropertyChanged(nameof(ComparisonSummary));
         OnPropertyChanged(nameof(ComparisonRows));
         OnPropertyChanged(nameof(HasComparisonRows));
         OnPropertyChanged(nameof(EmptyComparisonMessage));
-        NotifyDetailsMode();
     }
 
     private void NotifyDetailsMode()
     {
         if (!ShowLocals) CloseMembers();
+        if (!ShowComparison) CloseMemberDifferences();
         OnPropertyChanged(nameof(ShowLocals));
         OnPropertyChanged(nameof(ShowComparison));
         OnPropertyChanged(nameof(CanViewMembers));
+        OnPropertyChanged(nameof(OfferCompareMembers));
+        OnPropertyChanged(nameof(CanCompareMembers));
     }
 
     private void RefreshFrame()

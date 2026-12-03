@@ -146,7 +146,7 @@ public sealed class DebuggerStopArchive
         var complete = source.IsShapeComplete;
         var members = Copy(source.Members, 1);
         stopBudget -= localBudget - remaining;
-        return new(Bound(source.Summary), members) { IsShapeComplete = complete };
+        return new(Bound(source.Summary), members) { IsShapeComplete = complete, Shape = source.Shape };
 
         IReadOnlyList<DebugCapturedLocalMember> Copy(IReadOnlyList<DebugCapturedLocalMember> items, int depth)
         {
@@ -165,9 +165,17 @@ public sealed class DebuggerStopArchive
                     break;
                 }
                 remaining--;
-                // History owns display data only, never watch expressions or live values.
+                var children = Copy(item.Children, depth + 1);
+                // History owns bounded data only, never watch expressions or live values.
                 copy.Add(new(Bound(item.Name), Bound(item.Value), item.TypeName is { } type ? Bound(type) : null,
-                    Copy(item.Children, depth + 1)));
+                    children)
+                {
+                    ComparisonName = item.ComparisonName is { Length: <= TextLimit } name ? name : null,
+                    ComparisonValue = item.ComparisonValue is { } scalar && scalar.Text.Length <= TextLimit &&
+                        scalar.TypeName.Length <= TextLimit ? scalar : null,
+                    ChildShape = item.ChildShape,
+                    IsChildShapeComplete = item.IsChildShapeComplete && children.Count == item.Children.Count
+                });
             }
             return copy.AsReadOnly();
         }

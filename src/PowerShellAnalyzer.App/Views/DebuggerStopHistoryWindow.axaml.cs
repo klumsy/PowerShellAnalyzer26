@@ -44,6 +44,10 @@ public partial class DebuggerStopHistoryWindow : Window
             if (e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None })
                 e.Handled = TryOpenRecordedMembers();
         }, RoutingStrategies.Tunnel);
+        StopHistoryComparison.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None }) e.Handled = TryCompareMembers();
+        }, RoutingStrategies.Tunnel);
         StopHistoryMembers.AddHandler(KeyDownEvent, CopyRecordedMember, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -54,7 +58,7 @@ public partial class DebuggerStopHistoryWindow : Window
                     StopHistoryFramePicker.IsDropDownOpen = false;
                 else if (StopHistoryRuns.IsDropDownOpen)
                     StopHistoryRuns.IsDropDownOpen = false;
-                else if (!TryCloseRecordedMembers())
+                else if (!TryCloseRecordedMembers() && !TryCloseMemberDifferences())
                     Close();
             }
         }, RoutingStrategies.Tunnel);
@@ -62,6 +66,39 @@ public partial class DebuggerStopHistoryWindow : Window
 
     private void OnViewMembersClick(object? sender, RoutedEventArgs e) => TryOpenRecordedMembers();
     private void OnBackToLocalsClick(object? sender, RoutedEventArgs e) => TryCloseRecordedMembers();
+    private void OnCompareMembersClick(object? sender, RoutedEventArgs e) => TryCompareMembers();
+    private void OnBackToComparisonClick(object? sender, RoutedEventArgs e) => TryCloseMemberDifferences();
+
+    private bool TryCompareMembers()
+    {
+        if (_history is not { } history || !history.OpenMemberDifferences()) return false;
+        FocusComparison(history, history.ComparisonRows.FirstOrDefault(), viewingMembers: true);
+        return true;
+    }
+
+    private bool TryCloseMemberDifferences()
+    {
+        if (_history is not { } history || history.CloseMemberDifferences() is not { } row) return false;
+        FocusComparison(history, row, viewingMembers: false);
+        return true;
+    }
+
+    private void FocusComparison(DebuggerStopHistoryViewModel history, DebuggerStopComparison.ComparedLocal? row, bool viewingMembers)
+    {
+        var frame = history.SelectedFrame;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsVisible || !ReferenceEquals(_history, history) || !ReferenceEquals(history.SelectedFrame, frame) ||
+                !history.ShowComparison || history.ShowMemberDifferences != viewingMembers) return;
+            if (row is not null && history.ComparisonRows.Any(item => ReferenceEquals(item, row)))
+            {
+                StopHistoryComparison.SelectedItem = row;
+                StopHistoryComparison.ScrollIntoView(row, null);
+                StopHistoryComparison.Focus(NavigationMethod.Tab);
+            }
+            else if (viewingMembers) StopHistoryBackToComparison.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Loaded);
+    }
 
     private bool TryOpenRecordedMembers()
     {

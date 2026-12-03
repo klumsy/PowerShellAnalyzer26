@@ -89,6 +89,33 @@ public sealed class WorkbenchStopHistoryUiTests
         model.SelectedStop = model.Stops[1];
         Assert.False(model.ShowMembers);
         Assert.Null(model.SelectedLocal);
+
+        Click(history, history.FindControl<Button>("StopHistorySetBaseline")!);
+        model.SelectedStop = newest;
+        var comparison = history.FindControl<DataGrid>("StopHistoryComparison")!;
+        var compareMembers = history.FindControl<Button>("StopHistoryCompareMembers")!;
+        var inventory = Assert.Single(model.ComparisonRows, row => row.Name == "inventory");
+        Assert.Equal(DebuggerStopComparison.Difference.MemberValues, inventory.Result);
+        await UiTestHost.WaitForAsync(() => comparison.IsEffectivelyVisible && compareMembers.IsEffectivelyVisible);
+        comparison.ScrollIntoView(inventory, column: null);
+        DataGridRow? inventoryRow = null;
+        await UiTestHost.WaitForAsync(() => (inventoryRow = comparison.GetVisualDescendants().OfType<DataGridRow>()
+            .FirstOrDefault(row => ReferenceEquals(row.DataContext, inventory) && row.Bounds.Height > 0)) is not null);
+        Click(history, inventoryRow!);
+        await UiTestHost.WaitForAsync(() => compareMembers.IsEffectivelyEnabled);
+        history.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => model.ShowMemberDifferences && comparison.IsKeyboardFocusWithin);
+        var sample = Assert.Single(model.ComparisonRows, row => row.Name == ".Signals[\"Samples\"][0]");
+        Assert.Equal(("11", "99", DebuggerStopComparison.Difference.Value), (sample.BaselineValue, sample.SelectedValue, sample.Result));
+        Assert.Contains(model.ComparisonRows, row => row.Name == ".Deferred" && row.IsUncertain);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(history, "debugger-stop-history-compare-members-600.png", shell.ContentRoot)));
+        history.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !model.ShowMemberDifferences && ReferenceEquals(inventory, comparison.SelectedItem) && comparison.IsKeyboardFocusWithin);
+        Click(history, compareMembers);
+        await UiTestHost.WaitForAsync(() => model.ShowMemberDifferences);
+        model.SelectedStop = model.Stops[1];
+        Assert.False(model.ShowMemberDifferences);
+        Assert.Null(model.SelectedComparisonRow);
         Assert.Same(live, runspace.CurrentDebuggerStop);
         Assert.Same(frame, runspace.SelectedCallStackFrame);
         Assert.Equal(draft, runspace.CommandText);

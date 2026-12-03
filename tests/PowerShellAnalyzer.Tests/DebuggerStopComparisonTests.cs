@@ -1,4 +1,8 @@
+using System.Collections.Specialized;
+using System.Management.Automation;
+using System.Security;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.PowerShell;
 using static PowerShellAnalyzer.App.ViewModels.DebuggerStopComparison;
 
 namespace PowerShellAnalyzer.Tests;
@@ -66,6 +70,77 @@ public sealed class DebuggerStopComparisonTests
         vm.ClearBaseline();
         Assert.False(vm.IsComparing);
         Assert.Empty(vm.ComparisonRows);
+    }
+
+    [Fact]
+    public void ComparesStoredPathsByPropertyNameExactStringKeyAndArrayPosition()
+    {
+        var before = new OrderedDictionary(StringComparer.Ordinal) { ["Relay"] = new[] { "one", "same" }, ["relay"] = 42, ["old"] = true };
+        var after = new OrderedDictionary(StringComparer.Ordinal) { ["relay"] = "42", ["Relay"] = new[] { "two", "same" }, ["new"] = false };
+        var row = CompareStructured(Bag("Status", before), Bag("status", after));
+        Assert.Equal(Difference.MemberValues, row.Result);
+        var members = Assert.IsAssignableFrom<IReadOnlyList<ComparedLocal>>(row.Members);
+        Assert.Equal(("one", "two", Difference.Value), Values(".status[\"Relay\"][0]"));
+        Assert.Equal(("same", "same", Difference.Same), Values(".status[\"Relay\"][1]"));
+        Assert.Equal(("42", "42", Difference.Value), Values(".status[\"relay\"]"));
+        Assert.Equal(Difference.OnlyBaseline, Values(".status[\"old\"]").Item3);
+        Assert.Equal(Difference.OnlySelected, Values(".status[\"new\"]").Item3);
+
+        (string, string, Difference) Values(string path)
+        {
+            var child = Assert.Single(members, item => item.Name == path);
+            return (child.BaselineValue, child.SelectedValue, child.Result);
+        }
+    }
+
+    [Fact]
+    public void IncompleteBranchesUnconvertedKeysRedactionAndClippedTextDoNotImplyEqualityOrPresence()
+    {
+        using var secret = new SecureString();
+        secret.AppendChar('s');
+        var oldMap = new OrderedDictionary { ["note"] = "one\ttwo", ["Long"] = new string('a', 420), ["Secret"] = secret,
+            [(object)42] = 1, ["Wide"] = Enumerable.Range(0, 20).ToArray() };
+        var newMap = new OrderedDictionary { ["note"] = "one two", ["Long"] = new string('a', 419) + "b", ["Secret"] = secret,
+            ["added"] = 1, ["Wide"] = new[] { 0, -1 } };
+        var row = CompareStructured(oldMap, newMap);
+        var members = Assert.IsAssignableFrom<IReadOnlyList<ComparedLocal>>(row.Members);
+        Assert.Equal(Difference.MemberValues, row.Result);
+        Assert.Equal(("one\\ttwo", "one two", Difference.Value), Values("[\"note\"]"));
+        Assert.Equal(Difference.Value, Values("[\"Wide\"][1]").Item3);
+        Assert.Equal(Difference.OnlyBaseline, Values("[\"Wide\"][2]").Item3);
+        Assert.Equal(Difference.Unavailable, Values("[\"Wide\"] (uncaptured members)").Item3);
+        Assert.Equal(Difference.Unavailable, Values("[\"Long\"]").Item3);
+        Assert.Equal(("<secure value>", "<secure value>", Difference.Unavailable), Values("[\"Secret\"]"));
+        Assert.Equal(Difference.Unavailable, Values("[\"added\"]").Item3);
+        Assert.Equal(Difference.Unavailable, Values("(uncaptured members)").Item3);
+
+        (string, string, Difference) Values(string path)
+        {
+            var child = Assert.Single(members, item => item.Name == path);
+            return (child.BaselineValue, child.SelectedValue, child.Result);
+        }
+    }
+
+    private static ComparedLocal CompareStructured(object before, object after)
+    {
+        var archive = new DebuggerStopArchive();
+        Record(archive, 1, [Capture(before)]);
+        Record(archive, 2, [Capture(after)]);
+        var (selected, baseline) = Pair(archive);
+        return Assert.Single(Compare(baseline, selected));
+
+        static DebuggerStopArchive.RecordedLocal Capture(object value)
+        {
+            var structure = Assert.IsType<PowerShellAnalyzer.Application.Models.DebugCapturedLocalStructure>(new DebuggerLocalStructureCapture().Capture(value));
+            return Local("inventory", structure.Summary, value.GetType().Name, complete: false) with { Structure = structure };
+        }
+    }
+
+    private static PSObject Bag(string name, object value)
+    {
+        var bag = new PSObject();
+        bag.Properties.Add(new PSNoteProperty(name, value));
+        return bag;
     }
 
     private static void Record(DebuggerStopArchive archive, int id, DebuggerStopArchive.RecordedLocal[] locals,

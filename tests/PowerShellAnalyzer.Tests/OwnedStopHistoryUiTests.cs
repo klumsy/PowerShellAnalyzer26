@@ -15,19 +15,23 @@ namespace PowerShellAnalyzer.Tests;
 public sealed partial class OwnedScriptDebuggerUiTests
 {
     [AvaloniaFact]
-    public async Task CompletedPrivateDebugCanBrowseStructuredLocalsFromAnEarlierStop()
+    public async Task CompletedPrivateDebugCanBrowseAndCompareStructuredLocalsFromEarlierStops()
     {
         using var files = new ScriptFile(WorkbenchStopHistoryUiTests.StructuredScript);
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         await vm.OpenDocumentFromPathAsync(files.Path, TestContext.Current.CancellationToken);
         await ToggleLineAsync(vm, 3);
+        await ToggleLineAsync(vm, 5);
         var (window, debugger) = OpenOwned(shell.Window);
         debugger.Launch();
         await UiTestHost.WaitForAsync(() => debugger.CanResume);
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 3);
         var oldStop = debugger.StopId;
+        Click(window, Button(window, "OwnedDebugContinue"));
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 5);
+        var newerStop = debugger.StopId;
         Click(window, Button(window, "OwnedDebugContinue"));
         await UiTestHost.WaitForAsync(() => debugger.Status == "Completed");
         Assert.Contains("99", debugger.Output);
@@ -36,12 +40,23 @@ public sealed partial class OwnedScriptDebuggerUiTests
 
         var history = await OpenHistoryAsync(window);
         var recording = Assert.IsType<DebuggerStopHistoryViewModel>(history.DataContext);
+        var latest = Assert.Single(recording.Stops, stop => stop.StopId == newerStop);
+        recording.SelectedStop = Assert.Single(recording.Stops, stop => stop.StopId == oldStop);
         Assert.Equal(oldStop, recording.SelectedStop?.StopId);
         var tree = await WorkbenchStopHistoryUiTests.OpenInventoryMembersAsync(history, useKeyboard: false);
         Assert.Equal("11", await WorkbenchStopHistoryUiTests.SelectSampleAsync(history, tree));
         Click(history, Button(history, "StopHistoryBackToLocals"));
         await UiTestHost.WaitForAsync(() => !recording.ShowMembers && history.FindControl<DataGrid>("StopHistoryLocals")!.IsKeyboardFocusWithin);
         Assert.Equal("inventory", recording.SelectedLocal?.Name);
+        Click(history, Button(history, "StopHistorySetBaseline"));
+        recording.SelectedStop = latest;
+        var compare = Button(history, "StopHistoryCompareMembers");
+        recording.SelectedComparisonRow = Assert.Single(recording.ComparisonRows, row => row.Name == "inventory");
+        await UiTestHost.WaitForAsync(() => compare.IsEffectivelyEnabled && compare.Bounds.Width > 0);
+        Click(history, compare);
+        await UiTestHost.WaitForAsync(() => recording.ShowMemberDifferences);
+        var changed = Assert.Single(recording.ComparisonRows, row => row.IsDifference);
+        Assert.Equal((".Signals[\"Samples\"][0]", "11", "99"), (changed.Name, changed.BaselineValue, changed.SelectedValue));
         Assert.Null(debugger.StopId);
         Assert.Equal(draft, debugger.ImmediateDraft);
         history.Close();

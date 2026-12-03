@@ -3,6 +3,8 @@
 # Pin O'Brien status. Press F10 to see the pin update without reading Probe.
 # Continue, then open Debug > Stop History. Select the earlier stop and use
 # View Members on snapshot to see Checking, even though the script set Stable.
+# Return to Locals and set that frame as the baseline. Choose the later stop,
+# select snapshot, then Compare Members to see the change at its stored path.
 
 function Invoke-RelayProbe {
     $snapshot = [pscustomobject]@{

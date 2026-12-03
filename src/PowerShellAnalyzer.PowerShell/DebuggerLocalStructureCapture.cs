@@ -44,17 +44,17 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
         if (raw is Array array && array.GetType() is { IsSZArray: true } type &&
             type.GetElementType() is { } element && element != typeof(PSCredential) && element != typeof(SecureString))
         {
-            return CaptureContainer(array, Count(array.Length, "item"), depth, parentSuffix,
+            return CaptureContainer(array, Count(array.Length, "item"), DebugCapturedLocalShape.Array, depth, parentSuffix,
                 Enumerable.Range(0, Math.Min(array.Length, MaxMembersPerBranch + 1))
                     .Select(index =>
                     {
                         var segment = $"[{index.ToString(CultureInfo.InvariantCulture)}]";
-                        return new Slot(segment, array.GetValue(index), WatchSegment: segment);
+                        return new Slot(segment, array.GetValue(index), WatchSegment: segment, ComparisonName: segment);
                     }));
         }
         if (raw is IDictionary map && (raw.GetType() == typeof(OrderedDictionary) || raw.GetType() == typeof(Hashtable)))
         {
-            return CaptureContainer(map, Count(map.Count, "entry", "entries"), depth, parentSuffix,
+            return CaptureContainer(map, Count(map.Count, "entry", "entries"), DebugCapturedLocalShape.StringKeys, depth, parentSuffix,
                 DictionaryEntries(map, permitWatch: parentSuffix is not null));
         }
         if (raw is PSCustomObject && value is PSObject bag &&
@@ -63,22 +63,23 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
             // InstanceMembers contains no adapted members or merged type data.
             const string summary = "PowerShell property bag";
             return InstanceMemberCount?.GetValue(stored) is int count && count <= MaxStoredMemberTable
-                ? CaptureContainer(bag, summary, depth, parentSuffix, StoredMembers(stored), incomplete: count > MaxMembersPerBranch + 1)
-                : new($"{summary} (capture limit)", []) { IsShapeComplete = false };
+                ? CaptureContainer(bag, summary, DebugCapturedLocalShape.Properties, depth, parentSuffix, StoredMembers(stored),
+                    incomplete: count > MaxMembersPerBranch + 1)
+                : new($"{summary} (capture limit)", []) { IsShapeComplete = false, Shape = DebugCapturedLocalShape.Properties };
         }
         return null;
     }
 
-    private DebugCapturedLocalStructure CaptureContainer(object identity, string summary, int depth, string? parentSuffix,
+    private DebugCapturedLocalStructure CaptureContainer(object identity, string summary, DebugCapturedLocalShape shape, int depth, string? parentSuffix,
         IEnumerable<Slot> slots, bool incomplete = false)
     {
         if (_ancestors.Contains(identity))
         {
-            return new("<cycle>", []) { IsShapeComplete = false };
+            return new("<cycle>", []) { IsShapeComplete = false, Shape = shape };
         }
         if (depth == MaxDepth || _localNodesRemaining == 0 || _stopNodesRemaining == 0)
         {
-            return new($"{summary} (capture limit)", []) { IsShapeComplete = false };
+            return new($"{summary} (capture limit)", []) { IsShapeComplete = false, Shape = shape };
         }
 
         var children = new List<DebugCapturedLocalMember>();
@@ -89,7 +90,7 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
             {
                 if (children.Count == MaxMembersPerBranch || _localNodesRemaining == 0 || _stopNodesRemaining == 0)
                 {
-                    return new($"{summary} (capture limit)", children.AsReadOnly()) { IsShapeComplete = false };
+                    return new($"{summary} (capture limit)", children.AsReadOnly()) { IsShapeComplete = false, Shape = shape };
                 }
                 _localNodesRemaining--;
                 _stopNodesRemaining--;
@@ -98,39 +99,44 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
         }
         catch (InvalidOperationException)
         {
-            return new($"{summary} (changed during capture)", []) { IsShapeComplete = false };
+            return new($"{summary} (changed during capture)", []) { IsShapeComplete = false, Shape = shape };
         }
         finally
         {
             _ancestors.Remove(identity);
         }
-        return new(incomplete ? $"{summary} (capture limit)" : summary, children.AsReadOnly()) { IsShapeComplete = !incomplete };
+        return new(incomplete ? $"{summary} (capture limit)" : summary, children.AsReadOnly()) { IsShapeComplete = !incomplete, Shape = shape };
     }
 
     private DebugCapturedLocalMember CaptureMember(Slot slot, int depth, string? parentSuffix)
     {
         var name = SingleLine(slot.Name, NameLimit);
         var captureField = captureOutputFields && depth == 1 && name == slot.Name;
+        var comparisonName = !captureOutputFields && slot.ComparisonName is { Length: <= NameLimit } exact ? exact : null;
         if (slot.NotRead)
         {
-            return new(name, "Not read", null, []) { ComparableField = Field(null) };
+            return new(name, "Not read", null, []) { ComparableField = Field(null), ComparisonName = comparisonName };
         }
         var marker = SensitiveOutputDisplay.GetMarker(slot.Value);
         var raw = slot.Value is PSObject wrapper ? wrapper.BaseObject : slot.Value;
         var type = raw?.GetType().FullName ?? "null";
         if (marker is not null)
         {
-            return new(name, marker, type, []) { ComparableField = Field(null) };
+            return new(name, marker, type, []) { ComparableField = Field(null), ComparisonName = comparisonName };
         }
         var suffix = parentSuffix is not null && slot.WatchSegment is { } segment ? parentSuffix + segment : null;
         if (CaptureStructure(slot.Value, depth, suffix) is { } structure)
         {
             return new(name, structure.Summary, SingleLine(type, TextLimit), structure.Members)
-                { WatchSuffix = suffix, ComparableField = Field(null) };
+            {
+                WatchSuffix = suffix, ComparableField = Field(null), ComparisonName = comparisonName,
+                ChildShape = structure.Shape, IsChildShapeComplete = structure.IsShapeComplete
+            };
         }
         var (_, display) = DebuggerLocalPreview.Describe(raw);
+        var scalar = captureField || comparisonName is not null ? CapturedScalarOutput.Read(raw) : null;
         return new(name, SingleLine(display ?? "<type only>", TextLimit), SingleLine(type, TextLimit), [])
-            { WatchSuffix = suffix, ComparableField = Field(captureField ? CapturedScalarOutput.Read(raw) : null) };
+            { WatchSuffix = suffix, ComparableField = Field(scalar), ComparisonName = comparisonName, ComparisonValue = comparisonName is null ? null : scalar };
 
         CapturedOutputField? Field(CapturedOutputScalar? value) => captureField ? new(slot.Name, value) : null;
     }
@@ -142,11 +148,12 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
             if (!includeTypeMetadata && member.Name.Equals("PSTypeNames", StringComparison.OrdinalIgnoreCase)) continue;
             if (member is PSNoteProperty note && note.GetType() == typeof(PSNoteProperty))
             {
-                yield return new(note.Name, note.Value, WatchSegment: allowMemberWatch ? FormatWatchSegment(note.Name, isKey: false) : null);
+                yield return new(note.Name, note.Value, WatchSegment: allowMemberWatch ? FormatWatchSegment(note.Name, isKey: false) : null,
+                    ComparisonName: note.Name);
             }
             else if (member is PSPropertyInfo)
             {
-                yield return new(member.Name, null, NotRead: true);
+                yield return new(member.Name, null, NotRead: true, ComparisonName: member.Name);
             }
         }
     }
@@ -163,7 +170,7 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
                 ? $"['{SingleLine(key, NameLimit - 4).Replace("'", "''", StringComparison.Ordinal)}']"
                 : $"[entry {index.ToString(CultureInfo.InvariantCulture)}]";
             yield return new(label, entries.Value,
-                WatchSegment: key is not null && canWatch ? FormatWatchSegment(key, isKey: true) : null);
+                WatchSegment: key is not null && canWatch ? FormatWatchSegment(key, isKey: true) : null, ComparisonName: key);
         }
     }
 
@@ -207,5 +214,6 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
         });
     }
 
-    private readonly record struct Slot(string Name, object? Value, string? WatchSegment = null, bool NotRead = false);
+    private readonly record struct Slot(string Name, object? Value, string? WatchSegment = null, bool NotRead = false,
+        string? ComparisonName = null);
 }

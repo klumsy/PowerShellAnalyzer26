@@ -8,6 +8,9 @@
         Title="Debugger Stop History" Width="750" Height="460" MinWidth="600" MinHeight="380"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
         Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Debugger stop history">
+  <Window.Resources>
+    <x:Double x:Key="DataGridSortIconMinWidth">0</x:Double>
+  </Window.Resources>
   <Window.Styles>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
     <Style Selector="Border.history-panel">
@@ -201,26 +204,41 @@
         </Border>
         <Border Grid.Row="2" Classes="history-panel" IsVisible="{Binding ShowComparison}">
           <Grid RowDefinitions="Auto,*">
-            <Grid ColumnDefinitions="*,Auto" Margin="8,5" ColumnSpacing="6">
+            <Grid ColumnDefinitions="*,Auto,Auto" Margin="8,5" ColumnSpacing="6">
               <StackPanel>
-                <TextBlock Text="{Binding ComparisonTitle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding ComparisonHeading}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding ComparisonHeading}"/>
                 <TextBlock Text="{Binding ComparisonFrames}" IsVisible="{Binding HasComparisonFrames}" Classes="history-meta"
                            ToolTip.Tip="{Binding ComparisonFrames}"/>
                 <TextBlock Text="{Binding ComparisonSummary}" Classes="history-meta"
                            AutomationProperties.LiveSetting="Polite"/>
               </StackPanel>
-              <ToggleButton Grid.Column="1" x:Name="StopHistoryShowUnchanged" Classes="workbench toolbar"
-                            Content="Show unchanged" IsChecked="{Binding ShowUnchanged, Mode=TwoWay}"
+              <Button Grid.Column="1" x:Name="StopHistoryCompareMembers" Classes="workbench toolbar" Content="Compare Members"
+                      IsVisible="{Binding OfferCompareMembers}" IsEnabled="{Binding CanCompareMembers}"
+                      Click="OnCompareMembersClick" ToolTip.Tip="Compare the selected local's stored members (Enter)."/>
+              <Button Grid.Column="1" x:Name="StopHistoryBackToComparison" Classes="workbench toolbar" Content="Back to Locals"
+                      IsVisible="{Binding ShowMemberDifferences}" Click="OnBackToComparisonClick" ToolTip.Tip="Return to the locals comparison (Esc)."/>
+              <ToggleButton Grid.Column="2" x:Name="StopHistoryShowUnchanged" Classes="workbench toolbar"
+                            Content="Unchanged" IsChecked="{Binding ShowUnchanged, Mode=TwoWay}" AutomationProperties.Name="Show unchanged"
                             VerticalAlignment="Center" ToolTip.Tip="Include identical recorded scalar values."/>
             </Grid>
             <DataGrid Grid.Row="1" x:Name="StopHistoryComparison" ItemsSource="{Binding ComparisonRows}"
+                      SelectedItem="{Binding SelectedComparisonRow, Mode=TwoWay}"
                       IsVisible="{Binding HasComparisonRows}" Classes="compact-grid"
                       IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
                       SelectionMode="Single" ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Recorded local differences">
               <DataGrid.Columns>
-                <DataGridTextColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Local" Width="1*" MinWidth="65"
-                                    FontSize="12" Binding="{Binding Name}"/>
-                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Baseline" Width="1.25*" MinWidth="76"
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Name" Width="2.3*" MinWidth="125"
+                                        ClipboardContentBinding="{Binding Name}">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="vm:DebuggerStopComparison+ComparedLocal">
+                      <TextBlock Text="{Binding Name}" Classes="history-comparison-cell">
+                        <ToolTip.Tip><TextBlock Text="{Binding Name}" TextWrapping="Wrap" MaxWidth="320"/></ToolTip.Tip>
+                      </TextBlock>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Before" Width="1*" MinWidth="55"
                                         ClipboardContentBinding="{Binding BaselineValue}">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="vm:DebuggerStopComparison+ComparedLocal">
@@ -230,7 +248,7 @@
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="Selected" Width="1.25*" MinWidth="76"
+                <DataGridTemplateColumn x:DataType="vm:DebuggerStopComparison+ComparedLocal" Header="After" Width="1*" MinWidth="55"
                                         ClipboardContentBinding="{Binding SelectedValue}">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="vm:DebuggerStopComparison+ComparedLocal">
