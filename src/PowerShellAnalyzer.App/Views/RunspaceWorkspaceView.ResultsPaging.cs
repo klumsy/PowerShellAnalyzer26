@@ -1,0 +1,95 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using PowerShellAnalyzer.App.ViewModels;
+
+namespace PowerShellAnalyzer.App.Views;
+
+public partial class RunspaceWorkspaceView
+{
+    private void OnResultsPagingKeyDown(object? sender, KeyEventArgs e)
+    {
+        var page = e is { KeyModifiers: KeyModifiers.None, Key: Key.PageUp or Key.PageDown };
+        var endpoint = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.Home or Key.End;
+        if ((!page && !endpoint) || e.Source is not Control origin ||
+            _trackedRunspace is not { } runspace || TopLevel.GetTopLevel(this)?.FocusManager is not { } focus ||
+            !ReferenceEquals(focus.GetFocusedElement(), origin)) return;
+
+        var grid = runspace.ShowGroupedResults ? ResultsTreeGrid : HierarchicalResultsTreeGrid;
+        if (!IsCurrentResultActionGrid(grid, runspace) || grid.Source is not { } source ||
+            grid.Rows is not { Count: > 0 } rows || grid.RowsPresenter is not { } presenter ||
+            grid.RowSelection is not { } selection) return;
+
+        var previous = selection.SelectedIndex;
+        var previousModel = selection.SelectedItem;
+        var start = rows.ModelIndexToRowIndex(previous);
+        var column = 0;
+        TreeDataGridRow? originRow = null;
+        if (!ReferenceEquals(origin, grid))
+        {
+            if (origin is not (TreeDataGridCell { IsEditing: false } or TreeDataGridRow) ||
+                FindResultActionRow(grid, origin, allowGridSelection: false) is not { } focused) return;
+            originRow = focused.Control;
+            start = originRow.RowIndex;
+            if (origin is TreeDataGridCell cell) column = cell.ColumnIndex;
+        }
+
+        var down = e.Key is Key.End or Key.PageDown;
+        var step = down ? 1 : -1;
+        int destination;
+        if (endpoint)
+        {
+            destination = down ? rows.Count - 1 : 0;
+            step = -step;
+        }
+        else
+        {
+            if (presenter.FindAncestorOfType<ScrollContentPresenter>() is not { Bounds.Height: > 0 } viewport) return;
+            var sample = originRow ?? grid.TryGetRow(start) ?? presenter.GetRealizedElements().OfType<TreeDataGridRow>()
+                .FirstOrDefault(row => row.RowIndex >= 0 && row.Bounds.Height > 0);
+            if (sample is not { Bounds.Height: > 0 }) return;
+            // Use the measured viewport, not the number of realized or overscanned controls.
+            var stride = Math.Max(1, (int)(viewport.Bounds.Height / sample.Bounds.Height) - 1);
+            destination = start < 0 ? sample.RowIndex : Math.Clamp(start + step * stride, 0, rows.Count - 1);
+        }
+
+        e.Handled = true;
+        while ((uint)destination < (uint)rows.Count && !IsSelectable(rows[destination])) destination += step;
+        if ((uint)destination >= (uint)rows.Count || destination == start ||
+            rows[destination] is not IModelIndexableRow { Model: { } model, ModelIndexPath: var path } target) return;
+
+        var history = runspace.ResultHistory;
+        var selectionChanged = false;
+        void ObserveSelection(object? _, EventArgs __) => selectionChanged = true;
+        selection.SelectionChanged += ObserveSelection;
+        try
+        {
+            if (grid.QueryCancelSelection() || !IsCurrent() || !origin.IsFocused ||
+                presenter.BringIntoView(destination) is not TreeDataGridRow row || !IsCurrent() || !IsLanding(row) ||
+                focus.GetFocusedElement() is { } current && !ReferenceEquals(current, origin) &&
+                !ReferenceEquals(current, grid) && current is not TopLevel) return;
+
+            var sameColumn = row.TryGetCell(column);
+            var landing = CanFocus(sameColumn) ? sameColumn : row.CellsPresenter?.GetRealizedElements().FirstOrDefault(CanFocus);
+            if (landing is not null && landing.Focus(NavigationMethod.Directional) && IsCurrent() && IsLanding(row) &&
+                ReferenceEquals(focus.GetFocusedElement(), landing))
+                selection.SelectedIndex = path;
+        }
+        finally { selection.SelectionChanged -= ObserveSelection; }
+
+        bool IsCurrent() => !selectionChanged && ReferenceEquals(runspace.ResultHistory, history) && !history.IsCancellationRequested &&
+            IsCurrentResultActionGrid(grid, runspace) && ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
+            ReferenceEquals(grid.RowsPresenter, presenter) && ReferenceEquals(grid.RowSelection, selection) &&
+            selection.SelectedIndex == previous && ReferenceEquals(selection.SelectedItem, previousModel) &&
+            destination < rows.Count && ReferenceEquals(rows[destination], target);
+
+        bool IsLanding(TreeDataGridRow row) => row.IsEffectivelyVisible && row.RowIndex == destination &&
+            ReferenceEquals(row.Rows, rows) && ReferenceEquals(row.Model, model);
+
+        static bool IsSelectable(IRow row) => row.Model is not (null or HierarchicalResultNodeViewModel { IsPlaceholder: true });
+        static bool CanFocus(Control? control) => control is { Focusable: true, IsEffectivelyEnabled: true, IsEffectivelyVisible: true };
+    }
+}
