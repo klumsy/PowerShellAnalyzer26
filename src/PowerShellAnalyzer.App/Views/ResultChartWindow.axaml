@@ -9,7 +9,7 @@
     <StackPanel Spacing="2">
       <TextBlock Text="{Binding Scope}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
       <TextBlock Text="{Binding Coverage}" Foreground="#AEBBCD" FontSize="11"/>
-      <TextBlock Text="Uses captured values in grid order, including collapsed rows. The pipeline does not run again."
+      <TextBlock Text="{Binding SourceNotice}"
                  TextWrapping="Wrap" Foreground="#AEBBCD" FontSize="11"/>
     </StackPanel>
     <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="10">

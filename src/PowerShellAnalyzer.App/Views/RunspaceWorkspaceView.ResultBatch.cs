@@ -91,4 +91,28 @@ public partial class RunspaceWorkspaceView
             selection.SelectionChanged -= SelectionChanged;
         }
     }
+
+    private async Task VisualizeGroupedResultBatchAsync(MainWindow window, TreeDataGrid grid, RunspaceTabViewModel runspace,
+        GroupedResultBatch batch, bool asChart)
+    {
+        if (!IsCurrentGroupedResultBatch(grid, runspace, batch)) return;
+
+        var selection = (ITreeDataGridRowSelectionModel)batch.Source.RowSelection!;
+        var rows = batch.Outputs.Select(node => node.Row!).ToArray();
+        using var lifetime = new CancellationTokenSource();
+        selection.SelectionChanged += SelectionChanged;
+        try
+        {
+            if (asChart)
+                await window.ShowResultChartAsync(runspace, batch.Source, selectedRows: rows, selectionLifetime: lifetime.Token);
+            else
+                await window.ShowResultsHtmlAsync(runspace, batch.Source, selectedRows: rows, selectionLifetime: lifetime.Token);
+        }
+        finally
+        {
+            selection.SelectionChanged -= SelectionChanged;
+        }
+
+        void SelectionChanged(object? sender, EventArgs args) => lifetime.Cancel();
+    }
 }

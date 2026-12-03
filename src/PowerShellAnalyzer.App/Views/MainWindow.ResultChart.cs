@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -16,10 +17,11 @@ public partial class MainWindow
     }
 
     internal async Task ShowResultChartAsync(RunspaceTabViewModel runspace,
-        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source = null, ResultTreeNodeViewModel? group = null)
+        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source = null, ResultTreeNodeViewModel? group = null,
+        IReadOnlyList<ResultTableRow>? selectedRows = null, CancellationToken selectionLifetime = default)
     {
-        if (_resultChartWindow is not null || !IsVisible || DataContext is not MainWindowViewModel owner ||
-            owner.CaptureGroupedResultChart(runspace, source, group) is not { } review)
+        if (_resultChartWindow is not null || !IsVisible || selectionLifetime.IsCancellationRequested ||
+            DataContext is not MainWindowViewModel owner || owner.CaptureGroupedResultChart(runspace, source, group, selectedRows) is not { } review)
             return;
 
         using var retired = new CancellationTokenSource();
@@ -28,6 +30,7 @@ public partial class MainWindow
         owner.PropertyChanged += OnOwnerChanged;
         runspace.PropertyChanged += OnRunspaceChanged;
         DataContextChanged += Retire;
+        using var registration = selectionLifetime.Register(() => Retire(null, EventArgs.Empty));
         try
         {
             if (await window.ShowDialog<ResultChartSettings?>(this) is { } settings)

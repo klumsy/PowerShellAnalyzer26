@@ -10,15 +10,17 @@ public sealed partial class MainWindowViewModel
     private bool _buildingResultsHtml;
 
     internal async Task PreviewResultsHtmlAsync(RunspaceTabViewModel runspace,
-        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? expected, ResultTreeNodeViewModel? group, Func<bool> ownerIsCurrent)
+        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? expected, ResultTreeNodeViewModel? group, Func<bool> ownerIsCurrent,
+        IReadOnlyList<ResultTableRow>? selectedRows = null, CancellationToken selectionLifetime = default)
     {
-        if (_buildingResultsHtml || !ownerIsCurrent() || !CanChartGroupedResults(runspace) ||
+        if (_buildingResultsHtml || selectionLifetime.IsCancellationRequested || !ownerIsCurrent() || !CanChartGroupedResults(runspace) ||
             runspace.GroupedResultsTreeSource is not { } source || expected is not null && !ReferenceEquals(source, expected)) return;
 
         var history = runspace.ResultHistory;
         var columns = runspace.GetDisplayedGroupedResultColumns();
-        var count = runspace.VisibleResultRows.Count;
-        var roots = source.Items as IReadOnlyList<ResultTreeNodeViewModel> ?? source.Items.ToArray();
+        var count = selectedRows?.Count ?? runspace.VisibleResultRows.Count;
+        IReadOnlyList<ResultTreeNodeViewModel> roots = selectedRows is null
+            ? source.Items as IReadOnlyList<ResultTreeNodeViewModel> ?? source.Items.ToArray() : [];
         IReadOnlyList<ResultTreeNodeViewModel> trail = [];
         if (group is not null)
         {
@@ -27,13 +29,16 @@ public sealed partial class MainWindowViewModel
             roots = [group];
             count = group.GroupItemCount ?? 0;
         }
-        var scope = group is null ? $"Matching results in {runspace.Name}" : string.Join(" / ", trail.Select(ResultSummaryDraft.Caption));
+        var scope = selectedRows is not null ? $"Selected results in {runspace.Name}" : group is null
+            ? $"Matching results in {runspace.Name}" : string.Join(" / ", trail.Select(ResultSummaryDraft.Caption));
         var parent = trail.Count > 1 ? string.Join(" / ", trail.Take(trail.Count - 1).Select(ResultSummaryDraft.Caption)) : null;
-        var token = history.Token;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(history.Token, selectionLifetime);
+        var token = lifetime.Token;
         _buildingResultsHtml = true;
         try
         {
-            var report = await Task.Run(() => ResultsHtmlReport.Build(scope, count, columns, ReadRows(roots, parent, token), token), token);
+            var report = await Task.Run(() => ResultsHtmlReport.Build(scope, count, columns, selectedRows is null
+                ? ReadRows(roots, parent, token) : selectedRows.Select(row => (0, (string?)null, row)), token), token);
             if (report is null || token.IsCancellationRequested || !ownerIsCurrent() || !CanChartGroupedResults(runspace) ||
                 !ReferenceEquals(runspace.GroupedResultsTreeSource, source) || !ReferenceEquals(runspace.ResultHistory, history) ||
                 !columns.SequenceEqual(runspace.GetDisplayedGroupedResultColumns(), StringComparer.Ordinal)) return;

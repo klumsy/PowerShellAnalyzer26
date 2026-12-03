@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -13,7 +14,8 @@ public partial class MainWindow
     }
 
     internal async Task ShowResultsHtmlAsync(RunspaceTabViewModel runspace,
-        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source = null, ResultTreeNodeViewModel? group = null)
+        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? source = null, ResultTreeNodeViewModel? group = null,
+        IReadOnlyList<ResultTableRow>? selectedRows = null, CancellationToken selectionLifetime = default)
     {
         if (!IsVisible || DataContext is not MainWindowViewModel owner) return;
         var retired = false;
@@ -21,7 +23,8 @@ public partial class MainWindow
         runspace.PropertyChanged += RunspaceChanged;
         try
         {
-            await owner.PreviewResultsHtmlAsync(runspace, source, group, () => !retired && IsVisible && ReferenceEquals(DataContext, owner));
+            await owner.PreviewResultsHtmlAsync(runspace, source, group, () => !retired && IsVisible && ReferenceEquals(DataContext, owner),
+                selectedRows, selectionLifetime);
         }
         finally
         {

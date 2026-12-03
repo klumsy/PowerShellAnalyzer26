@@ -396,6 +396,28 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(store);
         }
 
+        if (batch is { IsOverLimit: false } && model is ResultTreeNodeViewModel { Row: not null } &&
+            this.FindAncestorOfType<MainWindow>() is { DataContext: MainWindowViewModel batchOwner } batchWindow &&
+            batchOwner.CanChartGroupedResults(runspace))
+        {
+            var visualize = new MenuItem { Header = "Visualize Selected Rows" };
+            AddVisualization("Chart Selected Rows...", asChart: true);
+            AddVisualization("Preview Selected Rows as HTML", asChart: false);
+            menu.Items.Add(visualize);
+
+            void AddVisualization(string label, bool asChart)
+            {
+                var item = new MenuItem { Header = label, StaysOpenOnClick = true };
+                item.Click += async (_, _) =>
+                {
+                    var current = IsCurrent() && IsCurrentGroupedResultBatch(grid, runspace, batch);
+                    menu.Close();
+                    if (current) await VisualizeGroupedResultBatchAsync(batchWindow, grid, runspace, batch, asChart);
+                };
+                visualize.Items.Add(item);
+            }
+        }
+
         if (CanStoreResultVariable(runspace, model))
         {
             var store = new MenuItem

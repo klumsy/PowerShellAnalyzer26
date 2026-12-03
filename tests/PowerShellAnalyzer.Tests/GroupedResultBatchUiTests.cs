@@ -8,6 +8,7 @@ using Avalonia.Input.Platform;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -23,6 +24,7 @@ public sealed class GroupedResultBatchUiTests
         [pscustomobject]@{ Team = 'Ridge'; Station = 'Summit'; Signal = 30 }
         """;
     private const string Store = "Store Selected Outputs in Variable...";
+    private const string Visualize = "Visualize Selected Rows";
 
     [AvaloniaFact]
     public async Task KeyboardRangeAndPointerToggleCopyAndStoreInDisplayedOrder()
@@ -94,6 +96,67 @@ public sealed class GroupedResultBatchUiTests
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 1 &&
             runspace.GroupedResultsTreeSource is not null && runspace.ResultRows.Count == 1);
         Assert.Empty(Selected(runspace));
+    }
+
+    [AvaloniaFact]
+    public async Task VisualizesOnlySelectedOccurrencesInGridOrderWithoutRerunning()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        var token = TestContext.Current.CancellationToken;
+        Assert.True(await owner.SetGroupedResultFilterAsync(runspace, "Harbor", () => true, token));
+        Assert.True(owner.ApplyGroupedResultColumnVisibility(runspace, new HashSet<string>(StringComparer.Ordinal) { "Station", "Signal" }));
+        var source = runspace.GroupedResultsTreeSource!;
+        var delivery = runspace.LatestExecutionRequestId;
+        var transcript = runspace.ConsoleTranscript;
+
+        var last = await LeafAsync(grid, 2);
+        Click(window, last.TryGetCell(0)!);
+        Click(window, last.TryGetCell(0)!, button: MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => last.ContextMenu?.IsOpen == true);
+        Assert.DoesNotContain(last.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, Visualize));
+        last.ContextMenu.Close();
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 2]));
+
+        await InvokeVisualizationAsync(window, await LeafAsync(grid, 0), "Chart Selected Rows...");
+        var retired = Assert.Single(window.OwnedWindows.OfType<ResultChartWindow>());
+        var selection = source.RowSelection!;
+        var paths = selection.SelectedIndexes.ToArray();
+        selection.Deselect(paths[0]);
+        selection.Select(paths[0]);
+        Assert.False(retired.IsVisible);
+        Assert.False(runspace.IsCapturedResultsChart);
+
+        await InvokeVisualizationAsync(window, await LeafAsync(grid, 0), "Chart Selected Rows...");
+        var dialog = Assert.Single(window.OwnedWindows.OfType<ResultChartWindow>());
+        var draft = Assert.IsType<ResultChartDraft>(dialog.DataContext);
+        Assert.Equal("Selected results", draft.Scope);
+        Assert.Equal("2 selected rows", draft.Coverage);
+        Assert.Contains("only the selected rows", draft.SourceNotice, StringComparison.Ordinal);
+        Assert.Equal("Signal", Assert.Single(draft.Measures).Key);
+        draft.Label = Assert.Single(draft.Labels, label => label.Key == "Station");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-selection-chart-review.png", shell.ContentRoot)));
+        Click(dialog, dialog.FindControl<Button>("CreateResultChartButton")!);
+        await UiTestHost.WaitForAsync(() => runspace.IsCapturedResultsChart && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart);
+        Assert.Equal(["Alder", "Alder"], runspace.CurrentChartProjection!.CategoryLabels);
+        Assert.Equal(new int?[] { 0, 2 }, runspace.ChartDataRows.Select(row => row.OutputIndex));
+
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        Assert.Equal([0, 2], Selected(runspace));
+        await InvokeVisualizationAsync(window, await LeafAsync(grid, 0), "Preview Selected Rows as HTML");
+        await UiTestHost.WaitForAsync(() => runspace.HasResultsHtml && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Html);
+        var table = Assert.Single(runspace.ActiveResultsHtml!.Blocks.OfType<HtmlTableBlock>());
+        Assert.Equal(["Station", "Signal"], table.Headers);
+        Assert.Equal(["Alder", "Alder"], table.Rows.Select(row => row[0]));
+        Assert.Contains("Selected results in", runspace.HtmlDocumentContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pier", runspace.HtmlDocumentContent, StringComparison.Ordinal);
+        Assert.Equal("2 of 2 rows", runspace.ActiveResultsHtml.Coverage);
+        Assert.Equal(delivery, runspace.LatestExecutionRequestId);
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+        Assert.Equal("$unfinished |", runspace.CommandText);
+        Assert.Same(source, runspace.GroupedResultsTreeSource);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-selection-html.png", shell.ContentRoot)));
     }
 
     [AvaloniaFact]
@@ -171,7 +234,20 @@ public sealed class GroupedResultBatchUiTests
         return Assert.Single(window.OwnedWindows.OfType<ResultVariableWindow>());
     }
 
-    private static void Click(Window window, Control control, RawInputModifiers modifiers = RawInputModifiers.None,
+    private static async Task InvokeVisualizationAsync(MainWindow window, TreeDataGridRow row, string command)
+    {
+        Click(window, row.TryGetCell(0)!, button: MouseButton.Right);
+        MenuItem? submenu = null;
+        await UiTestHost.WaitForAsync(() => (submenu = row.ContextMenu?.Items.OfType<MenuItem>()
+            .FirstOrDefault(item => Equals(item.Header, Visualize))) is { Bounds.Width: > 0 });
+        var parent = Assert.IsType<MenuItem>(submenu);
+        Click(TopLevel.GetTopLevel(parent)!, parent);
+        var action = Assert.Single(parent.Items.OfType<MenuItem>(), item => Equals(item.Header, command));
+        await UiTestHost.WaitForAsync(() => parent.IsSubMenuOpen && action.Bounds.Width > 0);
+        Click(TopLevel.GetTopLevel(action)!, action);
+    }
+
+    private static void Click(TopLevel window, Control control, RawInputModifiers modifiers = RawInputModifiers.None,
         MouseButton button = MouseButton.Left)
     {
         var point = control.TranslatePoint(new Point(Math.Min(35, control.Bounds.Width / 2), control.Bounds.Height / 2), window)!.Value;

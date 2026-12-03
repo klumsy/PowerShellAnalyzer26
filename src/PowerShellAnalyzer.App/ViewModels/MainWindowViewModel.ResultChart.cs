@@ -14,19 +14,19 @@ public sealed partial class MainWindowViewModel
         runspace is { VisibleResultRows.Count: > 0, GroupedResultsTreeSource: not null };
 
     internal ResultChartReview? CaptureGroupedResultChart(RunspaceTabViewModel runspace,
-        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? expected = null, ResultTreeNodeViewModel? group = null)
+        HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>? expected = null, ResultTreeNodeViewModel? group = null,
+        IReadOnlyList<ResultTableRow>? selectedRows = null)
     {
         if (!CanChartGroupedResults(runspace) || runspace.GroupedResultsTreeSource is not { } source ||
             expected is not null && !ReferenceEquals(expected, source)) return null;
 
         var history = runspace.ResultHistory;
-        var total = group?.GroupItemCount ?? runspace.VisibleResultRows.Count;
-        var scope = group?.GroupPath is { } path
-            ? $"Group: {ResultTableColumn.Label(path.Column)} = {group.GroupKey}"
-            : "Matching grouped results";
+        var total = selectedRows?.Count ?? group?.GroupItemCount ?? runspace.VisibleResultRows.Count;
+        var scope = selectedRows is not null ? "Selected results" : group?.GroupPath is { } path
+            ? $"Group: {ResultTableColumn.Label(path.Column)} = {group.GroupKey}" : "Matching grouped results";
         var columns = runspace.GetDisplayedGroupedResultColumns();
-        var rows = EnumerateLeaves(group is null ? source.Items : [group]).Take(IChartProjectionService.SampleLimit).ToArray();
-        return rows.Length == 0 ? null : new(runspace, source, history, rows, new(scope, total, rows, columns));
+        var rows = (selectedRows ?? EnumerateLeaves(group is null ? source.Items : [group])).Take(IChartProjectionService.SampleLimit).ToArray();
+        return rows.Length == 0 ? null : new(runspace, source, history, rows, new(scope, total, rows, columns, selectedRows is not null));
 
         static IEnumerable<ResultTableRow> EnumerateLeaves(IEnumerable<ResultTreeNodeViewModel> nodes)
         {

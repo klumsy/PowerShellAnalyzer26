@@ -10,10 +10,14 @@ internal sealed class ResultChartDraft : ViewModelBase
 {
     private ResultChartColumn? _label;
 
-    internal ResultChartDraft(string scope, int total, IReadOnlyList<ResultTableRow> sample, IReadOnlyList<string> columns)
+    internal ResultChartDraft(string scope, int total, IReadOnlyList<ResultTableRow> sample, IReadOnlyList<string> columns,
+        bool isSelection = false)
     {
         Scope = scope;
-        Coverage = sample.Count == total ? $"{total:N0} matching rows" : $"First {sample.Count:N0} of {total:N0} matching rows";
+        var rowKind = isSelection ? "selected rows" : "matching rows";
+        Coverage = sample.Count == total ? $"{total:N0} {rowKind}" : $"First {sample.Count:N0} of {total:N0} {rowKind}";
+        SourceNotice = isSelection ? "Uses only the selected rows, in grid order. The pipeline does not run again."
+            : "Uses captured values in grid order, including collapsed rows. The pipeline does not run again.";
         Labels = [new(null, "Original output number"), .. columns.Select(key => new ResultChartColumn(key, ResultTableColumn.Label(key)))];
         _label = Labels.FirstOrDefault(column => string.Equals(column.Key, "Name", StringComparison.OrdinalIgnoreCase)) ?? Labels[0];
         Measures = columns.Where(column => sample.Any(row => row.GetCapturedChartNumber(column) is not null))
@@ -30,6 +34,7 @@ internal sealed class ResultChartDraft : ViewModelBase
 
     public string Scope { get; }
     public string Coverage { get; }
+    public string SourceNotice { get; }
     public IReadOnlyList<ResultChartColumn> Labels { get; }
     public IReadOnlyList<ResultChartMeasure> Measures { get; }
     public bool HasValidMeasures => Measures.Count(item => item.Included) is >= 1 and <= 4;
