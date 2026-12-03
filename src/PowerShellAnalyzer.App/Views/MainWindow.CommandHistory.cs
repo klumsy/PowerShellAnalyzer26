@@ -13,6 +13,13 @@ public partial class MainWindow
 
     private async void OnCommandHistoryClick(object? sender, RoutedEventArgs e) => await ShowCommandHistoryAsync();
 
+    private void OnQuickCommandHistoryClick(object? sender, RoutedEventArgs e)
+    {
+        if (IsVisible && _commandHistoryWindow is null && _commandHistorySettings is null &&
+            _historyScriptBuilder is null && _commandBuilderWindow is null)
+            RunspaceWorkspace.OpenQuickCommandHistory();
+    }
+
     private async void OnCommandHistorySettingsClick(object? sender, RoutedEventArgs e)
     {
         if (!IsVisible || _commandHistorySettings is not null || _commandHistoryWindow is not null || _historyScriptBuilder is not null ||

@@ -21,6 +21,7 @@ public partial class MainWindow
         {
             RunSelectionMenuItem.IsEnabled = DataContext is MainWindowViewModel owner && DocumentArea.CanRunActiveSelection(owner);
             CommandBuilderMenuItem.IsEnabled = DataContext is MainWindowViewModel model && CanBuildCommand(model.SelectedRunspace);
+            QuickCommandHistoryMenuItem.IsEnabled = RunspaceWorkspace.CanSearchQuickCommandHistory;
         }
     }
 

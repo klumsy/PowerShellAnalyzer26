@@ -2076,21 +2076,60 @@
       <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto,Auto"
             ColumnSpacing="4">
         <views:HostPromptCard x:Name="RunspaceHostPrompt" Grid.ColumnSpan="4" Margin="0,0,0,4"/>
+        <Border x:Name="QuickHistorySearch" Grid.Row="1" Grid.ColumnSpan="4" IsVisible="False"
+                CornerRadius="4" Padding="6,4" BorderThickness="1" BorderBrush="#4B7796" Background="#121C27">
+          <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5" RowSpacing="4">
+            <Grid Grid.ColumnSpan="3" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+              <TextBlock Text="Quick Command History" FontSize="11" FontWeight="SemiBold"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="QuickHistorySource" Grid.Column="1" Foreground="#AEBBCD" FontSize="10.5"
+                         MaxWidth="96" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+              <TextBlock x:Name="QuickHistoryPosition" Grid.Column="2" Foreground="#AEBBCD" FontSize="10.5"
+                         VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                <Button x:Name="QuickHistoryOlderButton" Classes="compact" Width="21" MinWidth="0" Padding="0"
+                        Click="OnQuickHistoryOlder" AutomationProperties.Name="Older history match" ToolTip.Tip="Older match (Up)">
+                  <PathIcon Width="9" Height="7" Data="M 0,6 L 4,1 L 8,6 L 7,7 L 4,3 L 1,7 Z"/>
+                </Button>
+                <Button x:Name="QuickHistoryNewerButton" Classes="compact" Width="21" MinWidth="0" Padding="0"
+                        Click="OnQuickHistoryNewer" AutomationProperties.Name="Newer history match" ToolTip.Tip="Newer match (Down)">
+                  <PathIcon Width="9" Height="7" Data="M 0,1 L 1,0 L 4,4 L 7,0 L 8,1 L 4,6 Z"/>
+                </Button>
+              </StackPanel>
+            </Grid>
+            <TextBox x:Name="QuickHistoryQuery" Grid.Row="1" Classes="workbench-input" MaxLength="4096"
+                     TextChanging="OnQuickHistoryQueryChanged" PlaceholderText="Search commands"
+                     AutomationProperties.Name="Quick command history query"
+                     AutomationProperties.HelpText="Ctrl+R or Up finds an older match. Down finds a newer one. Enter recalls without running. Escape cancels."/>
+            <Button x:Name="QuickHistoryRecallButton" Grid.Row="1" Grid.Column="1" Classes="compact" Content="Recall"
+                    Click="OnQuickHistoryRecall" ToolTip.Tip="Enter loads this command without running it"/>
+            <Button x:Name="QuickHistoryCancelButton" Grid.Row="1" Grid.Column="2" Classes="compact" Content="Cancel" Click="OnQuickHistoryCancel"
+                    ToolTip.Tip="Escape returns to your command draft"/>
+            <TextBlock x:Name="QuickHistoryPreview" Grid.Row="2" Grid.ColumnSpan="3" Margin="1,0"
+                       FontFamily="monospace" Foreground="#D8E4EE" FontSize="11" MaxLines="3"
+                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                       AutomationProperties.Name="Selected command preview"/>
+          </Grid>
+        </Border>
         <TextBox x:Name="CommandBox" Grid.Row="1"
                  Classes="workbench-input"
+                 IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                  AutomationProperties.AutomationId="PsaConsoleInput"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Cmd/Ctrl+Alt+R command history."
+                 ToolTip.Tip="Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Ctrl+R quick history when idle. Cmd/Ctrl+Alt+R full history."
                  Text="{Binding SelectedRunspace.CommandText}"/>
         <Button Classes="compact" Grid.Row="1" Grid.Column="1" Content="{Binding SelectedRunspace.CommandRunButtonText}"
+                IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 AutomationProperties.AutomationId="PsaConsoleRun" Command="{Binding RunCommandCommand}"/>
         <Button x:Name="CommandDebugButton" Classes="compact" Grid.Row="1" Grid.Column="2" MinWidth="66"
+                IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 Content="{Binding SelectedRunspace.CommandDebugButtonText, FallbackValue=Debug}"
                 ToolTip.Tip="Debug the editor script or continue the current stop (F5)"
                 Command="{Binding StartOrContinueDebugCommand}"/>
         <Button x:Name="CommandStopButton" Classes="compact" Grid.Row="1" Grid.Column="3" MinWidth="78"
+                IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                 Content="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}" Command="{Binding StopCommand}"
                 ToolTip.Tip="{Binding SelectedRunspace.StopActionHint}"/>
         <Popup x:Name="CommandSuggestionPopup"

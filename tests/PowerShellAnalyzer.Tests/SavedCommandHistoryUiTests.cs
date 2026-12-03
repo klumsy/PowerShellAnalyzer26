@@ -91,6 +91,22 @@ public sealed class SavedCommandHistoryUiTests
             Assert.Equal(unsubmitted, box.Text);
             Assert.Equal(8, box.CaretIndex);
 
+            window.KeyPress(Key.R, RawInputModifiers.Meta, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, RawInputModifiers.Meta, PhysicalKey.R, null);
+            var quick = UiTestHost.FindRequiredDescendant<TextBox>(window, "QuickHistoryQuery");
+            Assert.True(quick.IsFocused);
+            window.KeyTextInput("harbor");
+            Assert.Equal("Saved: runspace2", UiTestHost.FindRequiredDescendant<TextBlock>(window, "QuickHistorySource").Text);
+            Click(UiTestHost.FindRequiredDescendant<Button>(window, "QuickHistoryRecallButton"));
+            Assert.Equal(saved, box.Text);
+            Assert.True(box.IsFocused);
+            Assert.Null(session.NativeRunspace.SessionStateProxy.GetVariable("psaArchiveWitness"));
+            Assert.Empty(runspace.CaptureCommandHistory());
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            window.KeyRelease(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            Assert.Equal(unsubmitted, box.Text);
+            Assert.Equal(8, box.CaretIndex);
+
             var clearing = OpenSettings(window);
             clearing.FindControl<CheckBox>("ClearSavedCommands")!.IsChecked = true;
             Click(clearing.FindControl<Button>("ApplyHistorySettings")!);

@@ -45,6 +45,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureResultRowActions(HierarchicalResultsTreeGrid);
         ConfigureResultsFind();
         ConfigureConsoleFind();
+        ConfigureReplHistorySearch();
         ConfigureResultColumnChooser();
         ConfigureResultFilter();
         ConfigureHierarchyViewportHeadings();
@@ -136,6 +137,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CloseQuickCommandHistory(restoreFocus: false);
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnMainWindowPropertyChanged;
@@ -152,6 +154,8 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnMainWindowPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.CanManageSavedCommandHistory))
+            CloseQuickCommandHistory(restoreFocus: QuickHistorySearch.IsKeyboardFocusWithin);
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
         {
             AttachToRunspace(_viewModel?.SelectedRunspace);
@@ -179,6 +183,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
         _resultHeaderFocusRequest++;
         _groupChildRevealRequest++;
+        CloseQuickCommandHistory(restoreFocus: false);
         CloseResultsFind(restoreFocus: false);
         CloseConsoleFind(restoreFocus: false);
         RunspaceProgressButton.Flyout?.Hide();
@@ -220,6 +225,9 @@ public partial class RunspaceWorkspaceView : UserControl
 
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_replHistory is { } history && (!IsCurrentQuickCommandHistory(history) ||
+            e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab)))
+            CloseQuickCommandHistory(restoreFocus: false);
         if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
             _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Xml)
             XmlOutlineButton.Flyout?.Hide();
@@ -415,6 +423,7 @@ public partial class RunspaceWorkspaceView : UserControl
     public bool FocusCommandEntry()
     {
         RevealRunspaceRequested?.Invoke();
+        CloseQuickCommandHistory(restoreFocus: false);
         CommandBox.Focus();
         return CommandBox.IsFocused;
     }
@@ -423,6 +432,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     internal void DismissCommandEntryAssist()
     {
+        CloseQuickCommandHistory(restoreFocus: false);
         DismissCommandSuggestions();
         DismissCommandSignatureHelp();
     }
@@ -589,6 +599,12 @@ public partial class RunspaceWorkspaceView : UserControl
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
+            return;
+        }
+
+        if (IsQuickHistoryGesture(e) && OpenQuickCommandHistory())
+        {
+            e.Handled = true;
             return;
         }
 
