@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal static partial class SourceOutputCompletion
 {
-    private static ScriptBlockAst? ParseOutputSource(string source, bool mightBeLiteralData, out Token[] tokens, out ParseError[] errors)
+    internal static ScriptBlockAst? ParseOutputSource(string source, bool mightBeLiteralData, out Token[] tokens, out ParseError[] errors)
     {
         var script = PowerShellScriptParseService.ParseGuardedEditorSource(source, out tokens, out errors);
         if (script is not null || !mightBeLiteralData || !CanParseWithInertRecordLiteral(source)) return script;

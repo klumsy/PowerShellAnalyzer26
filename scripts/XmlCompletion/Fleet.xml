@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<inventory xmlns:s="urn:relay-survey" revision="2">
+    <s:relay station-id="north">
+        <Traffic><PeakMbps>41</PeakMbps></Traffic>
+    </s:relay>
+    <s:relay station-id="east">
+        <Traffic><PeakMbps>112</PeakMbps></Traffic>
+    </s:relay>
+</inventory>

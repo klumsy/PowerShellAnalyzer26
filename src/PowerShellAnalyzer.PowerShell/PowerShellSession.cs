@@ -1808,6 +1808,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 if (conditionalKeys is not null)
                     return DraftIndex() ?? conditionalKeys;
 
+                if (HasNoModuleInvocationDefaults() && DraftObjectMemberCompletion.CompleteXml(workspace?.Caller.Text ?? scriptText,
+                        cursorIndex, workspace, HasLiveDraftVariable, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
+                        FindContextCommand, WitnessStockOutputBinding, new(ReadRequirementDirectory, CanUseWorkspaceDataPath),
+                        TryWitnessXmlMembers, cancellationToken) is { } xml)
+                    return xml;
+
                 var baseline = editor ? ReadNativeEditor() : Complete(scriptText, cursorIndex);
                 if (baseline.Length == 0 && DraftIndex() is { Length: > 0 } draftKeys)
                     return draftKeys;

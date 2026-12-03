@@ -22,7 +22,25 @@ internal static partial class SourceOutputCompletion
         Names.Equals(name, command) || Names.Equals(name, $"Microsoft.PowerShell.{module}\\{command}");
 
     internal static bool MightReadWorkspaceData(string source) =>
-        source.Contains(CsvImporterName, StringComparison.OrdinalIgnoreCase) || MightReadWorkspaceConfiguration(source);
+        source.Contains(CsvImporterName, StringComparison.OrdinalIgnoreCase) || MightReadWorkspaceConfiguration(source) ||
+        DraftObjectMemberCompletion.MightContainXml(source) && source.Contains(GetContentName, StringComparison.OrdinalIgnoreCase);
+
+    internal static (string Text, string Origin, IDefinitionDiskWitness Witness)? ReadWorkspaceXml(
+        ScriptBlockAst script, ExpressionAst source, WorkspaceCompletionRequest workspace, IReadOnlyList<VariablePath> receivers,
+        Func<string, Func<string, bool>, CommandInfo?> findCommand, StockProducerWitness watchBinding, DataWorkspaceContext context,
+        CancellationToken token)
+    {
+        if (source is not ParenExpressionAst { Pipeline: PipelineAst { Background: false, PipelineElements: [CommandAst loader] } } ||
+            !HasExactCommandSpelling(loader, out var name) || !IsStockName(name, "Management", GetContentName) ||
+            findCommand(name, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo cmdlet ||
+            cmdlet.ImplementingType != typeof(GetContentCommand) || ReadPathArgument(loader, requireRaw: true) is not { } input ||
+            ReadWorkspaceDataPath(workspace, input.Path, context, token, input.Literal, ".xml") is not { } data ||
+            DiskSiblingSource.Read(data.FullPath, token, allowBomUnicode: true) is not { } file)
+            return null;
+
+        return (file.Text, Path.GetRelativePath(workspace.WorkspaceRoot, data.FullPath),
+            new DataFileWitness(data, file.Version, watchBinding([new(name, typeof(GetContentCommand))], receivers, data)));
+    }
 
     private static bool MightReadWorkspaceConfiguration(string source) =>
         source.Contains(DataFileImporterName, StringComparison.OrdinalIgnoreCase) ||

@@ -125,6 +125,29 @@ public sealed partial class PowerShellSession
         }
     }
 
+    private IDefinitionDiskWitness? TryWitnessXmlMembers(IDefinitionDiskWitness source, IReadOnlyList<string> names) =>
+        HasPlainXmlTypeData(names) ? new OutputTypeWitness(source, async token =>
+            await ConfirmDefinitionAsync(_ => HasPlainXmlTypeData(names) ? names : null, token).ConfigureAwait(false) is not null) : null;
+
+    private bool HasPlainXmlTypeData(IReadOnlyList<string> names)
+    {
+        using var query = System.Management.Automation.PowerShell.Create();
+        query.Runspace = _runspace;
+        query.AddCommand(new CmdletInfo("Get-TypeData", typeof(Microsoft.PowerShell.Commands.GetTypeDataCommand)))
+            .AddParameter("TypeName", new[] { "System.Xml.XmlDocument", "System.Xml.XmlElement", "System.Xml.XmlElement#*",
+                "System.Xml.XmlNode", "System.Object", WildcardPattern.Escape("System.Object[]"), "System.Array", "System.String" });
+        try
+        {
+            var types = RunWithoutBreakpoints(() => query.Invoke<TypeData>());
+            return !query.HadErrors && types.All(type => type.TypeAdapter is null && type.TypeConverter is null &&
+                !type.Members.Keys.Intersect(names, StringComparer.OrdinalIgnoreCase).Any());
+        }
+        catch (RuntimeException)
+        {
+            return false;
+        }
+    }
+
     private SplatKeyCompletion.WorkspaceParameters? ReadWorkspaceSplatParameters(WorkspaceCompletionRequest proof,
         int initializerOffset, Func<string, bool> hasLiveCommand, Func<WorkspaceModuleCompletion.ModuleBindings, bool> confirm,
         CancellationToken token)

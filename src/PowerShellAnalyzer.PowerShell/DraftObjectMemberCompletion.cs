@@ -4,7 +4,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-internal static class DraftObjectMemberCompletion
+internal static partial class DraftObjectMemberCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private static readonly HashSet<string> Reserved = new(
@@ -29,8 +29,8 @@ internal static class DraftObjectMemberCompletion
             return native;
 
         var matches = script.FindAll(node => node is MemberExpressionAst member &&
-            member is not InvokeMemberExpressionAst && !member.Static && ReadSlot(member) is not null, true).Take(2).ToArray();
-        if (matches is not [MemberExpressionAst access] || ReadSlot(access) is not { } slot ||
+            member is not InvokeMemberExpressionAst && !member.Static && ReadMemberSlot(source, caret, errors, member) is not null, true).Take(2).ToArray();
+        if (matches is not [MemberExpressionAst access] || ReadMemberSlot(source, caret, errors, access) is not { } slot ||
             native.Any(item => item.ReplacementIndex != slot.Start || item.ReplacementLength != slot.Length) ||
             Resolve(access, access.Expression, hasLiveVariable, token) is not { } receiver ||
             ReadRecord(receiver) is not { } fields)
@@ -44,27 +44,28 @@ internal static class DraftObjectMemberCompletion
                 name, $"Source record field\n{name}", slot.Start, slot.Length, CompletionKind.Property))
             .ToArray();
         return additional.Length == 0 ? native : [.. native, .. additional];
+    }
 
-        (int Start, int Length, string Prefix, bool Quoted)? ReadSlot(MemberExpressionAst member)
-        {
-            var start = member.Expression.Extent.EndOffset + (member.NullConditional ? 2 : 1);
-            var end = member.Extent.EndOffset;
-            if (start > caret || caret > end || source[start - 1] != '.' ||
-                member.NullConditional && source[start - 2] != '?')
-                return null;
-            if (member.Member is ErrorExpressionAst && start == caret && end == caret && errors.Length == 1)
-                return (start, 0, "", false);
-            if (member.Member is not StringConstantExpressionAst name ||
-                name.Extent.StartOffset != start || name.Extent.EndOffset != end)
-                return null;
-            if (name.StringConstantType == StringConstantType.BareWord && IsBare(name.Value) &&
-                source.AsSpan(start, end - start).SequenceEqual(name.Value))
-                return (start, end - start, source[start..caret], false);
-            if (name.StringConstantType == StringConstantType.SingleQuoted && source[start] == '\'' &&
-                source[end - 1] == '\'' && start < caret && caret < end)
-                return (start, end - start, source[(start + 1)..caret].Replace("''", "'", StringComparison.Ordinal), true);
+    private static (int Start, int Length, string Prefix, bool Quoted)? ReadMemberSlot(string source, int caret,
+        ParseError[] errors, MemberExpressionAst member)
+    {
+        var start = member.Expression.Extent.EndOffset + (member.NullConditional ? 2 : 1);
+        var end = member.Extent.EndOffset;
+        if (start > caret || caret > end || source[start - 1] != '.' ||
+            member.NullConditional && source[start - 2] != '?')
             return null;
-        }
+        if (member.Member is ErrorExpressionAst && start == caret && end == caret && errors.Length == 1)
+            return (start, 0, "", false);
+        if (member.Member is not StringConstantExpressionAst name ||
+            name.Extent.StartOffset != start || name.Extent.EndOffset != end)
+            return null;
+        if (name.StringConstantType == StringConstantType.BareWord && IsBare(name.Value) &&
+            source.AsSpan(start, end - start).SequenceEqual(name.Value))
+            return (start, end - start, source[start..caret], false);
+        if (name.StringConstantType == StringConstantType.SingleQuoted && source[start] == '\'' &&
+            source[end - 1] == '\'' && start < caret && caret < end)
+            return (start, end - start, source[(start + 1)..caret].Replace("''", "'", StringComparison.Ordinal), true);
+        return null;
     }
 
     internal static CompletionItem[]? CompleteIndex(string source, int caret, Func<VariablePath, bool> hasLiveVariable,
