@@ -42,7 +42,7 @@ public partial class WorkspaceReferencesWindow : Window
             if (_result is not { } result)
             {
                 ReferenceHeading.Text = "No verified declaration";
-                ReferenceStatus.Text = "Try a source-local variable, a function or filter name, or a supported call in an idle runspace.";
+                ReferenceStatus.Text = "Try a source-local variable, a function or filter name, or a named argument or splat key in an idle runspace.";
                 return;
             }
             var calls = result.Entries.Count - 1;
@@ -53,6 +53,14 @@ public partial class WorkspaceReferencesWindow : Window
                 ReferenceStatus.Text = result.OmittedVariableSites > 0
                     ? $"{result.OmittedVariableSites} same-name site(s) outside this local binding were not included."
                     : "Searched this script or function scope without running PowerShell commands.";
+            }
+            else if (result.IsSourceParameter)
+            {
+                ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "argument site" : "argument sites")}";
+                ReferenceScope.Text = "Explicit arguments and verified splat keys for this parameter, including declared aliases. Abbreviations, positional arguments and dynamic calls are excluded.";
+                ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
+                    ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
+                    : "Searched open PowerShell drafts and available workspace scripts.";
             }
             else
             {

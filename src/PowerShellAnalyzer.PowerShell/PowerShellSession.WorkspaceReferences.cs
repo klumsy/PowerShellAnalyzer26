@@ -69,34 +69,43 @@ public sealed partial class PowerShellSession
         return new WorkspaceReferences(name.Text, entries, skipped, limited, anchor.Witness) { UnresolvedCalls = unresolvedCalls };
     }, cancellationToken);
 
-    private async Task<ReferenceTarget?> ResolveReferenceCallAsync(WorkspaceSource source, StringConstantExpressionAst? word,
-        WorkspaceReferenceRequest request, CancellationToken token)
+    private async Task<ReferenceTarget?> ResolveReferenceCallAsync(WorkspaceSource source, CommandElementAst? word,
+        WorkspaceReferenceRequest request, CancellationToken token, bool parameter = false)
     {
         if (word is null)
             return null;
         var offset = word.Extent.StartOffset;
-        var workspace = request.Root is { } root && source.Path is { } path &&
-            PowerShellScriptParseService.MightImportWorkspaceModule(source.Text)
-            ? new DotSourcedDefinitionRequest(root, new(path, source.Text, 0), offset,
-                request.OpenScripts.Where(open => !ReferencePathsEqual(path, open.SourcePath)).ToArray())
-            : null;
+        var usesImports = PowerShellScriptParseService.MightImportWorkspaceModule(source.Text);
+        var callsScript = parameter && PowerShellScriptParseService.MightNavigateToWorkspaceScript(source.Text, offset);
+        DotSourcedDefinitionRequest? workspace = null;
+        if ((usesImports || callsScript) && request.Root is { } root && source.Path is { } path)
+        {
+            workspace = new(root, new(path, source.Text, 0), offset,
+                request.OpenScripts.Where(open => !ReferencePathsEqual(path, open.SourcePath)).ToArray());
+            if (callsScript && await GetWorkspaceScriptDefinitionAsync(new(root, workspace.Caller, offset, workspace.OpenScripts), token)
+                .ConfigureAwait(false) is { } companion)
+                return FindTarget(companion.Target, companion.Target.SourcePath, companion.Offset, companion.DiskWitness, isScriptEntry: true);
+        }
+
+        if (word is not StringConstantExpressionAst commandName) return null;
 
         if (await GetBufferDefinitionAsync(source.Text, offset, workspace, token).ConfigureAwait(false) is { } local)
             return WorkspaceModuleCompletion.MaskLocalUsingPreamble(source.Text) is not null
                 ? null : new(source, local.Name, local.NameOffset, local.ImportWitness);
-        if (workspace is null)
+        if (workspace is null || !usesImports)
             return null;
         if (await GetDotSourcedDefinitionAsync(workspace, token).ConfigureAwait(false) is { } helper)
             return FindTarget(helper.Target, helper.Name, helper.NameOffset, helper.DiskWitness);
         if (await GetWorkspaceModuleDefinitionAsync(
                 new(workspace.WorkspaceRoot, workspace.Caller, offset, workspace.OpenScripts), token).ConfigureAwait(false) is { IsLoaded: false } module &&
-            word.Value.AsSpan(word.Value.LastIndexOf('\\') + 1).Equals(module.Name, StringComparison.OrdinalIgnoreCase))
+            (parameter || commandName.Value.AsSpan(commandName.Value.LastIndexOf('\\') + 1).Equals(module.Name, StringComparison.OrdinalIgnoreCase)))
             return FindTarget(module.Target, module.Name, module.NameOffset, module.DiskWitness);
         return null;
 
-        ReferenceTarget? FindTarget(WorkspaceScriptSnapshot target, string name, int nameOffset, IDefinitionDiskWitness? witness) =>
+        ReferenceTarget? FindTarget(WorkspaceScriptSnapshot target, string name, int nameOffset, IDefinitionDiskWitness? witness,
+            bool isScriptEntry = false) =>
             request.Sources.Entries.FirstOrDefault(entry => ReferencePathsEqual(entry.Path, target.SourcePath) &&
-                entry.Text == target.Text) is { } matching ? new(matching, name, nameOffset, witness) : null;
+                entry.Text == target.Text) is { } matching ? new(matching, name, nameOffset, witness, isScriptEntry) : null;
     }
 
     private static bool ReferencePathsEqual(string? left, string right) =>
@@ -128,18 +137,20 @@ public sealed partial class PowerShellSession
         extent.StartOffset <= offset && offset <= extent.EndOffset;
 
     private static WorkspaceReference ReferenceRow(WorkspaceSource source, IScriptExtent extent, bool declaration,
-        IDefinitionDiskWitness? witness)
+        IDefinitionDiskWitness? witness, int? lengthOverride = null, bool centerPreview = false)
     {
-        var start = extent.StartOffset - extent.StartColumnNumber + 1;
+        var lineStart = extent.StartOffset - extent.StartColumnNumber + 1;
+        var start = centerPreview ? Math.Max(lineStart, extent.StartOffset - 28) : lineStart;
+        if (start > lineStart && char.IsLowSurrogate(source.Text[start])) start--;
         var length = Math.Min(200, source.Text.Length - start);
         var preview = source.Text.AsSpan(start, length);
         var newline = preview.IndexOfAny('\r', '\n');
         if (newline >= 0)
             preview = preview[..newline];
-        return new(source, extent.StartOffset, extent.EndOffset - extent.StartOffset, extent.StartLineNumber,
-            extent.StartColumnNumber, preview.Trim().ToString(), declaration, witness);
+        return new(source, extent.StartOffset, lengthOverride ?? extent.EndOffset - extent.StartOffset, extent.StartLineNumber,
+            extent.StartColumnNumber, (start > lineStart ? "..." : "") + preview.Trim().ToString(), declaration, witness);
     }
 
     private sealed record ParsedReferenceSource(ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
-    private sealed record ReferenceTarget(WorkspaceSource Source, string Name, int Offset, IDefinitionDiskWitness? Witness);
+    private sealed record ReferenceTarget(WorkspaceSource Source, string Name, int Offset, IDefinitionDiskWitness? Witness, bool IsScriptEntry = false);
 }

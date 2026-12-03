@@ -17,17 +17,17 @@ internal static partial class SplatKeyCompletion
         Common("OutVariable", "ov"), Common("PipelineVariable", "pv")
     ];
 
-    internal static SourceParameterUse? FindSourceParameterUse(ScriptBlockAst script, int caret, CancellationToken token)
+    internal static IEnumerable<(StringConstantExpressionAst Key, CommandAst Command)> ReadSourceParameterKeys(
+        ScriptBlockAst script, Func<StringConstantExpressionAst, bool> include, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        var key = script.FindAll(static node => node is StringConstantExpressionAst { Parent: HashtableAst }, true)
-            .Cast<StringConstantExpressionAst>().FirstOrDefault(literal =>
-                literal.Extent.StartOffset <= caret && caret <= literal.Extent.EndOffset &&
-                IsLiteralName(literal) && CommandSignatureContext.IsBareName(literal.Value));
-        if (key is not { Parent: HashtableAst table } || !table.KeyValuePairs.Any(pair => ReferenceEquals(pair.Item1, key)) ||
-            ReadSourceSplat(table) is not { } target)
-            return null;
-        return new SourceParameterUse(key.Value, target.Command.CommandElements[0].Extent.StartOffset);
+        foreach (var table in script.FindAll(static node => node is HashtableAst, true).Cast<HashtableAst>())
+        {
+            token.ThrowIfCancellationRequested();
+            var keys = table.KeyValuePairs.Select(pair => pair.Item1).OfType<StringConstantExpressionAst>()
+                .Where(key => IsLiteralName(key) && CommandSignatureContext.IsBareName(key.Value) && include(key)).ToArray();
+            if (keys.Length != 0 && ReadSourceSplat(table) is { } target)
+                foreach (var key in keys) yield return (key, target.Command);
+        }
     }
 
     internal static bool IsVerifiedSourceInitializer(StatementAst statement, CommandAst command) =>

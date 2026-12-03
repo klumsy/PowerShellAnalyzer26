@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal ReferenceSearch? CreateWorkspaceReferenceSearch(int caret, bool allowSourceVariable = false)
+    internal ReferenceSearch? CreateWorkspaceReferenceSearch(int caret, bool allowSourceVariable = false, bool parameterOnly = false)
     {
         if (SelectedDocument is not { } origin || SelectedRunspace is not { } runspace)
             return null;
@@ -57,11 +57,16 @@ public sealed partial class MainWindowViewModel
         async Task<WorkspaceReferences?> BuildAsync(CancellationToken token)
         {
             var buffer = drafts.Keys.Single(draft => draft.IsCurrent);
-            var variable = await PowerShellScriptParseService.GetSourceVariableNavigationAsync(
-                new(buffer.Path, buffer.Path ?? buffer.Title, buffer.Text, buffer), caret, token);
-            if (variable.IsVariable) return IsOriginCurrent() ? variable.References : null;
+            if (!parameterOnly)
+            {
+                var variable = await PowerShellScriptParseService.GetSourceVariableNavigationAsync(
+                    new(buffer.Path, buffer.Path ?? buffer.Title, buffer.Text, buffer), caret, token);
+                if (variable.IsVariable) return IsOriginCurrent() ? variable.References : null;
+            }
             if (await CaptureRequestAsync(token) is not { } request) return null;
-            var result = await runspace.Session.FindWorkspaceReferencesAsync(request, token);
+            var result = await runspace.Session.FindWorkspaceParameterReferencesAsync(request, token);
+            if (!IsCurrent()) return null;
+            if (!parameterOnly) result ??= await runspace.Session.FindWorkspaceReferencesAsync(request, token);
             return IsCurrent() ? result : null;
         }
 

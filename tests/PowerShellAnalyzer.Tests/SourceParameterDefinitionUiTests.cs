@@ -6,6 +6,7 @@ using Avalonia.Input;
 using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -130,6 +131,41 @@ public sealed class SourceParameterDefinitionUiTests
         var popup = TopLevel.GetTopLevel(command)!;
         Click(popup, command.TranslatePoint(new Point(command.Bounds.Width / 2, command.Bounds.Height / 2), popup)!.Value, MouseButton.Left);
         await UiTestHost.WaitForAsync(() => editor.CaretOffset == source.IndexOf("$Timeout", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task DeclarationContextMenuFindsCallSitesButTheRegularShortcutStillFindsLocalVariableUses()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        const string source = "function Get-RelayReport { param([Alias('Delay')][int] $Timeout); $Timeout }\nGet-RelayReport -Delay 12";
+        shell.ViewModel.SelectedDocument!.Text = source;
+        await UiTestHost.WaitForAsync(() => editor.Text == source);
+        Assert.True(editor.TextArea.Focus());
+        var view = editor.TextArea.TextView;
+        view.EnsureVisualLines();
+        var offset = source.IndexOf("$Timeout", StringComparison.Ordinal) + 2;
+        editor.CaretOffset = offset;
+        var pos = view.GetVisualPosition(new TextViewPosition(editor.Document.GetLocation(offset)), VisualYPosition.TextMiddle);
+        Click(window, view.TranslatePoint(pos - view.ScrollOffset + new Vector(2, 0), window)!.Value, MouseButton.Right);
+        await UiTestHost.WaitForAsync(() => view.ContextMenu is { IsOpen: true } menu &&
+            menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Find Parameter Call Sites") && item.Bounds.Width > 0));
+        var action = view.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Find Parameter Call Sites"));
+        var popup = TopLevel.GetTopLevel(action)!;
+        Click(popup, action.TranslatePoint(new Point(action.Bounds.Width / 2, action.Bounds.Height / 2), popup)!.Value, MouseButton.Left);
+        WorkspaceReferencesWindow? references = null;
+        await UiTestHost.WaitForAsync(() => (references = window.OwnedWindows.OfType<WorkspaceReferencesWindow>().SingleOrDefault()) is { IsVisible: true });
+        var list = references!.FindControl<ListBox>("ReferenceList")!;
+        await UiTestHost.WaitForAsync(() => list.ItemCount == 2);
+        Assert.Equal("Argument", Assert.IsType<WorkspaceReference>(list.SelectedItem).Kind);
+        references.Close();
+        await UiTestHost.WaitForAsync(() => !references.IsVisible && editor.TextArea.IsFocused);
+        Press(window, Key.F12, PhysicalKey.F12, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => (references = window.OwnedWindows.OfType<WorkspaceReferencesWindow>().SingleOrDefault()) is { IsVisible: true } &&
+            references.FindControl<TextBlock>("ReferenceHeading")!.Text?.Contains("2 local sites", StringComparison.Ordinal) == true);
+        Assert.DoesNotContain(references!.FindControl<ListBox>("ReferenceList")!.Items.OfType<WorkspaceReference>(), row => row.Kind == "Argument");
+        references.Close();
     }
 
     private static void Click(TopLevel target, Point point, MouseButton button)

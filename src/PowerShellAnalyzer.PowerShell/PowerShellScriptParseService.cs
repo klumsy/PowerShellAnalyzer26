@@ -18,6 +18,10 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         int commandOffset, bool scriptEntry, CancellationToken cancellationToken = default) =>
         Task.Run(() => SourceParameterDefinition.FindDeclaration(source, use, commandOffset, scriptEntry, cancellationToken), cancellationToken);
 
+    public static Task<bool> IsSourceParameterDeclarationAsync(string source, int caret, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ParseGuardedEditorSource(MaskWorkspaceModulePreamble(source), out var tokens, out var errors) is { } script &&
+            errors.Length == 0 && SourceParameterDefinition.ReadDeclarationAt(script, tokens, caret) is not null, cancellationToken);
+
     public static Task<SourceVariableNavigation> GetSourceVariableNavigationAsync(WorkspaceSource source, int caret,
         CancellationToken cancellationToken = default) =>
         Task.Run(() => SourceVariableNavigationResolver.Find(source, caret, cancellationToken), cancellationToken);

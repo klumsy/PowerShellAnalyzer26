@@ -100,6 +100,8 @@ public partial class DocumentEditorView
             var hasVariableActions = target?.Kind == BreakpointKind.Variable || variable?.Definition is not null;
             var parameter = canResolveCommands && target is null && variable is not { IsVariable: true }
                 ? await PowerShellScriptParseService.GetSourceParameterUseAsync(text, offset) : null;
+            var atParameterDeclaration = canResolveCommands && variable is { IsVariable: true } &&
+                await PowerShellScriptParseService.IsSourceParameterDeclarationAsync(text, offset);
             if (request != _editorMenuRequest || !ReferenceEquals(version, Editor.Document.Version) ||
                 !ReferenceEquals(topLevel, TopLevel.GetTopLevel(this)) || !IsEffectivelyVisible || !IsCurrentContext() ||
                 !ReferenceEquals(focused, topLevel.FocusManager?.GetFocusedElement()) || caret != Editor.CaretOffset ||
@@ -198,7 +200,7 @@ public partial class DocumentEditorView
                 }, DispatcherPriority.Input);
                 menu.Items.Add(definition);
             }
-            if (variable?.Definition is not null)
+            if (variable?.Definition is not null || parameter is not null)
             {
                 var references = new MenuItem
                 {
@@ -210,6 +212,15 @@ public partial class DocumentEditorView
                     if (CanUseTarget()) _ = window.ShowWorkspaceReferencesAsync(offset);
                 }, DispatcherPriority.Input);
                 menu.Items.Add(references);
+            }
+            if (atParameterDeclaration)
+            {
+                var callSites = new MenuItem { Header = "Find Parameter Call Sites" };
+                callSites.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (CanUseTarget()) _ = window.ShowWorkspaceReferencesAsync(offset, parameterOnly: true);
+                }, DispatcherPriority.Input);
+                menu.Items.Add(callSites);
             }
             if (hasVariableActions)
             {

@@ -13,6 +13,8 @@ function Get-RelayReport {
 }
 
 # Place the caret on -Delay and press Alt+F12 to jump to $Timeout.
+# Shift+F12 shows both argument sites. At $Timeout in param(), use
+# Find Parameter Call Sites from the editor context menu for the same list.
 Get-RelayReport -Delay:12 -Station 'North relay'
 #endregion
 

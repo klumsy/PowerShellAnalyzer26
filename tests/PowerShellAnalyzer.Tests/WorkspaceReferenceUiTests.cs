@@ -13,6 +13,53 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceReferenceUiTests
 {
     [AvaloniaFact]
+    public async Task ParameterReferenceShortcutSelectsTheExactSplatKeyInAnotherFile()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = WorkspaceReferenceTests.CreateWorkspace();
+        try
+        {
+            var helper = Path.Combine(root.FullName, "Relay.ps1");
+            var caller = Path.Combine(root.FullName, "Day.ps1");
+            var splat = Path.Combine(root.FullName, "Night.ps1");
+            const string prologue = ". \"$PSScriptRoot/Relay.ps1\"\n";
+            const string command = prologue + "Get-RelayReport -Timeout:12 -Station 'East relay'";
+            const string splatted = prologue + "$options = @{ 'Delay' = 20; Station = 'South relay' }\nGet-RelayReport @options";
+            await File.WriteAllTextAsync(helper, "function Get-RelayReport { param([Alias('Delay')][int] $Timeout, $Station); throw 'Do not execute' }", token);
+            await File.WriteAllTextAsync(caller, command, token);
+            await File.WriteAllTextAsync(splat, splatted, token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var window = shell.Window;
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(caller, token);
+            var origin = vm.SelectedDocument!;
+            var offset = command.IndexOf("-Timeout", StringComparison.Ordinal) + 2;
+            var area = window.FindControl<DocumentAreaView>("DocumentArea")!;
+            Assert.True(area.FocusActiveEditor());
+            ActiveEditor(window).CaretOffset = offset;
+            Press(window, Key.F12, PhysicalKey.F12, RawInputModifiers.Shift);
+
+            var picker = Assert.Single(window.OwnedWindows.OfType<WorkspaceReferencesWindow>());
+            var list = picker.FindControl<ListBox>("ReferenceList")!;
+            await UiTestHost.WaitForAsync(() => list.ItemCount == 3 && list.IsKeyboardFocusWithin);
+            Assert.Contains("2 verified argument sites", picker.FindControl<TextBlock>("ReferenceHeading")!.Text);
+            var row = Assert.Single(list.Items.OfType<WorkspaceReference>(), item => item.Kind == "Splat key");
+            Assert.Equal(splat, row.Source.Path);
+            list.SelectedItem = row;
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(picker, "workspace-parameter-references.png", shell.ContentRoot)));
+            Press(picker, Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => !picker.IsVisible && vm.SelectedDocument?.SourcePath == splat &&
+                ActiveEditor(window).SelectedText == "'Delay'");
+            vm.NavigateSourceBackCommand.Execute(null);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(origin, vm.SelectedDocument) &&
+                area.ActiveEditorHasFocus() && ActiveEditor(window).CaretOffset == offset);
+            Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
     public async Task KeyboardFindsWorkspaceCallsAndSelectsTheExactWordWithBackNavigation()
     {
         var token = TestContext.Current.CancellationToken;

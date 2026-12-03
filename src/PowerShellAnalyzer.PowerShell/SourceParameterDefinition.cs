@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
 
@@ -20,22 +21,16 @@ internal static class SourceParameterDefinition
                 out _, out var errors) is not { } script)
             return null;
 
-        var named = script.FindAll(static node => node is CommandParameterAst { Parent: CommandAst }, true)
-            .Cast<CommandParameterAst>()
-            .FirstOrDefault(flag => flag.Extent.StartOffset <= caret && caret <= flag.Extent.StartOffset + flag.ParameterName.Length + 1);
-        if (named is { Parent: CommandAst command } && command.InvocationOperator is TokenKind.Unknown or TokenKind.Ampersand &&
-            IsStaticName(command.CommandElements[0]) && CommandSignatureContext.IsBareName(named.ParameterName) &&
-            named.Extent.Text.AsSpan().StartsWith("-" + named.ParameterName, StringComparison.Ordinal) &&
-            !errors.Any(error => error.Extent.StartOffset < named.Extent.StartOffset + named.ParameterName.Length + 1 &&
-                error.Extent.EndOffset >= named.Extent.StartOffset) &&
-            !command.CommandElements.TakeWhile(element => !ReferenceEquals(element, named)).Any(
-                element => element is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" }))
-            return new SourceParameterUse(named.ParameterName, command.CommandElements[0].Extent.StartOffset);
-
-        return errors.Length == 0 ? SplatKeyCompletion.FindSourceParameterUse(script, caret, token) : null;
+        return ReadUses(script, errors, token, caret: caret).FirstOrDefault()?.Use;
     }
 
     internal static SourceParameterDeclaration? FindDeclaration(string source, SourceParameterUse use, int commandOffset,
+        bool scriptEntry, CancellationToken token) =>
+        ReadParameters(source, commandOffset, scriptEntry, token) is { } spellings && spellings.TryGetValue(use.Spelling, out var parameter)
+            // The jump starts at the actual variable token, including its dollar sign or braces.
+            ? new("-" + parameter.Name.VariablePath.UserPath, parameter.Name.Extent.StartOffset) : null;
+
+    internal static IReadOnlyDictionary<string, ParameterAst>? ReadParameters(string source, int commandOffset,
         bool scriptEntry, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -76,9 +71,63 @@ internal static class SourceParameterDefinition
             }
         }
 
-        if (!spellings.TryGetValue(use.Spelling, out var match)) return null;
-        // The jump starts at the actual variable token, including its dollar sign or braces.
-        return new SourceParameterDeclaration("-" + match.Name.VariablePath.UserPath, match.Name.Extent.StartOffset);
+        return spellings;
+    }
+
+    internal static DeclarationSite? ReadDeclarationAt(ScriptBlockAst script, Token[] tokens, int caret)
+    {
+        if (script.Find(node => node is ParameterAst parameter && parameter.Name.Extent.StartOffset <= caret &&
+                caret <= parameter.Name.Extent.EndOffset, searchNestedScriptBlocks: true) is not
+            ParameterAst { Name.VariablePath.IsUnqualified: true } match)
+            return null;
+
+        if (match.Parent is ParamBlockAst { Parent: ScriptBlockAst root } && ReferenceEquals(root, script))
+            return new(match.Name.VariablePath.UserPath, "", root.ParamBlock!.Extent.StartOffset, match.Name.Extent.StartOffset, true);
+
+        var owner = match.Parent is ParamBlockAst { Parent: ScriptBlockAst body } ? body.Parent : match.Parent;
+        return owner is FunctionDefinitionAst { IsWorkflow: false, Parent: not FunctionMemberAst } function &&
+            CommandSignatureContext.GetFunctionNameToken(function, tokens) is { } word &&
+            CommandSignatureContext.IsBareName(word.Text)
+            ? new(match.Name.VariablePath.UserPath, word.Text, word.Extent.StartOffset, match.Name.Extent.StartOffset, false) : null;
+    }
+
+    internal sealed record DeclarationSite(string Spelling, string CommandName, int BindingOffset, int ParameterOffset, bool IsScriptEntry);
+
+    internal static IEnumerable<UseSite> ReadUses(ScriptBlockAst script, ParseError[] errors, CancellationToken token,
+        IReadOnlySet<string>? spellings = null, int? caret = null)
+    {
+        foreach (var flag in script.FindAll(static node => node is CommandParameterAst { Parent: CommandAst }, true).Cast<CommandParameterAst>())
+        {
+            token.ThrowIfCancellationRequested();
+            var length = flag.ParameterName.Length + 1;
+            if (Includes(flag.Extent.StartOffset, length, flag.ParameterName) && TryReadFlag(flag, errors, out var command))
+                yield return new(flag.ParameterName, command, flag.Extent, length, false);
+        }
+
+        if (errors.Length != 0) yield break;
+        foreach (var (key, command) in SplatKeyCompletion.ReadSourceParameterKeys(script,
+            key => Includes(key.Extent.StartOffset, key.Extent.EndOffset - key.Extent.StartOffset, key.Value), token))
+            yield return new(key.Value, command, key.Extent, key.Extent.EndOffset - key.Extent.StartOffset, true);
+
+        bool Includes(int offset, int length, string spelling) => (caret is null || caret >= offset && caret <= offset + length) &&
+            (spellings is null || spellings.Contains(spelling));
+    }
+
+    private static bool TryReadFlag(CommandParameterAst flag, ParseError[] errors, [NotNullWhen(true)] out CommandAst? command)
+    {
+        command = flag.Parent as CommandAst;
+        return command is { InvocationOperator: TokenKind.Unknown or TokenKind.Ampersand } &&
+            IsStaticName(command.CommandElements[0]) && CommandSignatureContext.IsBareName(flag.ParameterName) &&
+            flag.Extent.Text.AsSpan().StartsWith("-" + flag.ParameterName, StringComparison.Ordinal) &&
+            !errors.Any(error => error.Extent.StartOffset < flag.Extent.StartOffset + flag.ParameterName.Length + 1 &&
+                error.Extent.EndOffset >= flag.Extent.StartOffset) &&
+            !command.CommandElements.TakeWhile(element => !ReferenceEquals(element, flag)).Any(
+                element => element is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord, Value: "--" or "--%" });
+    }
+
+    internal sealed record UseSite(string Spelling, CommandAst Command, IScriptExtent Extent, int Length, bool IsSplat)
+    {
+        public SourceParameterUse Use => new(Spelling, Command.CommandElements[0].Extent.StartOffset);
     }
 
     private static bool IsStaticName(CommandElementAst element) => element switch
