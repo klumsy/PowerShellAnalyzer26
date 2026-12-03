@@ -13,8 +13,57 @@ internal sealed record ExplorerClipboardReview(string Destination, IReadOnlyList
     }
 }
 
+internal sealed record ExplorerClipboardExport(IReadOnlyList<DroppedWorkspaceItem> Items, Func<bool> IsCurrent,
+    Func<Task> VerifyPathsAsync);
+
 public sealed partial class MainWindowViewModel
 {
+    internal ExplorerClipboardExport? CaptureExplorerClipboardExport(IReadOnlyList<FileExplorerItemViewModel> selection,
+        Func<bool> selectionIsCurrent)
+    {
+        if (_isDisposing || !selectionIsCurrent() || selection.Count == 0) return null;
+        var root = WorkspaceFolderPath;
+        var unique = selection.DistinctBy(item => item.FullPath, ExplorerPathComparer).ToArray();
+        var directories = unique.Where(item => item.IsDirectory).Select(item => item.FullPath).ToHashSet(ExplorerPathComparer);
+        var sources = new List<ExplorerTransferSource>();
+        foreach (var item in unique)
+        {
+            if (CaptureExplorerTransferSource(item) is not { } source) return null;
+            if (HasSelectedExplorerAncestor(root, item.FullPath, directories)) continue;
+            if (sources.Count == ExplorerTransferLimit)
+            {
+                StatusText = $"Copy up to {ExplorerTransferLimit} top-level Explorer items to the clipboard at a time.";
+                return null;
+            }
+            sources.Add(source);
+        }
+
+        return new(sources.Select(source => new DroppedWorkspaceItem(source.Item.FullPath, source.Item.IsDirectory)).ToArray(),
+            () => !_isDisposing && IsFileExplorerVisible && WorkspaceFolderPath == root &&
+                selectionIsCurrent() && sources.All(source => source.IsCurrent()), VerifyPathsAsync);
+
+        Task VerifyPathsAsync() => Task.Run(() =>
+        {
+            RequireKind(root, directory: true);
+            foreach (var source in sources)
+            {
+                var cursor = root;
+                for (var i = 0; i < source.SourceParts.Length; i++)
+                {
+                    cursor = Path.Combine(cursor, source.SourceParts[i]);
+                    RequireKind(cursor, directory: i != source.SourceParts.Length - 1 || source.Item.IsDirectory);
+                }
+            }
+        });
+
+        static void RequireKind(string path, bool directory)
+        {
+            var flags = File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device);
+            if (flags != (directory ? FileAttributes.Directory : 0))
+                throw new IOException("Only existing, unlinked workspace files and folders can be copied.");
+        }
+    }
+
     internal Func<IReadOnlyList<DroppedWorkspaceItem>, ExplorerClipboardReview?>? CaptureExplorerClipboardImport(
         FileExplorerItemViewModel? item, Func<bool>? routeIsCurrent = null)
     {

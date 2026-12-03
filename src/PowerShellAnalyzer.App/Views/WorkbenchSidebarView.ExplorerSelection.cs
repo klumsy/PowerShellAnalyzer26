@@ -66,6 +66,15 @@ public partial class WorkbenchSidebarView
             return false;
 
         var command = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
+        if (e.Key == Key.C && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
+        {
+            e.Handled = true;
+            if (SidebarExplorerTree.SelectedItems.Count <= 1)
+                await CopyExplorerFilesToClipboardAsync(owner, [item]);
+            else if (CaptureExplorerSelection(owner) is { } fileSelection)
+                await CopyExplorerFilesToClipboardAsync(owner, fileSelection.Items, fileSelection.IsCurrent);
+            return true;
+        }
         if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && owner.IsExplorerTransferRunning)
         {
             owner.ClearExplorerTransfer();
@@ -175,8 +184,10 @@ public partial class WorkbenchSidebarView
             if (IsCurrent() && topLevel is MainWindow window)
                 await window.ShowExplorerTrashAsync(selection.Items, selection.IsCurrent);
         };
+        var copyFiles = CreateExplorerFileClipboardAction("Copy Items to System Clipboard", owner, selection.Items,
+            IsCurrent, selection.IsCurrent);
         ShowExplorerRowMenu(row, menu,
-            [open, StageAction(true), StageAction(false), CopyPathAction(false), CopyPathAction(true), new Separator(), trash, clear]);
+            [open, StageAction(true), StageAction(false), copyFiles, CopyPathAction(false), CopyPathAction(true), new Separator(), trash, clear]);
         return true;
 
         bool IsCurrent() => ReferenceEquals(_explorerRowMenu, menu) && ReferenceEquals(row.DataContext, item) && selection.IsCurrent();
@@ -210,7 +221,7 @@ public partial class WorkbenchSidebarView
         }
     }
 
-    private static async Task CopyExplorerSelectionPathsAsync(MainWindowViewModel owner, ExplorerSelection selection, IClipboard clipboard,
+    private async Task CopyExplorerSelectionPathsAsync(MainWindowViewModel owner, ExplorerSelection selection, IClipboard clipboard,
         bool relative)
     {
         if (!selection.IsCurrent()) return;
@@ -219,10 +230,39 @@ public partial class WorkbenchSidebarView
         if (selection.IsCurrent()) owner.StatusText = $"Copied {selection.Items.Length} Explorer paths.";
     }
 
-    private static async Task CopyExplorerPathTextAsync(IClipboard clipboard, string text)
+    private async Task CopyExplorerPathTextAsync(IClipboard clipboard, string text)
     {
+        (TopLevel.GetTopLevel(this) as MainWindow)?.InvalidateExplorerClipboardExport();
         await clipboard.SetTextAsync(text);
         await clipboard.FlushAsync();
+    }
+
+    private MenuItem CreateExplorerFileClipboardAction(string label, MainWindowViewModel owner,
+        IReadOnlyList<FileExplorerItemViewModel> items, Func<bool> menuIsCurrent, Func<bool>? selectionIsCurrent = null)
+    {
+        var action = new MenuItem
+        {
+            Header = label,
+            InputGesture = new KeyGesture(Key.C, KeyModifiers.Alt | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control))
+        };
+        ToolTip.SetTip(action, "Paste in your file manager. Unsaved editor changes are not copied.");
+        action.Click += async (_, _) =>
+        {
+            if (menuIsCurrent()) await CopyExplorerFilesToClipboardAsync(owner, items, selectionIsCurrent);
+        };
+        return action;
+    }
+
+    private Task CopyExplorerFilesToClipboardAsync(MainWindowViewModel owner, IReadOnlyList<FileExplorerItemViewModel> items,
+        Func<bool>? selectionIsCurrent = null)
+    {
+        var version = _explorerSelectionVersion;
+        return TopLevel.GetTopLevel(this) is MainWindow window &&
+            owner.CaptureExplorerClipboardExport(items, () => version == _explorerSelectionVersion &&
+                ReferenceEquals(DataContext, owner) && SidebarExplorerTree.IsEffectivelyVisible &&
+                selectionIsCurrent?.Invoke() != false) is { } export
+            ? window.PublishExplorerFilesAsync(owner, export)
+            : Task.CompletedTask;
     }
 
     private ExplorerSelection? CaptureExplorerSelection(MainWindowViewModel owner)

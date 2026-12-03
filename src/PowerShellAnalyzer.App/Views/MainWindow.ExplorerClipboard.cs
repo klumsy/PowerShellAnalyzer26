@@ -11,6 +11,55 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class MainWindow
 {
     private bool _reviewingClipboardImport;
+    private long _explorerClipboardPublication;
+
+    internal void InvalidateExplorerClipboardExport() => _explorerClipboardPublication++;
+
+    internal async Task PublishExplorerFilesAsync(MainWindowViewModel owner, ExplorerClipboardExport export)
+    {
+        if (Clipboard is not { } clipboard || !export.IsCurrent() || !ReferenceEquals(DataContext, owner)) return;
+        var request = ++_explorerClipboardPublication;
+        var resolved = new List<IStorageItem>(export.Items.Count);
+        var published = false;
+        try
+        {
+            await export.VerifyPathsAsync();
+            if (!IsCurrent()) return;
+            foreach (var entry in export.Items)
+            {
+                var item = entry.IsDirectory
+                    ? (IStorageItem?)await StorageProvider.TryGetFolderFromPathAsync(entry.Path)
+                    : await StorageProvider.TryGetFileFromPathAsync(entry.Path);
+                if (item is not null) resolved.Add(item);
+                if (!IsCurrent()) return;
+                if (item?.TryGetLocalPath() is not { } path || !string.Equals(
+                    Path.TrimEndingDirectorySeparator(path), Path.TrimEndingDirectorySeparator(entry.Path),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    throw new IOException($"The desktop could not resolve {Path.GetFileName(entry.Path)} as the same local item.");
+            }
+            if (!IsCurrent()) return;
+            await clipboard.SetFilesAsync(resolved);
+            published = true;
+            await clipboard.FlushAsync();
+            if (IsCurrent()) owner.StatusText = $"Copied {resolved.Count} item{(resolved.Count == 1 ? "" : "s")} to the system clipboard.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+            InvalidOperationException or NotSupportedException or COMException)
+        {
+            if (IsCurrent()) owner.StatusText = published
+                ? $"Files copied, but the system could not retain them after exit: {error.Message}"
+                : $"Could not copy clipboard files: {error.Message}";
+        }
+        finally
+        {
+            // Once published, the platform may ask for the storage items later.
+            if (!published)
+                foreach (var item in resolved) item.Dispose();
+        }
+
+        bool IsCurrent() => IsVisible && request == _explorerClipboardPublication &&
+            ReferenceEquals(DataContext, owner) && export.IsCurrent();
+    }
 
     private async void OnPasteClipboardIntoWorkspace(object? sender, RoutedEventArgs e) =>
         await ShowExplorerClipboardImportAsync(null);

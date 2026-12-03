@@ -483,6 +483,9 @@ public partial class WorkbenchSidebarView : UserControl
         }
 
         var copyGesture = new KeyGesture(Key.C, KeyModifiers.Shift | transferModifier);
+        if (topLevel is MainWindow)
+            actions.Add(CreateExplorerFileClipboardAction(item.IsDirectory ? "Copy Folder to System Clipboard" : "Copy File to System Clipboard",
+                viewModel, [item], IsCurrent, target.IsCurrent));
         actions.Add(CopyAction("Copy Path", item.FullPath, copyGesture));
         actions.Add(CopyAction("Copy Relative Path", target.RelativePath));
 

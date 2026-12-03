@@ -39,7 +39,7 @@ jobs:
         if: always() && !cancelled() && steps.sdk.outcome == 'success'
         env:
           PSA_WINDOWS_TEST_FILTER: >-
-            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~ExplorerClipboardImportTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
+            FullyQualifiedName~EditorCompletionPopupUiTests|FullyQualifiedName~CommandCompletionPopupUiTests|FullyQualifiedName~DebugErrorPolicy|FullyQualifiedName~CommandHistory|FullyQualifiedName~ProviderLocation|FullyQualifiedName~ProviderRowActionsUiTests|FullyQualifiedName~ResultsSnapshot|FullyQualifiedName~MarkedResultsUiTests|FullyQualifiedName~ExplorerTransferUiTests|FullyQualifiedName~ExplorerClipboardImportTests|FullyQualifiedName~ExplorerFileClipboardTests|FullyQualifiedName~WorkspaceRename|FullyQualifiedName~ReleaseConsoleAutomation|FullyQualifiedName~WindowsNativeKeyboardScenario
         run: >
           dotnet test tests/PowerShellAnalyzer.Tests -c Release
           --filter "$env:PSA_WINDOWS_TEST_FILTER"
@@ -91,6 +91,19 @@ jobs:
       - name: Validate the native keyboard fixture and scan-code encoding
         if: always() && !cancelled()
         run: ./eng/windows/Test-NativeKeyboardContract.ps1
+
+      - name: Verify file clipboard handoff between Windows processes
+        if: always() && !cancelled() && steps.publish.outcome == 'success'
+        timeout-minutes: 5
+        shell: powershell
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+        run: |
+          $env:PSModulePath = Join-Path $env:RUNNER_TEMP 'psa-win-x64/Modules'
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-file-clipboard'
+          dotnet publish tests/PowerShellAnalyzer.DesktopSmoke -c Release -r win-x64 --self-contained true -o $smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./eng/windows/Test-FileClipboard.ps1 -SmokeExecutable "$smoke/PowerShellAnalyzer.DesktopSmoke.exe" -ReportDirectory TestResults/windows-release/file-clipboard -AllowClipboardReplacement
 
       - name: Upload results, native report and test screenshots
         if: always()

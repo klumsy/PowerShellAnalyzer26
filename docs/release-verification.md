@@ -61,6 +61,15 @@ dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestRes
 
 This exercises completion, signature help and Go to Definition through a versioned nested module before import; re-ranks live groups after filtering in Results Explorer; and edits a nested dictionary in Properties without re-running the pipeline or modifying an unrelated object. It validates native window handles and records screenshots and assertions in the given directory.
 
+On Windows, the file clipboard check uses Windows Forms to publish real file and folder items outside the workbench, then reads the workbench's published items after its process exits. Run it only in an isolated signed-in desktop session. If using a VM, turn off host clipboard sharing first. This replaces and clears the test session's clipboard.
+
+```powershell
+dotnet publish tests/PowerShellAnalyzer.DesktopSmoke -c Release -r win-x64 --self-contained true -o TestResults/file-clipboard-smoke
+./eng/windows/Test-FileClipboard.ps1 -SmokeExecutable TestResults/file-clipboard-smoke/PowerShellAnalyzer.DesktopSmoke.exe -ReportDirectory TestResults/windows-file-clipboard -AllowClipboardReplacement
+```
+
+Use Windows PowerShell in STA mode and a fresh report directory. If the desktop runner needs an explicit module path, set `PSModulePath` to the matching application publish's `Modules` directory. The evidence includes `desktop-smoke.json`, `file-clipboard-after-exit.json`, and PNGs. It proves interprocess file clipboard data, not physical keyboard or Windows Explorer UI delivery.
+
 ## Run The Linux Keyboard Replay
 
 On Linux, install the application's desktop runtime dependencies and the `xvfb`, `openbox`, `xdotool`, `wmctrl`, `xclip`, and `scrot` tools from your distribution. Point the replay at the executable from a local publish or an extracted, trusted release ZIP. The example is for x64; use `linux-arm64` for an ARM64 host.
