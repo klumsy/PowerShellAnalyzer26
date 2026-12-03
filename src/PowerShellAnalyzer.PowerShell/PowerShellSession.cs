@@ -1802,7 +1802,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                         (proof, receiver) => ReadWorkspaceOutputDeclaration(proof, receiver, HasLiveCommand, ConfirmWorkspaceBindings, cancellationToken),
                         HasLiveDraftVariable, WitnessDraftOutputBinding, editor ? ReadNativeEditor : () => Complete(scriptText, cursorIndex),
                         FindContextCommand, Complete, WitnessOutputConsumer, WitnessStockOutputBinding,
-                        new(ReadRequirementDirectory, CanUseWorkspaceCsvPath), cancellationToken) is { } outputMembers)
+                        new(ReadRequirementDirectory, CanUseWorkspaceDataPath), cancellationToken) is { } outputMembers)
                     return outputMembers;
                 if (conditionalKeys is not null)
                     return DraftIndex() ?? conditionalKeys;
@@ -1870,13 +1870,15 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     !receivers.Any(HasLiveDraftVariable) ? name : null,
                     token).ConfigureAwait(false) is not null);
 
-            IDefinitionDiskWitness WitnessStockOutputBinding(string name, Type expected, IReadOnlyList<VariablePath> receivers,
-                SourceOutputCompletion.WorkspaceCsvPath? path) =>
+            IDefinitionDiskWitness WitnessStockOutputBinding(IReadOnlyList<SourceOutputCompletion.StockOutputBinding> bindings,
+                IReadOnlyList<VariablePath> receivers,
+                SourceOutputCompletion.WorkspaceDataPath? path) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(commands =>
                     HasNoModuleInvocationDefaults() && !receivers.Any(HasLiveDraftVariable) &&
-                    (path is null || CanUseWorkspaceCsvPath(path)) &&
-                    ResolveLoadedCommand(commands, name, token, out _, preferLive: true) is CmdletInfo { ImplementingType: var actual } &&
-                    actual == expected ? name : null, token).ConfigureAwait(false) is not null);
+                    (path is null || CanUseWorkspaceDataPath(path)) &&
+                    bindings.All(binding => ResolveLoadedCommand(commands, binding.Name, token, out _, preferLive: true) is
+                        CmdletInfo cmdlet && cmdlet.ImplementingType == binding.ImplementingType) ? bindings : null,
+                    token).ConfigureAwait(false) is not null);
 
             IDefinitionDiskWitness WitnessClrReceiver(Func<Type?> resolve, Type expected) =>
                 new OutputTypeWitness(null, async token => await ConfirmDefinitionAsync(_ =>

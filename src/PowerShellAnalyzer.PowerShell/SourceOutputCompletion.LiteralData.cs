@@ -44,7 +44,7 @@ internal static partial class SourceOutputCompletion
             return null;
         return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows },
             "literal PowerShell records", new HashSet<string>(Names),
-            watchBinding(name.Value, first.ImplementingType, slot.Variables, null));
+            watchBinding([new(name.Value, first.ImplementingType)], slot.Variables, null));
     }
 
     private static bool IsQuotedDataLiteral(StringConstantExpressionAst literal) =>

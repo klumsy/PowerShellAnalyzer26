@@ -38,6 +38,8 @@ public sealed class PowerShellScriptParseService : IScriptParseService
 
     public static bool MightInvokeWorkspaceScript(string source) => WorkspaceScriptInvocation.MightCallScript(source);
 
+    public static bool MightReadWorkspaceData(string source) => SourceOutputCompletion.MightReadWorkspaceData(source);
+
     public static bool MightNavigateToWorkspaceScript(string source, int offset)
     {
         if ((uint)offset > (uint)source.Length) return false;

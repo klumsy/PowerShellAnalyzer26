@@ -37,6 +37,19 @@ internal static partial class SourceRecordOutput
     internal static bool IsInertLiteral(ExpressionAst value) =>
         new RecordValueReader(CancellationToken.None, literalsOnly: true).ReadValue(value, 0) is not null;
 
+    internal static Output? ReadPowerShellDataFile(string text, CancellationToken token)
+    {
+        if (text.Length > 32_768 ||
+            PowerShellScriptParseService.ParseGuardedEditorSource(text, out _, out var errors) is not
+            { Attributes.Count: 0, UsingStatements.Count: 0, ParamBlock: null, DynamicParamBlock: null, BeginBlock: null,
+                ProcessBlock: null, CleanBlock: null, EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var statement] } } ||
+            errors.Length != 0 || Expression(statement) is not HashtableAst table)
+            return null;
+
+        var value = new RecordValueReader(token, literalsOnly: true, dataFile: true).ReadValue(table, 0);
+        return value is Fields fields ? new(fields, 1) : null;
+    }
+
     internal static Output? ReadLiteralInput(ExpressionAst expression, CancellationToken token)
     {
         var value = new RecordValueReader(token, literalsOnly: true).ReadValue(expression, 0);
@@ -181,7 +194,7 @@ internal static partial class SourceRecordOutput
         }
     }
 
-    private sealed class RecordValueReader(CancellationToken token, Fields? mapInput = null, bool literalsOnly = false)
+    private sealed class RecordValueReader(CancellationToken token, Fields? mapInput = null, bool literalsOnly = false, bool dataFile = false)
     {
         private int _remaining = 1024;
         private bool AllowsOpaqueExpressions => mapInput is null && !literalsOnly;
@@ -222,9 +235,9 @@ internal static partial class SourceRecordOutput
                     return ReadMember(ReadValue(index.Target, depth + 1), key.Value, isIndex: true);
                 case IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 and var offset } } index when mapInput is not null:
                     return ReadIndex(ReadValue(index.Target, depth + 1), offset);
-                case ConvertExpressionAst { Child: HashtableAst table } cast when Names.Equals(cast.Type.TypeName.FullName, "pscustomobject"):
+                case ConvertExpressionAst { Child: HashtableAst table } cast when !dataFile && Names.Equals(cast.Type.TypeName.FullName, "pscustomobject"):
                     return ReadFields(table, depth, dictionary: false);
-                case ConvertExpressionAst { Child: HashtableAst table } cast when Names.Equals(cast.Type.TypeName.FullName, "ordered"):
+                case ConvertExpressionAst { Child: HashtableAst table } cast when !dataFile && Names.Equals(cast.Type.TypeName.FullName, "ordered"):
                     return ReadFields(table, depth, dictionary: true);
                 case HashtableAst table:
                     return ReadFields(table, depth, dictionary: true);
@@ -259,6 +272,7 @@ internal static partial class SourceRecordOutput
                         break;
                     case Fields or LiteralText:
                     case Opaque when child is ConstantExpressionAst or ExpandableStringExpressionAst:
+                    case Opaque when dataFile && child is VariableExpressionAst:
                         items.Add(value);
                         break;
                     default:

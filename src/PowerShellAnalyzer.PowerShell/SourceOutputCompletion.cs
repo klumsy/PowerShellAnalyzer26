@@ -17,7 +17,7 @@ internal static partial class SourceOutputCompletion
         Func<CompletionItem[]> readNative,
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
-        StockProducerWitness watchStockProducer, CsvWorkspaceContext csvWorkspace,
+        StockProducerWitness watchStockProducer, DataWorkspaceContext dataWorkspace,
         CancellationToken token)
     {
         var original = request?.Caller.Text ?? source;
@@ -26,11 +26,12 @@ internal static partial class SourceOutputCompletion
         var mightBeJson = original.Contains(JsonConverterName, StringComparison.OrdinalIgnoreCase);
         var mightBeCsv = original.Contains(CsvConverterName, StringComparison.OrdinalIgnoreCase) ||
             request is not null && original.Contains(CsvImporterName, StringComparison.OrdinalIgnoreCase);
+        var mightBeDataFile = request is not null && MightReadWorkspaceConfiguration(original);
         var mightBeExternal = request is not null && (WorkspaceScriptInvocation.MightCallScript(original) ||
             PowerShellScriptParseService.MightImportWorkspaceModule(original) ||
             original.Contains("PSScriptRoot", StringComparison.OrdinalIgnoreCase));
         if (original.Length > 65_536 || caret <= 0 || caret > original.Length ||
-            !mightBeLocal && !mightBeExternal && !mightBeJson && !mightBeCsv ||
+            !mightBeLocal && !mightBeExternal && !mightBeJson && !mightBeCsv && !mightBeDataFile ||
             !original.AsSpan(0, caret).ContainsAny('.', '|', '['))
             return null;
 
@@ -58,7 +59,8 @@ internal static partial class SourceOutputCompletion
 
         var literalPipe = slot.Producer.Parent is PipelineAst p &&
             (ReferenceEquals(LiteralDataPipelineProducer(p), slot.Producer) || LiteralRecordPipelineInput(p) is not null);
-        var declaration = mightBeLocal && preamble is null && !literalPipe
+        var filePipe = slot.Producer.Parent is PipelineAst fileSource && ReferenceEquals(WorkspaceJsonPipelineProducer(fileSource), slot.Producer);
+        var declaration = mightBeLocal && preamble is null && !literalPipe && !filePipe
             && slot.Producer.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } bare
             ? ReadDraftDeclaration(script, slot, bare, tokens, errors, witnessDraftBinding, editor, token) : null;
         // Existing SDK inference (and custom completion) wins for same-buffer declarations.
@@ -68,11 +70,14 @@ internal static partial class SourceOutputCompletion
             ? ReadLiteralJsonDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token) : null;
         declaration ??= json;
         var csv = declaration is null && mightBeCsv && preamble is null
-            ? ReadCsvDeclaration(script, slot, name, tokens, errors, request, findConsumer, watchStockProducer, csvWorkspace, token) : null;
+            ? ReadCsvDeclaration(script, slot, name, tokens, errors, request, findConsumer, watchStockProducer, dataWorkspace, token) : null;
         declaration ??= csv;
+        var dataFile = declaration is null && mightBeDataFile && preamble is null && request is not null
+            ? ReadWorkspaceDataDeclaration(script, slot, tokens, errors, request, findConsumer, watchStockProducer, dataWorkspace, token) : null;
+        declaration ??= dataFile;
         if (declaration is null && mightBeLocal && preamble is null && literalPipe)
             declaration = ReadLiteralRecordDeclaration(script, slot, name, tokens, errors, findConsumer, watchStockProducer, token);
-        if (declaration is null && mightBeExternal && !literalPipe && request is not null)
+        if (declaration is null && mightBeExternal && !literalPipe && !filePipe && request is not null)
             declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Variables);
         if (declaration is null) return null;
         var witness = declaration.Witness;
@@ -141,8 +146,9 @@ internal static partial class SourceOutputCompletion
         if (shape is Shape.Record(var record, var maxRecords))
         {
             if (maxRecords <= 0) return null;
-            if ((groupedOutput || projectedOutput || mappedOutput || json is not null || csv is not null) && slot.RootIndex is { } recordIndex &&
-                (recordIndex >= maxRecords || record.CaseSensitive &&
+            if ((groupedOutput || projectedOutput || mappedOutput || json is not null || csv is not null || dataFile is not null) &&
+                slot.RootIndex is { } recordIndex &&
+                (recordIndex >= maxRecords || (record.CaseSensitive || dataFile is not null && record.IsDictionary) &&
                     !IsMaterializedArray(slot.Producer) && (maxRecords == 1 || slot.Stages.Length != 0)))
                 return null;
             // Member enumeration can change the meaning of later map/array indexes.
@@ -421,7 +427,7 @@ internal static partial class SourceOutputCompletion
     {
         if (LiteralRecordPipelineInput(pipeline) is { } records && ReadStages(pipeline, end) is { } projection)
             return (records.FirstStage, projection);
-        var start = LiteralDataPipelineProducer(pipeline) is null ? 0 : 1;
+        var start = LiteralDataPipelineProducer(pipeline) is not null || WorkspaceJsonPipelineProducer(pipeline) is not null ? 1 : 0;
         return end > start && pipeline.PipelineElements[start] is CommandAst producer &&
             ReadStages(pipeline, end, start) is { } stages ? (producer, stages) : null;
     }

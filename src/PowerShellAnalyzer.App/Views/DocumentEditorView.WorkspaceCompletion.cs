@@ -17,7 +17,8 @@ public partial class DocumentEditorView
         // No parser or filesystem work on the UI thread. The runtime resolver
         // proves the import and selects just its exact helper or module snapshot.
         var mightCallScript = PowerShellScriptParseService.MightInvokeWorkspaceScript(text);
-        if (!(mightCallScript || PowerShellScriptParseService.MightImportWorkspaceModule(text)) ||
+        if (!(mightCallScript || PowerShellScriptParseService.MightImportWorkspaceModule(text) ||
+              PowerShellScriptParseService.MightReadWorkspaceData(text)) ||
             !Path.IsPathFullyQualified(owner.WorkspaceFolderPath) ||
             caller.SourcePath is not { } callerPath || !Path.IsPathFullyQualified(callerPath) ||
             !IsScript(callerPath) ||

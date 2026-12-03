@@ -19,12 +19,13 @@ internal static partial class SourceOutputCompletion
         if (commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text || !IsJsonConverterName(name.Value) ||
             VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, typeof(ConvertFromJsonCommand)) is not { } pipeline ||
+            !ReferenceEquals(pipeline.PipelineElements[0], slot.Producer) && !ReferenceEquals(LiteralDataPipelineProducer(pipeline), slot.Producer) ||
             ReadJsonArgument(slot.Producer, pipeline) is not { } argument ||
             SourceRecordOutput.ReadJson(argument.Text, argument.AsHashtable, token) is not { } output)
             return null;
 
         return new(new Shape.Record(output.Record, output.MaxRecords), "literal ConvertFrom-Json",
-            new HashSet<string>(Names), watchBinding(name.Value, typeof(ConvertFromJsonCommand), slot.Variables, null));
+            new HashSet<string>(Names), watchBinding([new(name.Value, typeof(ConvertFromJsonCommand))], slot.Variables, null));
     }
 
     private static (string Text, bool AsHashtable)? ReadJsonArgument(CommandAst converter, PipelineAst pipeline)

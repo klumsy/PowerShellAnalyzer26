@@ -2,7 +2,7 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
-    private bool CanUseWorkspaceCsvPath(SourceOutputCompletion.WorkspaceCsvPath path)
+    private bool CanUseWorkspaceDataPath(SourceOutputCompletion.WorkspaceDataPath path)
     {
         if (ReadRequirementDirectory() is not { } current ||
             path.RequiredDirectory is { } required && !string.Equals(current, required,

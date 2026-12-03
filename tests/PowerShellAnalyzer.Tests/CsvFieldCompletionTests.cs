@@ -40,11 +40,11 @@ public sealed class CsvFieldCompletionTests
     [InlineData(3)]
     public async Task WorkspaceDataUsesTheSavedFileAndMatchesNativePowerShell(int pathForm)
     {
-        using var files = new WorkspaceModuleCompletionTests.Files();
+        using var files = new WorkspaceModuleCompletionTests.Files(pathForm == 2 ? " [local data]" : "");
         var path = Path.Combine(files.Root, "Relay Readings.csv");
         await File.WriteAllTextAsync(path, Data, pathForm == 2 ? Encoding.Unicode : new UTF8Encoding(false), Token);
         await using var session = new PowerShellSession("csv-file");
-        session.NativeRunspace.SessionStateProxy.Path.SetLocation(files.Root);
+        if (pathForm is 0 or 1) session.NativeRunspace.SessionStateProxy.Path.SetLocation(files.Root);
         var argument = pathForm switch
         {
             0 => "'./Relay Readings.csv'",
