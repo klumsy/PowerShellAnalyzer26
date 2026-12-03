@@ -5,6 +5,7 @@ using module RouteSurvey
 # Try PsaSurveyChe..., ::Ver..., and .Des... before running anything.
 # Type the opening parenthesis after ::new or .Describe to see signatures.
 # Press Ctrl+Shift+Space inside the call to reopen help; PgUp/PgDn browses overloads.
+# Press Alt+F12 on PsaSurveyCheckpoint, new, or Verified to open its definition.
 # Run the whole script so PowerShell processes its using statement.
 
 #region @1 Survey checkpoint

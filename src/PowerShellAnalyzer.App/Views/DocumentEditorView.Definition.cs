@@ -106,6 +106,35 @@ public partial class DocumentEditorView
                 return;
             }
 
+            var typeRequest = workspaceRequest is null ? null : new WorkspaceCompletionRequest(workspaceRequest.WorkspaceRoot,
+                workspaceRequest.Caller, workspaceRequest.CaretOffset, workspaceRequest.OpenScripts);
+            var type = await runspace.Session.GetSourceTypeDefinitionAsync(text, offset, typeRequest, request.Token);
+            if (!CanApplyReply()) return;
+            if (type.IsTypeReference)
+            {
+                if (type.Location is not { } location)
+                {
+                    owner.StatusText = "No verified PowerShell type or member definition. Dynamic receivers and ambiguous overloads are not guessed.";
+                    return;
+                }
+                if (location.Witness is { } proof && !await VerifySourcesAsync(proof)) return;
+                if (location.Target is not { } typeSource)
+                {
+                    ApplyDefinition(caller, location.Name, location.Offset);
+                    return;
+                }
+                var typeTarget = location.FromOpenDraft
+                    ? Array.Find(snapshots, candidate => ReferenceEquals(candidate.Snapshot, typeSource)).Document
+                    : location.Witness is { } typeWitness
+                        ? owner.OpenVerifiedWorkspaceScript(new(typeSource, location.Offset, false, typeWitness)) : null;
+                if (typeTarget is not null && (!location.FromOpenDraft ||
+                    owner.Documents.Contains(typeTarget) && Matches(typeTarget, typeSource)))
+                    ApplyDefinition(typeTarget, location.Name, location.Offset, module: location.Module);
+                else
+                    owner.StatusText = "The open document differs from the type definition. Try Go to Definition again.";
+                return;
+            }
+
             parameter = await PowerShellScriptParseService.GetSourceParameterUseAsync(text, offset, request.Token);
             if (!CanApplyReply()) return;
             var commandOffset = parameter?.CommandOffset ?? offset;

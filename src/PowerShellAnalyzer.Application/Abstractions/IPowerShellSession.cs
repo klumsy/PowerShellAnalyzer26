@@ -61,6 +61,10 @@ public interface IPowerShellSession : IAsyncDisposable
         DotSourcedDefinitionRequest? workspace = null, CancellationToken cancellationToken = default) =>
         Task.FromResult<BufferDefinitionLocation?>(null);
 
+    Task<SourceTypeDefinitionResult> GetSourceTypeDefinitionAsync(string scriptText, int caretOffset,
+        WorkspaceCompletionRequest? workspace = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SourceTypeDefinitionResult(false));
+
     Task<DotSourcedDefinitionLocation?> GetDotSourcedDefinitionAsync(
         DotSourcedDefinitionRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult<DotSourcedDefinitionLocation?>(null);

@@ -118,7 +118,7 @@ internal static class WorkspaceModuleMethodSignature
         type.BaseTypes.FirstOrDefault() is { } parent && SimpleName(parent.TypeName) is { } name &&
         types.TryGetValue(name, out var source) && source.Declaration.IsClass ? source.Declaration : null;
 
-    private static string? SimpleName(ITypeName? type) => type is TypeName && ReadTypeName(type) is { } name &&
+    internal static string? SimpleName(ITypeName? type) => type is TypeName && ReadTypeName(type) is { } name &&
         name.All(ch => char.IsLetterOrDigit(ch) || ch == '_') ? name : null;
 
     private static string? ReadType(TypeConstraintAst? constraint, string fallback) =>
@@ -127,7 +127,7 @@ internal static class WorkspaceModuleMethodSignature
     private static string? ReadTypeName(ITypeName type) =>
         type.FullName.Length is > 0 and <= 512 && SignatureMetadataSafety.IsUnqualifiedType(type) ? type.FullName : null;
 
-    private static string? FindExpressionType(ExpressionAst expression)
+    internal static string? FindExpressionType(ExpressionAst expression)
     {
         // Constructor arguments, casts, and the initializer are inspected as AST only.
         for (var depth = 0; depth < 8 && expression is ParenExpressionAst

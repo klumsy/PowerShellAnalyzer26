@@ -9,9 +9,9 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
         return call.Static ? null : FindAt(call, call.Expression, errors);
     }
 
-    internal static DraftMethodReceiver? FindAt(Ast use, ExpressionAst receiver, ParseError[] errors)
+    internal static DraftMethodReceiver? FindAt(Ast use, ExpressionAst receiver, ParseError[] errors, bool allowTypeMember = false)
     {
-        if (errors.Length > 64 || FindVariable(receiver) is not { } name || FindBody(use) is not { } body)
+        if (errors.Length > 64 || FindVariable(receiver) is not { } name || FindBody(use, allowTypeMember) is not { } body)
         {
             return null;
         }
@@ -65,7 +65,7 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
     }
 
     internal static (ScriptBlockAst Scope, NamedBlockAst Block, FunctionDefinitionAst? Function, int Index)? FindBody(
-        Ast call)
+        Ast call, bool allowTypeMember = false)
     {
         Ast current = call;
         for (var depth = 0; depth < 16; depth++)
@@ -84,6 +84,8 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
                         null => (scope, block, null, index),
                         FunctionDefinitionAst { IsFilter: false, IsWorkflow: false, Parent: NamedBlockAst } function
                             when ReferenceEquals(function.Body, scope) => (scope, block, function, index),
+                        FunctionDefinitionAst { Parent: FunctionMemberAst { Parent: TypeDefinitionAst } } method
+                            when allowTypeMember && ReferenceEquals(method.Body, scope) => (scope, block, method, index),
                         _ => null
                     };
                 case CommandExpressionAst { Redirections.Count: 0 }:
@@ -91,6 +93,7 @@ internal readonly record struct DraftMethodReceiver(ITypeName? DeclaredType, Exp
                 case ParenExpressionAst:
                 case AssignmentStatementAst assignment when ReferenceEquals(assignment.Right, current) &&
                     assignment.Left is VariableExpressionAst:
+                case ReturnStatementAst statement when allowTypeMember && ReferenceEquals(statement.Pipeline, current):
                     current = current.Parent;
                     break;
                 // A sole expansion with a sole statement cannot run a sibling assignment or command

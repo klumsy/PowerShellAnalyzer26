@@ -64,7 +64,7 @@ internal sealed record MethodSignatureContext(InvokeMemberExpressionAst Call, st
         error.ErrorId is "TerminatorExpectedAtEndOfString" or "IncompleteDollarSubexpressionReference" &&
         error.Extent.StartOffset < call.Extent.StartOffset && call.Extent.EndOffset <= error.Extent.EndOffset;
 
-    private static Type? GetLiteralType(ExpressionAst expression)
+    internal static Type? GetLiteralType(ExpressionAst expression)
     {
         for (var depth = 0; depth < 16 && expression is ParenExpressionAst
             { Pipeline: PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } inner] } }; depth++)

@@ -40,14 +40,15 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     }
 
     internal sealed record ModuleIdentity(string Name, string Path, string ScriptPath, Version Version, Guid Guid);
-    internal sealed record UsingTypeSource(ModuleIdentity Identity, IReadOnlyList<TypeDefinitionAst> Types);
+    internal sealed record UsingTypeDeclaration(TypeDefinitionAst Ast, WorkspaceScriptSnapshot Source, Token[] Tokens, bool FromDraft);
+    internal sealed record UsingTypeSource(ModuleIdentity Identity, IReadOnlyList<UsingTypeDeclaration> Types);
 
     private sealed record Definition(FunctionDefinitionAst Function, int Offset, WorkspaceScriptSnapshot Source,
         bool FromDraft, bool LiteralValues);
     private sealed record Manifest(string? Root, Requirement[] Nested, string[]? Functions, string[]? Aliases,
         Requirement[] Required, Version Version, Guid Guid, string? DefaultPrefix);
     private sealed record Module(ModuleIdentity Identity, Export[] Exports, Module[] Required, Module[] Nested,
-        TypeDefinitionAst[] RootTypes, IReadOnlyDictionary<string, Definition> Functions, IReadOnlyDictionary<string, string> Aliases,
+        UsingTypeDeclaration[] RootTypes, IReadOnlyDictionary<string, Definition> Functions, IReadOnlyDictionary<string, string> Aliases,
         string? DefaultPrefix)
     {
         internal int Depth { get; } = Required.Concat(Nested).Select(child => child.Depth + 1).DefaultIfEmpty().Max();
@@ -184,7 +185,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         Manifest? manifest = null;
         var required = new List<Module>();
         var nested = new List<Module>();
-        var rootTypes = new List<TypeDefinitionAst>();
+        var rootTypes = new List<UsingTypeDeclaration>();
         var scriptPath = path;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
@@ -266,7 +267,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     internal static bool ShadowsLoader(Export export) => IsLoaderBinding(export.Name) || Names.Equals(export.Name, "Import-Module");
 
     private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions,
-        Dictionary<string, string> aliases, List<TypeDefinitionAst>? rootTypes = null)
+        Dictionary<string, string> aliases, List<UsingTypeDeclaration>? rootTypes = null)
     {
         var sources = new HashSet<string>(Paths);
         var inheritedAliases = aliases.Keys.ToHashSet(Names);
@@ -321,7 +322,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 }
                 if (depth == 0 && statement is TypeDefinitionAst type)
                 {
-                    rootTypes?.Add(type);
+                    rootTypes?.Add(new(type, source.Snapshot, tokens, source.FromDraft));
                     continue;
                 }
                 if (depth == 0 && WorkspaceModuleFolderLoad.ParseListAssignment(statement) is { } assignment)

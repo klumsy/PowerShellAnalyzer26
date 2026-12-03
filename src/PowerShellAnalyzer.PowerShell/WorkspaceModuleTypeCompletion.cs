@@ -9,7 +9,10 @@ internal static class WorkspaceModuleTypeCompletion
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     internal sealed record Caller(string Workspace, string Path, ScriptBlockAst Script, Token[] Tokens);
-    internal sealed record SourceType(TypeDefinitionAst Declaration, string Path, bool FromDraft);
+    internal sealed record SourceType(TypeDefinitionAst Declaration, WorkspaceScriptSnapshot Source, Token[] Tokens, bool FromDraft, string Module)
+    {
+        internal string Path => Source.SourcePath;
+    }
     internal sealed record Imports(IReadOnlyDictionary<string, SourceType> Types, WorkspaceModuleExports Reader,
         WorkspaceModuleCompletion.ModuleBindings Bindings);
 
@@ -66,7 +69,7 @@ internal static class WorkspaceModuleTypeCompletion
     }
 
     internal static Imports? ReadImports(WorkspaceCompletionRequest request, WorkspaceModuleCompletion.Preamble preamble,
-        Caller caller, WorkspaceModuleCompletion.RequirementContext requirements, CancellationToken token)
+        Caller caller, WorkspaceModuleCompletion.RequirementContext requirements, CancellationToken token, bool allowNoTypes = false)
     {
         if (preamble.Imports.Any(module => module.IsName) && requirements.ModulePath is null) return null;
         var reader = new WorkspaceModuleExports(request, token, requirements.ModulePath);
@@ -81,17 +84,14 @@ internal static class WorkspaceModuleTypeCompletion
             token.ThrowIfCancellationRequested();
             var directory = import.UsingUsesCurrentDirectory ? neededDirectory : callerDirectory;
             if (reader.ReadUsingTypes(caller.Workspace, directory, import) is not { } source) return null;
-            var scriptPath = source.Identity.ScriptPath;
-            var fromDraft = request.OpenScripts.Any(buffer => string.Equals(
-                DiskSiblingSource.NormalizeLocalPath(buffer.SourcePath), scriptPath,
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
             foreach (var declaration in source.Types)
-                if (types.Count >= 48 || !types.TryAdd(declaration.Name, new(declaration, scriptPath, fromDraft))) return null;
+                if (types.Count >= 48 || !types.TryAdd(declaration.Ast.Name,
+                    new(declaration.Ast, declaration.Source, declaration.Tokens, declaration.FromDraft, source.Identity.Name))) return null;
             if (source.Types.Count > 0)
-                typeBindings.Add(new(source.Identity.Path, source.Types.ToDictionary(type => type.Name, type => type.Extent.Text, Names)));
+                typeBindings.Add(new(source.Identity.Path, source.Types.ToDictionary(type => type.Ast.Name, type => type.Ast.Extent.Text, Names)));
         }
 
-        if (types.Count == 0 || caller.Script.Find(node => node is TypeDefinitionAst type && types.ContainsKey(type.Name),
+        if (!allowNoTypes && types.Count == 0 || caller.Script.Find(node => node is TypeDefinitionAst type && types.ContainsKey(type.Name),
                 searchNestedScriptBlocks: true) is not null)
             return null;
 

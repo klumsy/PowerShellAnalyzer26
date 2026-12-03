@@ -78,6 +78,50 @@ public sealed class WorkspaceModuleTypeCompletionTests
     }
 
     [Fact]
+    public async Task TypeNavigationFollowsTheNamedVersionAndKeepsTheExactDraft()
+    {
+        using var files = new WorkspaceNamedModuleTests.Fixture();
+        using var environment = new WorkspaceNamedModuleTests.ModuleEnvironment();
+        var marker = WriteTypes(files, WorkspaceNamedModuleTests.Current);
+        WriteTypes(files, "1.0.0", "RegionLegacy");
+        var path = files.Source(WorkspaceNamedModuleTests.Current);
+        var diskText = await File.ReadAllTextAsync(path, Token);
+        var oldPath = files.Source("1.0.0");
+        var oldText = await File.ReadAllTextAsync(oldPath, Token);
+        var draft = new WorkspaceScriptSnapshot(path, "# Current draft\n" +
+            diskText.Replace("$Region", "$RegionDraft", StringComparison.Ordinal), 12);
+        await using var session = new PowerShellSession("named-type-navigation");
+        environment.Use(files.ModuleRoot);
+
+        var request = files.Files.Request(UsingModule + "[PsaRelayRecord]::new('Beacon').RegionD^raft", draft);
+        var candidate = await session.GetSourceTypeDefinitionAsync(request.Caller.Text, request.CaretOffset, request, Token);
+        var result = Assert.IsType<SourceTypeDefinitionLocation>(candidate.Location);
+        Assert.Same(draft, result.Target);
+        Assert.True(result.FromOpenDraft);
+        Assert.Equal(draft.Text.IndexOf("$RegionDraft", StringComparison.Ordinal), result.Offset);
+        Assert.True(await result.Witness!.IsCurrentAsync(Token));
+
+        request = files.Files.Request("using module @{ModuleName='" + WorkspaceNamedModuleTests.Module +
+            "';RequiredVersion='1.0.0'}\n[PsaRelayRecord]::new('Beacon').RegionL^egacy", draft);
+        var pinned = Assert.IsType<SourceTypeDefinitionLocation>(
+            (await session.GetSourceTypeDefinitionAsync(request.Caller.Text, request.CaretOffset, request, Token)).Location);
+        Assert.Equal(oldPath, pinned.Target!.SourcePath);
+        Assert.False(pinned.FromOpenDraft);
+        Assert.Equal(oldText.IndexOf("$RegionLegacy", StringComparison.Ordinal), pinned.Offset);
+        Assert.True(await pinned.Witness!.IsCurrentAsync(Token));
+
+        files.WriteVersion("3.0.0");
+        WriteTypes(files, "3.0.0", "RegionFuture");
+        Assert.False(await result.Witness.IsCurrentAsync(Token));
+        Assert.True(await pinned.Witness.IsCurrentAsync(Token));
+        await File.WriteAllTextAsync(oldPath, "# Changed on disk\n" + oldText, Token);
+        Assert.False(await pinned.Witness.IsCurrentAsync(Token));
+        Assert.False(File.Exists(marker));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(
+            WorkspaceNamedModuleTests.Command, CommandTypes.Function, false));
+    }
+
+    [Fact]
     public async Task VersionAndOpenDraftWitnessControlWhichTypeMembersAreVisible()
     {
         using var files = new WorkspaceNamedModuleTests.Fixture();

@@ -439,6 +439,7 @@ public sealed class DotSourcedDefinitionUiTests
             nameof(IPowerShellSession.GetDrivesAsync) => Task.FromResult<IReadOnlyList<ProviderEntry>>([]),
             nameof(IPowerShellSession.GetPromptTextAsync) => Task.FromResult("PS> "),
             nameof(IPowerShellSession.DisposeAsync) => ValueTask.CompletedTask,
+            nameof(IPowerShellSession.GetSourceTypeDefinitionAsync) => Task.FromResult(new SourceTypeDefinitionResult(false)),
             nameof(IPowerShellSession.GetBufferDefinitionAsync) => QueueBuffer(arguments!),
             nameof(IPowerShellSession.GetDotSourcedDefinitionAsync) => Queue(arguments!),
             nameof(IPowerShellSession.GetWorkspaceScriptDefinitionAsync) => Task.FromResult<WorkspaceScriptDefinitionLocation?>(null),
