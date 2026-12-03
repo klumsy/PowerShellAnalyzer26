@@ -117,7 +117,7 @@ internal static class StaticCommandSignatures
     private static DraftArguments ReadArguments(
         CommandSignatureContext context, BindingParameter[] parameters, bool draftAdvanced = false)
     {
-        var draft = new DraftArguments();
+        var draft = new DraftArguments { PositionUnknown = context.CompletionParameterStart.HasValue };
         var elements = context.Command.CommandElements;
         var endOfParameters = false;
         for (var i = 1; i < elements.Count; i++)
@@ -131,6 +131,7 @@ internal static class StaticCommandSignatures
 
             if (!endOfParameters && element is CommandParameterAst named)
             {
+                if (named.Extent.StartOffset == context.CompletionParameterStart) continue;
                 if (named.Extent.Text == "--")
                 {
                     endOfParameters = true;

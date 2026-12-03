@@ -21,7 +21,7 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        // Like manual Debug Console completion, an explicit request can call configured completers.
+        // Member completion can call configured completers; command names and parameters use loaded metadata.
         runspace.InvalidateDebuggerCommandContext();
         var context = new PausedEditorCompletionContext(runspace, stop, frame, source, document, editorText,
             document.TextRevision, document.SourcePathRevision,

@@ -63,11 +63,11 @@ public sealed partial class PowerShellSession
     private static bool ReadCallerVariable(PSVariable[] scope, VariablePath path, out object? value) =>
         TryReadStoredCompletionReceiver(scope, path.UserPath, [], out value);
 
-    private IReadOnlyList<CompletionItem> CompleteCallerCommand(int frameIndex, PausedCallerCommandSlot slot, CancellationToken token)
+    private IReadOnlyList<CompletionItem> CompletePausedCommand(int frameIndex, PausedCommandSlot slot, CancellationToken token)
     {
         if (slot.IsParameter)
         {
-            var captured = ReadCallerMetadata(frameIndex, () => ReadPausedSignatureCommand(slot.Context, token));
+            var captured = ReadMetadata(() => ReadPausedSignatureCommand(slot.Context, token));
             if (captured is null || ProjectPausedSignature(captured, slot.Context, token) is not { } help) return [];
 
             var bound = slot.Context.Command.CommandElements.OfType<CommandParameterAst>()
@@ -84,7 +84,7 @@ public sealed partial class PowerShellSession
         if (!CommandSignatureContext.IsCommandName(slot.Prefix) && !CommandSignatureContext.IsCommandName(slot.Prefix + "a"))
             return [];
 
-        return ReadCallerMetadata(frameIndex, () =>
+        return ReadMetadata(() =>
         {
             const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Cmdlet | CommandTypes.Function | CommandTypes.Filter;
             var qualifierLength = slot.Prefix.LastIndexOf('\\') + 1;
@@ -104,6 +104,9 @@ public sealed partial class PowerShellSession
                 .DistinctBy(item => item.CompletionText, StringComparer.OrdinalIgnoreCase)
                 .Take(256).OrderBy(item => item.ListItemText, StringComparer.OrdinalIgnoreCase).ToArray();
         }) ?? [];
+
+        T? ReadMetadata<T>(Func<T?> read) where T : class => frameIndex == 0
+            ? RunPrivateInspectorOperation(read) : ReadCallerMetadata(frameIndex, read);
     }
 
     private T? ReadCallerMetadata<T>(int frameIndex, Func<T?> read) where T : class => RunPrivateInspectorOperation(() =>

@@ -8,6 +8,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
     int? PendingArrayEnd, FunctionDefinitionAst? DraftFunction)
 {
     internal bool PrefersLiveCommand => NeedsContextGuard(DraftFunction);
+    internal int? CompletionParameterStart { get; init; }
 
     // The public parser can inspect modules/assemblies or load DSC keywords. This is
     // intentionally conservative: it also rejects these spellings in comments/strings.

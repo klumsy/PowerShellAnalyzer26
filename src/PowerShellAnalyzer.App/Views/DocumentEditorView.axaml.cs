@@ -923,7 +923,7 @@ public partial class DocumentEditorView : UserControl
         {
             StartOffset = start,
             EndOffset = start + length,
-            Width = CompletionPopupPlacement.PreferredWidth,
+            Width = CompletionPopupPlacement.EditorWidth(textView.Bounds.Width),
             MaxHeight = 168,
             ShouldUseOverlayLayer = true,
             TakesFocusFromNativeControl = false,
@@ -983,6 +983,12 @@ public partial class DocumentEditorView : UserControl
         content.Children.Add(details);
         Grid.SetRow(details, 1);
         list.SelectionChanged += OnSelectionChanged;
+        textView.SizeChanged += OnViewportSizeChanged;
+
+        void OnViewportSizeChanged(object? sender, SizeChangedEventArgs args)
+        {
+            window.Width = CompletionPopupPlacement.EditorWidth(args.NewSize.Width);
+        }
 
         void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
         {
@@ -996,6 +1002,7 @@ public partial class DocumentEditorView : UserControl
         window.Closed += (_, _) =>
         {
             list.SelectionChanged -= OnSelectionChanged;
+            textView.SizeChanged -= OnViewportSizeChanged;
             if (ReferenceEquals(_completionWindow, window))
             {
                 _completionWindow = null;

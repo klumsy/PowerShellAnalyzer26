@@ -262,10 +262,15 @@ internal sealed class PausedEditorMemberSlice
             return null;
         }
 
+        return GetCommandStatement(command);
+    }
+
+    internal static IScriptExtent? GetCommandStatement(CommandBaseAst command, bool allowPipelineSegment = false)
+    {
         StatementAst statement = command;
         if (statement.Parent is PipelineAst pipeline)
         {
-            if (!ReferenceEquals(pipeline.PipelineElements[0], command))
+            if (!allowPipelineSegment && !ReferenceEquals(pipeline.PipelineElements[0], command))
             {
                 return null;
             }

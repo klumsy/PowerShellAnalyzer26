@@ -16,7 +16,7 @@ public sealed partial class PowerShellSession
         }
 
         var (parsed, commandSlot) = await Task.Run(() =>
-            (CommandSignatureContext.ParseWithoutDiscovery(draft), frameIndex > 0 ? PausedCallerCommandSlot.Find(draft, caret) : null),
+            (CommandSignatureContext.ParseWithoutDiscovery(draft), frameIndex > 0 ? PausedCommandSlot.Find(draft, caret) : null),
             token).ConfigureAwait(false);
         if (parsed is null)
         {
@@ -103,7 +103,7 @@ public sealed partial class PowerShellSession
                         script => TrackDebuggerConsoleCommand(evaluation, script));
                 }
 
-                if (commandSlot is not null) return CompleteCallerCommand(frameIndex, commandSlot, token);
+                if (commandSlot is not null) return CompletePausedCommand(frameIndex, commandSlot, token);
 
                 // Never ask a completer in the executing frame to resolve the caller's variables.
                 return _ownedWatchScopes?.GetValueOrDefault(frameIndex) is { } scope

@@ -33,7 +33,7 @@ public sealed partial class PowerShellSession
                 var key = PausedIndexKeySlice.TryCreateConsoleSlot(text, caretOffset);
                 return (Key: key, Member: key is null && syntax is not null
                     ? PausedEditorMemberSlice.TryCreateDraftSlot(text, caretOffset, syntax) : null, Variables: syntax,
-                    Command: key is null && syntax is not null ? PausedCallerCommandSlot.Find(text, caretOffset) : null);
+                    Command: key is null && syntax is not null ? PausedCommandSlot.Find(text, caretOffset) : null);
             }
 
             if (frame.DataTips?.SourceText is not { } frozen ||
@@ -42,8 +42,10 @@ public sealed partial class PowerShellSession
                 return default;
             }
             var overlayKey = PausedIndexKeySlice.TryCreateOverlay(source, frozen, text, caretOffset, frame.Line, frame.Column);
-            return (overlayKey, overlayKey is null
-                ? PausedEditorMemberSlice.TryCreateOverlay(frozen, text, caretOffset, frame.Line, frame.Column, source) : null, null, null);
+            var overlayMember = overlayKey is null
+                ? PausedEditorMemberSlice.TryCreateOverlay(frozen, text, caretOffset, frame.Line, frame.Column, source) : null;
+            return (overlayKey, overlayMember, null, overlayKey is null && overlayMember is null
+                ? PausedCommandSlot.TryCreateOverlay(source, frozen, text, caretOffset, frame.Line, frame.Column) : null);
         }, cancellationToken).ConfigureAwait(false);
         if (draft is (null, null, null, null))
         {
@@ -91,7 +93,7 @@ public sealed partial class PowerShellSession
         {
             if (!IsCurrent()) return [];
             if (draft is { Key: null, Member: null, Command: { } command })
-                return CompleteCallerCommand(frame.Index, command, cancellationToken);
+                return CompletePausedCommand(frame.Index, command, cancellationToken);
             if (GetNativeCallerVariables(frame.Index) is not { } scope)
             {
                 return [];
@@ -131,19 +133,21 @@ public sealed partial class PowerShellSession
             revision = _pausedSignatureRevision;
         }
 
-        var (key, member) = await Task.Run(() =>
+        var (key, member, command) = await Task.Run(() =>
         {
             if (PausedEditorMemberSlice.ParseFrozenSource(frozenSource) is not { } script)
             {
-                return (null, null);
+                return (null, null, null);
             }
 
             var key = PausedIndexKeySlice.TryCreateOverlay(script, frozenSource, editorText, caretOffset, stop.Line, stop.Column);
-            return (key, key is null ? PausedEditorMemberSlice.TryCreateOverlay(frozenSource, editorText, caretOffset, stop.Line,
-                stop.Column, script) : null);
+            var member = key is null ? PausedEditorMemberSlice.TryCreateOverlay(frozenSource, editorText, caretOffset, stop.Line,
+                stop.Column, script) : null;
+            return (key, member, key is null && member is null
+                ? PausedCommandSlot.TryCreateOverlay(script, frozenSource, editorText, caretOffset, stop.Line, stop.Column) : null);
         }, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (key is null && member is null)
+        if (key is null && member is null && command is null)
         {
             return [];
         }
@@ -188,7 +192,8 @@ public sealed partial class PowerShellSession
                 return [];
             }
 
-            return key is not null ? CapturePausedIndexKeys(key, cancellationToken) : CompleteMember(member!);
+            return key is not null ? CapturePausedIndexKeys(key, cancellationToken) : member is not null ? CompleteMember(member) :
+                CompletePausedCommand(0, command!, cancellationToken);
         }
 
         IReadOnlyList<CompletionItem> CompleteMember(PausedEditorMemberSlice slice)

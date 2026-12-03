@@ -17,7 +17,7 @@ public sealed class EditorCompletionPopupUiTests
     [AvaloniaTheory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AlignsToTheEditorViewportWhenItCanFitTheFullCandidateList(bool viewportFits)
+    public async Task FitsTheEditorViewportAtBothFullAndCompactWidths(bool viewportFits)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
@@ -55,7 +55,8 @@ public sealed class EditorCompletionPopupUiTests
 
         var viewport = BoundsInWindow(textView);
         var popup = PopupBounds();
-        Assert.InRange(popup.Width, 318, 320);
+        var expectedWidth = CompletionPopupPlacement.EditorWidth(viewport.Width);
+        Assert.InRange(popup.Width, expectedWidth - 2, expectedWidth);
         Assert.InRange(popup.Left, 0, window.ClientSize.Width - popup.Width + 1);
         if (viewportFits)
         {
@@ -69,7 +70,8 @@ public sealed class EditorCompletionPopupUiTests
         }
         else
         {
-            Assert.True(popup.Right > viewport.Right || popup.Left < viewport.Left);
+            Assert.True(expectedWidth < CompletionPopupPlacement.PreferredWidth, "The fixture must exercise the compact list.");
+            AssertInsideViewport(popup, viewport);
         }
 
         var candidate = view.VisibleCompletionItems[0];

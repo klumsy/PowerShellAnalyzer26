@@ -3,7 +3,11 @@ namespace PowerShellAnalyzer.App.Views;
 internal static class CompletionPopupPlacement
 {
     internal const double PreferredWidth = 320;
+    private const double MinimumReadableWidth = 200;
     private const double Inset = 4;
+
+    internal static double EditorWidth(double viewportWidth) => viewportWidth >= MinimumReadableWidth + 2 * Inset
+        ? Math.Min(PreferredWidth, Math.Floor(viewportWidth - 2 * Inset)) : PreferredWidth;
 
     internal static double ConstrainAnchorX(double anchorX, double viewportWidth, double popupWidth)
     {
