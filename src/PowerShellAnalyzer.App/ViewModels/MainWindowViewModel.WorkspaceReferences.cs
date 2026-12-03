@@ -45,10 +45,10 @@ public sealed partial class MainWindowViewModel
                 entry.Value.Document.SourcePathRevision == entry.Value.Path &&
                 (entry.Key.Path is not { } path || _activeExplorerRelocation?.Contains(path) != true));
 
-        async Task<WorkspaceReferenceRequest?> CaptureRequestAsync(CancellationToken token)
+        async Task<WorkspaceReferenceRequest?> CaptureRequestAsync(CancellationToken token, bool includeManifests = false)
         {
             if (!IsCurrent()) return null;
-            var catalog = await _workspaceSymbolIndex.ReadSourcesAsync(root, drafts.Keys.ToArray(), token);
+            var catalog = await _workspaceSymbolIndex.ReadSourcesAsync(root, drafts.Keys.ToArray(), token, includeManifests);
             if (!IsCurrent() || catalog.Entries.FirstOrDefault(entry => entry.Buffer?.IsCurrent == true) is not { } source)
                 return null;
             return new(root, source, caret, catalog, openScripts);
@@ -116,7 +116,7 @@ public sealed partial class MainWindowViewModel
             WorkspaceSearchPathFilter? unusedFilter, CancellationToken token)
         {
             renamePreview = null;
-            if (!CanApplyRename() || await CaptureRequestAsync(token) is not { } request || !CanApplyRename())
+            if (!CanApplyRename() || await CaptureRequestAsync(token, includeManifests: true) is not { } request || !CanApplyRename())
                 return StaleRename();
             var analysis = await runspace.Session.AnalyzeWorkspaceRenameAsync(request, newName, token);
             if (!CanApplyRename()) return StaleRename();
@@ -138,13 +138,13 @@ public sealed partial class MainWindowViewModel
 
             var reviewed = files.ToArray();
             renamePreview = (request.Sources, matches, newName, reviewed);
-            return new(reviewed, analysis.Message + " Aliases and dynamically computed names are not rewritten.");
+            return new(reviewed, analysis.Message);
         }
 
         async Task<string?> ApplyRenameAsync(IReadOnlyList<WorkspaceReplacementFile> selected, CancellationToken token)
         {
             if (root is null || renamePreview is not { } review || !review.Files.SequenceEqual(selected) ||
-                !CanApplyRename() || await CaptureRequestAsync(token) is not { } current ||
+                !CanApplyRename() || await CaptureRequestAsync(token, includeManifests: true) is not { } current ||
                 current.Sources.LimitReached || current.Sources.SkippedSources != 0 ||
                 !current.Sources.Entries.SequenceEqual(review.Sources.Entries))
                 return StaleRename().Message;

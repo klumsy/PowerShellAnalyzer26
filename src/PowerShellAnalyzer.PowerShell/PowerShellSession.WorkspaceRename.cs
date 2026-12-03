@@ -25,13 +25,15 @@ public sealed partial class PowerShellSession
             return Failure("Choose a different name. PowerShell command names are case-insensitive.");
         if (references.LimitReached || references.SkippedSources != 0)
             return Failure("The workspace scan is incomplete. Nothing can be renamed safely.");
-        if (references.IsModuleExport || references.Entries[0].Source.Path is not { } declaration ||
-            !Path.GetExtension(declaration).Equals(".ps1", StringComparison.OrdinalIgnoreCase))
-            return Failure("Rename supports file-backed script functions and filters, not module exports.");
         if (references.Entries.Any(entry => entry.Source.Path is not { } path || !WorkspaceModuleExports.IsInside(root, path)))
             return Failure("A verified reference is outside the file-backed workspace. Nothing can be renamed safely.");
         if (references.UnresolvedCalls != 0)
             return Failure("Some calls with this name could not be resolved. Nothing can be renamed safely.");
+        var extension = Path.GetExtension(references.Entries[0].Source.Path);
+        if (extension?.Equals(".psm1", StringComparison.OrdinalIgnoreCase) == true)
+            return await AnalyzeModuleRenameAsync(request, references, newName, cancellationToken).ConfigureAwait(false);
+        if (references.IsModuleExport || extension?.Equals(".ps1", StringComparison.OrdinalIgnoreCase) != true)
+            return Failure("Rename supports script functions and verified module-root exports, not helper-backed module exports.");
 
         foreach (var source in request.Sources.Entries)
         {
@@ -70,16 +72,23 @@ public sealed partial class PowerShellSession
             }
         }
 
+        if (await CheckRenameAvailabilityAsync(newName, cancellationToken).ConfigureAwait(false) is { } conflict)
+            return Failure(conflict);
+        return new WorkspaceRenameAnalysis(references,
+            $"Rename {references.Name} to {newName}. Review all verified edits. Aliases and computed names are not rewritten.");
+    }, cancellationToken);
+
+    private async Task<string?> CheckRenameAvailabilityAsync(string newName, CancellationToken cancellationToken)
+    {
         var available = await ConfirmDefinitionAsync(commands =>
         {
             const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
                 CommandTypes.Cmdlet | CommandTypes.Configuration;
             return commands.GetCommands(newName, kinds, nameIsPattern: false).Any(IsPublicCommand) ? "conflict" : "available";
         }, cancellationToken).ConfigureAwait(false);
-        if (available is null) return Failure("Could not verify the new name in the current idle runspace.");
-        if (available == "conflict") return Failure($"'{newName}' is already a command in this runspace.");
-        return new WorkspaceRenameAnalysis(references, $"Rename {references.Name} to {newName}. Review all verified edits.");
-    }, cancellationToken);
+        return available is null ? "Could not verify the new name in the current idle runspace." :
+            available == "conflict" ? $"'{newName}' is already a command in this runspace." : null;
+    }
 
     private static WorkspaceRenameAnalysis Failure(string message) => new(null, message);
 

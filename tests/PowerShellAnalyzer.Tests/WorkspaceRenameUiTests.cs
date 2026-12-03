@@ -94,14 +94,61 @@ public sealed class WorkspaceRenameUiTests
         finally { root.Delete(recursive: true); }
     }
 
-    private static async Task<WorkspaceReplaceWindow> ReviewAsync(Window owner)
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ModuleRenameReviewsManifestAndDraftsAndRejectsAnExternallyChangedManifest(bool changeOnDisk)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var files = WorkspaceModuleRenameTests.Files.Create();
+        var module = await files.WriteAsync("Relay.psm1", WorkspaceModuleRenameTests.Module);
+        var manifest = await files.WriteAsync("Relay.psd1", WorkspaceModuleRenameTests.Manifest);
+        var report = await files.WriteAsync("Report.ps1", WorkspaceModuleRenameTests.Caller);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(module.Path!, token);
+        var dialog = await ReviewAsync(shell.Window, WorkspaceModuleRenameTests.New);
+        var model = Assert.IsType<WorkspaceReplaceViewModel>(dialog.DataContext);
+        await UiTestHost.WaitForAsync(() => model.CanApply);
+        Assert.Equal(3, model.Files.Count);
+        Assert.All(model.Files, file => Assert.False(file.CanExclude));
+        Assert.Contains(model.Files, file => file.RelativePath == manifest.DisplayPath &&
+            file.Lines.Any(line => line.After.Contains("FunctionsToExport = @('Read-PsaSignal')", StringComparison.Ordinal)));
+
+        if (changeOnDisk) await File.AppendAllTextAsync(manifest.Path!, "# changed after review\n", token);
+        else Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "workspace-module-rename.png", shell.ContentRoot)));
+        Click(dialog, "ApplyWorkspaceReplaceButton");
+        if (changeOnDisk)
+        {
+            await UiTestHost.WaitForAsync(() => model.Status.Contains("sources changed", StringComparison.Ordinal));
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+            Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == report.Path || tab.SourcePath == manifest.Path);
+            Assert.Equal(module.Text, vm.SelectedDocument!.Text);
+            dialog.Close();
+            return;
+        }
+
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.HasWorkspaceReplacementUndo);
+        var manifestTab = Assert.Single(vm.Documents, tab => tab.SourcePath == manifest.Path);
+        Assert.True(manifestTab.IsDirty);
+        Assert.Contains("FunctionsToExport = @('Read-PsaSignal')", manifestTab.Text, StringComparison.Ordinal);
+        Assert.Contains("Relay\\Read-PsaSignal\nSignal", Assert.Single(vm.Documents, tab => tab.SourcePath == report.Path).Text, StringComparison.Ordinal);
+        foreach (var source in new[] { module, manifest, report }) Assert.Equal(source.Text, await File.ReadAllTextAsync(source.Path!, token));
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        shell.Window.FindControl<MenuItem>("UndoWorkspaceReplaceMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(manifest.Text, manifestTab.Text);
+        Assert.False(manifestTab.IsDirty);
+    }
+
+    private static async Task<WorkspaceReplaceWindow> ReviewAsync(Window owner, string replacement = New)
     {
         Assert.True(owner.FindControl<DocumentAreaView>("DocumentArea")!.FocusActiveEditor());
         UiTestHost.FindRequiredDescendant<TextEditor>(owner, "Editor").CaretOffset = "function ".Length;
         owner.FindControl<MenuItem>("RenameWorkspaceSymbolMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<WorkspaceReplaceWindow>().Any());
         var dialog = Assert.Single(owner.OwnedWindows.OfType<WorkspaceReplaceWindow>());
-        dialog.FindControl<TextBox>("RenameSymbolInput")!.Text = New;
+        dialog.FindControl<TextBox>("RenameSymbolInput")!.Text = replacement;
         Click(dialog, "ReviewWorkspaceRenameButton");
         return dialog;
     }

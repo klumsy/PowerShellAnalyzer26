@@ -66,7 +66,7 @@ public sealed class WorkspaceRenameTests
     }
 
     [Fact]
-    public async Task RequiresACompleteCatalogAndDoesNotRenameModuleExports()
+    public async Task RequiresACompleteCatalogAndVerifiedImportForModuleExports()
     {
         var root = WorkspaceReferenceTests.CreateWorkspace();
         try
@@ -77,7 +77,7 @@ public sealed class WorkspaceRenameTests
             await using var session = new PowerShellSession("rename-incomplete");
             var outcome = await session.AnalyzeWorkspaceRenameAsync(request, New, Token);
             Assert.Null(outcome.References);
-            Assert.Contains("not module exports", outcome.Message, StringComparison.Ordinal);
+            Assert.Contains("verified workspace import", outcome.Message, StringComparison.Ordinal);
             outcome = await session.AnalyzeWorkspaceRenameAsync(request with { Sources = new([source], 0, true) }, New, Token);
             Assert.Null(outcome.References);
             Assert.Contains("incomplete", outcome.Message, StringComparison.Ordinal);

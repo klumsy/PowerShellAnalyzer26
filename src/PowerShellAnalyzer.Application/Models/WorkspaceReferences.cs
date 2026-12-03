@@ -26,10 +26,13 @@ public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int 
     public WorkspaceModuleImportKind? ModuleImport { get; init; }
     public string? VariableAccess { get; init; }
     public string? ParameterAccess { get; init; }
+    public WorkspaceRenameSpelling? RenameSpelling { get; init; }
     public string Location => $"{Source.DisplayPath}:{Line}:{Column}";
     public bool IsSourceCandidate { get; init; }
     public string HierarchyLocation => $"{Source.ShortDisplayPath}:{Line}:{Column}" + (IsSourceCandidate ? " | Source candidate" : "");
 }
+
+public sealed record WorkspaceRenameSpelling(string Before, string After);
 
 public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceReference> Entries,
     int SkippedSources, bool LimitReached, IDefinitionDiskWitness? AnchorWitness)

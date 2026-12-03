@@ -25,24 +25,30 @@ public static class WorkspaceReplacement
         {
             token.ThrowIfCancellationRequested();
             var start = occurrence.Offset - occurrence.Column + 1;
+            var before = occurrence.RenameSpelling?.Before ?? oldName;
+            var after = occurrence.RenameSpelling?.After ?? newName;
             if (!ReferenceEquals(occurrence.Source, source) || start < 0 || occurrence.Offset < start ||
-                occurrence.Length != oldName.Length || occurrence.Offset > source.Text.Length - occurrence.Length ||
-                !source.Text.AsSpan(occurrence.Offset, occurrence.Length).Equals(oldName, StringComparison.OrdinalIgnoreCase))
+                occurrence.Length == 0 || occurrence.Length != before.Length || occurrence.Offset > source.Text.Length - occurrence.Length ||
+                !source.Text.AsSpan(occurrence.Offset, occurrence.Length).Equals(before, StringComparison.OrdinalIgnoreCase))
                 return null;
             var tail = source.Text.AsSpan(start);
             var newline = tail.IndexOfAny('\r', '\n');
             var line = (newline >= 0 ? tail[..newline] : tail).ToString();
             var spelling = source.Text.Substring(occurrence.Offset, occurrence.Length);
             var match = new WorkspaceTextMatch(path, source.DisplayPath, occurrence.Line, occurrence.Column, line,
-                "", spelling, "", source.Buffer is not null) { SourceFingerprint = fingerprint };
+                "", spelling, "", source.Buffer is not null) { SourceFingerprint = fingerprint, ExpandedReplacement = after };
             if (match.LocateIn(source.Text) != occurrence.Offset) return null;
             matches.Add(match);
         }
-        return Compose(source.Text, matches, newName, token);
+        return ComposeExpanded(source.Text, matches, newName, token, useExpandedReplacement: true, allowEmptyMatch: false);
     }
 
     public static Change? Compose(string source, IReadOnlyList<WorkspaceTextMatch> matches, string replacement,
-        CancellationToken token = default, bool useRegex = false)
+        CancellationToken token = default, bool useRegex = false) =>
+        ComposeExpanded(source, matches, replacement, token, useRegex, useRegex);
+
+    private static Change? ComposeExpanded(string source, IReadOnlyList<WorkspaceTextMatch> matches, string replacement,
+        CancellationToken token, bool useExpandedReplacement, bool allowEmptyMatch)
     {
         if (source.Length > WorkspaceTextMatch.MaxSourceCharacters || !IsValidReplacement(replacement)) return null;
         var fingerprint = WorkspaceTextMatch.Fingerprint(source);
@@ -76,9 +82,9 @@ public static class WorkspaceReplacement
             {
                 var start = match.Column - 1;
                 var length = match.MatchedText.Length;
-                var value = useRegex ? match.ExpandedReplacement : replacement;
+                var value = useExpandedReplacement ? match.ExpandedReplacement : replacement;
                 if (match.SourceFingerprint != fingerprint || match.SourceLine != originalLine || start < copiedInLine ||
-                    start == previousStart || (!useRegex && length == 0) || value is null || !IsValidReplacement(value) ||
+                    start == previousStart || (!allowEmptyMatch && length == 0) || value is null || !IsValidReplacement(value) ||
                     start > originalLine.Length - length || !originalLine.AsSpan(start, length).SequenceEqual(match.MatchedText))
                     return null;
 

@@ -157,7 +157,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     private static IEnumerable<Export> WithPrefix(IReadOnlyList<Export> exports, string? prefix) => string.IsNullOrEmpty(prefix)
         ? exports : exports.Select(export => export with { Name = PrefixName(export.Name, prefix), IsPrefixed = true });
 
-    private static string PrefixName(string name, string prefix) => name.IndexOf('-') is > 0 and var hyphen
+    internal static string PrefixName(string name, string prefix) => name.IndexOf('-') is > 0 and var hyphen
         ? string.Concat(name.AsSpan(0, hyphen + 1), prefix, name.AsSpan(hyphen + 1)) : prefix + name;
 
     private Module? ReadModule(string workspace, string path, int depth)
