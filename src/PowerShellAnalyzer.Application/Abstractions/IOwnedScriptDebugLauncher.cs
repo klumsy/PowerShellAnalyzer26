@@ -70,6 +70,9 @@ public interface IOwnedScriptDebugInvocation : IAsyncDisposable
     Task<IReadOnlyList<CompletionItem>> CompleteConsoleAsync(long stopId, int frameIndex, string draft,
         int caret, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
 
+    Task<IReadOnlyList<CompletionItem>> CompleteWatchAsync(long stopId, int frameIndex, string draft,
+        int caret, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
+
     Task<CommandSignatureHelp?> GetConsoleSignatureAsync(long stopId, int frameIndex, string draft,
         int caret, CancellationToken cancellationToken) => Task.FromResult<CommandSignatureHelp?>(null);
 

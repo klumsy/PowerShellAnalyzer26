@@ -11,6 +11,7 @@ public partial class QuickWatchWindow : Window
     public QuickWatchWindow()
     {
         InitializeComponent();
+        QuickWatchCompletion.Configure(QuickWatchExpressionInput, () => (DataContext as QuickWatchViewModel)?.CaptureCompletion());
         Opened += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             if (IsVisible)
@@ -24,6 +25,7 @@ public partial class QuickWatchWindow : Window
 
     private async void OnQuickWatchKeyDown(object? sender, KeyEventArgs e)
     {
+        if (await QuickWatchCompletion.HandleKeyAsync(e)) return;
         if (e.Key == Key.Escape)
         {
             e.Handled = true;

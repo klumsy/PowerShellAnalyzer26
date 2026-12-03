@@ -25,6 +25,12 @@ internal sealed class DebuggerLocalStructureCapture(bool allowMemberWatch = true
         "Count", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
     private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
     internal Dictionary<DebugCapturedLocalMember, StoredNote> EditableNotes { get; } = new(ReferenceEqualityComparer.Instance);
+
+    internal static IEnumerable<string> GetStoredNoteNames(PSObject value) =>
+        InstanceMembers?.GetValue(value) is IEnumerable<PSMemberInfo> stored &&
+        InstanceMemberCount?.GetValue(stored) is int count && count <= MaxStoredMemberTable
+            ? stored.Where(member => member.IsInstance && member.GetType() == typeof(PSNoteProperty)).Select(member => member.Name)
+            : [];
     private int _stopNodesRemaining = MaxNodesPerStop;
     private int _localNodesRemaining;
 

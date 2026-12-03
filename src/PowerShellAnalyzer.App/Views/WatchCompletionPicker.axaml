@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+             xmlns:views="using:PowerShellAnalyzer.App.Views"
+             x:Class="PowerShellAnalyzer.App.Views.WatchCompletionPicker" Width="0" Height="0">
+  <Popup x:Name="WatchSuggestions" Placement="BottomEdgeAlignedLeft"
+         PlacementConstraintAdjustment="SlideX,FlipY" ShouldUseOverlayLayer="True"
+         TakesFocusFromNativeControl="False" MaxHeight="160">
+    <Border Background="{DynamicResource ToolTipBackground}" BorderBrush="{DynamicResource ToolTipBorderBrush}"
+            BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <ListBox x:Name="WatchSuggestionList" Classes="compact-list" Focusable="False"
+               AutomationProperties.Name="Watch completions"
+               AutomationProperties.HelpText="Arrow keys select. Tab or Enter inserts without evaluating. Escape dismisses."
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" Background="Transparent" Padding="2">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem"><Setter Property="Focusable" Value="False"/></Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:CompletionSuggestionViewModel">
+            <views:CompletionCandidateRow ToolTip.Tip="{Binding DetailsText}"/>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+  </Popup>
+</UserControl>

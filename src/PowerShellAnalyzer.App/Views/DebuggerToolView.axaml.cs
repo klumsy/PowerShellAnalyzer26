@@ -38,6 +38,8 @@ public partial class DebuggerToolView : UserControl
     public DebuggerToolView()
     {
         InitializeComponent();
+        DebuggerWatchCompletion.Configure(WatchExpressionInputBox, () => (DataContext as MainWindowViewModel)?.CaptureWatchCompletion());
+        WatchExpressionInputBox.AddHandler(KeyDownEvent, OnWatchExpressionInputKeyDown, RoutingStrategies.Tunnel);
         CallStackList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
         DebuggerLocalsList.AddHandler(KeyDownEvent, OnCopyDebuggerDetailsKeyDown, RoutingStrategies.Tunnel);
         WatchList.AddHandler(KeyDownEvent, OnCopyWatchKeyDown, RoutingStrategies.Tunnel);
@@ -492,6 +494,7 @@ public partial class DebuggerToolView : UserControl
 
     private async void OnWatchExpressionInputKeyDown(object? sender, KeyEventArgs e)
     {
+        if (await DebuggerWatchCompletion.HandleKeyAsync(e)) return;
         if (DataContext is not MainWindowViewModel viewModel)
         {
             return;

@@ -47,6 +47,7 @@ public partial class OwnedScriptDebuggerWindow
 
     private void ConfigureOwnedWatches()
     {
+        OwnedWatchCompletion.Configure(OwnedDebugWatchExpression, () => _debuggerOwner?.CaptureWatchCompletion());
         OwnedDebugWatchExpression.AddHandler(KeyDownEvent, OnWatchExpressionKeyDown, RoutingStrategies.Tunnel);
         OwnedDebugWatches.AddHandler(KeyDownEvent, OnWatchGridKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnOwnedWatchFilterKeyDown, RoutingStrategies.Tunnel);
@@ -156,8 +157,9 @@ public partial class OwnedScriptDebuggerWindow
         }
     }
 
-    private void OnWatchExpressionKeyDown(object? sender, KeyEventArgs e)
+    private async void OnWatchExpressionKeyDown(object? sender, KeyEventArgs e)
     {
+        if (await OwnedWatchCompletion.HandleKeyAsync(e)) return;
         if (e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None })
         {
             e.Handled = true;

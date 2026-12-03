@@ -132,6 +132,9 @@ public interface IPowerShellSession : IAsyncDisposable
         string text, int caretOffset, string? sourcePath = null, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<CompletionItem>>([]);
 
+    Task<IReadOnlyList<CompletionItem>> CompletePausedWatchAsync(DebugStopInfo stop, int frameIndex, string draft,
+        int caret, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<CompletionItem>>([]);
+
     Task<DebuggerLocalEditResult> SetDebuggerLocalValueAsync(DebugStopInfo stop, int frameIndex,
         DebugVariableInfo local, string text, CancellationToken cancellationToken = default) =>
         Task.FromResult(new DebuggerLocalEditResult(false, "This session cannot edit debugger locals."));

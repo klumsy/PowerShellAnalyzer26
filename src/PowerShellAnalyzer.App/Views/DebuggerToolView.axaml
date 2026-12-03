@@ -478,13 +478,15 @@
                            IsVisible="{Binding SelectedRunspace.EditingWatchEntry, Converter={x:Static ObjectConverters.IsNotNull}}"
                            Text="{Binding SelectedRunspace.EditingWatchEntry.Expression, StringFormat='Editing: {0}'}"
                            ToolTip.Tip="{Binding SelectedRunspace.EditingWatchEntry.Expression}"/>
-                <TextBox x:Name="WatchExpressionInputBox"
-                         Classes="workbench-input"
-                         Text="{Binding SelectedRunspace.WatchExpressionInput}"
-                         PlaceholderText="PowerShell expression"
-                         AutomationProperties.Name="Watch expression"
-                         AutomationProperties.HelpText="Enter adds or updates the watch. Escape cancels an edit."
-                         KeyDown="OnWatchExpressionInputKeyDown"/>
+                <Grid>
+                  <TextBox x:Name="WatchExpressionInputBox"
+                           Classes="workbench-input"
+                           Text="{Binding SelectedRunspace.WatchExpressionInput}"
+                           PlaceholderText="PowerShell expression"
+                           AutomationProperties.Name="Watch expression"
+                           AutomationProperties.HelpText="Ctrl+Space completes stored frame values. Enter adds or updates the watch. Escape cancels an edit."/>
+                  <views:WatchCompletionPicker x:Name="DebuggerWatchCompletion"/>
+                </Grid>
                 <WrapPanel x:Name="WatchActionBar" ItemSpacing="4" LineSpacing="4">
                   <Button Classes="workbench toolbar debugger-action"
                           Content="{Binding SelectedRunspace.WatchActionText}"

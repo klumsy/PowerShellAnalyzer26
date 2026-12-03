@@ -381,6 +381,8 @@ public sealed partial class PowerShellSession
             Invocation.Owner.TryInterruptOwnedConsoleAsync(this, stopId, submissionId);
         internal Task<IReadOnlyList<CompletionItem>> CompleteConsoleAsync(long stopId, int frameIndex, string draft,
             int caret, CancellationToken token) => Invocation.Owner.CompleteOwnedConsoleAsync(this, stopId, frameIndex, draft, caret, token);
+        internal Task<IReadOnlyList<CompletionItem>> CompleteWatchAsync(long stopId, int frameIndex, string draft,
+            int caret, CancellationToken token) => Invocation.Owner.CompleteOwnedWatchAsync(this, stopId, frameIndex, draft, caret, token);
         internal Task<CommandSignatureHelp?> GetConsoleSignatureAsync(long stopId, int frameIndex, string draft,
             int caret, CancellationToken token) => Invocation.Owner.GetOwnedConsoleSignatureAsync(this, stopId, frameIndex, draft, caret, token);
         internal void Retire(OwnedDebugLeaseEnd reason) => _completion.TrySetResult(reason);

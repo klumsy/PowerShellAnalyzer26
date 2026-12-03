@@ -665,7 +665,9 @@
                 <TextBox x:Name="OwnedDebugWatchExpression" Classes="workbench-input" MinWidth="0" FontSize="11" Padding="5,2"
                          MaxLength="{x:Static models:OwnedDebuggerWatchValue.ExpressionLimit}"
                          Text="{Binding WatchExpression, Mode=TwoWay}" PlaceholderText="Expression"
-                         AutomationProperties.Name="Watch expression" ToolTip.Tip="Enter adds or applies the expression without executing code."/>
+                         AutomationProperties.Name="Watch expression" AutomationProperties.HelpText="Ctrl+Space completes stored frame values."
+                         ToolTip.Tip="Enter adds or applies the expression without executing code."/>
+                <views:WatchCompletionPicker x:Name="OwnedWatchCompletion"/>
                 <Button Grid.Column="1" x:Name="OwnedDebugAddWatch" Classes="workbench toolbar"
                         Content="{Binding WatchInputActionLabel}" Padding="5,1"
                         IsEnabled="{Binding CanSubmitWatchInput}" Click="OnAddWatchClick"/>

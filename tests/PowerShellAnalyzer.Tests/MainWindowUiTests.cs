@@ -2204,15 +2204,17 @@ public sealed class MainWindowUiTests
         await UiTestHost.WaitForAsync(() =>
             runspace.DebuggerLocals.Any(local => string.Equals(local.Name, "outerValue", StringComparison.Ordinal)));
 
-        runspace.WatchExpressionInput = "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue";
+        // Explicit caller evaluation uses an isolated child scope. Unqualified lookup inherits caller locals.
+        const string expression = "Get-Variable outerValue -ValueOnly -ErrorAction SilentlyContinue";
+        runspace.WatchExpressionInput = expression;
         await shell.ViewModel.EvaluateWatchExpressionCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() =>
             runspace.WatchEntries.Any(entry =>
-                string.Equals(entry.Expression, "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue", StringComparison.Ordinal) &&
+                string.Equals(entry.Expression, expression, StringComparison.Ordinal) &&
                 entry.DisplayValue.Contains("outer-value", StringComparison.Ordinal)));
 
         var watchEntry = runspace.WatchEntries.Single(entry =>
-            string.Equals(entry.Expression, "Get-Variable outerValue -Scope 0 -ValueOnly -ErrorAction SilentlyContinue", StringComparison.Ordinal));
+            string.Equals(entry.Expression, expression, StringComparison.Ordinal));
         var capturedFrame = watchEntry.LastUpdatedFrame;
 
         await Dispatcher.UIThread.InvokeAsync(() =>

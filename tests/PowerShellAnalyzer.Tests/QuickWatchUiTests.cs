@@ -18,6 +18,83 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class QuickWatchUiTests
 {
     [AvaloniaFact]
+    public async Task WatchPickersCompleteTheSelectedFrameWithoutRunningDraftsOrCompleters()
+    {
+        using var fixture = new QuickWatchFixture(completionProbe: true);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(fixture.DirectoryPath);
+        var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var (popup, quickWatch) = await OpenAtInnerStopAsync(shell, fixture);
+        popup.Width = popup.MinWidth;
+        var input = await GetFocusedInputAsync(popup, string.Empty);
+        var stop = runspace.CurrentDebuggerStop!;
+        var token = TestContext.Current.CancellationToken;
+        var transcript = runspace.ConsoleTranscript;
+        var picker = popup.FindControl<WatchCompletionPicker>("QuickWatchCompletion")!;
+        var suggestions = picker.FindControl<Popup>("WatchSuggestions")!;
+        var list = picker.FindControl<ListBox>("WatchSuggestionList")!;
+
+        input.Text = "$innerValue.LenOld -gt 1";
+        input.CaretIndex = "$innerValue.Len".Length;
+        Press(popup, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => suggestions.IsOpen && list.Bounds.Width > 0);
+        Assert.Equal("Length", Assert.IsType<CompletionSuggestionViewModel>(Assert.Single(list.Items)).DisplayText);
+        Assert.True(input.IsFocused);
+        Assert.True(list.TranslatePoint(default, popup) is { X: >= 0 } position && position.X + list.Bounds.Width <= popup.ClientSize.Width + 1);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(popup, "quick-watch-completion-400.png", shell.ContentRoot)));
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        Assert.False(suggestions.IsOpen);
+        Assert.Equal("$innerValue.Length -gt 1", quickWatch.Expression);
+        Assert.Null(quickWatch.Result);
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => quickWatch.Result?.DisplayValue == "True");
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Press(popup, Key.Escape, PhysicalKey.Escape);
+
+        var caller = Assert.Single(runspace.CallStackFrames, frame => frame.FunctionName == "Invoke-Caller");
+        var allLocals = await runspace.Session.CompletePausedWatchAsync(stop, caller.Index, "$", 1, token);
+        Assert.Contains(allLocals, row => row.CompletionText == "$callerValue");
+        Assert.DoesNotContain(allLocals, row => row.CompletionText == "$innerValue");
+        foreach (var draft in new[] { "# $callerV", "'$callerV'", "$($global:psaQuickWatchCalls++; $callerValue).Len" })
+            Assert.Empty(await runspace.Session.CompletePausedWatchAsync(stop, caller.Index, draft, draft.Length, token));
+
+        var window = shell.Window;
+        window.SetInspectorPaneWidth(250);
+        Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
+        runspace.SelectedCallStackFrame = caller;
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        var watch = debugger.FindControl<TextBox>("WatchExpressionInputBox")!;
+        var watchPicker = debugger.FindControl<WatchCompletionPicker>("DebuggerWatchCompletion")!;
+        var watchSuggestions = watchPicker.FindControl<Popup>("WatchSuggestions")!;
+        watch.BringIntoView();
+        Assert.True(watch.Focus());
+        const string keyPrefix = "$callerMap['sta";
+        watch.Text = keyPrefix + "Old']";
+        watch.CaretIndex = keyPrefix.Length;
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => watchSuggestions.IsOpen);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal("$callerMap['station''s name']", runspace.WatchExpressionInput);
+        Assert.Empty(runspace.WatchEntries);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => runspace.WatchEntries.SingleOrDefault()?.DisplayValue == "Harbor");
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+
+        watch.Text = "$callerV";
+        watch.CaretIndex = watch.Text.Length;
+        Assert.True(watch.Focus());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => watchSuggestions.IsOpen);
+        runspace.SelectedCallStackFrame = runspace.CallStackFrames[0];
+        await UiTestHost.WaitForAsync(() => !watchSuggestions.IsOpen);
+        Assert.Equal("$callerV", runspace.WatchExpressionInput);
+        await shell.ViewModel.ContinueDebugCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        Assert.Contains("calls=0", runspace.ResultRows);
+        Assert.Empty(await runspace.Session.CompletePausedWatchAsync(stop, caller.Index, "$callerV", "$callerV".Length, token));
+    }
+
+    [AvaloniaFact]
     public async Task CancelEvalInterruptsTheRealPipelineAndAllowsAnotherEvaluationAtTheSameStop()
     {
         using var fixture = new QuickWatchFixture();
@@ -682,9 +759,9 @@ public sealed class QuickWatchUiTests
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("psa-quick-watch-");
 
-        public QuickWatchFixture()
+        public QuickWatchFixture(bool completionProbe = false)
         {
-            File.WriteAllText(ScriptPath, """"
+            const string source = """"
                 $global:psaQuickWatchCalls = 0; $watchProbe = $PSScriptRoot
                 function Invoke-Caller {
                     $callerValue = 'caller-value'
@@ -697,7 +774,11 @@ public sealed class QuickWatchUiTests
                 Invoke-Caller
                 Write-Output "calls=$global:psaQuickWatchCalls"
                 # $($global:psaQuickWatchCalls++; $Host.UI.WriteLine('quick-private-host'); Write-Warning 'quick-private-warning'; "$callerValue/$global:psaQuickWatchCalls")
-                """");
+                """";
+            File.WriteAllText(ScriptPath, completionProbe ? source.Replace("$callerValue = 'caller-value'",
+                "$callerValue = 'caller-value'; $callerMap = @{ \"station's name\" = 'Harbor' }", StringComparison.Ordinal)
+                .Replace("$innerValue = 'inner-value'", "$innerValue = 'inner-value'; function TabExpansion2 { $global:psaQuickWatchCalls++; throw 'Unexpected completion' }",
+                    StringComparison.Ordinal) : source);
         }
 
         public string DirectoryPath => _directory.FullName;

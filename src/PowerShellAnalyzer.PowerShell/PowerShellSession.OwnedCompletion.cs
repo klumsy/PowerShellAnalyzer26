@@ -157,8 +157,11 @@ public sealed partial class PowerShellSession
         return true;
     }
 
-    private static CompletionItem[] CompleteStoredVariable(string draft, ScriptBlockAst script, PSVariable[] scope, int caret)
+    private static CompletionItem[] CompleteStoredVariable(string draft, ScriptBlockAst script, PSVariable[] scope, int caret,
+        bool bareVariable = false)
     {
+        if (bareVariable)
+            return Match(string.Empty, string.Empty, braced: false, splatted: false, caret - 1, 1);
         if (SplatVariableCompletion.OpensSlot(draft, caret))
         {
             return Match(string.Empty, string.Empty, braced: false, splatted: true, caret - 1, 1);
@@ -196,6 +199,6 @@ public sealed partial class PowerShellSession
                 .Select(item => item.Name)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)
                 .Select(name => new CompletionItem(braced ? "${" + qualifier + name + "}" : (splatted ? "@" : "$") + qualifier + name,
-                    name, "Stored caller variable", start, length, CompletionKind.Variable)).ToArray();
+                    name, "Stored frame variable", start, length, CompletionKind.Variable)).ToArray();
     }
 }

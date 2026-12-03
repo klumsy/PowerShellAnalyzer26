@@ -28,6 +28,7 @@ public sealed class QuickWatchViewModel : ViewModelBase
 
     internal RunspaceTabViewModel Runspace { get; }
     internal MainWindowViewModel.WatchContext Context { get; }
+    internal WatchCompletionScope? CaptureCompletion() => IsCurrent ? _owner.CaptureWatchCompletion(this) : null;
     internal DebuggerWatchEntryViewModel? PinnedEntry { get; private set; }
     private bool IsCurrent => !_dismissed && Runspace.IsDebuggerStopped && Context.IsCurrent(Runspace);
     private RunspaceTabViewModel.ActiveWatchEvaluation? ActiveEvaluation =>
