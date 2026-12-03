@@ -65,6 +65,9 @@ public sealed partial class PowerShellSession
 
     private IReadOnlyList<CompletionItem> CompletePausedCommand(int frameIndex, PausedCommandSlot slot, CancellationToken token)
     {
+        if (slot.Value is not null)
+            return ReadMetadata(() => CompletePausedArgumentValue(slot, token)) ?? [];
+
         if (slot.IsParameter)
         {
             var captured = ReadMetadata(() => ReadPausedSignatureCommand(slot.Context, token));

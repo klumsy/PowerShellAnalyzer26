@@ -40,6 +40,33 @@ public sealed class PausedCommandSlotTests
         Assert.Null(Capture(Source.Insert(index, "\n -De"), index + "\n -De".Length));
     }
 
+    [Theory]
+    [InlineData(" -Format ", "", "")]
+    [InlineData(" -Format:'ShStale'", "'Sh", "Sh")]
+    [InlineData(" -Format ShStale", "Sh", "Sh")]
+    public void FindsAnAppendedLiteralOrEmptyNamedValueWithoutMovingThePipeline(string insertion, string prefix, string expected)
+    {
+        var end = Source.IndexOf(" | Select", StringComparison.Ordinal);
+        var draft = Source.Insert(end, insertion);
+        var start = end + (prefix.Length == 0 ? insertion.Length : insertion.IndexOf(prefix, StringComparison.Ordinal));
+        var slot = Assert.IsType<PausedCommandSlot>(Capture(draft, start + prefix.Length));
+        Assert.NotNull(slot.Value);
+        Assert.Equal(("Read-Probe", start, insertion.Length + end - start, expected),
+            (slot.Context.InvocationName, slot.Start, slot.Length, slot.Prefix));
+    }
+
+    [Theory]
+    [InlineData(" -Format Sh -Extra", "Sh")]
+    [InlineData(" -Format Sh <# added comment #>", "Sh")]
+    [InlineData(" -Extra; Read-Probe -Format Sh", "Sh")]
+    [InlineData(" -Format \"Sh$(Get-Probe)\"", "Sh")]
+    public void RejectsAnExtraTokenOrComputedExpressionInAValueOverlay(string insertion, string prefix)
+    {
+        var end = Source.IndexOf(" | Select", StringComparison.Ordinal);
+        var caret = end + insertion.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
+        Assert.Null(Capture(Source.Insert(end, insertion), caret));
+    }
+
     [Fact]
     public void RejectsDifferentStatementsAndUnrelatedSourceEdits()
     {

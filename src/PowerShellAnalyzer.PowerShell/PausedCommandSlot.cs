@@ -4,11 +4,16 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal sealed record PausedCommandSlot(CommandSignatureContext Context, int Start, int Length, string Prefix, bool IsParameter)
 {
-    public static PausedCommandSlot? Find(string text, int caret)
+    internal DotSourcedLiteralValues.ValueSite? Value { get; init; }
+
+    public static PausedCommandSlot? Find(string text, int caret, ScriptBlockAst? syntax = null, Token[]? tokens = null,
+        ParseError[]? errors = null)
     {
-        if (text.Length is 0 or > 32_768 || (uint)caret > (uint)text.Length ||
-            !CommandSignatureContext.CanParseWithoutDiscovery(text) ||
-            CommandSignatureContext.Find(text, caret, includeDraft: false) is not { } context)
+        if (text.Length is 0 or > 32_768 || (uint)caret > (uint)text.Length)
+            return null;
+        syntax ??= CommandSignatureContext.ParseWithoutDiscovery(text, out tokens, out errors);
+        if (syntax is null || tokens is null || errors is null || SignatureTokenStream.IsInComment(tokens, caret) ||
+            CommandSignatureContext.FindCommand(text, caret, includeDraft: false, syntax, tokens, errors) is not { } context)
             return null;
 
         var elements = context.Command.CommandElements;
@@ -32,7 +37,14 @@ internal sealed record PausedCommandSlot(CommandSignatureContext Context, int St
             if (caret <= end && text[start] == '-')
                 return Parameter(context, start, end - start, text[(start + 1)..caret]);
         }
-        return null;
+        if (!CanCompleteValue(context.Command))
+            return null;
+        var value = errors.Length == 0
+            ? DotSourcedLiteralValues.FindValueSite(text, caret, syntax, tokens, context.Command, elements[0], []) : null;
+        value ??= DraftArgumentBinding.FindEmptyNamedArgument(text, caret, syntax, tokens, errors) is { } empty &&
+            ReferenceEquals(empty.Parent, context.Command) && !tokens.Any(token => token.Kind == TokenKind.Comment &&
+                token.Extent.StartOffset == caret) ? new(caret, 0, string.Empty, '\0', null, null, empty) : null;
+        return value is null ? null : ArgumentValue(context, value);
     }
 
     internal static PausedCommandSlot? TryCreateOverlay(ScriptBlockAst script, string frozen, string draft, int caret, int line, int column)
@@ -74,6 +86,19 @@ internal sealed record PausedCommandSlot(CommandSignatureContext Context, int St
             }
 
             if (!endOfParameters && delta > 0 && MatchAppendedParameter(context) is { } appended && !Keep(appended)) return null;
+            if (!CanCompleteValue(command)) continue;
+            if (delta > 0 && MatchAppendedValue(context) is { } appendedValue && !Keep(appendedValue)) return null;
+            foreach (var literal in command.FindAll(static ast => ast is StringConstantExpressionAst, false).OfType<StringConstantExpressionAst>())
+            {
+                var start = literal.Extent.StartOffset;
+                var end = literal.Extent.EndOffset;
+                if (!MatchSpan(start, end, out var draftEnd) || draftEnd - start > 256 ||
+                    DotSourcedLiteralValues.ReadLiteralSite(frozen, end, command, literal) is not { } original ||
+                    !TryReadValuePrefix(draft.AsSpan(start, draftEnd - start), caret - start, out var prefix, out var quote))
+                    continue;
+                if (!Keep(ArgumentValue(context, original with { Start = start, Length = draftEnd - start, Prefix = prefix, Quote = quote })))
+                    return null;
+            }
         }
         return slot;
 
@@ -115,10 +140,72 @@ internal sealed record PausedCommandSlot(CommandSignatureContext Context, int St
             return start > end && caret > start && IsParameterWord(word)
                 ? Parameter(context, start, word.Length, draft[(start + 1)..caret]) : null;
         }
+
+        PausedCommandSlot? MatchAppendedValue(CommandSignatureContext context)
+        {
+            var command = context.Command;
+            var start = command.Extent.StartOffset;
+            var end = command.CommandElements[^1].Extent.EndOffset;
+            if (delta > 256 || !MatchSpan(end, end, out var draftEnd) || draft[end] is not (' ' or '\t') ||
+                draft.AsSpan(end, delta).ContainsAny('\r', '\n') ||
+                Find(draft[start..draftEnd], caret - start) is not { Value: { } value, Context.Command: { } candidate } ||
+                candidate.Extent.StartOffset != 0)
+                return null;
+
+            // Only one final named argument and its literal may be appended. The
+            // candidate AST is relative to this command; only the edit span is rebased.
+            var elements = candidate.CommandElements;
+            if (!draft.AsSpan(start + elements[^1].Extent.EndOffset, draftEnd - start - elements[^1].Extent.EndOffset)
+                .Trim(" \t").IsEmpty)
+                return null;
+
+            var originalCount = command.CommandElements.Count;
+            var isNewNamedArgument = elements.Count == originalCount + 1 &&
+                elements[^1] is CommandParameterAst named && named.Extent.StartOffset >= end - start &&
+                (ReferenceEquals(named.Argument, value.Argument) && value.Argument is StringConstantExpressionAst ||
+                    ReferenceEquals(named, value.EmptyParameter));
+            var isNewSeparatedArgument = elements.Count == originalCount + 2 &&
+                elements[^2] is CommandParameterAst { Argument: null } separate &&
+                separate.Extent.StartOffset >= end - start && ReferenceEquals(value.Value, elements[^1]);
+            var fillsExistingParameter =
+                elements.Count == originalCount + 1 && command.CommandElements[^1] is CommandParameterAst { Argument: null } waiting &&
+                elements[^2] is CommandParameterAst { Argument: null } filled && filled.Extent.StartOffset == waiting.Extent.StartOffset - start &&
+                ReferenceEquals(value.Value, elements[^1]);
+            return isNewNamedArgument || isNewSeparatedArgument || fillsExistingParameter
+                ? ArgumentValue(context with { Command = candidate }, value with { Start = value.Start + start }) : null;
+        }
     }
 
     private static PausedCommandSlot Parameter(CommandSignatureContext context, int start, int length, string prefix) =>
         new(context with { CompletionParameterStart = start }, start, length, prefix, true);
+
+    private static PausedCommandSlot ArgumentValue(CommandSignatureContext context, DotSourcedLiteralValues.ValueSite value) =>
+        new(context, value.Start, value.Length, value.Prefix, false) { Value = value };
+
+    private static bool CanCompleteValue(CommandAst command) =>
+        command.InvocationOperator == TokenKind.Unknown &&
+        command.CommandElements[0] is StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name &&
+        name.Extent.Text == name.Value && !EditorDraftScope.HasUncertainParameters(command);
+
+    private static bool TryReadValuePrefix(ReadOnlySpan<char> text, int caret, out string prefix, out char quote)
+    {
+        prefix = string.Empty;
+        quote = '\0';
+        if (text.IsEmpty) return true;
+        if (text[0] is '\'' or '"')
+        {
+            if (caret == 0 || text.Length < 2 || text[^1] != text[0]) return false;
+            quote = text[0];
+            foreach (var ch in text[1..^1])
+                if (ch == quote || char.IsControl(ch) || ch is '\u2018' or '\u2019' or '\u201c' or '\u201d' ||
+                    quote == '"' && ch is '$' or '`') return false;
+            prefix = text[1..Math.Min(caret, text.Length - 1)].ToString();
+            return true;
+        }
+        if (!char.IsAsciiLetter(text[0]) || !CommandSignatureContext.IsBareName(text)) return false;
+        prefix = text[..caret].ToString();
+        return true;
+    }
 
     private static int ParameterEnd(CommandParameterAst parameter)
     {

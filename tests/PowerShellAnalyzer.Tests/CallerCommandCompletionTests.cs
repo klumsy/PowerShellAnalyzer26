@@ -16,12 +16,21 @@ public sealed class CallerCommandCompletionTests
             ReadProbe -InternalId 42
         }
         function Invoke-PsaCaller {
-            function Invoke-PsaReading { param([string]$StationId, [switch]$Brief) "caller:$StationId" }
+            function Invoke-PsaReading { param([Alias('Site')][ValidateSet('North', 'Coast', 'Coastal Relay', 'Watch')][string]$StationId, [switch]$Brief) "caller:$StationId" }
             function Get-CallerOnly { 'ready' }
             Set-Alias ReadProbe Invoke-PsaReading
             Invoke-PsaCallee
         }
+        class PsaPausedChoices : System.Management.Automation.IValidateSetValuesGenerator {
+            [string[]] GetValidValues() {
+                $global:psaPausedValueProbe++
+                return @('Dynamic choice')
+            }
+        }
+        function Get-PsaDynamicChoice { param([ValidateSet([PsaPausedChoices])][string]$Name) }
+        $global:psaPausedValueProbe = 0
         Invoke-PsaCaller
+        if ($global:psaPausedValueProbe -ne 0) { throw 'Static completion ran a dynamic choice generator.' }
         """;
 
     [Fact]
@@ -60,6 +69,7 @@ public sealed class CallerCommandCompletionTests
             Assert.Empty(await session.CompletePausedCallerAsync(stop, caller, "Get-Call", 8, cancellationToken: token));
             Assert.True(await session.TryResumeDebuggerAsync(DebugResumeActionKind.Continue, next.StopId, token));
             var completed = await ReadAsync<ExecutionCompletedEvent>(events, token);
+            Assert.Empty(completed.Summary.Errors);
             Assert.Equal(new object[] { "stop", "callee:42" }, completed.Summary.OutputObjects);
         }
         finally
@@ -94,6 +104,25 @@ public sealed class CallerCommandCompletionTests
         Assert.Empty(await complete("ReadProbe -Intern", 17));
         Assert.Empty(await complete("ReadProbe -- -Stat", 18));
         Assert.Empty(await complete("# Get-Call", 10));
+
+        const string literal = "ReadProbe -Site:'CoaOld' -Brief";
+        const string prefix = "ReadProbe -Site:'Coa";
+        var choices = await complete(literal, prefix.Length);
+        Assert.Equal(["'Coast'", "'Coastal Relay'"], choices.Select(row => row.CompletionText));
+        Assert.All(choices, row => Assert.Equal((CompletionKind.ParameterValue, "ReadProbe -Site:".Length, "'CoaOld'".Length),
+            (row.Kind, row.ReplacementIndex, row.ReplacementLength)));
+        const string empty = "ReadProbe -Site ";
+        Assert.Equal(4, (await complete(empty, empty.Length)).Count);
+        const string emptyColon = "ReadProbe -Site:";
+        Assert.Equal(4, (await complete(emptyColon, emptyColon.Length)).Count);
+        const string positional = "ReadProbe Wat";
+        Assert.Equal("Watch", Assert.Single(await complete(positional, positional.Length)).CompletionText);
+        const string @enum = "Write-Information -MessageData 'probe' -InformationAction:'ConOld'";
+        Assert.Equal("'Continue'", Assert.Single(await complete(@enum, @enum.IndexOf("Old", StringComparison.Ordinal))).CompletionText);
+        const string bad = "ReadProbe -Sit Coa";
+        Assert.Empty(await complete(bad, bad.Length));
+        const string dynamic = "Get-PsaDynamicChoice -Name D";
+        Assert.Empty(await complete(dynamic, dynamic.Length));
     }
 
     private static async Task<T> ReadAsync<T>(ChannelReader<SessionEvent> events, CancellationToken token) where T : SessionEvent

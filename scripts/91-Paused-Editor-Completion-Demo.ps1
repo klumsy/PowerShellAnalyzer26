@@ -65,3 +65,20 @@ function Invoke-StationLookup {
 }
 
 Invoke-StationLookup
+
+# Argument choices: break on the call below, then replace 'Harbor' with No.
+# Ctrl+Space, then Tab inserts 'North Ridge', leaving the running call untouched.
+# Alternatively step into Show-StationStatus and select its caller in Call Stack.
+# In the caller's Debug Console or private Immediate pane, try:
+# Show-StationStatus -Site No
+function Show-StationStatus {
+    param(
+        [Alias('Site')]
+        [ValidateSet('Harbor', 'North Ridge', "O'Brien dock")]
+        [string] $Station
+    )
+
+    [pscustomobject]@{ Station = $Station; State = 'Ready' }
+}
+
+Show-StationStatus -Site 'Harbor' # keep this comment

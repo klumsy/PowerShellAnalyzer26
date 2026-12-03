@@ -29,11 +29,11 @@ public sealed partial class PowerShellSession
         {
             if (sourcePath is null)
             {
-                var syntax = CommandSignatureContext.ParseWithoutDiscovery(text);
+                var syntax = CommandSignatureContext.ParseWithoutDiscovery(text, out var tokens, out var errors);
                 var key = PausedIndexKeySlice.TryCreateConsoleSlot(text, caretOffset);
                 return (Key: key, Member: key is null && syntax is not null
                     ? PausedEditorMemberSlice.TryCreateDraftSlot(text, caretOffset, syntax) : null, Variables: syntax,
-                    Command: key is null && syntax is not null ? PausedCommandSlot.Find(text, caretOffset) : null);
+                    Command: key is null && syntax is not null ? PausedCommandSlot.Find(text, caretOffset, syntax, tokens, errors) : null);
             }
 
             if (frame.DataTips?.SourceText is not { } frozen ||

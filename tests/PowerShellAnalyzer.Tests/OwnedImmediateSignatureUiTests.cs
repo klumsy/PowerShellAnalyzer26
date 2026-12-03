@@ -55,8 +55,17 @@ public sealed partial class OwnedScriptDebuggerUiTests
         Assert.Empty(debugger.ImmediateTranscript);
         Assert.Equal(stop, debugger.StopId);
 
+        input.Text = "ReadProbe -StationId 'NorOld'";
+        input.CaretIndex = "ReadProbe -StationId 'Nor".Length;
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => completion.IsOpen);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "owned-immediate-caller-value.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.Equal("ReadProbe -StationId 'North'", input.Text);
+        Assert.Empty(debugger.ImmediateTranscript);
+        Assert.Equal(stop, debugger.StopId);
         Press(window, Key.Enter, PhysicalKey.Enter);
-        await UiTestHost.WaitForAsync(() => debugger.CanResume && output.Text?.Contains("caller:Coast", StringComparison.Ordinal) == true);
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && output.Text?.Contains("caller:North", StringComparison.Ordinal) == true);
         Assert.Same(caller, debugger.SelectedFrame);
         Assert.Equal(stop, debugger.StopId);
         debugger.SelectedFrame = execution;

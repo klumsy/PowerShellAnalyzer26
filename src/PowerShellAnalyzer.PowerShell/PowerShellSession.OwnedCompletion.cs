@@ -16,8 +16,10 @@ public sealed partial class PowerShellSession
         }
 
         var (parsed, commandSlot) = await Task.Run(() =>
-            (CommandSignatureContext.ParseWithoutDiscovery(draft), frameIndex > 0 ? PausedCommandSlot.Find(draft, caret) : null),
-            token).ConfigureAwait(false);
+        {
+            var syntax = CommandSignatureContext.ParseWithoutDiscovery(draft, out var tokens, out var errors);
+            return (syntax, frameIndex > 0 && syntax is not null ? PausedCommandSlot.Find(draft, caret, syntax, tokens, errors) : null);
+        }, token).ConfigureAwait(false);
         if (parsed is null)
         {
             return [];

@@ -137,7 +137,9 @@ public sealed class OwnedDebugInvocationIntegrationTests
         var next = await ReadStopAsync(events, token);
         Assert.Empty(await lease.CompleteConsoleAsync(stop.StopId, caller.Index, "Get-Call", 8, token));
         Assert.True(lease.TryResume(next.StopId, DebugResumeActionKind.Continue));
-        Assert.Equal(new object[] { "stop", "callee:42" }, (await FinishAsync(events, token)).OutputObjects);
+        var completed = await FinishAsync(events, token);
+        Assert.Empty(completed.Errors);
+        Assert.Equal(new object[] { "stop", "callee:42" }, completed.OutputObjects);
     }
 
     [Fact]

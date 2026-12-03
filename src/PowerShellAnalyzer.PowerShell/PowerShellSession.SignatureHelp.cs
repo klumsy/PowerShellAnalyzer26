@@ -152,7 +152,7 @@ public sealed partial class PowerShellSession
         // A loaded function's user attributes are never instantiated to describe it.
         return command.Definition is { Length: <= 131_072 } definition &&
             CommandSignatureContext.ParseStaticDeclaration(definition) is { } body &&
-            DraftFunctionSignature.Read(body, inlineParameters: null, cancellationToken) is { } declaration
+            DraftFunctionSignature.Read(body, inlineParameters: null, cancellationToken, allowLiteralValidateSet: true) is { } declaration
             ? StaticCommandSignatures.ProjectDeclaration(command.Name, declaration, context, command.ModuleName,
                 CommandSignatureSource.DebuggerFrame) : null;
     }

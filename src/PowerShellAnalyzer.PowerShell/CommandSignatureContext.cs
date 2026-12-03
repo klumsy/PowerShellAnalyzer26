@@ -280,7 +280,7 @@ internal sealed record CommandSignatureContext(string InvocationName, CommandAst
         }
     }
 
-    private static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
+    internal static CommandSignatureContext? FindCommand(string source, int caret, bool includeDraft, ScriptBlockAst script,
         Token[] tokens, ParseError[] errors)
     {
         // The parser reports a zero-width MissingExpression after an unfinished comma.

@@ -71,6 +71,17 @@ public sealed class PausedSourceCommandCompletionUiTests
         Assert.Same(stop, runspace.CurrentDebuggerStop);
         Assert.Equal(transcript, runspace.ConsoleTranscript);
 
+        editor.Document.Replace(frozenEnd, " -Brief".Length, " -Detail Sh");
+        editor.CaretOffset = frozenEnd + " -Detail Sh".Length;
+        await RequestAsync("Short", CompletionKind.ParameterValue, frozenEnd + " -Detail ".Length, 2);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "paused-caller-editor-value.png", shell.ContentRoot)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        Assert.Equal(Source.Insert(frozenEnd, " -Detail Short"), document.Text);
+        Assert.Equal(Source, await File.ReadAllTextAsync(file.Path, token));
+        Assert.Same(caller, runspace.SelectedCallStackFrame);
+        Assert.Same(stop, runspace.CurrentDebuggerStop);
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+
         await shell.ViewModel.ContinueDebugCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
         Assert.Contains("caller:North/False", runspace.ResultRows);

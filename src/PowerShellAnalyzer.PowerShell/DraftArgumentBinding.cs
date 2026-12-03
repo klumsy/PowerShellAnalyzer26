@@ -1,4 +1,5 @@
 using System.Management.Automation.Language;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
@@ -42,7 +43,14 @@ internal static class DraftArgumentBinding
     }
 
     public static string? FindBoundParameter(CommandAst command, ExpressionAst? target, CommandParameterAst? emptyParameter,
-        DraftFunctionSignature signature)
+        DraftFunctionSignature signature, bool allowNamedWithPositionals = false) =>
+        FindBoundParameter(command, target, emptyParameter, signature.Sets.Select(set => set.Parameters).ToArray(),
+            signature.Aliases, signature.IsSwitchParameter, signature.CanProvePositionalBindings, allowNamedWithPositionals);
+
+    internal static string? FindBoundParameter(CommandAst command, ExpressionAst? target, CommandParameterAst? emptyParameter,
+        IReadOnlyList<IReadOnlyList<CommandSignatureParameter>> sets,
+        IReadOnlyDictionary<string, string[]> aliases, Func<string, bool> isSwitch, bool canProvePositions,
+        bool allowNamedWithPositionals = false)
     {
         // PowerShell binds named arguments first, even those written after a
         // positional one. An alias must be declared and exact.
@@ -63,7 +71,7 @@ internal static class DraftArgumentBinding
                 continue;
             }
 
-            if (signature.Aliases.FirstOrDefault(pair => Names.Equals(pair.Key, named.ParameterName) ||
+            if (aliases.FirstOrDefault(pair => Names.Equals(pair.Key, named.ParameterName) ||
                     pair.Value.Contains(named.ParameterName, Names)).Key is not { } canonical ||
                 !bound.Add(canonical))
             {
@@ -72,7 +80,7 @@ internal static class DraftArgumentBinding
 
             if (ReferenceEquals(named, emptyParameter))
             {
-                if (signature.IsSwitchParameter(canonical))
+                if (isSwitch(canonical))
                 {
                     return null;
                 }
@@ -88,7 +96,7 @@ internal static class DraftArgumentBinding
             }
 
             var value = named.Argument;
-            if (value is null && !signature.IsSwitchParameter(canonical))
+            if (value is null && !isSwitch(canonical))
             {
                 if (++i == elements.Count || elements[i] is not ExpressionAst expression)
                 {
@@ -103,15 +111,15 @@ internal static class DraftArgumentBinding
             namedValuesAreLiteral &= value is null || IsLiteralArgument(value);
         }
 
-        var compatible = signature.Sets.Where(set => bound.All(name =>
-            set.Parameters.Any(parameter => Names.Equals(parameter.Name, name))));
-        if (selected is not null)
+        var compatible = sets.Where(set => bound.All(name =>
+            set.Any(parameter => Names.Equals(parameter.Name, name))));
+        if (selected is not null && (positional.Count == 0 || !allowNamedWithPositionals))
         {
             return positional.Count == 0 && compatible.Any() ? selected : null;
         }
 
         var ordinal = positional.FindIndex(value => ReferenceEquals(value, target));
-        if (ordinal < 0 || !signature.CanProvePositionalBindings || !namedValuesAreLiteral ||
+        if ((selected is null && ordinal < 0) || !canProvePositions || !namedValuesAreLiteral ||
             command.Parent is not PipelineAst pipeline || !ReferenceEquals(pipeline.PipelineElements[0], command) ||
             !positional.All(IsLiteralArgument))
         {
@@ -124,9 +132,9 @@ internal static class DraftArgumentBinding
             // Missing position numbers consume no arguments. Require every
             // name-compatible set to map the entire supplied sequence the same
             // way; never use defaults or value coercion to choose a set.
-            var slots = set.Parameters.Where(parameter => parameter.Position is not null && !bound.Contains(parameter.Name))
+            var slots = set.Where(parameter => parameter.Position is not null && !bound.Contains(parameter.Name))
                 .OrderBy(static parameter => parameter.Position).Take(positional.Count).ToArray();
-            if (slots.Length != positional.Count || slots.Any(parameter => signature.IsSwitchParameter(parameter.Name)))
+            if (slots.Length != positional.Count || slots.Any(parameter => isSwitch(parameter.Name)))
             {
                 return null;
             }
@@ -138,7 +146,7 @@ internal static class DraftArgumentBinding
             }
             agreed = mapping;
         }
-        return agreed?[ordinal].Name;
+        return agreed is null ? null : selected ?? agreed[ordinal].Name;
     }
 
     private static bool IsLiteralArgument(ExpressionAst expression) => expression is ArrayLiteralAst array
