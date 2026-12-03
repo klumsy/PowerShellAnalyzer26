@@ -20,14 +20,25 @@ public sealed partial class MainWindowViewModel
         object? xml = null;
         foreach (var output in outputs)
         {
-            if ((output.Value is PSObject wrapper ? wrapper.BaseObject : output.Value) is XmlNode node &&
-                node.GetType().Assembly == typeof(XmlNode).Assembly)
+            var value = output.Value is PSObject wrapper ? wrapper.BaseObject : output.Value;
+            if (state?.HtmlStream.IsCollecting != true &&
+                (state?.XmlStream.IsActive == true || value is string header && StockXmlOutputStream.IsDeclaration(header)))
+            {
+                state ??= _documentPreviews.GetValue(runspace, static _ => new());
+                if (state.XmlStream.TryAppend(value as string, out var assembled))
+                {
+                    xml = assembled ?? xml;
+                    continue;
+                }
+            }
+
+            if (value is XmlNode node && node.GetType().Assembly == typeof(XmlNode).Assembly)
             {
                 xml = node;
                 continue;
             }
 
-            var text = output.Value as string ?? output.Text;
+            var text = value as string ?? output.Text;
             if (state?.HtmlStream.IsCollecting != true && !text.Contains('<')) continue;
             var prefix = text.AsSpan().TrimStart();
             if (state?.HtmlStream.IsCollecting == true || HtmlOutputStream.IsOpeningBoundary(prefix))
@@ -53,10 +64,19 @@ public sealed partial class MainWindowViewModel
                 preview => runspace.PublishHtmlPreview(preview.Document, preview.Blocks),
                 error => PublishHtmlPreviewError(runspace, error));
         if (xml is not null)
-            QueuePreview(runspace, state.Xml, deliveryId, xml,
-                source => source is XmlNode node ? _xmlPresentationService.FormatNode(node) : _xmlPresentationService.Format((string)source),
+            QueuePreview(runspace, state.Xml, deliveryId, xml, BuildXmlPreview,
                 result => ApplyXmlPreview(runspace, result), error => runspace.XmlStatusText = $"XML preview unavailable: {error.Message}");
     }
+
+    private XmlPresentationResult BuildXmlPreview(object source) => source switch
+    {
+        XmlNode node => _xmlPresentationService.FormatNode(node),
+        StockXmlOutputStream.Capture { Buffer: { } buffer } => _xmlPresentationService.Format(buffer.ToString()),
+        StockXmlOutputStream.Capture => throw new InvalidDataException(
+            "The streamed document exceeded the 8M-character preview limit. Its output is still in Results Explorer."),
+        string text => _xmlPresentationService.Format(text),
+        _ => throw new ArgumentException("Unsupported XML preview source.", nameof(source))
+    };
 
     private bool LooksLikeLeadingHtml(string text, ReadOnlySpan<char> prefix)
     {
@@ -146,11 +166,16 @@ public sealed partial class MainWindowViewModel
         state.Xml.Pending = null;
         state.Html.Pending = null;
         state.HtmlStream.Reset();
+        state.XmlStream.Reset();
     }
 
     private void FinishDocumentPreviewStream(RunspaceTabViewModel runspace)
     {
-        if (_documentPreviews.TryGetValue(runspace, out var state)) state.HtmlStream.Reset();
+        if (!_documentPreviews.TryGetValue(runspace, out var state)) return;
+        if (state.XmlStream.HasOpenRoot && !state.Xml.IsRendering)
+            runspace.XmlStatusText = "Incomplete streamed XML. The original output is still in Results Explorer.";
+        state.XmlStream.Reset();
+        state.HtmlStream.Reset();
     }
 
     private sealed record HtmlPreview(string Document, IReadOnlyList<HtmlBlockViewModel> Blocks);
@@ -165,6 +190,7 @@ public sealed partial class MainWindowViewModel
         internal PreviewSlot<MarkupSource> Html { get; } = new();
         internal PreviewSlot<object> Xml { get; } = new();
         internal HtmlOutputStream HtmlStream { get; } = new();
+        internal StockXmlOutputStream XmlStream { get; } = new();
     }
 
     private sealed record MarkupSource(string? Content = null, StringBuilder? Stream = null, bool OverLimit = false);

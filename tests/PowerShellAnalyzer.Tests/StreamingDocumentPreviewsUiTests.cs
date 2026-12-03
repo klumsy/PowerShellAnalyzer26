@@ -1,8 +1,13 @@
 using System.Collections.Concurrent;
 using System.Xml;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
+using AvaloniaEdit;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -14,6 +19,134 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class StreamingDocumentPreviewsUiTests
 {
+    [AvaloniaTheory]
+    [InlineData("")]
+    [InlineData(" -NoTypeInformation")]
+    public async Task StockStreamingXmlPublishesOneIndexedDocumentAcrossDeliveryBatches(string option)
+    {
+        var probe = new RenderProbe("do not block this document");
+        using var barrier = new PipelineTestBarrier();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IXmlPresentationService>(new GatedXml(probe)));
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await SubmitAsync(vm, runspace, "[xml]'<previous>Retained XML</previous>'");
+        await UiTestHost.WaitForAsync(() => runspace.XmlPreview?.IsWellFormed == true);
+        var previous = runspace.XmlPreview;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Xml;
+        runspace.CommandText = $$"""
+            '<h2>Independent HTML</h2>' | Out-PSAhtml
+            & {
+                [pscustomobject]@{ Station = 'Harbor <North>'; Reading = 42 }
+                {{barrier.WaitScript}}
+                [pscustomobject]@{ Station = 'Pier'; Reading = 53 }
+            } | ConvertTo-Xml -As Stream -Depth 2{{option}}
+            'console tail'
+            """;
+        try
+        {
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => barrier.IsReached && runspace.IsBusy &&
+                runspace.ResultRows.OfType<string>().Any(text => text.Contains("Harbor &lt;North&gt;", StringComparison.Ordinal)));
+            Assert.DoesNotContain("</Objects>", runspace.ResultRows.OfType<string>());
+            Assert.Same(previous, runspace.XmlPreview);
+            Assert.Single(probe.Rendered);
+            barrier.Release();
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.XmlPreview is { IsWellFormed: true } preview &&
+                !ReferenceEquals(preview, previous) && preview.Text.Contains("Pier", StringComparison.Ordinal));
+
+            var result = Assert.IsType<XmlPresentationResult>(runspace.XmlPreview);
+            Assert.Equal(2, result.Elements.Count(element => element.Name == "Object"));
+            var stations = XmlElementQuery.Find(result, "//Property[@Name='Station']", TestContext.Current.CancellationToken);
+            Assert.Null(stations.Error);
+            Assert.Equal(2, stations.Matches.Count);
+            Assert.StartsWith("""<?xml version="1.0" encoding="utf-8"?>""", result.Text, StringComparison.Ordinal);
+            Assert.Contains("Harbor &lt;North&gt;", result.Text);
+            Assert.Contains("</Objects>", result.Text);
+            Assert.Contains("Independent HTML", runspace.HtmlDocumentContent);
+            Assert.DoesNotContain("console tail", result.Text);
+            Assert.Contains("console tail", runspace.ConsoleTranscript);
+            Assert.Equal("<Objects>", Assert.Single(runspace.ResultRows.OfType<string>(), value => value.StartsWith("<Objects>", StringComparison.Ordinal)));
+            Assert.Equal("console tail", runspace.ResultRows.Last());
+            Assert.Equal(2, probe.Rendered.Count);
+            Assert.Equal(0, probe.UiThreadCalls);
+            if (option.Length == 0)
+            {
+                var window = shell.Window;
+                var outline = UiTestHost.FindRequiredDescendant<Button>(window, "XmlOutlineButton");
+                var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "XmlEditor");
+                await UiTestHost.WaitForAsync(() => editor.Text == result.Text && outline.IsEnabled);
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "streamed-xml-preview.png", shell.ContentRoot)));
+                var flyout = Assert.IsType<Flyout>(outline.Flyout);
+                flyout.ShowAt(outline);
+                var pane = Assert.IsAssignableFrom<Control>(flyout.Content);
+                var mode = pane.FindControl<ToggleButton>("XmlXPathMode")!;
+                var query = pane.FindControl<TextBox>("XmlOutlineQuery")!;
+                var list = pane.FindControl<ListBox>("XmlOutlineList")!;
+                await UiTestHost.WaitForAsync(() => flyout.IsOpen && mode.IsEnabled && mode.Bounds.Width > 0);
+                var popup = TopLevel.GetTopLevel(pane)!;
+                var point = mode.TranslatePoint(new Point(mode.Bounds.Width / 2, mode.Bounds.Height / 2), popup)!.Value;
+                popup.MouseDown(point, MouseButton.Left);
+                popup.MouseUp(point, MouseButton.Left);
+                await UiTestHost.WaitForAsync(() => mode.IsChecked == true && query.IsFocused);
+                query.Text = "//Property[@Name='Station']";
+                popup.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                await UiTestHost.WaitForAsync(() => list.ItemCount == 2);
+                popup.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+                var station = Assert.IsType<XmlElementSpan>(list.SelectedItem);
+                Assert.Equal(stations.Matches[1], station);
+                popup.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                await UiTestHost.WaitForAsync(() => !flyout.IsOpen && editor.SelectedText == "<Property");
+                Assert.Equal(station.Line, editor.TextArea.Caret.Line);
+            }
+        }
+        finally { if (!barrier.IsReleased) barrier.Release(); }
+    }
+
+    [AvaloniaFact]
+    public async Task StoppingBetweenXmlRecordsLeavesThePreviousPreviewAndRetiresTheEnvelope()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        await SubmitAsync(vm, runspace, "[xml]'<previous>Completed report</previous>'");
+        await UiTestHost.WaitForAsync(() => runspace.XmlPreview?.IsWellFormed == true);
+        var previous = runspace.XmlPreview;
+        runspace.CommandText = """
+            & {
+                [pscustomobject]@{ Station = 'Unfinished packet' }
+                $null = Read-Host 'Hold the XML pipeline'
+                [pscustomobject]@{ Station = 'Never finishes' }
+            } | ConvertTo-Xml -As Stream
+            """;
+        try
+        {
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => runspace.PendingHostPrompt is not null &&
+                runspace.ResultRows.OfType<string>().Any(text => text.Contains("Unfinished packet", StringComparison.Ordinal)));
+            await vm.StopCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.XmlStatusText.StartsWith("Incomplete streamed XML", StringComparison.Ordinal));
+            Assert.Same(previous, runspace.XmlPreview);
+            Assert.DoesNotContain("</Objects>", runspace.ResultRows.OfType<string>());
+
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            var peer = vm.SelectedRunspace!;
+            await SubmitAsync(vm, peer, "59 | ConvertTo-Xml -As Stream");
+            await UiTestHost.WaitForAsync(() => peer.XmlPreview is { IsWellFormed: true } p && p.Text.Contains(">59<", StringComparison.Ordinal));
+            Assert.Same(previous, runspace.XmlPreview);
+
+            vm.SelectedRunspace = runspace;
+            await SubmitAsync(vm, runspace, "'</Objects>'");
+            await UiTestHost.WaitForAsync(() => runspace.XmlText == "</Objects>");
+            Assert.False(runspace.XmlPreview!.IsWellFormed);
+            await SubmitAsync(vm, runspace, "71 | ConvertTo-Xml -As Stream");
+            await UiTestHost.WaitForAsync(() => runspace.XmlPreview is { IsWellFormed: true } p && p.Text.Contains(">71<", StringComparison.Ordinal));
+            Assert.DoesNotContain("Unfinished packet", runspace.XmlText);
+            Assert.Contains(">59<", peer.XmlText);
+        }
+        finally { if (runspace.IsBusy) await vm.StopCommand.ExecuteAsync(null); }
+    }
+
     [AvaloniaTheory]
     [InlineData("")]
     [InlineData(" -Fragment")]

@@ -30,6 +30,20 @@ public sealed class XmlPresentationServiceTests
         Assert.Contains("  <item>", formatted.Text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("""<?xml version="1.0" encoding="utf-8" standalone="yes"?>""")]
+    [InlineData("""<?xml version="1.0" encoding="us-ascii"?>""")]
+    [InlineData("""<?xml version="1.0"?>""")]
+    public void FormattingPreservesTheDeclaredEncodingRatherThanDeclaringTheStringWritersEncoding(string declaration)
+    {
+        var formatted = _service.Format(declaration + "<root><item>value</item></root>");
+
+        Assert.True(formatted.IsWellFormed);
+        Assert.StartsWith(declaration + Environment.NewLine + "<root>", formatted.Text, StringComparison.Ordinal);
+        Assert.Equal(2, formatted.Elements.Count);
+        Assert.Equal(2, formatted.Elements[0].Line);
+    }
+
     [Fact]
     public void ReturnsOriginalTextForNonXmlContent()
     {

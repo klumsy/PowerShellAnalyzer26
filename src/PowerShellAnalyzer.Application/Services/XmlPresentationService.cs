@@ -74,10 +74,13 @@ public sealed class XmlPresentationService : IXmlPresentationService
             NewLineChars = Environment.NewLine,
             NewLineHandling = NewLineHandling.Replace,
             ConformanceLevel = level,
-            OmitXmlDeclaration = level != ConformanceLevel.Document || node.FirstChild is not XmlDeclaration
+            OmitXmlDeclaration = true
         };
 
         using var stringWriter = new StringWriter();
+        // This is a text preview, not a re-encoding. XmlWriter would declare the StringWriter's UTF-16.
+        if (level == ConformanceLevel.Document && node.FirstChild is XmlDeclaration declaration)
+            stringWriter.WriteLine(declaration.OuterXml);
         using var xmlWriter = XmlWriter.Create(stringWriter, settings);
         if (node is XmlDocument document) document.Save(xmlWriter);
         else node.WriteTo(xmlWriter);

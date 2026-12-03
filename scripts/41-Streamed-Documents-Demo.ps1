@@ -9,6 +9,14 @@
 'Three station readings captured.'
 #endregion
 
-#region @2 View the matching XML
-[xml]'<stations><station name="Harbor relay" reading="42"/><station name="Summit gate" reading="58"/><station name="West pier" reading="37"/></stations>'
+#region @2 Render the readings as streamed XML
+@(
+    [pscustomobject]@{ Station = 'Harbor relay'; Reading = 42; State = 'Nominal' }
+    [pscustomobject]@{ Station = 'Summit gate'; Reading = 58; State = 'Inspect' }
+    [pscustomobject]@{ Station = 'West pier'; Reading = 37; State = 'Nominal' }
+) | ConvertTo-Xml -As Stream -Depth 2 -NoTypeInformation
+
+# In XML > Elements > XPath, try /Objects/Object[2]/Property[@Name='State'].
+# The original XML chunks are still separate rows in Results Explorer.
+'Three station readings captured as XML.'
 #endregion
