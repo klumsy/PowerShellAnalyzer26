@@ -3883,7 +3883,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
     }
 
-    private sealed class SessionPsHostUserInterface(PowerShellSession session) : PSHostUserInterface
+    private sealed class SessionPsHostUserInterface(PowerShellSession session) : PSHostUserInterface, IHostUISupportsMultipleChoiceSelection
     {
         private readonly SessionRawUserInterface _rawUi = new(session);
 
@@ -3894,6 +3894,10 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
 
         public override int PromptForChoice(string caption, string message, Collection<ChoiceDescription> choices, int defaultChoice) =>
             session.ReadHostChoice(caption, message, choices, defaultChoice);
+
+        Collection<int> IHostUISupportsMultipleChoiceSelection.PromptForChoice(string? caption, string? message,
+            Collection<ChoiceDescription> choices, IEnumerable<int>? defaultChoices) =>
+            session.ReadHostMultipleChoice(caption, message, choices, defaultChoices);
 
         public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName) =>
             PromptForCredential(caption, message, userName, targetName, PSCredentialTypes.Default, PSCredentialUIOptions.Default);

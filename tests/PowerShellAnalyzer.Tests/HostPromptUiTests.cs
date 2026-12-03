@@ -14,6 +14,118 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class HostPromptUiTests
 {
     [AvaloniaFact]
+    public async Task MultipleChoiceDraftSurvivesASwitchAndHeldEnterDoesNotAnswer()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 860;
+        window.Height = 680;
+        var first = vm.SelectedRunspace!;
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = vm.SelectedRunspace!;
+        vm.SelectedRunspace = first;
+        var (card, _, command) = Controls(window);
+        var fields = card.FindControl<StackPanel>("HostMultipleChoiceFields")!;
+        var send = card.FindControl<Button>("HostPromptSend")!;
+        var count = card.FindControl<TextBlock>("HostMultipleChoiceCount")!;
+        Assert.True(command.Focus());
+        first.CommandText = HostPromptIntegrationTests.MultipleChoiceScript;
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => first.PendingHostPrompt?.Kind == HostPromptKind.MultipleChoice &&
+            fields.Children.Count == 3 && Checks()[0].IsFocused);
+        var prompt = first.PendingHostPrompt;
+        Assert.Equal([true, false, true], Checks().Select(row => row.IsChecked == true));
+        Assert.Equal("XML & metadata", AutomationProperties.GetName(Checks()[1]));
+        Assert.Equal("Include the captured XML", AutomationProperties.GetHelpText(Checks()[1]));
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Assert.True(Checks()[0].IsFocused);
+        Assert.Same(prompt, first.PendingHostPrompt);
+
+        Press(window, Key.Space, PhysicalKey.Space);
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        Assert.True(Checks()[1].IsFocused);
+        Press(window, Key.Space, PhysicalKey.Space);
+        Assert.Equal([false, true, true], Checks().Select(row => row.IsChecked == true));
+        Assert.Equal("2 of 3 selected", count.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "host-multiple-choice.png", shell.ContentRoot)));
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.True(send.IsFocused);
+        Assert.Same(prompt, first.PendingHostPrompt);
+
+        first.CommandText = "# keep this draft";
+        vm.SelectedRunspace = peer;
+        await UiTestHost.WaitForAsync(() => !card.IsVisible);
+        peer.CommandText = "'independent result'";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !peer.IsBusy && peer.ResultRows.Contains("independent result"));
+        vm.SelectedRunspace = first;
+        await UiTestHost.WaitForAsync(() => card.IsVisible && command.Text == "# keep this draft" && send.Bounds.Width > 0);
+        Assert.Equal([false, true, true], Checks().Select(row => row.IsChecked == true));
+        Click(window, send);
+        await UiTestHost.WaitForAsync(() => !card.IsVisible && !first.IsBusy && first.ResultRows.Contains("selected:2,1"));
+        Assert.Equal("# keep this draft", command.Text);
+
+        CheckBox[] Checks() => fields.Children.OfType<CheckBox>().ToArray();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(RawInputModifiers.Control)]
+    [InlineData(RawInputModifiers.Meta)]
+    public async Task MultipleChoiceCanScrollClearDefaultsReturnNoItemsAndCancel(RawInputModifiers sendModifier)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 800;
+        var runspace = vm.SelectedRunspace!;
+        var (card, _, command) = Controls(window);
+        var fields = card.FindControl<StackPanel>("HostMultipleChoiceFields")!;
+        var scroll = card.FindControl<ScrollViewer>("HostMultipleChoiceScroll")!;
+        var defaults = card.FindControl<Button>("HostMultipleChoiceDefaults")!;
+        var clear = card.FindControl<Button>("HostMultipleChoiceClear")!;
+        var cancel = card.FindControl<Button>("HostPromptStop")!;
+        var status = card.FindControl<TextBlock>("HostMultipleChoiceCount")!;
+        var output = UiTestHost.FindRequiredDescendant<TabControl>(window, "ResultTabControl");
+        await UiTestHost.WaitForAsync(() => window.Bounds.Width == 800 && output.Bounds.Height > 0);
+        var originalOutputHeight = output.Bounds.Height;
+        const string script = """
+            $choices = [System.Management.Automation.Host.ChoiceDescription[]]@(1..24 | ForEach-Object { "Section $_" })
+            $picked = @($Host.UI.PromptForChoice('Select sections', 'Choose any number of sections.', $choices, [int[]](23,4)))
+            "count:$($picked.Count)"
+            """;
+        command.Focus();
+        runspace.CommandText = script;
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => fields.Children.Count == 24 && Check(0).IsFocused && scroll.Viewport.Height > 0);
+        Assert.InRange(scroll.Bounds.Height, 85, 116);
+        Assert.True(scroll.Extent.Height > scroll.Viewport.Height);
+        Assert.Equal("2 of 24 selected", status.Text);
+        Press(window, Key.End, PhysicalKey.End);
+        await UiTestHost.WaitForAsync(() => Check(23).IsFocused && scroll.Offset.Y > 0);
+        Press(window, Key.Space, PhysicalKey.Space);
+        Assert.Equal("1 of 24 selected", status.Text);
+        Click(window, defaults);
+        Assert.True(Check(23).IsChecked);
+        Assert.True(Check(0).IsFocused);
+        Click(window, clear);
+        Assert.Equal("0 of 24 selected", status.Text);
+        Assert.All(fields.Children.OfType<CheckBox>(), box => Assert.False(box.IsChecked));
+        Press(window, Key.Enter, PhysicalKey.Enter, sendModifier);
+        await UiTestHost.WaitForAsync(() => !card.IsVisible && !runspace.IsBusy && runspace.ResultRows.Contains("count:0"));
+        await UiTestHost.WaitForAsync(() => Math.Abs(output.Bounds.Height - originalOutputHeight) < 1);
+
+        command.Focus();
+        runspace.CommandText = script;
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => card.IsVisible && Check(0).IsFocused && status.Text == "2 of 24 selected");
+        Click(window, cancel);
+        await UiTestHost.WaitForAsync(() => !card.IsVisible && !runspace.IsBusy && runspace.StatusText == "Execution stopped.");
+        Assert.Empty(runspace.ResultRows);
+
+        CheckBox Check(int index) => Assert.IsType<CheckBox>(fields.Children[index]);
+    }
+
+    [AvaloniaFact]
     public async Task TextPromptStaysWithItsRunspaceAndPreservesCommandDraft()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -182,10 +294,10 @@ public sealed class HostPromptUiTests
             UiTestHost.FindRequiredDescendant<TextBox>(window, "CommandBox"));
     }
 
-    private static void Press(TopLevel window, Key key, PhysicalKey physical)
+    private static void Press(TopLevel window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
     {
-        window.KeyPress(key, RawInputModifiers.None, physical, null);
-        window.KeyRelease(key, RawInputModifiers.None, physical, null);
+        window.KeyPress(key, modifiers, physical, null);
+        window.KeyRelease(key, modifiers, physical, null);
     }
 
     private static void Click(TopLevel window, Control control)

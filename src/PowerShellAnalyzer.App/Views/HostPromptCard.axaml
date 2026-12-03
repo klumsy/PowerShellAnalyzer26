@@ -39,6 +39,23 @@
                       AutomationProperties.HelpText="Tab through the fields. To submit with the keyboard, focus Send and press Enter.">
           <StackPanel x:Name="HostPromptStructuredFields" Spacing="5" Margin="0,0,3,1"/>
         </ScrollViewer>
+        <ScrollViewer x:Name="HostMultipleChoiceScroll" Grid.ColumnSpan="3" MaxHeight="116"
+                      IsVisible="False" Focusable="False" AllowAutoHide="False" BringIntoViewOnFocusChange="True"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      AutomationProperties.Name="PowerShell choices"
+                      AutomationProperties.HelpText="Use Up and Down to move, Space to check or uncheck, and Ctrl or Cmd plus Enter to send.">
+          <StackPanel x:Name="HostMultipleChoiceFields" Margin="0,0,4,0"/>
+        </ScrollViewer>
+        <Grid x:Name="HostMultipleChoiceActions" Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" IsVisible="False">
+          <TextBlock x:Name="HostMultipleChoiceCount" FontSize="10.5" VerticalAlignment="Center" Foreground="#C2D5EA"
+                     TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" ToolTip.Tip="{Binding $self.Text}"/>
+          <Button x:Name="HostMultipleChoiceDefaults" Grid.Column="1" Classes="workbench toolbar" Content="Defaults"
+                  Padding="5,2" Click="OnMultipleChoiceDefaults" AutomationProperties.Name="Restore default choices"
+                  ToolTip.Tip="Restore the script's suggested choices"/>
+          <Button x:Name="HostMultipleChoiceClear" Grid.Column="2" Classes="workbench toolbar" Content="Clear"
+                  Padding="5,2" Click="OnMultipleChoiceClear" AutomationProperties.Name="Clear all choices"
+                  ToolTip.Tip="Uncheck every choice; Send can return an empty selection"/>
+        </Grid>
         <TextBlock x:Name="CredentialError" Grid.Row="1" Text="Credentials not accepted." FontSize="11"
                    Foreground="#FCA5A5" TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="False"
                    AutomationProperties.LiveSetting="Polite"/>

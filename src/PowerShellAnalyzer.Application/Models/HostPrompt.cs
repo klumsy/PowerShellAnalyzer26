@@ -2,7 +2,7 @@ using System.Security;
 
 namespace PowerShellAnalyzer.Application.Models;
 
-public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured }
+public enum HostPromptKind { Text, SecureText, Choice, Credential, Structured, MultipleChoice }
 
 public enum HostPromptFieldKind { Text, Int32, Boolean, SecureText, Credential }
 
@@ -54,6 +54,7 @@ public sealed record HostPromptRequest(Guid Id, HostPromptKind Kind, string Titl
 
     public HostPromptCredential? Credential { get; init; }
     public IReadOnlyList<HostPromptField> Fields { get; init; } = [];
+    public IReadOnlyList<int> DefaultChoices { get; init; } = [];
 }
 
 public abstract record HostPromptResponse
@@ -63,6 +64,7 @@ public abstract record HostPromptResponse
     public sealed record Line(string Value) : HostPromptResponse;
     public sealed record Secret(SecureString Value) : HostPromptResponse;
     public sealed record Choice(int Index) : HostPromptResponse;
+    public sealed record MultipleChoice(IReadOnlyList<int> Indices) : HostPromptResponse;
     // The caller retains ownership of Password; the broker copies it before accepting the reply.
     public sealed record Credential(string UserName, SecureString Password) : HostPromptResponse;
     // Values are ordered like the request fields. The broker copies any submitted secure strings.

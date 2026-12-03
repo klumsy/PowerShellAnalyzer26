@@ -1,4 +1,4 @@
-# In PowerShell Analyzer, use Ctrl+1 through Ctrl+8 to run a single example.
+# In PowerShell Analyzer, use Ctrl+1 through Ctrl+9 to run a single example.
 # Use made-up input for this demo.
 
 #region @1 Label a report
@@ -142,4 +142,21 @@ function New-HarborRoute {
     }
 }
 New-HarborRoute
+#endregion
+
+#region @9 Select several sections for a report
+$reportSections = @('Station summary', 'Raw readings', 'Plot', 'Maintenance notes', 'Operator comments')
+$options = [System.Management.Automation.Host.ChoiceDescription[]]@(
+    [System.Management.Automation.Host.ChoiceDescription]::new('&Station summary', 'Show the site and the most recent reading.')
+    [System.Management.Automation.Host.ChoiceDescription]::new('&Raw readings', 'Include the unformatted reading values.')
+    [System.Management.Automation.Host.ChoiceDescription]::new('&Plot', 'Include the signal trend chart.')
+    [System.Management.Automation.Host.ChoiceDescription]::new('&Maintenance notes', 'Include simulated station maintenance.')
+    [System.Management.Automation.Host.ChoiceDescription]::new('&Operator comments', 'Include a synthetic shift handoff.')
+)
+$selection = @($Host.UI.PromptForChoice('Harbor report sections', 'Select any combination, or clear every choice.', $options, [int[]](0, 2)))
+[pscustomobject]@{
+    Station      = 'Harbor North'
+    SectionCount = $selection.Count
+    Sections     = @($selection | ForEach-Object { $reportSections[$_] }) -join ', '
+}
 #endregion

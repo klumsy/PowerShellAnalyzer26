@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Host;
 using System.Security;
@@ -7,6 +8,7 @@ namespace PowerShellAnalyzer.PowerShell;
 
 public sealed partial class PowerShellSession
 {
+    private const int MaximumHostChoices = 64;
     private HostInteraction? _hostInteraction;
 
     private sealed class HostInteraction(ExecutionEventStream writer, CancellationToken cancellation, OwnedDebugLease? lease)
@@ -49,6 +51,9 @@ public sealed partial class PowerShellSession
                 case HostPromptResponse.Choice choice
                     when pending.Request.Kind == HostPromptKind.Choice && (uint)choice.Index < (uint)pending.Request.Choices.Count:
                     return pending.Reply.TrySetResult(response);
+                case HostPromptResponse.MultipleChoice { Indices: { } selected } when pending.Request.Kind == HostPromptKind.MultipleChoice:
+                    return CopyHostChoiceIndices(selected, pending.Request.Choices.Count) is { } copyOfSelection &&
+                        pending.Reply.TrySetResult(new HostPromptResponse.MultipleChoice(copyOfSelection));
                 case HostPromptResponse.Secret { Value: { } secret } when pending.Request.Kind == HostPromptKind.SecureText:
                     try
                     {
@@ -127,7 +132,7 @@ public sealed partial class PowerShellSession
 
     private HostPromptResponse WaitForHostReply(HostPromptKind kind, string title, string message,
         IReadOnlyList<HostPromptChoice>? choices = null, int? defaultChoice = null, HostPromptCredential? credential = null,
-        IReadOnlyList<HostPromptField>? fields = null)
+        IReadOnlyList<HostPromptField>? fields = null, IReadOnlyList<int>? defaultChoices = null)
     {
         HostInteraction owner;
         PendingHostPrompt pending;
@@ -153,7 +158,7 @@ public sealed partial class PowerShellSession
 
             FlushPendingConsoleBuffer();
             var request = new HostPromptRequest(Guid.NewGuid(), kind, LimitHostText(title, 256), LimitHostText(message, 2048),
-                choices ?? [], defaultChoice) { Credential = credential, Fields = fields ?? [] };
+                choices ?? [], defaultChoice) { Credential = credential, Fields = fields ?? [], DefaultChoices = defaultChoices ?? [] };
             pending = new PendingHostPrompt(request);
             owner.Pending = pending;
             WriteEvent(owner.Writer, new HostPromptRequestedEvent(request, DateTimeOffset.UtcNow));
@@ -200,16 +205,49 @@ public sealed partial class PowerShellSession
 
     private int ReadHostChoice(string caption, string message, IReadOnlyList<ChoiceDescription> choices, int defaultChoice)
     {
-        if (choices.Count is 0 or > 64 || defaultChoice < -1 || defaultChoice >= choices.Count)
+        if (defaultChoice < -1 || defaultChoice >= choices.Count)
         {
             throw new HostException("The host cannot display this choice list.");
         }
-        var options = choices.Select((choice, index) => new HostPromptChoice(index,
-            LimitHostText(choice.Label.Replace("&&", "\0", StringComparison.Ordinal).Replace("&", "", StringComparison.Ordinal)
-                .Replace('\0', '&'), 256), LimitHostText(choice.HelpMessage, 512))).ToArray();
         return ((HostPromptResponse.Choice)WaitForHostReply(HostPromptKind.Choice,
             string.IsNullOrWhiteSpace(caption) ? "Choose an option" : caption, message,
-            Array.AsReadOnly(options), defaultChoice < 0 ? null : defaultChoice)).Index;
+            CaptureHostChoiceLabels(choices), defaultChoice < 0 ? null : defaultChoice)).Index;
+    }
+
+    private Collection<int> ReadHostMultipleChoice(string? caption, string? message, IReadOnlyList<ChoiceDescription> choices,
+        IEnumerable<int>? defaultChoices)
+    {
+        var options = CaptureHostChoiceLabels(choices);
+        var defaults = CopyHostChoiceIndices(defaultChoices ?? [], options.Count) ??
+            throw new HostException("The host cannot display these default choices.");
+        var reply = (HostPromptResponse.MultipleChoice)WaitForHostReply(HostPromptKind.MultipleChoice,
+            string.IsNullOrWhiteSpace(caption) ? "Choose options" : caption, message ?? string.Empty, options, defaultChoices: defaults);
+        return new Collection<int>(reply.Indices.ToList());
+    }
+
+    private static IReadOnlyList<HostPromptChoice> CaptureHostChoiceLabels(IReadOnlyList<ChoiceDescription> choices)
+    {
+        if (choices.Count is 0 or > MaximumHostChoices || choices.Any(choice => choice is null))
+            throw new HostException("The host cannot display this choice list.");
+        return Array.AsReadOnly(choices.Select((choice, index) => new HostPromptChoice(index,
+            LimitHostText(choice.Label.Replace("&&", "\0", StringComparison.Ordinal).Replace("&", "", StringComparison.Ordinal)
+                .Replace('\0', '&'), 256), LimitHostText(choice.HelpMessage, 512))).ToArray());
+    }
+
+    private static IReadOnlyList<int>? CopyHostChoiceIndices(IEnumerable<int> indices, int choiceCount)
+    {
+        var copied = new List<int>();
+        var seen = new HashSet<int>();
+        try
+        {
+            foreach (var index in indices)
+            {
+                if ((uint)index >= (uint)choiceCount || !seen.Add(index)) return null;
+                copied.Add(index);
+            }
+        }
+        catch (InvalidOperationException) { return null; }
+        return copied.AsReadOnly();
     }
 
     private Dictionary<string, PSObject> ReadHostField(string caption, string message, IReadOnlyList<FieldDescription> fields)

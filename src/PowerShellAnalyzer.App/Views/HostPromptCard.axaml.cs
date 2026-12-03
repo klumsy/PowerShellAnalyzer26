@@ -50,11 +50,12 @@ public partial class HostPromptCard : UserControl
         var choice = prompt?.Kind == HostPromptKind.Choice;
         var credential = prompt?.Kind == HostPromptKind.Credential;
         var structured = prompt?.Kind == HostPromptKind.Structured;
+        var multiple = prompt?.Kind == HostPromptKind.MultipleChoice;
         var credentialDetails = credential ? prompt?.Credential : null;
         PromptMessage.Text = FormatPromptDetail(prompt?.Message, credentialDetails?.TargetName);
         PromptMessage.IsVisible = !string.IsNullOrWhiteSpace(PromptMessage.Text);
         HostPromptChoices.IsVisible = choice;
-        HostPromptInput.IsVisible = !choice && !structured;
+        HostPromptInput.IsVisible = !choice && !structured && !multiple;
         HostPromptInput.PasswordChar = credential || prompt?.Kind == HostPromptKind.SecureText ? '\u25CF' : default;
         AutomationProperties.SetName(HostPromptInput, credential ? "Password" : prompt?.Title ?? "PowerShell input");
         HostCredentialUserName.IsVisible = CredentialUserNameLabel.IsVisible = CredentialPasswordLabel.IsVisible = credential;
@@ -62,13 +63,14 @@ public partial class HostPromptCard : UserControl
         HostCredentialUserName.Text = credentialDetails?.UserName ?? string.Empty;
 
         SetStructuredFields(structured ? prompt!.Fields : []);
-        PromptFields.IsVisible = !structured;
+        SetMultipleChoices(multiple ? prompt : null);
+        PromptFields.IsVisible = !structured && !multiple;
 
         // Keep actions below multi-field prompts, outside the structured field scroller.
         Grid.SetColumnSpan(PromptFields, credential ? 3 : 1);
-        Grid.SetRow(HostPromptSend, credential || structured ? 1 : 0);
-        Grid.SetRow(HostPromptStop, credential || structured ? 1 : 0);
-        PromptEntry.RowSpacing = credential || structured ? 3 : 0;
+        Grid.SetRow(HostPromptSend, credential || structured || multiple ? 1 : 0);
+        Grid.SetRow(HostPromptStop, credential || structured || multiple ? 1 : 0);
+        PromptEntry.RowSpacing = credential || structured || multiple ? 3 : 0;
         IsVisible = prompt is not null;
         UpdatePromptActions();
     }
@@ -94,6 +96,7 @@ public partial class HostPromptCard : UserControl
         {
             HostPromptKind.Structured => FirstStructuredInput,
             HostPromptKind.Choice => HostPromptChoices,
+            HostPromptKind.MultipleChoice => _multipleChoiceChecks.FirstOrDefault() as Control ?? HostPromptSend,
             HostPromptKind.Credential when string.IsNullOrWhiteSpace(HostCredentialUserName.Text) => HostCredentialUserName,
             _ => HostPromptInput
         };
@@ -110,6 +113,7 @@ public partial class HostPromptCard : UserControl
             _ => true
         });
         HostPromptStop.IsEnabled = _shown is not null && !_submitted;
+        UpdateMultipleChoiceActions();
     }
 
     private void AttachEnterTracking()
@@ -165,6 +169,8 @@ public partial class HostPromptCard : UserControl
 
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)
     {
+        var multiple = _shown?.Kind == HostPromptKind.MultipleChoice;
+        if (multiple && NavigateMultipleChoices(e)) return;
         if (e.Key != Key.Enter)
         {
             return;
@@ -173,6 +179,13 @@ public partial class HostPromptCard : UserControl
         if (ReferenceEquals(e, _repeatedEnter))
         {
             e.Handled = true;
+            return;
+        }
+
+        if (multiple && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+        {
+            e.Handled = true;
+            Send();
             return;
         }
 
@@ -185,6 +198,13 @@ public partial class HostPromptCard : UserControl
         {
             // Selectors and focused action buttons keep their native Enter behavior.
             e.Handled = AdvanceStructuredInput();
+            return;
+        }
+
+        if (multiple && _multipleChoiceChecks.Any(check => check.IsFocused))
+        {
+            e.Handled = true;
+            HostPromptSend.Focus();
             return;
         }
 
@@ -245,6 +265,10 @@ public partial class HostPromptCard : UserControl
         else if (prompt.Kind == HostPromptKind.Choice && HostPromptChoices.SelectedItem is HostPromptChoice choice)
         {
             _submitted = SubmitPrompt?.Invoke(prompt, new HostPromptResponse.Choice(choice.Index)) == true;
+        }
+        else if (prompt.Kind == HostPromptKind.MultipleChoice && _multipleChoiceDraft is { } multiple)
+        {
+            _submitted = SubmitPrompt?.Invoke(prompt, new HostPromptResponse.MultipleChoice(multiple.Selected.ToArray())) == true;
         }
         else if (prompt.Kind == HostPromptKind.Text)
         {

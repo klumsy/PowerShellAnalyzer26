@@ -7,6 +7,82 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class HostPromptIntegrationTests
 {
+    internal const string MultipleChoiceScript = """
+        $choices = [System.Management.Automation.Host.ChoiceDescription[]]@(
+            [System.Management.Automation.Host.ChoiceDescription]::new('&Console summary', 'Include the completed run summary')
+            [System.Management.Automation.Host.ChoiceDescription]::new('&XML && metadata', 'Include the captured XML')
+            [System.Management.Automation.Host.ChoiceDescription]::new('&Chart', 'Include the plotted measurements')
+        )
+        $picked = @($Host.UI.PromptForChoice('Build a report', 'Choose the sections to include.', $choices, [int[]](2, 0)))
+        "selected:$($picked -join ',')"
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MultipleChoiceWaitsForAnAnswerFromTheWorkbench(bool empty)
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("multi-choice");
+        await using var peer = new PowerShellSession("different-session");
+        var run = await StartAsync(session, MultipleChoiceScript, timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal(HostPromptKind.MultipleChoice, prompt.Kind);
+        Assert.Equal([2, 0], prompt.DefaultChoices);
+        Assert.Null(prompt.DefaultChoice);
+        Assert.Equal(["Console summary", "XML & metadata", "Chart"], prompt.Choices.Select(choice => choice.Label));
+        Assert.Equal("Include the captured XML", prompt.Choices[1].Help);
+        Assert.Empty(run.Events.OfType<OutputReceivedEvent>());
+
+        Assert.False(peer.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice([1])));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.Choice(1)));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice([1, 1])));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice([-1, 1])));
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice([1, 3])));
+        Assert.False(session.TryReplyToHostPrompt(Guid.NewGuid(), new HostPromptResponse.MultipleChoice([1, 0])));
+        int[] answer = empty ? [] : [1, 0];
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice(answer)));
+        if (!empty) answer[0] = 99;
+        Assert.False(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice([0])));
+        Assert.Equal(prompt.Id, (await run.NextAsync<HostPromptClosedEvent>()).RequestId);
+        var summary = await run.CompleteAsync();
+        Assert.Empty(summary.Errors);
+        Assert.Equal([empty ? "selected:" : "selected:1,0"], summary.OutputObjects);
+    }
+
+    [Fact]
+    public async Task InvalidMultipleChoiceDefaultsFailWithoutOpeningAPrompt()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("invalid-multi-choice-defaults");
+        var script = MultipleChoiceScript.Replace("[int[]](2, 0)", "[int[]](2, 3)", StringComparison.Ordinal);
+        var run = await StartAsync(session, script, timeout.Token);
+        var summary = await run.CompleteAsync();
+        Assert.Contains(summary.Errors, message => message.Contains("default choices", StringComparison.Ordinal));
+        Assert.DoesNotContain(run.Events, value => value is HostPromptRequestedEvent);
+    }
+
+    [Fact]
+    public async Task CheckedInMultiChoiceDemoReturnsTheSelectedSectionsInOrder()
+    {
+        using var timeout = Deadline();
+        await using var session = new PowerShellSession("interactive-demo-multi-choice");
+        var path = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "62-Interactive-Input-Demo.ps1");
+        var demo = await File.ReadAllTextAsync(path, timeout.Token);
+        var start = demo.IndexOf("#region @9", StringComparison.Ordinal);
+        var end = demo.IndexOf("#endregion", start, StringComparison.Ordinal);
+        var run = await StartAsync(session, demo[start..end], timeout.Token);
+        var prompt = (await run.NextAsync<HostPromptRequestedEvent>()).Request;
+        Assert.Equal("Harbor report sections", prompt.Title);
+        Assert.Equal([0, 2], prompt.DefaultChoices);
+        Assert.True(session.TryReplyToHostPrompt(prompt.Id, new HostPromptResponse.MultipleChoice([3, 0])));
+        var summary = await run.CompleteAsync();
+        Assert.Empty(summary.Errors);
+        var report = Assert.IsType<System.Management.Automation.PSObject>(Assert.Single(summary.OutputObjects));
+        Assert.Equal(2, report.Properties["SectionCount"].Value);
+        Assert.Equal("Maintenance notes, Station summary", report.Properties["Sections"].Value);
+    }
+
     [Fact]
     public async Task NamedAndUnnamedReadsWaitForExactRepliesWithoutBlockingAnotherRunspace()
     {
