@@ -197,6 +197,7 @@
             </MenuItem>
             <MenuItem x:Name="RunMenu" Header="_Run" SubmenuOpened="OnRunMenuOpened">
                 <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
+                <MenuItem x:Name="CommandBuilderMenuItem" Header="Build Command..." Click="OnCommandBuilderClick"/>
                 <MenuItem x:Name="CommandHistoryMenuItem" Header="Command History..." Click="OnCommandHistoryClick"
                           IsEnabled="{Binding !!SelectedRunspace}" InputGesture="Ctrl+Alt+R"/>
                 <MenuItem x:Name="OutputHistoryMenuItem" Header="Output History..." Click="OnOutputHistoryClick"

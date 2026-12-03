@@ -120,6 +120,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceQuickOpen();
         CloseRecentWorkspace();
         CloseCommandHistory();
+        CloseCommandBuilder();
         CloseWorkspaceTextSearch();
         CloseWorkspaceReplacement();
         CloseWorkspaceProblems();
@@ -160,6 +161,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseWorkspaceQuickOpen();
         CloseRecentWorkspace();
         CloseCommandHistory();
+        CloseCommandBuilder();
         CloseWorkspaceTextSearch();
         CloseWorkspaceProblems();
         CloseWorkspaceSymbols();
@@ -230,6 +232,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedRunspace))
         {
             CloseCommandHistory();
+            CloseCommandBuilder();
             ClearQuickWatchPinReveal();
             TrackPropertiesDockRunspace(_trackedViewModel?.SelectedRunspace);
         }

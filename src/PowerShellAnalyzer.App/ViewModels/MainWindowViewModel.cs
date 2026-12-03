@@ -786,7 +786,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         CreateUntitledDocument(string.Empty);
     }
 
-    internal DocumentTabViewModel? CreateHistoryDraft(RunspaceTabViewModel runspace, string text) =>
+    internal DocumentTabViewModel? CreateUntitledDraft(RunspaceTabViewModel runspace, string text) =>
         !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) && !runspace.IsRetired && text.Length != 0
             ? CreateUntitledDocument(text) : null;
 

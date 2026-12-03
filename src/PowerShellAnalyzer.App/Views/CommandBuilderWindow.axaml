@@ -1,0 +1,88 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:models="using:PowerShellAnalyzer.Application.Models"
+        x:Class="PowerShellAnalyzer.App.Views.CommandBuilderWindow"
+        x:DataType="vm:CommandBuilderViewModel"
+        Title="Build Command" Width="660" Height="480" MinWidth="515" MinHeight="390"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="8" Margin="12">
+    <Grid ColumnDefinitions="*,Auto">
+      <TextBlock Text="Build Command" FontWeight="SemiBold" FontSize="15"/>
+      <TextBlock Grid.Column="1" Text="{Binding RunspaceName}" Foreground="#AEBBCD" FontSize="11"
+                 MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" IsEnabled="{Binding CanEdit}">
+      <TextBox x:Name="CommandNameBox" Text="{Binding CommandName, Mode=TwoWay}" MaxLength="160"
+               Classes="workbench-input" PlaceholderText="Loaded command or alias, e.g. Get-Process"
+               KeyDown="OnCommandNameKeyDown" AutomationProperties.Name="Command name"/>
+      <Button Grid.Column="1" x:Name="LoadCommandButton" Classes="workbench toolbar"
+              Content="Load Parameters" Click="OnLoadClick"/>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" IsEnabled="{Binding CanEdit}">
+      <TextBlock Text="{Binding ResolvedCommand}" Foreground="#AEBBCD" FontSize="11"
+                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding ResolvedCommand}"/>
+      <CheckBox Grid.Column="1" IsVisible="{Binding HasCommonParameters}" IsChecked="{Binding ShowCommonParameters, Mode=TwoWay}"
+                Content="Common parameters" FontSize="11" VerticalAlignment="Center"/>
+      <ComboBox x:Name="ParameterSetsBox" Grid.Column="2" ItemsSource="{Binding ParameterSets}"
+                SelectedItem="{Binding SelectedSet, Mode=TwoWay}" MinWidth="130" MaxWidth="240"
+                HorizontalContentAlignment="Stretch" IsVisible="{Binding HasSignature}" AutomationProperties.Name="Parameter set">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="models:CommandSignatureSet">
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </Grid>
+    <Border Grid.Row="3" Background="#0F141C" BorderBrush="#2A3446" BorderThickness="1" CornerRadius="4">
+      <Grid>
+        <TextBlock IsVisible="{Binding !HasSignature}" Text="Load a command to choose a parameter set and enter literal values."
+                   Foreground="#AEBBCD" TextWrapping="Wrap" Margin="10"/>
+        <TextBlock IsVisible="{Binding HasNoVisibleFields}" Text="No command-specific parameters in this set."
+                   Foreground="#AEBBCD" TextWrapping="Wrap" Margin="10" IsHitTestVisible="False"/>
+        <ScrollViewer IsVisible="{Binding HasSignature}" IsEnabled="{Binding CanEdit}" Padding="6"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding VisibleFields}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:CommandBuilderField">
+                <Grid ColumnDefinitions="38,3*,5*" ColumnSpacing="6" MinHeight="42" Margin="0,0,0,3">
+                  <CheckBox IsChecked="{Binding Included, Mode=TwoWay}" IsEnabled="{Binding IsSupported}"
+                            AutomationProperties.Name="{Binding AccessibleName}" HorizontalAlignment="Center"/>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Name}"/>
+                    <TextBlock Text="{Binding TypeLabel}" Foreground="#AEBBCD" FontSize="10" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                  <TextBox Grid.Column="2" Classes="workbench-input" Text="{Binding Value, Mode=TwoWay}"
+                           IsVisible="{Binding HasValueInput}" AcceptsReturn="{Binding IsArray}" MaxLength="4096"
+                           PlaceholderText="{Binding Placeholder}" AutomationProperties.Name="{Binding Name}"
+                           MaxHeight="90" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="2" IsVisible="{Binding IsSwitch}" Text="Include to turn on" FontSize="11"
+                             Foreground="#AEBBCD" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="2" IsVisible="{Binding IsUnsupported}" Text="Set in the editor" FontSize="11"
+                             Foreground="#AEBBCD" VerticalAlignment="Center"/>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="4" RowDefinitions="Auto,Auto" RowSpacing="3">
+      <TextBlock Text="PowerShell Preview" FontSize="11" FontWeight="SemiBold" Foreground="#AEBBCD"/>
+      <TextBox Grid.Row="1" x:Name="CommandPreview" Classes="workbench-input" Text="{Binding Preview, Mode=OneWay}"
+               PlaceholderText="Generated PowerShell appears here" FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace" FontSize="12"
+               IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="56" AutomationProperties.Name="Command preview"/>
+    </Grid>
+    <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="5">
+      <TextBlock Text="{Binding Status}" Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" x:Name="LoadCommandDraftButton" Classes="workbench toolbar" Content="Load into REPL"
+              IsEnabled="{Binding CanSubmit}" Click="OnLoadDraftClick" VerticalAlignment="Center"/>
+      <Button Grid.Column="2" x:Name="OpenCommandDraftButton" Classes="workbench toolbar" Content="Open as Script"
+              IsEnabled="{Binding CanSubmit}" Click="OnOpenScriptClick" VerticalAlignment="Center"/>
+      <Button Grid.Column="3" Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancelClick"
+              VerticalAlignment="Center"/>
+    </Grid>
+  </Grid>
+</Window>

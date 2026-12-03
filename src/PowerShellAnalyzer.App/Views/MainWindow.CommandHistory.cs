@@ -15,7 +15,7 @@ public partial class MainWindow
     private async void OnHistoryScriptBuilderClick(object? sender, RoutedEventArgs e)
     {
         if (!IsVisible || DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } owner ||
-            _commandHistoryWindow is not null || _historyScriptBuilder is not null)
+            _commandHistoryWindow is not null || _historyScriptBuilder is not null || _commandBuilderWindow is not null)
             return;
 
         var origin = FocusManager?.GetFocusedElement();
@@ -29,7 +29,7 @@ public partial class MainWindow
         _historyScriptBuilder = null;
         if (!IsOwnerCurrent())
             return;
-        var draft = text is not null ? owner.CreateHistoryDraft(runspace, text) : null;
+        var draft = text is not null ? owner.CreateUntitledDraft(runspace, text) : null;
         Dispatcher.UIThread.Post(() =>
         {
             if (_historyScriptBuilder is not null || _commandHistoryWindow is not null || !IsOwnerCurrent())
@@ -46,7 +46,7 @@ public partial class MainWindow
 
     private async Task ShowCommandHistoryAsync()
     {
-        if (!IsVisible || _historyScriptBuilder is not null ||
+        if (!IsVisible || _historyScriptBuilder is not null || _commandBuilderWindow is not null ||
             DataContext is not MainWindowViewModel { SelectedRunspace: { IsRetired: false } runspace } model)
             return;
         if (_commandHistoryWindow is { } existing)

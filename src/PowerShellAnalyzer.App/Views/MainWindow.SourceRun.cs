@@ -18,7 +18,10 @@ public partial class MainWindow
     private void OnRunMenuOpened(object? sender, RoutedEventArgs e)
     {
         if (ReferenceEquals(sender, e.Source))
+        {
             RunSelectionMenuItem.IsEnabled = DataContext is MainWindowViewModel owner && DocumentArea.CanRunActiveSelection(owner);
+            CommandBuilderMenuItem.IsEnabled = DataContext is MainWindowViewModel model && CanBuildCommand(model.SelectedRunspace);
+        }
     }
 
     private async void OnRunSelectionClick(object? sender, RoutedEventArgs e)
