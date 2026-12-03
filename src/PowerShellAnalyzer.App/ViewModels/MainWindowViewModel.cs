@@ -1944,6 +1944,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionStartedEvent started:
+                runspace.HasFinishedResults = false;
+                runspace.ResultsOutputIncomplete = true;
                 runspace.SetInspectorSelectionLock(false);
                 runspace.PendingHostPrompt = null;
                 runspace.StatusText = $"Started {started.CommandText}.";
@@ -2054,6 +2056,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 break;
 
             case ExecutionCompletedEvent completed:
+                runspace.HasFinishedResults = !runspace.IsStartingProfile;
+                runspace.ResultsOutputIncomplete = completed.Summary.WasStopped || completed.Summary.Errors.Count != 0 ||
+                    completed.Summary.DebugSourceError is not null;
                 runspace.RecordOutputHistory(completed);
                 FinishDocumentPreviewStream(runspace);
                 runspace.PendingHostPrompt = null;
@@ -2909,6 +2914,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OnPropertyChanged(nameof(CanUseResultsLayout));
         SaveResultsSnapshotCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanSearchStoredResults));
+        OnPropertyChanged(nameof(CanCompareCurrentResults));
         OpenSelectedProviderItemCommand.NotifyCanExecuteChanged();
         ReloadSelectedProviderCommand.NotifyCanExecuteChanged();
         SetSelectedProviderLocationCommand.NotifyCanExecuteChanged();

@@ -14,10 +14,12 @@ public sealed partial class MainWindowViewModel
     public IAsyncRelayCommand SaveResultsSnapshotCommand { get; }
 
     public bool CanSearchStoredResults => SelectedRunspace is { } runspace && CanCaptureResultsSnapshot(runspace);
+    public bool CanCompareCurrentResults => SelectedRunspace is { } runspace && CanCaptureResultsSnapshot(runspace, allowEmpty: true);
 
-    private bool CanCaptureResultsSnapshot(RunspaceTabViewModel runspace) => !_isDisposing &&
+    private bool CanCaptureResultsSnapshot(RunspaceTabViewModel runspace, bool allowEmpty = false) => !_isDisposing &&
         ReferenceEquals(SelectedRunspace, runspace) &&
-        runspace is { IsBusy: false, IsDebuggerStopped: false, IsRetired: false, ResultRows.Count: > 0 };
+        runspace is { IsBusy: false, IsDebuggerStopped: false, IsRetired: false } &&
+        (runspace.ResultRows.Count > 0 || allowEmpty && runspace.HasFinishedResults);
 
     private bool CanSaveResultsSnapshot() => ResultsExportInteraction is not null && CanSearchStoredResults;
 
@@ -37,7 +39,8 @@ public sealed partial class MainWindowViewModel
             await _resultsSnapshotStore.WriteNewAsync(path, snapshot, requestToken);
             if (IsCurrent())
             {
-                var partial = snapshot.HasOmissions ? " Some data could not be captured." : "";
+                var partial = (snapshot.OutputIncomplete ? " The pipeline stopped or reported errors." : "") +
+                    (snapshot.HasOmissions ? " Some data could not be captured." : "");
                 StatusText = $"Saved {snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} outputs to {Path.GetFileName(path)}.{partial}";
             }
 
@@ -48,25 +51,36 @@ public sealed partial class MainWindowViewModel
         });
     }
 
-    internal async Task<ResultSnapshot?> CaptureStoredResultsAsync(RunspaceTabViewModel runspace, CancellationToken token)
+    internal async Task<ResultSnapshot?> CaptureStoredResultsAsync(RunspaceTabViewModel runspace, CancellationToken token,
+        bool allowEmpty = false)
     {
         ResultSnapshot? result = null;
         await WithCapturedResultsAsync(runspace, (snapshot, _, _) =>
         {
             result = snapshot;
             return Task.CompletedTask;
-        }, token);
+        }, token, allowEmpty: allowEmpty);
         return result;
     }
 
-    private async Task WithCapturedResultsAsync(RunspaceTabViewModel runspace,
-        Func<ResultSnapshot, Func<bool>, CancellationToken, Task> useSnapshot, CancellationToken token, Action<Exception>? onError = null)
+    internal async Task<LiveResultsComparisonCapture?> CaptureLiveResultsForComparisonAsync(CancellationToken token)
     {
-        if (!CanCaptureResultsSnapshot(runspace)) return;
+        if (SelectedRunspace is not { } runspace || !CanCaptureResultsSnapshot(runspace, allowEmpty: true)) return null;
+        var name = runspace.Name;
+        var snapshot = await CaptureStoredResultsAsync(runspace, token, allowEmpty: true);
+        return snapshot is null ? null : new(name, snapshot);
+    }
+
+    private async Task WithCapturedResultsAsync(RunspaceTabViewModel runspace,
+        Func<ResultSnapshot, Func<bool>, CancellationToken, Task> useSnapshot, CancellationToken token,
+        Action<Exception>? onError = null, bool allowEmpty = false)
+    {
+        if (!CanCaptureResultsSnapshot(runspace, allowEmpty)) return;
 
         var history = runspace.ResultHistory;
         var execution = runspace.LatestExecutionRequestId;
         var total = runspace.ResultRows.Count;
+        var outputIncomplete = runspace.ResultsOutputIncomplete;
         var outputs = runspace.ResultRows.Take(ResultSnapshot.MaxRoots).ToArray();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(history.Token, token);
         PropertyChanged += OnOwnerChanged;
@@ -78,7 +92,7 @@ public sealed partial class MainWindowViewModel
             if (IsCurrent())
             {
                 if (snapshot is null) StatusText = "The runspace changed before stored results could be captured. Try again when idle.";
-                else await useSnapshot(snapshot, IsCurrent, request.Token);
+                else await useSnapshot(snapshot with { OutputIncomplete = outputIncomplete }, IsCurrent, request.Token);
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -93,7 +107,7 @@ public sealed partial class MainWindowViewModel
             runspace.ResultRows.CollectionChanged -= OnResultsChanged;
         }
 
-        bool IsCurrent() => !request.IsCancellationRequested && CanCaptureResultsSnapshot(runspace) &&
+        bool IsCurrent() => !request.IsCancellationRequested && CanCaptureResultsSnapshot(runspace, allowEmpty) &&
             ReferenceEquals(runspace.ResultHistory, history) && runspace.LatestExecutionRequestId == execution;
 
         void OnOwnerChanged(object? sender, PropertyChangedEventArgs args)
@@ -103,9 +117,11 @@ public sealed partial class MainWindowViewModel
         }
         void OnRunspaceChanged(object? sender, PropertyChangedEventArgs args)
         {
-            if (!CanCaptureResultsSnapshot(runspace) || !ReferenceEquals(runspace.ResultHistory, history) || runspace.LatestExecutionRequestId != execution)
+            if (!CanCaptureResultsSnapshot(runspace, allowEmpty) || !ReferenceEquals(runspace.ResultHistory, history) || runspace.LatestExecutionRequestId != execution)
                 request.Cancel();
         }
         void OnResultsChanged(object? sender, NotifyCollectionChangedEventArgs args) => request.Cancel();
     }
 }
+
+internal sealed record LiveResultsComparisonCapture(string RunspaceName, ResultSnapshot Snapshot);

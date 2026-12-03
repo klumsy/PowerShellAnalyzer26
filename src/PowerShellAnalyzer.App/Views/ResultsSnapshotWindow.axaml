@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         x:Class="PowerShellAnalyzer.App.Views.ResultsSnapshotWindow"
         Title="Results Snapshot" Width="800" Height="465" MinWidth="485" MinHeight="330"
         WindowStartupLocation="CenterOwner">
@@ -19,6 +20,12 @@
         <Button x:Name="SnapshotCompare" Content="Compare With..." Classes="workbench toolbar"
                 AutomationProperties.Name="Compare with another results snapshot"
                 IsVisible="False" IsEnabled="False" Click="OnCompareClick"/>
+        <Button x:Name="SnapshotCompareLive" x:DataType="vm:MainWindowViewModel"
+                Content="Compare Current" Classes="workbench toolbar" IsVisible="False"
+                IsEnabled="{Binding CanCompareCurrentResults, FallbackValue=False}"
+                AutomationProperties.Name="Compare with the selected runspace's current results"
+                ToolTip.Tip="Use this snapshot as a baseline for the selected idle runspace. This does not run PowerShell."
+                Click="OnCompareLiveClick"/>
         <Button Content="Close" Classes="workbench toolbar" Click="OnCloseClick"/>
       </StackPanel>
     </Grid>

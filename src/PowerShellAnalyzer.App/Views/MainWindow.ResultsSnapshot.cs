@@ -55,7 +55,13 @@ public partial class MainWindow
             ? PickWorkspacePathAsync(owner, () => _workspacePicker.PickResultsSnapshotPathAsync(this, suggestedName))
             : Task.FromResult<string?>(null);
 
-    private async void OnOpenResultsSnapshotClick(object? sender, RoutedEventArgs e)
+    private async void OnOpenResultsSnapshotClick(object? sender, RoutedEventArgs e) =>
+        await OpenSavedResultsAsync(compareWithCurrent: false);
+
+    private async void OnCompareSavedBaselineClick(object? sender, RoutedEventArgs e) =>
+        await OpenSavedResultsAsync(compareWithCurrent: true);
+
+    private async Task OpenSavedResultsAsync(bool compareWithCurrent)
     {
         if (DataContext is not MainWindowViewModel owner || !IsVisible || _resultsSnapshotOpen is not null)
             return;
@@ -66,19 +72,27 @@ public partial class MainWindow
         DataContextChanged += Retire;
         try
         {
+            // Freeze this run before the picker opens. A later command must never supply a
+            // different set of results to a comparison already requested by the user.
+            var current = compareWithCurrent ? await owner.CaptureLiveResultsForComparisonAsync(request.Token) : null;
+            if (!IsCurrent() || compareWithCurrent && current is null) return;
             var path = await PickWorkspacePathAsync(owner, () => _workspacePicker.PickResultsSnapshotPathAsync(this, null));
             if (path is null || !IsCurrent())
                 return;
             var snapshot = await owner.ReadResultsSnapshotAsync(path, request.Token);
-            if (IsCurrent())
-                new ResultsSnapshotWindow(path, snapshot, _workspacePicker, owner.ReadResultsSnapshotAsync).Show(this);
+            if (!IsCurrent()) return;
+            if (current is not null)
+                OutputHistoryComparisonWindow.ShowLiveComparison(this, path, snapshot, current);
+            else
+                new ResultsSnapshotWindow(path, snapshot, _workspacePicker, owner.ReadResultsSnapshotAsync, owner).Show(this);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException
             or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             if (IsCurrent())
-                owner.StatusText = $"Could not open results snapshot. {error.Message}";
+                owner.StatusText = compareWithCurrent ? $"Could not compare results with the saved baseline. {error.Message}"
+                    : $"Could not open results snapshot. {error.Message}";
         }
         finally
         {

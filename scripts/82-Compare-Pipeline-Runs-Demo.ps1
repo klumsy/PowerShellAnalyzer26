@@ -2,9 +2,10 @@
 # Open Run > Output History > Compare Runs. Change Match by to StationId.
 # Harbor moved but did not change. Ridge changed, Orchard is new, and Dunes is gone.
 #
-# For an offline comparison, run @3 and save a Results Snapshot from File.
-# Run @4 and save another. Open the first snapshot, click Compare With,
-# choose the second file, and match by StationId. Inspect Ridge's samples.
+# For a saved baseline, run @3 and choose File > Save Results Snapshot.
+# Run @4, then choose File > Compare Results with Saved Baseline and pick
+# the @3 file. Match by StationId and inspect Ridge's samples. You can also
+# open the baseline and choose Compare Current. Neither path needs a second file.
 
 #region @1 Baseline sensor inventory
 [pscustomobject]@{ StationId = 'Ridge';   Reading = 42; Status = 'Ready';   Area = 'North' }

@@ -108,12 +108,20 @@ public sealed class ResultsSnapshotTests
             var reopened = await store.ReadAsync(path, Token);
             Assert.Equal(original.CapturedAt, reopened.CapturedAt);
             Assert.False(reopened.HasOmissions);
+            Assert.False(reopened.OutputIncomplete);
             Assert.Equal("North Ridge", Assert.Single(reopened.Roots).Children[0].Text);
             Assert.Equal(["true", "false"], reopened.Roots[0].Children[1].Children.Select(child => child.Text));
             var bytes = await File.ReadAllBytesAsync(path, Token);
             await Assert.ThrowsAsync<IOException>(() => store.WriteNewAsync(path, original, Token));
             Assert.Equal(bytes, await File.ReadAllBytesAsync(path, Token));
             Assert.Single(folder.EnumerateFileSystemInfos());
+
+            var incompletePath = Path.Combine(folder.FullName, "stopped.psa-results.json");
+            await store.WriteNewAsync(incompletePath, original with { OutputIncomplete = true }, Token);
+            var incomplete = await store.ReadAsync(incompletePath, Token);
+            Assert.True(incomplete.OutputIncomplete);
+            Assert.False(incomplete.HasOmissions);
+            Assert.Equal(original.OutputCount, incomplete.Roots.Count);
         }
         finally { folder.Delete(recursive: true); }
     }

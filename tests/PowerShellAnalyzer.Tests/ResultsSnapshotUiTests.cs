@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Infrastructure;
 using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
@@ -302,6 +303,220 @@ public sealed class ResultsSnapshotUiTests
             }
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ComparesWithASavedBaselineUsingTheExactRunCapturedBeforeThePicker()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("psa-results-live-compare-");
+        try
+        {
+            var baselinePath = Path.Combine(folder.FullName, "harbor-baseline.psa-results.json");
+            var choice = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var openRequested = false;
+            var picker = new SnapshotPicker
+            {
+                SelectSave = () => Task.FromResult<string?>(baselinePath),
+                SelectOpen = _ =>
+                {
+                    openRequested = true;
+                    return choice.Task;
+                }
+            };
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            var runspace = Assert.Single(vm.Runspaces);
+            var action = window.FindControl<MenuItem>("CompareSavedBaselineMenuItem")!;
+            Assert.False(action.IsEnabled);
+            await SubmitAsync(vm, """
+                [pscustomobject]@{ StationId = 'North Beacon'; Survey = [ordered]@{ Samples = @(17, 24); State = 'Scheduled' } }
+                [pscustomobject]@{ StationId = 'Harbor Light'; Survey = [ordered]@{ Samples = @(20); State = 'Ready' } }
+                [pscustomobject]@{ StationId = 'West Pier'; Survey = [ordered]@{ Samples = @(7); State = 'Closed' } }
+                """);
+            await vm.SaveResultsSnapshotCommand.ExecuteAsync(null);
+            var baselineBytes = await File.ReadAllBytesAsync(baselinePath, token);
+
+            await SubmitAsync(vm, """
+                [pscustomobject]@{ StationId = 'Harbor Light'; Survey = [ordered]@{ Samples = @(20); State = 'Ready' } }
+                [pscustomobject]@{ StationId = 'North Beacon'; Survey = [ordered]@{ Samples = @(17, 31); State = 'Ready' } }
+                [pscustomobject]@{ StationId = 'Orchard Buoy'; Survey = [ordered]@{ Samples = @(9); State = 'New' } }
+                """);
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+            await UiTestHost.WaitForAsync(() => action.IsEnabled);
+            action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await UiTestHost.WaitForAsync(() => openRequested);
+            var chosenRun = runspace.LatestExecutionRequestId;
+
+            await SubmitAsync(vm, "'The REPL can keep working'");
+            var laterRun = runspace.LatestExecutionRequestId;
+            Assert.NotEqual(chosenRun, laterRun);
+            runspace.CommandText = "# unsent draft";
+            choice.SetResult(baselinePath);
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<OutputHistoryComparisonWindow>().Any(item => item.IsVisible));
+            var comparison = Assert.Single(window.OwnedWindows.OfType<OutputHistoryComparisonWindow>());
+            var view = Assert.IsType<OutputHistoryComparisonViewModel>(comparison.DataContext);
+            await UiTestHost.WaitForAsync(() => view.CanChooseMatch);
+            comparison.FindControl<ComboBox>("CompareMatchPicker")!.SelectedItem =
+                Assert.Single(view.MatchChoices, option => option.PropertyName == "StationId");
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.IsAdded && row.Identity == "Orchard Buoy  [String]"));
+            Assert.Equal("Compare Results with Saved Baseline", comparison.Title);
+            Assert.Equal(Path.GetFileName(baselinePath), view.Baseline!.Label);
+            Assert.Equal($"Captured: {runspace.Name}", view.Current!.Label);
+            var beacon = Assert.Single(view.Rows, row => row.IsChanged);
+            comparison.FindControl<DataGrid>("CompareRows")!.SelectedItem = beacon;
+            await UiTestHost.WaitForAsync(() => view.SelectedFields.Any(field => field.Name == "$.Survey[\"Samples\"][1]"));
+            Assert.Equal(("#1", "#2"), (beacon.BeforeRow, beacon.AfterRow));
+            Assert.Contains(view.SelectedFields, field => field.BeforeText == "24" && field.AfterText == "31");
+            Assert.Single(view.Rows, row => row.IsRemoved && row.Identity == "West Pier  [String]");
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(comparison, "results-live-saved-baseline.png", shell.ContentRoot)));
+
+            Assert.Equal(baselineBytes, await File.ReadAllBytesAsync(baselinePath, token));
+            Assert.Single(folder.EnumerateFiles());
+            Assert.Equal(laterRun, runspace.LatestExecutionRequestId);
+            Assert.Single(runspace.ResultRows);
+            Assert.Equal("# unsent draft", runspace.CommandText);
+            comparison.Close();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SavedViewerDoesNotReportUnobservedRowsAsRemovedAfterAnErrorOrStop(bool stopAtPrompt)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("psa-results-live-incomplete-");
+        try
+        {
+            var baselinePath = Path.Combine(folder.FullName, "baseline.psa-results.json");
+            var partialPath = Path.Combine(folder.FullName, "partial.psa-results.json");
+            var savePath = baselinePath;
+            var openCount = 0;
+            var picker = new SnapshotPicker
+            {
+                SelectSave = () => Task.FromResult<string?>(savePath),
+                SelectOpen = _ =>
+                {
+                    openCount++;
+                    return Task.FromResult<string?>(baselinePath);
+                }
+            };
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            var first = Assert.Single(vm.Runspaces);
+            await SubmitAsync(vm, """
+                [pscustomobject]@{ StationId = 'Ridge'; Reading = 18 }
+                [pscustomobject]@{ StationId = 'Harbor'; Reading = 20 }
+                """);
+            await vm.SaveResultsSnapshotCommand.ExecuteAsync(null);
+
+            window.FindControl<MenuItem>("OpenResultsSnapshotMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultsSnapshotWindow>().Any(item => item.IsVisible));
+            var baseline = Assert.Single(window.OwnedWindows.OfType<ResultsSnapshotWindow>());
+            var live = baseline.FindControl<Button>("SnapshotCompareLive")!;
+            Assert.True(live.IsVisible);
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            var active = vm.SelectedRunspace!;
+            Assert.NotSame(first, active);
+            await UiTestHost.WaitForAsync(() => !live.IsEnabled);
+
+            const string row = "[pscustomobject]@{ StationId = 'Ridge'; Reading = 31 }";
+            if (stopAtPrompt)
+            {
+                active.CommandText = row + "\n$null = Read-Host 'Verify the remaining station'";
+                var running = vm.RunCommandCommand.ExecuteAsync(null);
+                await UiTestHost.WaitForAsync(() => active.PendingHostPrompt is not null && active.ResultRows.Count == 1);
+                Assert.False(live.IsEnabled);
+                await vm.StopCommand.ExecuteAsync(null);
+                await running;
+            }
+            else
+                await SubmitAsync(vm, row + "\nthrow 'The survey ended before checking Harbor'");
+            await UiTestHost.WaitForAsync(() => live.IsEnabled && live.Bounds.Width > 0);
+            var execution = active.LatestExecutionRequestId;
+            savePath = partialPath;
+            await vm.SaveResultsSnapshotCommand.ExecuteAsync(null);
+            var saved = await new JsonResultsSnapshotStore().ReadAsync(partialPath, token);
+            Assert.True(saved.OutputIncomplete);
+            Assert.False(saved.HasOmissions);
+
+            Click(live);
+            await UiTestHost.WaitForAsync(() => baseline.OwnedWindows.OfType<OutputHistoryComparisonWindow>().Any(item => item.IsVisible));
+            var comparison = Assert.Single(baseline.OwnedWindows.OfType<OutputHistoryComparisonWindow>());
+            var view = Assert.IsType<OutputHistoryComparisonViewModel>(comparison.DataContext);
+            await UiTestHost.WaitForAsync(() => view.CanChooseMatch);
+            comparison.FindControl<ComboBox>("CompareMatchPicker")!.SelectedItem =
+                Assert.Single(view.MatchChoices, option => option.PropertyName == "StationId");
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Harbor  [String]"));
+            Assert.Equal($"Captured: {active.Name}", view.Current!.Label);
+            Assert.Contains("Incomplete pipeline", view.Coverage);
+            Assert.Single(view.Rows, row => row.IsUnavailable && row.Identity == "Harbor  [String]");
+            Assert.Single(view.Rows, row => row.IsChanged && row.Identity == "Ridge  [String]");
+            Assert.DoesNotContain(view.Rows, row => row.IsRemoved);
+            Assert.Equal(1, openCount);
+            Assert.Equal(execution, active.LatestExecutionRequestId);
+            Assert.Equal(2, first.ResultRows.Count);
+            comparison.Close();
+            baseline.Close();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyRunCanCompareAndOnlySuccessfulCompletionProvesRemoval(bool stopBeforeOutput)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("psa-results-live-empty-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "stations.psa-results.json");
+            var picker = new SnapshotPicker { OpenPath = path, SelectSave = () => Task.FromResult<string?>(path) };
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            await SubmitAsync(vm, "[pscustomobject]@{ StationId = 'Ridge'; Reading = 18 }");
+            await vm.SaveResultsSnapshotCommand.ExecuteAsync(null);
+
+            var runspace = vm.SelectedRunspace!;
+            runspace.CommandText = stopBeforeOutput ? "$null = Read-Host 'Start survey'" : "1..10 | Where-Object { $false }";
+            var running = vm.RunCommandCommand.ExecuteAsync(null);
+            if (stopBeforeOutput)
+            {
+                await UiTestHost.WaitForAsync(() => runspace.PendingHostPrompt is not null);
+                await vm.StopCommand.ExecuteAsync(null);
+            }
+            await running;
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 0 && vm.CanCompareCurrentResults);
+            Assert.False(vm.CanSearchStoredResults);
+            Assert.False(vm.SaveResultsSnapshotCommand.CanExecute(null));
+
+            var entry = window.FindControl<MenuItem>("CompareSavedBaselineMenuItem")!;
+            Assert.True(entry.IsEnabled);
+            entry.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<OutputHistoryComparisonWindow>().Any(item => item.IsVisible));
+            var comparison = Assert.Single(window.OwnedWindows.OfType<OutputHistoryComparisonWindow>());
+            var view = Assert.IsType<OutputHistoryComparisonViewModel>(comparison.DataContext);
+            await UiTestHost.WaitForAsync(() => view.CanChooseMatch);
+            comparison.FindControl<ComboBox>("CompareMatchPicker")!.SelectedItem =
+                Assert.Single(view.MatchChoices, option => option.PropertyName == "StationId");
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Ridge  [String]"));
+            var missing = Assert.Single(view.Rows);
+            Assert.Equal(!stopBeforeOutput, missing.IsRemoved);
+            Assert.Equal(stopBeforeOutput, missing.IsUnavailable);
+            comparison.Close();
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private static async Task SubmitAsync(MainWindowViewModel vm, string source)
+    {
+        var runspace = vm.SelectedRunspace!;
+        runspace.CommandText = source;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && vm.CanSearchStoredResults);
     }
 
     [AvaloniaFact]

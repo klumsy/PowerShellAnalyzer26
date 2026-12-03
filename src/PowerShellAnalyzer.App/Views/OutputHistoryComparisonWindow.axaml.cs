@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -27,4 +28,13 @@ public partial class OutputHistoryComparisonWindow : Window
 
     private void OnSwapClick(object? sender, RoutedEventArgs e) => (DataContext as OutputHistoryComparisonViewModel)?.Swap();
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    internal static void ShowLiveComparison(Window owner, string baselineFile, ResultSnapshot baseline,
+        LiveResultsComparisonCapture current)
+    {
+        var comparison = new OutputHistoryComparisonViewModel(baselineFile, baseline, current);
+        var window = new OutputHistoryComparisonWindow { DataContext = comparison };
+        window.Closed += (_, _) => comparison.Dispose();
+        window.Show(owner);
+    }
 }

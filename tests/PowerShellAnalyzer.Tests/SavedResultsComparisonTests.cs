@@ -74,6 +74,27 @@ public sealed class SavedResultsComparisonTests
         Assert.DoesNotContain(reordered.SelectMany(row => row.Fields), field => field.Difference == Status.Removed);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Station")]
+    public void IncompletePipelinesHaveUnprovenMissingRowsButCanCompareCapturedValues(string? key)
+    {
+        var before = Capture(Record("Ridge", Number("Reading", "18")), Record("Harbor"));
+        var after = Capture(Record("Ridge", Number("Reading", "24"))) with { OutputIncomplete = true };
+        Assert.False(after.HasOmissions);
+        Assert.Equal(after.OutputCount, after.Roots.Count);
+
+        var rows = SavedResultsComparison.Compare(before, after, key, Token);
+        Assert.Contains(Assert.Single(rows, row => row.IsChanged).Fields, field => field.Name == "$.Reading" &&
+            field.BeforeText == "18" && field.AfterText == "24");
+        Assert.Single(rows, row => row.IsUnavailable);
+        Assert.DoesNotContain(rows, row => row.IsRemoved);
+
+        var reverse = SavedResultsComparison.Compare(after, before, key, Token);
+        Assert.Single(reverse, row => row.IsUnavailable);
+        Assert.DoesNotContain(reverse, row => row.IsAdded);
+    }
+
     [Fact]
     public void DuplicateKeysAndUnknownDictionaryEntriesAreNotPaired()
     {

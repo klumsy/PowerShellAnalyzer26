@@ -9,8 +9,13 @@ public static class SavedResultsComparison
     private const int PathLimit = 512;
     private static readonly StringComparer RecordNames = StringComparer.OrdinalIgnoreCase;
 
-    public static IReadOnlyList<string> MatchKeys(ResultSnapshot baseline, ResultSnapshot current) =>
-        Keys(current).Intersect(Keys(baseline), RecordNames).Order(RecordNames).ToArray();
+    public static IReadOnlyList<string> MatchKeys(ResultSnapshot baseline, ResultSnapshot current)
+    {
+        var left = Keys(baseline);
+        var right = Keys(current);
+        var keys = baseline.Roots.Count == 0 ? right : current.Roots.Count == 0 ? left : right.Intersect(left, RecordNames);
+        return keys.Distinct(RecordNames).Order(RecordNames).ToArray();
+    }
 
     public static IReadOnlyList<ComparedOutputRow> Compare(ResultSnapshot baseline, ResultSnapshot current, string? key,
         CancellationToken token)
@@ -18,7 +23,8 @@ public static class SavedResultsComparison
         token.ThrowIfCancellationRequested();
         var before = Rows(baseline);
         var after = Rows(current);
-        return PairRows(before, after, before.Length == baseline.OutputCount, after.Length == current.OutputCount, key,
+        return PairRows(before, after, !baseline.OutputIncomplete && before.Length == baseline.OutputCount,
+            !current.OutputIncomplete && after.Length == current.OutputCount, key,
             row => row.Number, ReadKey, CompareRow, token);
     }
 
@@ -50,7 +56,7 @@ public static class SavedResultsComparison
         var newRow = after is null ? "" : $"#{after.Number}";
         if (before is null && !knowsBefore || after is null && !knowsAfter)
             return new(identity, Status.Unavailable, oldRow, newRow,
-                "The other snapshot has missing rows or unavailable keys; absence is not proven.", []);
+                "The other capture is incomplete or has unavailable keys; absence is not proven.", []);
 
         CompareNode("$", before?.Node, after?.Node, before?.Partial == true, after?.Partial == true,
             knowsBefore: true, knowsAfter: true, fields, token);

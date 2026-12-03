@@ -20,6 +20,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
     private string _summary = "";
     private string _coverage = "";
     private readonly bool _savedSnapshots;
+    private readonly bool _includesLiveCapture;
 
     internal OutputHistoryComparisonViewModel(IReadOnlyList<RecordedPipelineOutput> runs, RecordedPipelineOutput? selected)
     {
@@ -30,16 +31,24 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
     }
 
     internal OutputHistoryComparisonViewModel(string baselineFile, ResultSnapshot baseline, string currentFile, ResultSnapshot current)
+        : this(new RunChoice(baselineFile, baseline), new RunChoice(currentFile, current), includesLiveCapture: false) { }
+
+    internal OutputHistoryComparisonViewModel(string baselineFile, ResultSnapshot baseline, LiveResultsComparisonCapture current)
+        : this(new RunChoice(baselineFile, baseline), new RunChoice(current), includesLiveCapture: true) { }
+
+    private OutputHistoryComparisonViewModel(RunChoice baseline, RunChoice current, bool includesLiveCapture)
     {
         _savedSnapshots = true;
-        _baseline = new RunChoice(baselineFile, baseline);
-        _current = new RunChoice(currentFile, current);
+        _includesLiveCapture = includesLiveCapture;
+        _baseline = baseline;
+        _current = current;
         Runs = [_baseline, _current];
     }
 
-    public string Title => _savedSnapshots ? "Compare Results Snapshots" : "Compare Pipeline Runs";
-    public string BaselinePickerName => _savedSnapshots ? "Baseline results snapshot" : "Baseline recorded run";
-    public string CurrentPickerName => _savedSnapshots ? "Current results snapshot" : "Current recorded run";
+    public string Title => _includesLiveCapture ? "Compare Results with Saved Baseline" :
+        _savedSnapshots ? "Compare Results Snapshots" : "Compare Pipeline Runs";
+    public string BaselinePickerName => _savedSnapshots ? "Baseline results capture" : "Baseline recorded run";
+    public string CurrentPickerName => _savedSnapshots ? "Current results capture" : "Current recorded run";
     private string ChooseMessage => _savedSnapshots ? "Choose two different snapshots." : "Choose two different runs.";
     public IReadOnlyList<RunChoice> Runs { get; }
     public IReadOnlyList<MatchChoice> MatchChoices => _choices;
@@ -140,9 +149,11 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
                 if (baseline.Snapshot is { } old && current.Snapshot is { } next)
                 {
                     var (options, choice) = Choose(SavedResultsComparison.MatchKeys(old, next));
-                    var coverage = old.HasOmissions || next.HasOmissions
-                        ? "Partial snapshot: clipped and unavailable values are not compared. Missing nested data does not prove addition or removal."
-                        : "Saved data only. Records match by property name; dictionary keys use stored type and spelling; sequences use position.";
+                    var coverage = old.OutputIncomplete || next.OutputIncomplete
+                        ? "Incomplete pipeline. Unobserved rows do not prove addition or removal. Only captured values are compared."
+                        : old.HasOmissions || next.HasOmissions
+                            ? "Partial snapshot: clipped and unavailable values are not compared. Missing nested data does not prove addition or removal."
+                            : "Captured data only. Records match by property name; dictionary keys use stored type and spelling; sequences use position.";
                     return (choices: options, match: choice, rows: SavedResultsComparison.Compare(old, next, choice.PropertyName, token), coverage);
                 }
 
@@ -242,6 +253,13 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
             Snapshot = snapshot;
             Label = Path.GetFileName(path);
             Description = $"{path}\n{snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} saved rows  /  {snapshot.CapturedAt.ToLocalTime():g}";
+        }
+
+        internal RunChoice(LiveResultsComparisonCapture capture)
+        {
+            Snapshot = capture.Snapshot;
+            Label = $"Captured: {capture.RunspaceName}";
+            Description = $"{Snapshot.Roots.Count:N0} of {Snapshot.OutputCount:N0} rows captured from {capture.RunspaceName}  /  {Snapshot.CapturedAt.ToLocalTime():g}";
         }
 
         public RecordedPipelineOutput? Run { get; }

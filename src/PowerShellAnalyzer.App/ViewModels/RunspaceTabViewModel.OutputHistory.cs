@@ -9,6 +9,8 @@ public sealed partial class RunspaceTabViewModel
     private long _nextOutputHistoryNumber;
 
     public bool HasOutputHistory => _outputHistory.Count > 0;
+    internal bool HasFinishedResults { get; set; }
+    internal bool ResultsOutputIncomplete { get; set; }
     internal object OutputHistoryLifetime { get; private set; } = new();
 
     internal RecordedPipelineOutput[] CaptureOutputHistory() => [.. _outputHistory];

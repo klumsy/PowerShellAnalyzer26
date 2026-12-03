@@ -118,6 +118,7 @@ public partial class MainWindow
         Add(SummarizeGroupedResultsMenuItem, "Results", "summary count statistics");
         Add(SaveResultsSnapshotMenuItem, "Results", "export captured objects json");
         Add(OpenResultsSnapshotMenuItem, "Results", "import captured objects json");
+        Add(CompareSavedBaselineMenuItem, "Results", "diff current live results snapshot");
         Add(ToggleSidebarMenuItem, "View", "show hide file explorer");
         Add(ToggleInspectorMenuItem, "View", "show hide properties grid");
         Add(EditorAppearanceMenuItem, "View", "editor settings font size syntax highlighting colors word wrap line numbers");

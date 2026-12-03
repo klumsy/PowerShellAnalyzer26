@@ -18,6 +18,7 @@ public partial class ResultsSnapshotWindow : Window
     private readonly Func<string, CancellationToken, Task<ResultSnapshot>>? _readSnapshot;
     private readonly ResultSnapshot? _baseline;
     private readonly string? _path;
+    private readonly MainWindowViewModel? _liveResultsOwner;
 
     public ResultsSnapshotWindow()
     {
@@ -26,17 +27,20 @@ public partial class ResultsSnapshotWindow : Window
     }
 
     internal ResultsSnapshotWindow(string path, ResultSnapshot snapshot, IWorkspacePathPicker picker,
-        Func<string, CancellationToken, Task<ResultSnapshot>> readSnapshot) : this()
+        Func<string, CancellationToken, Task<ResultSnapshot>> readSnapshot, MainWindowViewModel? liveResultsOwner = null) : this()
     {
         _baseline = snapshot;
         _path = path;
         _picker = picker;
         _readSnapshot = readSnapshot;
+        _liveResultsOwner = liveResultsOwner;
         Closed += (_, _) => _comparisonRequest?.Cancel();
         SnapshotTitle.Text = Path.GetFileName(path);
         SnapshotSummary.Text = DescribeSnapshot(snapshot);
         SnapshotCompare.IsVisible = true;
         SnapshotCompare.IsEnabled = true;
+        SnapshotCompareLive.DataContext = liveResultsOwner;
+        SnapshotCompareLive.IsVisible = liveResultsOwner is not null;
         BindSnapshot(snapshot);
     }
 
@@ -86,7 +90,10 @@ public partial class ResultsSnapshotWindow : Window
         _searchableSnapshot = searchable ? snapshot : null;
         SnapshotFind.IsVisible = searchable;
         SnapshotCopyPath.IsVisible = searchable;
-        SnapshotNotice.IsVisible = snapshot.HasOmissions;
+        SnapshotNotice.IsVisible = snapshot.HasOmissions || snapshot.OutputIncomplete;
+        if (snapshot.OutputIncomplete)
+            SnapshotNotice.Text = "The pipeline stopped or reported errors. Only observed results are shown." +
+                (snapshot.HasOmissions ? " Some captured values are also unavailable." : "");
         var source = new HierarchicalTreeDataGridSource<ResultSnapshotNode>(snapshot.Roots);
         source.Columns.Add(new HierarchicalExpanderColumn<ResultSnapshotNode>(
             Column("Index / key / property", row => row.Name, 1.15, 135), row => row.Children));
@@ -117,8 +124,41 @@ public partial class ResultsSnapshotWindow : Window
 
     private async void OnCompareClick(object? sender, RoutedEventArgs e)
     {
-        if (!IsVisible || _comparisonRequest is not null || _picker is null || _readSnapshot is null || _baseline is null || _path is null)
+        if (_picker is null || _readSnapshot is null || _baseline is null || _path is null)
             return;
+        await RunComparisonAsync(async (token, isCurrent) =>
+        {
+            var candidate = await _picker.PickResultsSnapshotPathAsync(this, null);
+            if (candidate is null || !isCurrent()) return;
+            var snapshot = await _readSnapshot(candidate, token);
+            if (!isCurrent()) return;
+
+            using var comparison = new OutputHistoryComparisonViewModel(_path, _baseline, candidate, snapshot);
+            await new OutputHistoryComparisonWindow { DataContext = comparison }.ShowDialog(this);
+        }, SnapshotCompare);
+    }
+
+    private async void OnCompareLiveClick(object? sender, RoutedEventArgs e)
+    {
+        if (_liveResultsOwner is not { CanCompareCurrentResults: true } owner || _baseline is null || _path is null)
+            return;
+        await RunComparisonAsync(async (token, isCurrent) =>
+        {
+            var current = await owner.CaptureLiveResultsForComparisonAsync(token);
+            if (!isCurrent()) return;
+            if (current is null)
+            {
+                SnapshotCompareNotice.Text = "The runspace changed before capture. Select an idle runspace with results and try again.";
+                SnapshotCompareNotice.IsVisible = true;
+                return;
+            }
+            OutputHistoryComparisonWindow.ShowLiveComparison(this, _path, _baseline, current);
+        }, SnapshotCompareLive);
+    }
+
+    private async Task RunComparisonAsync(Func<CancellationToken, Func<bool>, Task> compare, Button initiatingButton)
+    {
+        if (!IsVisible || _comparisonRequest is not null) return;
 
         using var request = new CancellationTokenSource();
         _comparisonRequest = request;
@@ -126,13 +166,7 @@ public partial class ResultsSnapshotWindow : Window
         SnapshotCompareNotice.IsVisible = false;
         try
         {
-            var candidate = await _picker.PickResultsSnapshotPathAsync(this, null);
-            if (candidate is null || !IsCurrent()) return;
-            var snapshot = await _readSnapshot(candidate, request.Token);
-            if (!IsCurrent()) return;
-
-            using var comparison = new OutputHistoryComparisonViewModel(_path, _baseline, candidate, snapshot);
-            await new OutputHistoryComparisonWindow { DataContext = comparison }.ShowDialog(this);
+            await compare(request.Token, IsCurrent);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or
@@ -150,7 +184,7 @@ public partial class ResultsSnapshotWindow : Window
             if (IsVisible)
             {
                 SnapshotCompare.IsEnabled = true;
-                SnapshotCompare.Focus();
+                if (ReferenceEquals(initiatingButton, SnapshotCompare) || IsActive) initiatingButton.Focus();
             }
         }
 

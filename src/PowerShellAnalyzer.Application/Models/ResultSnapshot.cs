@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PowerShellAnalyzer.Application.Models;
 
 public enum ResultSnapshotKind
@@ -23,6 +25,9 @@ public sealed record ResultSnapshotNode(string Name, string TypeName, string Tex
 public sealed record ResultSnapshot(DateTimeOffset CapturedAt, int OutputCount,
     IReadOnlyList<ResultSnapshotNode> Roots, bool HasOmissions)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OutputIncomplete { get; init; }
+
     public const int MaxRoots = 512;
     public const int MaxNodes = 6_000;
     public const int MaxDepth = 14;
