@@ -96,6 +96,16 @@ jobs:
             }
           }
 
+      - name: Replay the native Windows Open Folder, Save As and Open File dialogs
+        if: always() && !cancelled() && steps.publish.outcome == 'success'
+        timeout-minutes: 5
+        shell: powershell
+        run: >-
+          ./eng/windows/Test-NativePackage.ps1
+          -PublishDirectory "$env:RUNNER_TEMP/psa-win-x64"
+          -ReportDirectory TestResults/windows-release/workspace-pickers
+          -ReplayWorkspacePickers
+
       - name: Verify module IntelliSense, Results, Properties and Explorer navigation
         if: always() && !cancelled() && steps.workbench.outcome == 'success'
         timeout-minutes: 5

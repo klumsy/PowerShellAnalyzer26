@@ -65,9 +65,11 @@ function Test-NativeKeyboardFile([string] $Path, [string] $Expected) {
     catch [IO.IOException] { return $false }
 }
 
-function Save-NativeKeyboardFrame($Window, [IntPtr] $Handle, [int] $ProcessId, [string] $Path) {
+function Save-NativeKeyboardFrame($Window, [IntPtr] $Handle, [int] $ProcessId, [string] $Path, [switch] $PhysicalPixels) {
     if (-not [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::IsForeground($Handle, $ProcessId)) { return }
+    $prior = [IntPtr]::Zero
     try {
+        if ($PhysicalPixels) { $prior = [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::UsePhysicalScreenCoordinates() }
         $bounds = $Window.Current.BoundingRectangle
         if ($bounds.Width -lt 50 -or $bounds.Height -lt 50 -or $bounds.Width -gt 4096 -or $bounds.Height -gt 4096) { return }
         $bitmap = [Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
@@ -81,6 +83,9 @@ function Save-NativeKeyboardFrame($Window, [IntPtr] $Handle, [int] $ProcessId, [
     }
     catch {
         Write-Warning "Could not capture the published workbench frame: $_"
+    }
+    finally {
+        if ($PhysicalPixels) { [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::RestoreScreenCoordinates($prior) }
     }
 }
 

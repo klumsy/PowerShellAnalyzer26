@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)] [string] $ReportDirectory,
     [ValidateRange(5, 120)] [int] $TimeoutSeconds = 45,
     [switch] $AllowArm64Host,
-    [switch] $ReplayKeyboard
+    [switch] $ReplayKeyboard,
+    [switch] $ReplayWorkspacePickers
 )
 
 Set-StrictMode -Version Latest
@@ -18,11 +19,12 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::UserInteractive) {
     throw 'Run this check with Windows PowerShell (powershell.exe) in an interactive desktop session.'
 }
+if ($ReplayKeyboard -and $ReplayWorkspacePickers) { throw 'Select one native replay per process.' }
 
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).ProviderPath
 $results = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportDirectory)).FullName
-if ($ReplayKeyboard -and (Get-ChildItem -LiteralPath $results -Force | Select-Object -First 1)) {
-    throw 'Use a new or empty report directory for keyboard replay.'
+if (($ReplayKeyboard -or $ReplayWorkspacePickers) -and (Get-ChildItem -LiteralPath $results -Force | Select-Object -First 1)) {
+    throw 'Use a new or empty report directory for native input replay.'
 }
 $exe = Join-Path $publish 'PowerShellAnalyzer.App.exe'
 $report = [ordered]@{
@@ -31,7 +33,7 @@ $report = [ordered]@{
     Windows = [Environment]::OSVersion.VersionString
     Architecture = $osArchitecture
     ExecutionMode = if ($osArchitecture -eq 'Arm64') { 'Windows x64 emulation' } else { 'Windows x64' }
-    Probe = if ($ReplayKeyboard) { 'Native keyboard replay' } else { 'UI Automation console smoke' }
+    Probe = if ($ReplayWorkspacePickers) { 'Native workspace picker replay' } elseif ($ReplayKeyboard) { 'Native keyboard replay' } else { 'UI Automation console smoke' }
     StartedUtc = [DateTime]::UtcNow.ToString('o')
 }
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa-win-smoke-' + [Guid]::NewGuid().ToString('N'))
@@ -110,12 +112,12 @@ try {
     $null = [IO.Directory]::CreateDirectory($sandbox)
     $env:PSA_PROFILE_ROOT = Join-Path $sandbox 'Profile'
     $env:PSModulePath = Join-Path $publish 'Modules'
-    if ($ReplayKeyboard) {
+    if ($ReplayKeyboard -or $ReplayWorkspacePickers) {
         # The keyboard fixture is generated locally. Admit it without changing persistent
         # machine/user policy or disabling signature checks for downloaded scripts.
         $env:PSExecutionPolicyPreference = 'RemoteSigned'
         . (Join-Path $PSScriptRoot 'NativeKeyboardReplay.ps1')
-        $report.Stage = 'Prepare the isolated keyboard fixture'
+        $report.Stage = 'Prepare the isolated native input fixture'
         if (-not ('PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard' -as [type])) {
             Add-Type -Path (Join-Path $PSScriptRoot 'NativeWindowsKeyboard.cs')
         }
@@ -123,8 +125,14 @@ try {
         $report['NativeInputBytes'] = [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::InputSize
         $expectedInputSize = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
         if ($report.NativeInputBytes -ne $expectedInputSize) { throw 'Unexpected Win32 INPUT structure size.' }
-        $scenario = New-NativeKeyboardScenario $sandbox
-        Initialize-NativeKeyboardScenario $scenario $env:PSA_PROFILE_ROOT
+        if ($ReplayWorkspacePickers) {
+            . (Join-Path $PSScriptRoot 'NativeWorkspacePickerReplay.ps1')
+            $scenario = New-NativeWorkspacePickerScenario $sandbox $env:PSA_PROFILE_ROOT
+        }
+        else {
+            $scenario = New-NativeKeyboardScenario $sandbox
+            Initialize-NativeKeyboardScenario $scenario $env:PSA_PROFILE_ROOT
+        }
     }
     $processOptions = @{
         FilePath = $exe
@@ -147,7 +155,10 @@ try {
     }
     $report['WindowTitle'] = $window.Current.Name
 
-    if ($ReplayKeyboard) {
+    if ($ReplayWorkspacePickers) {
+        Invoke-NativeWorkspacePickerReplay $scenario $window $app.MainWindowHandle $app.Id $report $results
+    }
+    elseif ($ReplayKeyboard) {
         Invoke-NativeKeyboardReplay $scenario $window $app.MainWindowHandle $app.Id $report $results
     }
     else {
@@ -196,7 +207,8 @@ try {
     if ($report['ExitCode'] -ne 0) { throw "The workbench exited with code $($report['ExitCode'])." }
     $report.Status = 'Passed'
     $report.Stage = 'Complete'
-    if ($ReplayKeyboard) { Write-Host 'Native Windows keyboard replay passed.' }
+    if ($ReplayWorkspacePickers) { Write-Host 'Native Windows workspace picker replay passed.' }
+    elseif ($ReplayKeyboard) { Write-Host 'Native Windows keyboard replay passed.' }
     else { Write-Host "Native Windows package passed: $consoleResult" }
 }
 catch {
@@ -218,7 +230,7 @@ finally {
         }
         $app.Dispose()
     }
-    if ($scenario) {
+    if ($ReplayKeyboard -and $scenario) {
         try { Copy-NativeKeyboardEvidence $scenario $results }
         catch { Write-Warning "Could not preserve keyboard proof files: $_" }
     }
@@ -226,6 +238,6 @@ finally {
         Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
     }
     $report['CompletedUtc'] = [DateTime]::UtcNow.ToString('o')
-    $reportFile = if ($ReplayKeyboard) { 'native-keyboard.json' } else { 'native-smoke.json' }
+    $reportFile = if ($ReplayWorkspacePickers) { 'native-workspace-pickers.json' } elseif ($ReplayKeyboard) { 'native-keyboard.json' } else { 'native-smoke.json' }
     $report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $results $reportFile) -Encoding UTF8
 }

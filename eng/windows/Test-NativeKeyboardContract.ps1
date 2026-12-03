@@ -5,14 +5,17 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NativeKeyboardReplay.ps1')
+. (Join-Path $PSScriptRoot 'NativeWorkspacePickerReplay.ps1')
 
-foreach ($file in @('Test-NativePackage.ps1', 'NativeKeyboardReplay.ps1')) {
+foreach ($file in @('Test-NativePackage.ps1', 'NativeKeyboardReplay.ps1', 'NativeWorkspacePickerReplay.ps1')) {
     $tokens = $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file), [ref]$tokens, [ref]$errors)
     if ($errors.Count -ne 0) { throw "$file did not parse: $errors" }
-    if ($file -eq 'NativeKeyboardReplay.ps1') {
-        $sender = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Send-Keyboard' }, $true)
-        if ($sender.Parameters[0].Attributes[0].TypeName.FullName -ne 'System.UInt16[]') {
+    if ($file -in 'NativeKeyboardReplay.ps1', 'NativeWorkspacePickerReplay.ps1') {
+        $function = if ($file -eq 'NativeKeyboardReplay.ps1') { 'Send-Keyboard' } else { 'Open-NativePicker' }
+        $sender = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $function }, $true)
+        $chordParameter = $sender.Parameters | Where-Object { $_.Name.VariablePath.UserPath -in 'Codes', 'Chord' }
+        if ($chordParameter.Attributes[0].TypeName.FullName -ne 'System.UInt16[]') {
             throw 'Scan code binding must use the Windows PowerShell 5.1-compatible UInt16 array type.'
         }
     }
@@ -95,5 +98,21 @@ try {
     }
     finally { $process.Dispose() }
     Write-Host 'PASS fixture parsing, nine regions, step locations, and exact sandbox outputs in PowerShell.'
+
+    $pickerRoot = [IO.Directory]::CreateDirectory((Join-Path $temp 'Pickers')).FullName
+    $pickerProfile = Join-Path $pickerRoot 'Profile'
+    $picker = New-NativeWorkspacePickerScenario $pickerRoot $pickerProfile
+    $restored = Get-Content -LiteralPath (Join-Path $pickerProfile 'Workspace/session.json') -Raw | ConvertFrom-Json
+    if ($restored.session.folder -cne $picker.OriginalFolder -or $restored.session.tabs[0].path -cne $picker.Source -or
+        !(Test-NativePickerBytes $picker.Source $picker.OriginalBytes) -or (Test-NativePickerBytes $picker.Source $picker.SavedBytes) -or
+        [IO.File]::Exists($picker.Copy) -or ![IO.File]::Exists($picker.Incoming) -or $picker.SavedBytes[0] -ne 255 -or $picker.SavedBytes[1] -ne 254) {
+        throw 'The native picker fixture does not distinguish the original file, saved copy, and incoming source.'
+    }
+    [IO.File]::WriteAllBytes($picker.Copy, $picker.SavedBytes)
+    if (!(Test-NativePickerBytes $picker.Copy $picker.SavedBytes) -or
+        [IO.File]::ReadAllText($picker.Copy) -cne "# revised caf$([char]0x00e9)") {
+        throw 'The picker witness did not round-trip the expected UTF-16 copy.'
+    }
+    Write-Host 'PASS isolated picker fixture and original/copy byte witnesses.'
 }
 finally { Remove-Item -LiteralPath $temp -Recurse -Force }

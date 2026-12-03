@@ -7,11 +7,13 @@ The [Windows release check](../.github/workflows/windows-release-check.yml) exer
 - Launch the self-contained `win-x64` executable on the Windows desktop. The smoke test uses Windows UI Automation to set the command box, invoke Run, read the evaluated result from the live transcript, and close the app normally.
 - Run a separate native-backend workbench smoke with the production controls and embedded PowerShell. It tests completion, exact editor selections, debugger steps, pinned Watch refresh, same-line stop and trace rules, typed results, Properties alignment, and native HTML including a streamed `ConvertTo-Html` page. In the private debugger it completes a literal choice in the selected caller, verifies that Tab does not execute it, then edits a nested property and checks that the pinned Watch refreshes without resuming.
 - Run a non-debugger workbench replay with the packaged module directory. It checks native editor, result filtering, property navigation, Explorer, provider, and WebView workflows without OS-level key injection.
+- Run a separate native workspace-file replay for sharing violations, save conflicts, draft-only merge, encoding-preserving saves, and switching folders without losing a dirty tab.
 - Replay Windows keyboard input in the published executable. [Win32 SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) sends scan codes through Windows; UI Automation only observes the owning window, focus and status. The replay checks Ctrl+Space/Tab and Save against exact file contents, then checks F6/F7, all nine regions, command/editor focus, exact selection, and the F9/F5/F10/Continue sequence with separate execution witnesses.
+- Replay the Windows Shell Open Folder, Save As, and Open File dialogs in the published executable. It checks app-owned dialog windows, tests cancellation, and verifies the selected paths and exact saved bytes without changing the source file.
 
 The workflow runs on pull requests and pushes to `main` or a `codex/v*` release branch.
 
-Download the `windows-release-evidence` artifact for the TRX, `native/native-smoke.json`, `desktop/desktop-smoke.json`, and `keyboard/native-keyboard.json`, with package logs and available screenshots. The keyboard report only passes if the Windows input events produced the expected results in the published executable. This is OS-level injected input, not a test of a physical keyboard. None of these checks verifies signing or an installer.
+Download the `windows-release-evidence` artifact for the TRX, `native/native-smoke.json`, `desktop/desktop-smoke.json`, `keyboard/native-keyboard.json`, and `workspace-pickers/native-workspace-pickers.json`, with package logs and available screenshots. The native input reports only pass if the Windows input events produced the expected results in the published executable. This is OS-level injected input, not a test of a physical keyboard. None of these checks verifies signing or an installer.
 
 ## Run On Windows
 
@@ -22,6 +24,7 @@ dotnet publish src/PowerShellAnalyzer.App -c Release -r win-x64 --self-contained
 powershell.exe -NoProfile -File eng/windows/Test-LauncherPreflight.ps1 -PublishDirectory artifacts/win-x64
 powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/native
 powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/keyboard -ReplayKeyboard
+powershell.exe -NoProfile -File eng/windows/Test-NativePackage.ps1 -PublishDirectory artifacts/win-x64 -ReportDirectory TestResults/windows-release/workspace-pickers -ReplayWorkspacePickers
 ```
 
 To check a release ZIP instead, extract the entire trusted archive and point `-PublishDirectory` at the folder containing `PowerShellAnalyzer.App.exe`. The probe uses built-in Windows PowerShell for UI Automation, but the command runs inside the app's **embedded** PowerShell.
@@ -30,7 +33,7 @@ On a Windows 11 ARM64 development VM, the same command with `-AllowArm64Host` ch
 
 The probe opens one workbench using a temporary working directory and an absolute `PSA_PROFILE_ROOT`. It does not load the operator's saved workspace or use installed PowerShell modules in place of the packaged modules. The separate test profile is removed when the run finishes.
 
-Use `-ReplayKeyboard` only on an idle, unlocked test desktop, with a US keyboard layout and an empty report directory. It starts a fresh workbench with one fixture and does not use the clipboard. It aborts if Windows cannot give the app the foreground, focus moves to a different window before input, or an external modifier is held. On macOS or Linux, `pwsh -NoProfile -File eng/windows/Test-NativeKeyboardContract.ps1` checks the harness's input structure and fixture without claiming Windows keyboard delivery.
+Use `-ReplayKeyboard` or `-ReplayWorkspacePickers` only on an idle, unlocked test desktop, with a US keyboard layout and an empty report directory. Each replay starts a fresh workbench and does not use the clipboard. It aborts if Windows cannot activate the test window, focus moves to an unrelated window before input, or an external modifier is held. The picker checks navigate to a generated fixture folder before selecting or writing any file. On macOS or Linux, `pwsh -NoProfile -File eng/windows/Test-NativeKeyboardContract.ps1` checks the input structure and fixtures without claiming Windows keyboard delivery.
 
 For release packaging, RID-specific self-contained `dotnet publish` stages the SDK's platform-specific module manifests in `Modules`. The release ZIP script uses that same publish output.
 

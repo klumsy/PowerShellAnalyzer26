@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace PowerShellAnalyzer.ReleaseVerification
 {
@@ -10,6 +11,8 @@ namespace PowerShellAnalyzer.ReleaseVerification
         private const uint KeyUp = 2;
         private const uint Unicode = 4;
         private const uint ScanCode = 8;
+        private const uint OwnerWindow = 4;
+        private const uint ButtonClick = 0x00f5;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Keyboard
@@ -57,10 +60,45 @@ namespace PowerShellAnalyzer.ReleaseVerification
         private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
         [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, uint relationship);
+
+        [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int virtualKey);
 
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDlgItem(IntPtr dialog, int controlId);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr parent, IntPtr child);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+        public static IntPtr UsePhysicalScreenCoordinates()
+        {
+            return SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor-aware v2.
+        }
+
+        public static void RestoreScreenCoordinates(IntPtr context)
+        {
+            if (context != IntPtr.Zero)
+                SetThreadDpiAwarenessContext(context);
+        }
 
         public static int InputSize { get { return Marshal.SizeOf(typeof(Input)); } }
 
@@ -75,11 +113,42 @@ namespace PowerShellAnalyzer.ReleaseVerification
         {
             uint actualProcess;
             if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out actualProcess) == 0 ||
-                actualProcess != (uint)process)
+                actualProcess != (uint)process || !IsWindowEnabled(window))
                 return false;
             if (!IsForeground(window, process))
                 SetForegroundWindow(window);
             return IsForeground(window, process);
+        }
+
+        public static IntPtr FindForegroundOwnedWindow(IntPtr owner, int process)
+        {
+            var foreground = GetForegroundWindow();
+            if (owner == IntPtr.Zero || foreground == owner || !IsForeground(foreground, process))
+                return IntPtr.Zero;
+            var current = foreground;
+            for (var depth = 0; depth < 8 && current != IntPtr.Zero; depth++)
+            {
+                current = GetWindow(current, OwnerWindow);
+                uint actualProcess;
+                if (current == IntPtr.Zero || GetWindowThreadProcessId(current, out actualProcess) == 0 || actualProcess != (uint)process)
+                    break;
+                if (current == owner)
+                    return foreground;
+            }
+            return IntPtr.Zero;
+        }
+
+        public static bool TryClickDialogButton(IntPtr dialog, int process, int controlId)
+        {
+            if (!IsForeground(dialog, process))
+                return false;
+            var button = GetDlgItem(dialog, controlId);
+            var name = new StringBuilder(32);
+            uint actualProcess;
+            return button != IntPtr.Zero && IsChild(dialog, button) && IsWindowVisible(button) && IsWindowEnabled(button) &&
+                GetWindowThreadProcessId(button, out actualProcess) != 0 && actualProcess == (uint)process &&
+                GetClassName(button, name, name.Capacity) > 0 && String.Equals(name.ToString(), "Button", StringComparison.OrdinalIgnoreCase) &&
+                IsForeground(dialog, process) && PostMessage(button, ButtonClick, IntPtr.Zero, IntPtr.Zero);
         }
 
         public static void Chord(IntPtr window, int process, ushort[] scanCodes, int repeat)
