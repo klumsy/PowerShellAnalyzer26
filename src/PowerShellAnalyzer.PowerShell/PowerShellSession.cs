@@ -292,7 +292,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     record.StatusDescription,
                     record.PercentComplete,
                     record.SecondsRemaining,
-                    record.RecordType == ProgressRecordType.Completed),
+                    record.RecordType == ProgressRecordType.Completed)
+                {
+                    ParentActivityId = record.ParentActivityId,
+                    CurrentOperation = record.CurrentOperation
+                },
                 DateTimeOffset.UtcNow));
         };
 

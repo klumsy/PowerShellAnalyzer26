@@ -49,6 +49,30 @@ public sealed class PowerShellSessionIntegrationTests
     }
 
     [Fact]
+    public async Task PreservesNativeProgressHierarchyOperationAndCompletion()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("integration-progress-details");
+        var stream = await session.ExecuteAsync(new ExecutionRequest("""
+            $ProgressPreference = 'Continue'
+            Write-Progress -Id 11 -Activity 'Deploy' -PercentComplete 24 -SecondsRemaining 180
+            Write-Progress -Id 25 -ParentId 11 -Activity 'Verify' -CurrentOperation 'Check package digest'
+            Write-Progress -Id 25 -ParentId 11 -Activity 'Verify' -Completed
+            Write-Progress -Id 11 -Activity 'Deploy' -Completed
+            """), token);
+        var updates = new List<ProgressUpdate>();
+        await foreach (var e in stream.ReadAllAsync(token))
+        {
+            Assert.IsNotType<ErrorReceivedEvent>(e);
+            if (e is ProgressUpdatedEvent progress) updates.Add(progress.Progress);
+        }
+        Assert.Equal([11, 25, 25, 11], updates.Select(update => update.ActivityId));
+        Assert.Equal((-1, 24, 180), (updates[0].ParentActivityId, updates[0].PercentComplete, updates[0].SecondsRemaining));
+        Assert.Equal((11, "Check package digest", -1), (updates[1].ParentActivityId, updates[1].CurrentOperation, updates[1].PercentComplete));
+        Assert.Equal([false, false, true, true], updates.Select(update => update.IsCompleted));
+    }
+
+    [Fact]
     public async Task PublishesRawObjectsBeforeBarrierAndPreservesEveryOccurrence()
     {
         using var barrier = new PipelineTestBarrier();

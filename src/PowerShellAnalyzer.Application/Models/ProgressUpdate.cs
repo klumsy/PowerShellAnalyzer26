@@ -6,4 +6,8 @@ public sealed record ProgressUpdate(
     string StatusDescription,
     int PercentComplete,
     int SecondsRemaining,
-    bool IsCompleted = false);
+    bool IsCompleted = false)
+{
+    public int ParentActivityId { get; init; } = -1;
+    public string? CurrentOperation { get; init; }
+}

@@ -391,20 +391,59 @@
           </ToggleButton>
           <Button Classes="compact" Content="New" Command="{Binding NewRunspaceCommand}"/>
         </StackPanel>
-        <Grid DockPanel.Dock="Right" RowDefinitions="Auto,Auto" RowSpacing="2"
-              MaxWidth="112" Margin="6,0,0,0" VerticalAlignment="Center"
-              ClipToBounds="True"
-              IsVisible="{Binding SelectedRunspace.HasProgress}"
-              ToolTip.Tip="{Binding SelectedRunspace.ProgressText}">
-          <TextBlock Text="{Binding SelectedRunspace.ProgressText}"
-                     FontSize="9" Opacity="0.82" TextTrimming="CharacterEllipsis"/>
-          <ProgressBar x:Name="RunspaceProgressBar" Grid.Row="1"
-                       Height="4"
-                       MinWidth="0"
-                       AutomationProperties.Name="{Binding SelectedRunspace.ProgressText}"
-                       Value="{Binding SelectedRunspace.ProgressPercent}"
-                       IsIndeterminate="{Binding SelectedRunspace.IsProgressIndeterminate}"/>
-        </Grid>
+        <Button x:Name="RunspaceProgressButton" DockPanel.Dock="Right" Classes="compact"
+                Width="112" MinWidth="0" MinHeight="0" Padding="5,2" Margin="6,0,0,0" VerticalAlignment="Center"
+                HorizontalContentAlignment="Stretch" ClipToBounds="True"
+                IsVisible="{Binding SelectedRunspace.HasProgress}"
+                AutomationProperties.Name="Active progress" AutomationProperties.HelpText="{Binding SelectedRunspace.ProgressText}"
+                ToolTip.Tip="{Binding SelectedRunspace.ProgressText}">
+          <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="2" ColumnSpacing="4">
+            <TextBlock Text="{Binding SelectedRunspace.ProgressText}" FontSize="9" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.ProgressActivityCount}" FontSize="9"
+                       Foreground="#91C8E7" FontWeight="SemiBold"/>
+            <ProgressBar x:Name="RunspaceProgressBar" Grid.Row="1" Grid.ColumnSpan="2" Height="3" MinWidth="0"
+                         AutomationProperties.Name="{Binding SelectedRunspace.ProgressText}"
+                         Value="{Binding SelectedRunspace.ProgressPercent}"
+                         IsIndeterminate="{Binding SelectedRunspace.IsProgressIndeterminate}"/>
+          </Grid>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight" Opening="OnProgressOpening" Opened="OnProgressOpened" Closed="OnProgressClosed">
+              <Grid Width="326" RowDefinitions="Auto,*,Auto" RowSpacing="7" KeyDown="OnProgressFlyoutKeyDown">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                  <TextBlock Text="Pipeline progress" FontSize="14" FontWeight="SemiBold"/>
+                  <TextBlock Grid.Column="1" x:Name="RunspaceProgressSummary" FontSize="10" VerticalAlignment="Center"
+                             Foreground="#91C8E7"/>
+                </Grid>
+                <ScrollViewer x:Name="RunspaceProgressScroll" Grid.Row="1" MaxHeight="278" Focusable="True"
+                              HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Active pipeline activities">
+                  <ItemsControl x:Name="RunspaceProgressList">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="views:RunspaceProgressRow">
+                        <Border Margin="{Binding Indent}" Padding="8,5" BorderThickness="1,0,0,1"
+                                BorderBrush="#334A5C" Background="#14212D">
+                          <Grid RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="3" ColumnSpacing="8">
+                            <TextBlock Text="{Binding Activity}" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding Identity}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Measurement}" FontSize="10" Foreground="#B9DEEE"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Status}" FontSize="10" MaxLines="1"
+                                       Foreground="#C2D4E4" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}"/>
+                            <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding Operation}" IsVisible="{Binding HasOperation}"
+                                       FontSize="10" MaxLines="1" Foreground="#9EB6C9" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Operation}"/>
+                            <ProgressBar Grid.Row="3" Grid.ColumnSpan="2" Height="3" Value="{Binding Percent}"
+                                         IsIndeterminate="{Binding IsIndeterminate}" AutomationProperties.Name="{Binding Identity}"/>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+                <TextBlock Grid.Row="2" x:Name="RunspaceProgressNotice" IsVisible="False" TextWrapping="Wrap"
+                           FontSize="10" Foreground="#E3BE89"/>
+              </Grid>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
         <ListBox x:Name="RunspaceStrip"
                  ItemsSource="{Binding Runspaces}"
                  SelectedItem="{Binding SelectedRunspace}"

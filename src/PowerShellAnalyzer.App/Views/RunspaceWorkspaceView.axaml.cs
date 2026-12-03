@@ -168,6 +168,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null)
         {
             _trackedRunspace.PropertyChanged -= OnTrackedRunspacePropertyChanged;
+            _trackedRunspace.ProgressActivitiesChanged -= OnProgressActivitiesChanged;
             _trackedRunspace.ProviderChildren.CollectionChanged -= OnProviderChildrenChanged;
             _trackedRunspace.TranscriptBlocks.CollectionChanged -= OnTranscriptBlocksChanged;
             foreach (var block in _subscribedTranscriptBlocks.ToArray())
@@ -180,6 +181,7 @@ public partial class RunspaceWorkspaceView : UserControl
         _groupChildRevealRequest++;
         CloseResultsFind(restoreFocus: false);
         CloseConsoleFind(restoreFocus: false);
+        RunspaceProgressButton.Flyout?.Hide();
         EndResultGroupDrag();
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
@@ -197,6 +199,7 @@ public partial class RunspaceWorkspaceView : UserControl
         if (_trackedRunspace is not null)
         {
             _trackedRunspace.PropertyChanged += OnTrackedRunspacePropertyChanged;
+            _trackedRunspace.ProgressActivitiesChanged += OnProgressActivitiesChanged;
             _trackedRunspace.ProviderChildren.CollectionChanged += OnProviderChildrenChanged;
             _trackedRunspace.TranscriptBlocks.CollectionChanged += OnTranscriptBlocksChanged;
             foreach (var block in _trackedRunspace.TranscriptBlocks)

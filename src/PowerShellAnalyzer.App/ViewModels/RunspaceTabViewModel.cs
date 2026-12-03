@@ -525,6 +525,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private readonly ProgressActivityTracker _activeProgress = new();
     private ProgressUpdate? _currentProgress;
+    internal event EventHandler? ProgressActivitiesChanged;
 
     public ProgressUpdate? CurrentProgress
     {
@@ -542,6 +543,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     public bool HasProgress => CurrentProgress is not null;
+    public int ProgressActivityCount => _activeProgress.Count;
     public bool IsProgressIndeterminate => CurrentProgress is { PercentComplete: < 0 };
     public double ProgressPercent => Math.Clamp(CurrentProgress?.PercentComplete ?? 0, 0, 100);
     public string ProgressText => CurrentProgress is not { } progress
@@ -552,15 +554,24 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal void ApplyProgress(ProgressUpdate progress)
     {
-        _activeProgress.Apply(progress);
+        var count = ProgressActivityCount;
+        if (!_activeProgress.Apply(progress)) return;
         CurrentProgress = _activeProgress.Current;
+        if (count != ProgressActivityCount) OnPropertyChanged(nameof(ProgressActivityCount));
+        ProgressActivitiesChanged?.Invoke(this, EventArgs.Empty);
     }
 
     internal void ClearProgress()
     {
+        var count = ProgressActivityCount;
         _activeProgress.Clear();
         CurrentProgress = null;
+        if (count == 0) return;
+        OnPropertyChanged(nameof(ProgressActivityCount));
+        ProgressActivitiesChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    internal ProgressActivitySnapshot CaptureProgressActivities() => _activeProgress.Capture();
 
     private string _providerSummaryText = "Select a provider item to inspect it.";
 
