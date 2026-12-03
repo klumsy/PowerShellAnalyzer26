@@ -45,7 +45,7 @@ public sealed partial class MainWindowViewModel
             }
             catch (Exception error) when (error is IOException or InvalidOperationException or NotSupportedException)
             {
-                await RefreshProvidersAsync(runspace, reportStatus: false).ConfigureAwait(false);
+                await RefreshProvidersAsync(runspace).ConfigureAwait(false);
                 await RefreshPromptAsync(runspace).ConfigureAwait(false);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
@@ -56,7 +56,7 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        await RefreshProvidersAsync(runspace, reportStatus: runspace.StartupProfileWarning is null).ConfigureAwait(false);
+        await RefreshProvidersAsync(runspace).ConfigureAwait(false);
         await RefreshPromptAsync(runspace).ConfigureAwait(false);
         if (runspace.StartupProfileWarning is { } warning)
             await Dispatcher.UIThread.InvokeAsync(() => PublishStartupProfileWarning(runspace, warning));

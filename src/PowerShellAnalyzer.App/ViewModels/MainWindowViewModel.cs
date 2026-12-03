@@ -827,6 +827,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void InitializeRunspaceProjection(RunspaceTabViewModel runspace, BreakpointWorkspaceRestore restoredBreakpoints)
     {
+        if (!runspace.IsStartingProfile) runspace.StatusText = "Runspace ready.";
         runspace.GroupedResultsTreeSource = CreateResultsTreeSource(runspace.VisibleResultColumns, Array.Empty<ResultTreeNodeViewModel>());
         runspace.ProviderTreeSource = CreateProviderTreeSource(runspace.ProviderItems);
         runspace.ChartTypeChanged += (_, _) => RefreshChartVisuals(runspace);
@@ -1206,9 +1207,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         return Task.CompletedTask;
     }
 
-    private Task RefreshProvidersAsync() => SelectedRunspace is { } runspace ? RefreshProvidersAsync(runspace) : Task.CompletedTask;
+    private Task RefreshProvidersAsync() => SelectedRunspace is { } runspace
+        ? RefreshProvidersAsync(runspace, reportStatus: true)
+        : Task.CompletedTask;
 
-    private async Task RefreshProvidersAsync(RunspaceTabViewModel runspace, bool reportStatus = true)
+    private async Task RefreshProvidersAsync(RunspaceTabViewModel runspace, bool reportStatus = false)
     {
         if (_isDisposing || runspace.IsRetired) return;
 
@@ -2088,7 +2091,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.SelectedCallStackFrame = null;
                 runspace.SelectedDebuggerLocal = null;
                 _ = RefreshPromptAsync(runspace);
-                if (finishedProfile) _ = RefreshProvidersAsync(runspace, reportStatus: false);
+                if (finishedProfile) _ = RefreshProvidersAsync(runspace);
                 if (runspace.RestartableDebugDelivery is { } delivery && delivery.Id == deliveryId)
                 {
                     runspace.RestartableDebugDelivery = null;
