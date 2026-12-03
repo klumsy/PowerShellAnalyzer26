@@ -24,6 +24,7 @@
     <StreamGeometry x:Key="ExplorerPasteIcon">M4,2 H6 V1 H10 V2 H12 V14 H4 Z M5.5,4 V12.5 H10.5 V4 Z M6.5,2 V3 H9.5 V2 Z</StreamGeometry>
     <StreamGeometry x:Key="ExplorerClearIcon">M4,3 L8,7 L12,3 L13,4 L9,8 L13,12 L12,13 L8,9 L4,13 L3,12 L7,8 L3,4 Z</StreamGeometry>
     <StreamGeometry x:Key="OutlineIcon">M2,2 H5 V5 H2 Z M7,2 H14 V3.5 H7 Z M4,7 H7 V10 H4 Z M9,7 H14 V8.5 H9 Z M4,12 H7 V15 H4 Z M9,12 H14 V13.5 H9 Z</StreamGeometry>
+    <StreamGeometry x:Key="ExplorerGitIcon">M4,1 A2.3,2.3 0 0 0 3.25,5.45 V10.55 A2.25,2.25 0 1 0 4.75,10.55 V8.5 H10 Q13,8.5 13,6 V5.45 A2.25,2.25 0 1 0 11.5,5.45 V6 Q11.5,7 10,7 H4.75 V5.45 A2.3,2.3 0 0 0 4,1 Z</StreamGeometry>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -74,6 +75,24 @@
     </Style>
     <Style Selector="TextBlock.explorer-item-name">
       <Setter Property="Foreground" Value="#DBE5EF"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-git-badge">
+      <Setter Property="Foreground" Value="#91B6D3"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-git-badge.modified">
+      <Setter Property="Foreground" Value="#DFB78F"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-git-badge.new-file">
+      <Setter Property="Foreground" Value="#91CABC"/>
+    </Style>
+    <Style Selector="TextBlock.explorer-git-badge.conflict">
+      <Setter Property="Foreground" Value="#F4ABA6"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-git-icon">
+      <Setter Property="Foreground" Value="#9AA9BA"/>
+    </Style>
+    <Style Selector="PathIcon.explorer-git-icon.active">
+      <Setter Property="Foreground" Value="#91CABC"/>
     </Style>
     <Style Selector="Grid.explorer-row">
       <Setter Property="Background" Value="Transparent"/>
@@ -177,6 +196,29 @@
                       AutomationProperties.Name="Document Outline" ToolTip.Tip="Document Outline (Ctrl/Cmd+Shift+U)">
                 <PathIcon Data="{StaticResource OutlineIcon}" Foreground="#9AA9BA" Width="12" Height="12"/>
               </Button>
+              <Button x:Name="ExplorerGitButton" Classes="workbench icon" IsVisible="{Binding ExplorerGitAvailable}"
+                      Background="Transparent" BorderBrush="Transparent" GettingFocus="OnExplorerActionGettingFocus"
+                      AutomationProperties.Name="Git status in Explorer" ToolTip.Tip="Git status in Explorer">
+                <PathIcon Data="{StaticResource ExplorerGitIcon}" Classes="explorer-git-icon"
+                          Classes.active="{Binding ExplorerGitEnabled}" Width="12" Height="12"/>
+                <Button.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedRight" Opening="OnExplorerGitOpening">
+                    <StackPanel Width="246" Spacing="7">
+                      <TextBlock Text="Git in Explorer" FontWeight="SemiBold" FontSize="13"/>
+                      <TextBlock x:Name="ExplorerGitStatus" Text="{Binding ExplorerGitMessage}" Foreground="#ADBBCD"
+                                 FontSize="11" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                      <Button x:Name="EnableExplorerGitButton" Classes="workbench accent" Content="Enable for This Folder"
+                              IsVisible="{Binding !ExplorerGitEnabled}" Click="OnEnableExplorerGitClick"/>
+                      <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ExplorerGitEnabled}">
+                        <Button x:Name="RefreshExplorerGitButton" Classes="workbench toolbar" Content="Refresh Git"
+                                Click="OnRefreshExplorerGitClick"/>
+                        <Button x:Name="DisableExplorerGitButton" Classes="workbench toolbar" Content="Hide Git Status"
+                                Click="OnDisableExplorerGitClick"/>
+                      </StackPanel>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
             </StackPanel>
           </Grid>
           <Border Grid.Row="2" Grid.ColumnSpan="2" x:Name="ExplorerTransferBar"
@@ -239,7 +281,7 @@
         </TreeView.Resources>
         <TreeView.ItemTemplate>
           <TreeDataTemplate ItemsSource="{Binding Children}" x:DataType="vm:FileExplorerItemViewModel">
-            <Grid ColumnDefinitions="18,*,Auto,Auto"
+            <Grid ColumnDefinitions="18,*,Auto,Auto,Auto"
                   Classes="explorer-row"
                   Classes.placeholder="{Binding IsPlaceholder}"
                   Loaded="OnExplorerRowLoaded"
@@ -279,6 +321,11 @@
                          FontWeight="SemiBold"
                          Margin="5,0,0,0"
                          VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="4" Name="ExplorerGitBadge" Classes="explorer-git-badge" Classes.conflict="{Binding GitHasConflict}"
+                         Classes.modified="{Binding GitIsModified}" Classes.new-file="{Binding GitIsNew}"
+                         IsVisible="{Binding HasGitBadge}" AutomationProperties.Name="{Binding GitDescription}"
+                         ToolTip.Tip="{Binding GitDescription}" Text="{Binding GitBadge}" FontSize="10" FontWeight="SemiBold"
+                         MinWidth="10" TextAlignment="Center" Margin="6,0,0,0" VerticalAlignment="Center"/>
             </Grid>
           </TreeDataTemplate>
         </TreeView.ItemTemplate>

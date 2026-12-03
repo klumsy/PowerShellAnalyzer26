@@ -28,6 +28,11 @@ public partial class MainWindow
             ? ShowDocumentComparisonAsync(owner, comparison, restoreFocus: restoreFocus)
             : Task.CompletedTask;
 
+    internal Task ShowExplorerGitComparisonAsync(FileExplorerItemViewModel item, Func<bool> isSelectionCurrent, Func<bool> restoreFocus) =>
+        DataContext is MainWindowViewModel owner && owner.CaptureExplorerGitComparison(item, isSelectionCurrent) is { } comparison
+            ? ShowDocumentComparisonAsync(owner, comparison, restoreFocus: restoreFocus)
+            : Task.CompletedTask;
+
     private async Task ShowDocumentComparisonAsync(MainWindowViewModel owner, DocumentComparisonViewModel comparison,
         Func<Task>? openMerge = null, Func<bool>? restoreFocus = null)
     {

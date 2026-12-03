@@ -118,6 +118,7 @@ public sealed partial class MainWindowViewModel
                     StatusText = fileAction is null ? refreshed : fileAction + (snapshot.Errors.Count == 0 ? string.Empty : $" {refreshed}");
                 }
                 SyncExplorerWatches();
+                if (automatic is null && ExplorerGitEnabled) _ = RefreshExplorerGitAsync();
             });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

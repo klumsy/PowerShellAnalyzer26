@@ -394,6 +394,17 @@ public partial class WorkbenchSidebarView : UserControl
                 }
             };
             actions.Add(preview);
+            if (viewModel.CanCompareExplorerGitFile(item) && topLevel is MainWindow gitOwner)
+            {
+                var compare = new MenuItem { Header = "Compare with Git HEAD..." };
+                compare.Click += async (_, _) =>
+                {
+                    if (IsCurrent()) await gitOwner.ShowExplorerGitComparisonAsync(item,
+                        () => target.IsCurrent() && ReferenceEquals(row.DataContext, item),
+                        () => target.IsCurrent() && row.Focus(NavigationMethod.Tab));
+                };
+                actions.Add(compare);
+            }
         }
         if (item.IsDirectory && topLevel is Window owner)
         {

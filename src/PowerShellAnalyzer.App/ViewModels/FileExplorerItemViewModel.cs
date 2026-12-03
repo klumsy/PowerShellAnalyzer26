@@ -57,6 +57,27 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
     public string ParseIssueDescription => $"{ParseIssueCount:N0} current parse {(ParseIssueCount == 1 ? "issue" : "issues")} " +
         (IsDirectory ? "in open files in this folder" : "in the open file");
 
+    private string _gitBadge = "";
+    private string _gitDescription = "";
+    public string GitBadge => _gitBadge;
+    public string GitDescription => _gitDescription;
+    public bool HasGitBadge => GitBadge.Length != 0;
+    public bool GitHasConflict => GitBadge == "!";
+    public bool GitIsModified => GitBadge is "M" or "T";
+    public bool GitIsNew => GitBadge is "A" or "U";
+
+    internal void SetGitDecoration(string badge, string description)
+    {
+        if (SetProperty(ref _gitBadge, badge, nameof(GitBadge)))
+        {
+            OnPropertyChanged(nameof(HasGitBadge));
+            OnPropertyChanged(nameof(GitHasConflict));
+            OnPropertyChanged(nameof(GitIsModified));
+            OnPropertyChanged(nameof(GitIsNew));
+        }
+        SetProperty(ref _gitDescription, description, nameof(GitDescription));
+    }
+
     private bool _hasChildren;
 
     public bool HasChildren

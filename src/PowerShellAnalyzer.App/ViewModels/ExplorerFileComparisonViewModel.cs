@@ -11,20 +11,22 @@ internal sealed class ExplorerFileComparisonViewModel : DocumentComparisonViewMo
     private readonly Input _baseline;
     private readonly Input _current;
     private readonly Func<bool> _isCurrent;
+    private readonly string? _gitCommit;
 
-    internal ExplorerFileComparisonViewModel(Input baseline, Input current, Func<bool> isCurrent)
+    internal ExplorerFileComparisonViewModel(Input baseline, Input current, Func<bool> isCurrent, string? gitCommit = null)
     {
         _baseline = baseline;
         _current = current;
         _isCurrent = isCurrent;
+        _gitCommit = gitCommit;
         BaselinePath = baseline.RelativePath;
         FilePath = current.RelativePath;
-        BaselineLabel = Label("Baseline", baseline.IsDraft);
+        BaselineLabel = gitCommit is not null ? $"HEAD at {gitCommit}" : Label("Baseline", baseline.IsDraft);
         CurrentLabel = Label("Current", current.IsDraft);
     }
 
-    public override string WindowTitle => "Compare Explorer Files";
-    public override string LeftColumn => "Base";
+    public override string WindowTitle => _gitCommit is null ? "Compare Explorer Files" : "Compare with Git HEAD";
+    public override string LeftColumn => _gitCommit is null ? "Base" : "HEAD";
     public override string RightColumn => "Current";
     public override string RowsLabel => "Baseline to current text changes";
     public override bool IsExplorerComparison => true;
@@ -40,7 +42,9 @@ internal sealed class ExplorerFileComparisonViewModel : DocumentComparisonViewMo
             if (files[0] is not { } baseline || files[1] is not { } current)
             {
                 var file = files[0] is null ? _baseline.RelativePath : _current.RelativePath;
-                Summary = $"Could not read {file} as a small, ordinary text file in this workspace.";
+                Summary = files[0] is null && _gitCommit is not null
+                    ? $"No supported text baseline for {file} at HEAD {_gitCommit}."
+                    : $"Could not read {file} as a small, ordinary text file in this workspace.";
                 return;
             }
 

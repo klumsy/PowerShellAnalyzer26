@@ -84,7 +84,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         string artifactRoot,
         bool persistBreakpoints = false,
         WorkspaceSessionPersistence workspaceSessionPersistence = WorkspaceSessionPersistence.Disabled,
-        GroupedResultLayoutBuilder? groupedResultLayout = null)
+        GroupedResultLayoutBuilder? groupedResultLayout = null,
+        IWorkspaceGitService? workspaceGit = null)
     {
         _sessionManager = sessionManager;
         _chartProjectionService = chartProjectionService;
@@ -107,6 +108,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _workspaceTrashService = workspaceTrashService;
         _workspaceFileDiscovery = workspaceFileDiscovery;
         _workspaceTextSearch = workspaceTextSearch;
+        _workspaceGit = workspaceGit;
         _workspaceSymbolIndex = workspaceSymbolIndex;
         _workspaceSessionStore = workspaceSessionStore;
         _watchWorkspaceStore = watchWorkspaceStore;
@@ -583,6 +585,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         void StopWorkspaceWork()
         {
+            DisableExplorerGit();
             CancelExplorerBatchOpen();
             ClearExplorerTransfer();
             StopWorkspaceRecovery();
@@ -651,6 +654,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 _folderSearchRoot = searchRoot;
                 searchRoot = null;
                 ClearExplorerTransfer();
+                DisableExplorerGit();
                 WorkspaceFolderPath = folderPath;
                 ClearWorkspaceReplacementUndo();
                 ShowDocumentMap = false;
@@ -3286,6 +3290,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         item.IsDirty = IsDocumentDirty(item.FullPath);
         ApplyExplorerParseCount(item);
+        ApplyExplorerGitDecoration(item);
         return item;
     }
 
