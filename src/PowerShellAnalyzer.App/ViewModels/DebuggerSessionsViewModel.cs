@@ -9,6 +9,8 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
     private readonly MainWindowViewModel _owner;
     private IReadOnlyList<DebuggerSessionRow> _sessions = [];
     private DebuggerSessionRow? _selectedSession;
+    private bool _disposed;
+    private string _feedback = "Inspect or control a paused session without switching runspaces.";
 
     internal DebuggerSessionsViewModel(MainWindowViewModel owner)
     {
@@ -20,6 +22,8 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
 
     public IReadOnlyList<DebuggerSessionRow> Sessions => _sessions;
     public string Summary => $"{_sessions.Count(row => row.IsPaused)} paused / {_sessions.Count} {(_sessions.Count == 1 ? "session" : "sessions")}";
+    public string Feedback { get => _feedback; private set => SetProperty(ref _feedback, value); }
+    public bool CanControlSelected => CaptureSelectedStop() is not null;
 
     public DebuggerSessionRow? SelectedSession
     {
@@ -27,13 +31,54 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
         set
         {
             if (value is not null && !_sessions.Contains(value)) return;
-            SetProperty(ref _selectedSession, value);
+            if (SetProperty(ref _selectedSession, value)) OnPropertyChanged(nameof(CanControlSelected));
         }
     }
 
-    internal bool ContainsCurrent(DebuggerSessionRow row) => _sessions.Contains(row) &&
+    internal bool ContainsCurrent(DebuggerSessionRow row) => !_disposed && _sessions.Contains(row) &&
         (row.Runspace is { IsRetired: false } runspace && _owner.Runspaces.Contains(runspace) ||
             row.PrivateDebugger is not null && ReferenceEquals(_owner.OwnedScriptDebugger, row.PrivateDebugger));
+
+    internal ResumeTicket? CaptureSelectedStop()
+    {
+        if (SelectedSession is not { } row || !ContainsCurrent(row)) return null;
+        if (row.Runspace is { CurrentDebuggerStop: { StopId: > 0 } stop } runspace && _owner.CanResumeWorkbenchStop(runspace))
+            return new(row, stop, runspace.ExecutionDeliveryId, null);
+        return row.PrivateDebugger?.CaptureResumableStop() is { } privateStop
+            ? new(row, null, 0, privateStop) : null;
+    }
+
+    internal async Task<bool> TryResumeAsync(ResumeTicket target, DebugResumeActionKind action)
+    {
+        if (!OwnsSelection() || action is not (DebugResumeActionKind.Continue or DebugResumeActionKind.StepOver or
+            DebugResumeActionKind.StepInto or DebugResumeActionKind.StepOut)) return false;
+
+        var accepted = target switch
+        {
+            { Row.Runspace: { } runspace, WorkbenchStop: { } stop } =>
+                await _owner.TryResumeWorkbenchStopAsync(runspace, target.DeliveryId, stop, action, OwnsSelection),
+            { Row.PrivateDebugger: { } debugger, PrivateStop: { } stop } => await debugger.TryResumeAsync(stop, action),
+            _ => false
+        };
+        if (OwnsSelection()) Feedback = accepted
+            ? $"{ActionLabel(action)} requested for {target.Row.Name}."
+            : "That stop changed or is not ready. No action was sent to a new stop.";
+        return accepted;
+
+        bool OwnsSelection() => ReferenceEquals(SelectedSession, target.Row) && ContainsCurrent(target.Row);
+    }
+
+    internal static string ActionLabel(DebugResumeActionKind action) => action switch
+    {
+        DebugResumeActionKind.Continue => "Continue",
+        DebugResumeActionKind.StepOver => "Step Over",
+        DebugResumeActionKind.StepInto => "Step Into",
+        DebugResumeActionKind.StepOut => "Step Out",
+        _ => "Debugger action"
+    };
+
+    internal sealed record ResumeTicket(DebuggerSessionRow Row, DebugStopInfo? WorkbenchStop, long DeliveryId,
+        OwnedScriptDebuggerViewModel.OwnedStopTicket? PrivateStop);
 
     private void ReconcileSessions()
     {
@@ -72,11 +117,14 @@ public sealed class DebuggerSessionsViewModel : ViewModelBase, IDisposable
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.PropertyName)) OnPropertyChanged(nameof(Summary));
+        if (!string.IsNullOrEmpty(e.PropertyName)) return;
+        OnPropertyChanged(nameof(Summary));
+        if (ReferenceEquals(sender, SelectedSession)) OnPropertyChanged(nameof(CanControlSelected));
     }
 
     public void Dispose()
     {
+        _disposed = true;
         _owner.Runspaces.CollectionChanged -= OnRunspacesChanged;
         _owner.PropertyChanged -= OnOwnerChanged;
         foreach (var row in _sessions)
@@ -155,6 +203,7 @@ public sealed class DebuggerSessionRow : ViewModelBase, IDisposable
         if (e.PropertyName is nameof(RunspaceTabViewModel.Name) or nameof(RunspaceTabViewModel.IsStartingProfile) or
             nameof(RunspaceTabViewModel.DebuggerFooterStatus) or nameof(RunspaceTabViewModel.DebuggerStopReason) or
             nameof(RunspaceTabViewModel.HasPendingHostPrompt) or nameof(RunspaceTabViewModel.IsWatchResumePending) or
+            nameof(RunspaceTabViewModel.IsPausedWatchActive) or nameof(RunspaceTabViewModel.IsDebuggerStopped) or nameof(RunspaceTabViewModel.IsBusy) or
             nameof(RunspaceTabViewModel.PendingDebuggerCommand) or nameof(RunspaceTabViewModel.CurrentDebuggerStop))
             OnPropertyChanged(string.Empty);
     }

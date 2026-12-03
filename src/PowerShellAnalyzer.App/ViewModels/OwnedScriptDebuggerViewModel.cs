@@ -311,9 +311,18 @@ public sealed partial class OwnedScriptDebuggerViewModel(
         return false;
     }
 
-    internal Task ResumeAsync(DebugResumeActionKind action) => CanResume && _invocation is { } invocation && StopId is { } id
-        ? RunActionAsync(() => invocation.TryResumeAsync(id, action), id, action, detach: false)
-        : Task.CompletedTask;
+    internal Task ResumeAsync(DebugResumeActionKind action) => CaptureResumableStop() is { } stop
+        ? TryResumeAsync(stop, action) : Task.CompletedTask;
+
+    internal OwnedStopTicket? CaptureResumableStop() => CanResume && _invocation is not null && StopId is { } id
+        ? new(_launchGeneration, id) : null;
+
+    internal Task<bool> TryResumeAsync(OwnedStopTicket stop, DebugResumeActionKind action) =>
+        CaptureResumableStop() == stop && _invocation is { } invocation
+            ? RunActionAsync(() => invocation.TryResumeAsync(stop.Id, action), stop.Id, action, detach: false)
+            : Task.FromResult(false);
+
+    internal readonly record struct OwnedStopTicket(long Generation, long Id);
 
     private Frame? CursorFrame => (SelectedFrame ?? ActiveFrame) is
         { SourcePath.Length: > 0, Excerpt: { IsHistorical: false } } frame && frame.StopId == StopId ? frame : null;

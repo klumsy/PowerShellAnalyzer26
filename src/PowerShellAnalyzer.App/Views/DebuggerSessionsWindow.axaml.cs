@@ -1,9 +1,11 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
@@ -31,6 +33,8 @@ public partial class DebuggerSessionsWindow : Window
         _openSession = openSession;
         Closed += (_, _) =>
         {
+            DebugSessionsResume.ContextMenu?.Close();
+            DebugSessionsResume.ContextMenu = null;
             _openSession = null;
             model.Dispose();
         };
@@ -39,6 +43,31 @@ public partial class DebuggerSessionsWindow : Window
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
     private async void OnOpenDebuggerClick(object? sender, RoutedEventArgs e) => await OpenSelectedAsync(showStatement: false);
     private async void OnShowStatementClick(object? sender, RoutedEventArgs e) => await OpenSelectedAsync(showStatement: true);
+
+    private void OnResumeClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not DebuggerSessionsViewModel model || model.CaptureSelectedStop() is not { } stop) return;
+
+        var menu = new ContextMenu { Placement = PlacementMode.Bottom, PlacementTarget = DebugSessionsResume };
+        menu.Closed += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(DebugSessionsResume.ContextMenu, menu)) DebugSessionsResume.ContextMenu = null;
+        }, DispatcherPriority.Background);
+        foreach (var action in new[] { DebugResumeActionKind.Continue, DebugResumeActionKind.StepOver,
+            DebugResumeActionKind.StepInto, DebugResumeActionKind.StepOut })
+        {
+            var item = new MenuItem { Header = DebuggerSessionsViewModel.ActionLabel(action), StaysOpenOnClick = true };
+            item.Click += async (_, _) =>
+            {
+                if (!menu.IsOpen) return;
+                menu.Close();
+                if (IsVisible && ReferenceEquals(DataContext, model)) await model.TryResumeAsync(stop, action);
+            };
+            menu.Items.Add(item);
+        }
+        DebugSessionsResume.ContextMenu = menu;
+        menu.Open(DebugSessionsResume);
+    }
 
     private async void OnSessionDoubleTapped(object? sender, TappedEventArgs e)
     {
@@ -53,7 +82,8 @@ public partial class DebuggerSessionsWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close();
+            if (DebugSessionsResume.ContextMenu is { IsOpen: true } resumeMenu) resumeMenu.Close();
+            else Close();
         }
         else if (e.Key == Key.Enter && DebugSessionsList.IsKeyboardFocusWithin)
         {

@@ -108,14 +108,15 @@ public sealed partial class MainWindowViewModel
     }
 
     private async Task<bool> LeaveWatchDebuggerStopAsync(
-        RunspaceTabViewModel runspace, Func<Task<bool>> resume, DebugStopInfo expectedStop)
+        RunspaceTabViewModel runspace, Func<Task<bool>> resume, DebugStopInfo expectedStop, Func<bool>? admit = null)
     {
         bool MatchesExpectedStop() => MatchesDebuggerStop(runspace.CurrentDebuggerStop, expectedStop);
 
         // The session can still return a queued reply before its Resumed event reaches the UI.
         var version = await Dispatcher.UIThread.InvokeAsync<long?>(() =>
         {
-            if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || runspace.IsPausedWatchActive || !MatchesExpectedStop())
+            if (!runspace.IsDebuggerStopped || runspace.IsWatchResumePending || runspace.IsPausedWatchActive || !MatchesExpectedStop() ||
+                admit?.Invoke() == false)
             {
                 return null;
             }

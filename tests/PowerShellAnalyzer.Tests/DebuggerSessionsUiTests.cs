@@ -7,11 +7,121 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class DebuggerSessionsUiTests
 {
+    [AvaloniaFact]
+    public async Task StepsAndContinuesAnExactBackgroundStopWithoutSwitchingTheActiveWorkbench()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-background-step-");
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var firstPath = Path.Combine(folder.FullName, "Read-Relay.ps1");
+            var secondPath = Path.Combine(folder.FullName, "Measure-Pier.ps1");
+            await File.WriteAllTextAsync(firstPath, "$site = 'Relay'\n$watts = 42\n$watts + 1\n", token);
+            await File.WriteAllTextAsync(secondPath, "$site = 'Pier'\n$depth = 18\n$depth\n", token);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var vm = shell.ViewModel;
+            var first = Assert.Single(vm.Runspaces);
+            Assert.True(vm.TryRenameRunspace(first, "Relay telemetry"));
+            await PauseAsync(first, firstPath);
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            var second = vm.SelectedRunspace!;
+            Assert.True(vm.TryRenameRunspace(second, "Pier survey"));
+            await PauseAsync(second, secondPath);
+            var foregroundStop = second.CurrentDebuggerStop;
+            var foregroundFrame = second.SelectedCallStackFrame;
+            var foregroundDocument = vm.SelectedDocument!;
+            var caret = foregroundDocument.CaretOffset;
+            second.CommandText = "'pending foreground input'";
+            first.CommandText = "'pending background input'";
+            var sessions = OpenSessions(shell.Window);
+            sessions.Width = sessions.MinWidth;
+            var model = Assert.IsType<DebuggerSessionsViewModel>(sessions.DataContext);
+            var list = sessions.FindControl<ListBox>("DebugSessionsList")!;
+            var relayRow = Assert.Single(model.Sessions, item => ReferenceEquals(item.Runspace, first));
+            await UiTestHost.WaitForAsync(() => list.ContainerFromItem(relayRow) is { Bounds.Height: > 0 });
+            Click(sessions, list.ContainerFromItem(relayRow)!);
+            Assert.Same(relayRow, model.SelectedSession);
+            var old = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
+            var canceledMenu = await OpenResumeMenuAsync(sessions);
+            var resumeButton = sessions.FindControl<Button>("DebugSessionsResume")!;
+            sessions.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => !canceledMenu.IsOpen && resumeButton.ContextMenu is null);
+            Assert.True(sessions.IsVisible);
+            Assert.Same(old.WorkbenchStop, first.CurrentDebuggerStop);
+            await ChooseResumeAsync(sessions, "Step Over");
+            await UiTestHost.WaitForAsync(() => first.CurrentDebuggerStop is { Line: 3 } stop && stop.StopId != old.WorkbenchStop!.StopId &&
+                model.CanControlSelected && model.Feedback.StartsWith("Step Over requested", StringComparison.Ordinal));
+            var stepped = first.CurrentDebuggerStop;
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(sessions, "debug-sessions-background-step.png", shell.ContentRoot)));
+            Assert.False(await model.TryResumeAsync(old, DebugResumeActionKind.Continue));
+            Assert.Same(stepped, first.CurrentDebuggerStop);
+            Assert.Equal("Read-Relay.ps1:3:1", relayRow.Location);
+            Assert.Same(second, vm.SelectedRunspace);
+            Assert.Same(foregroundDocument, vm.SelectedDocument);
+            Assert.Equal(caret, foregroundDocument.CaretOffset);
+            Assert.Same(foregroundStop, second.CurrentDebuggerStop);
+            Assert.Same(foregroundFrame, second.SelectedCallStackFrame);
+            Assert.Equal("'pending foreground input'", second.CommandText);
+            Assert.Equal("'pending background input'", first.CommandText);
+            Assert.True(sessions.IsVisible);
+            Assert.Same(relayRow, model.SelectedSession);
+
+            await ChooseResumeAsync(sessions, "Continue");
+            await UiTestHost.WaitForAsync(() => !first.IsBusy && !model.CanControlSelected && model.Summary == "1 paused / 2 sessions");
+            Assert.Contains("43", first.ConsoleTranscript, StringComparison.Ordinal);
+            Assert.Same(foregroundStop, second.CurrentDebuggerStop);
+            Assert.Same(relayRow, model.SelectedSession);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(sessions, "debug-sessions-background-continue.png", shell.ContentRoot)));
+
+            async Task PauseAsync(RunspaceTabViewModel runspace, string path)
+            {
+                await vm.OpenDocumentFromPathAsync(path, token);
+                Assert.NotNull(await runspace.Session.ToggleLineBreakpointAsync(path, 2, cancellationToken: token));
+                await vm.DebugDocumentCommand.ExecuteAsync(null);
+                await UiTestHost.WaitForAsync(() => runspace.CurrentDebuggerStop is { Line: 2 } && !runspace.IsApplyingDebuggerStop);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task PrivateSessionControlRejectsATicketFromBeforeRestart()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(files.CallerPath, "$sample = 23\n$sample + 1\n", token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var current = vm.SelectedRunspace!;
+        var sessions = OpenSessions(shell.Window);
+        var model = Assert.IsType<DebuggerSessionsViewModel>(sessions.DataContext);
+        var debugger = Assert.IsType<OwnedScriptDebuggerViewModel>(vm.PrepareOwnedScriptDebugger());
+        debugger.CopyWorkspaceBreakpoints = false;
+        debugger.Launch();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume);
+        model.SelectedSession = Assert.Single(model.Sessions, item => ReferenceEquals(item.PrivateDebugger, debugger));
+        var old = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
+        await ChooseResumeAsync(sessions, "Step Over");
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 2);
+        await debugger.RestartAsync();
+        await UiTestHost.WaitForAsync(() => debugger.CanResume && debugger.SourceExcerpt?.MarkedLine == 1);
+        var fresh = Assert.IsType<DebuggerSessionsViewModel.ResumeTicket>(model.CaptureSelectedStop());
+        Assert.NotEqual(old.PrivateStop!.Value.Generation, fresh.PrivateStop!.Value.Generation);
+        Assert.False(await model.TryResumeAsync(old, DebugResumeActionKind.Continue));
+        Assert.Equal(fresh.PrivateStop.Value.Id, debugger.StopId);
+        Assert.Same(current, vm.SelectedRunspace);
+        Assert.False(current.IsBusy);
+        Assert.True(sessions.IsVisible);
+        Assert.Empty(shell.Window.OwnedWindows.OfType<OwnedScriptDebuggerWindow>());
+    }
+
     [AvaloniaFact]
     public async Task LiveOverviewRevealsTheExactPausedOwnerWithoutMovingEitherStop()
     {
@@ -148,6 +258,22 @@ public sealed class DebuggerSessionsUiTests
     {
         window.FindControl<MenuItem>("DebuggerSessionsMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         return Assert.Single(window.OwnedWindows.OfType<DebuggerSessionsWindow>());
+    }
+
+    private static async Task ChooseResumeAsync(DebuggerSessionsWindow sessions, string label)
+    {
+        var menu = await OpenResumeMenuAsync(sessions);
+        var item = Assert.Single(menu.Items.OfType<MenuItem>(), menuItem => Equals(menuItem.Header, label));
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
+
+    private static async Task<ContextMenu> OpenResumeMenuAsync(DebuggerSessionsWindow sessions)
+    {
+        var button = sessions.FindControl<Button>("DebugSessionsResume")!;
+        await UiTestHost.WaitForAsync(() => button.IsEffectivelyEnabled && button.Bounds.Width > 0);
+        Click(sessions, button);
+        await UiTestHost.WaitForAsync(() => button.ContextMenu?.IsOpen == true);
+        return button.ContextMenu!;
     }
 
     private static void Click(Window window, Control control)

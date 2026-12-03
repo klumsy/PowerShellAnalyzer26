@@ -1313,10 +1313,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private Task ResumeDebuggerAsync(DebugResumeActionKind action)
     {
-        if (!CanResumeDebugger() || SelectedRunspace is not { CurrentDebuggerStop: { } stop } runspace) return Task.CompletedTask;
-        _pendingDebugRestart?.Cancellation.Cancel();
-        return LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop);
+        return SelectedRunspace is { CurrentDebuggerStop: { } stop } runspace
+            ? TryResumeWorkbenchStopAsync(runspace, runspace.ExecutionDeliveryId, stop, action,
+                () => ReferenceEquals(SelectedRunspace, runspace))
+            : Task.CompletedTask;
     }
+
+    internal Task<bool> TryResumeWorkbenchStopAsync(RunspaceTabViewModel runspace, long deliveryId,
+        DebugStopInfo stop, DebugResumeActionKind action, Func<bool> ownsRequest) =>
+        LeaveWatchDebuggerStopAsync(runspace, () => runspace.Session.TryResumeDebuggerAsync(action, stop.StopId), stop, () =>
+        {
+            if (!ownsRequest() || !CanResumeWorkbenchStop(runspace) || runspace.ExecutionDeliveryId != deliveryId) return false;
+            if (_pendingDebugRestart is { } restart && ReferenceEquals(restart.Runspace, runspace)) restart.Cancellation.Cancel();
+            return true;
+        });
 
     private void RemoveSelectedWatchExpression()
     {
@@ -2968,7 +2978,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : runspace.EditingWatchEntry is null && runspace.SelectedVisibleWatchEntry is { IsEnabled: true };
     }
 
-    private bool CanResumeDebugger() => !_isDisposing && SelectedRunspace is
+    private bool CanResumeDebugger() => SelectedRunspace is { } runspace && CanResumeWorkbenchStop(runspace);
+
+    internal bool CanResumeWorkbenchStop(RunspaceTabViewModel runspace) => !_isDisposing && Runspaces.Contains(runspace) && runspace is
         { IsRetired: false, IsDebuggerStopped: true, CurrentDebuggerStop: not null, IsWatchResumePending: false,
             IsPausedWatchActive: false, PendingDebuggerCommand: null, PendingHostPrompt: null };
 

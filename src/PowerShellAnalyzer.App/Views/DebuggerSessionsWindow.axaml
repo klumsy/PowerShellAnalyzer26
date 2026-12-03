@@ -33,7 +33,7 @@
     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
       <StackPanel Spacing="2">
         <TextBlock Text="Debug Sessions" FontWeight="SemiBold" FontSize="19"/>
-        <TextBlock Text="Inspect or switch contexts without resuming a script." Classes="session-meta"/>
+        <TextBlock Text="{Binding Feedback}" Classes="session-meta" ToolTip.Tip="{Binding Feedback}" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
       <Border Grid.Column="1" Classes="session-state" VerticalAlignment="Center">
         <TextBlock x:Name="DebugSessionsSummary" Text="{Binding Summary}" Foreground="#A5E2D7" FontSize="11"/>
@@ -66,13 +66,18 @@
         </ListBox.ItemTemplate>
       </ListBox>
     </Border>
-    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-      <Button x:Name="DebugSessionsClose" Classes="workbench toolbar" Padding="10,3" Content="Close" Click="OnCloseClick"/>
-      <Button x:Name="DebugSessionsReveal" Classes="workbench toolbar" Padding="10,3" Content="Show Statement"
-              IsEnabled="{Binding SelectedSession.CanRevealSource, FallbackValue=False}"
-              ToolTip.Tip="Reveal the selected session's verified local stop" Click="OnShowStatementClick"/>
-      <Button x:Name="DebugSessionsOpen" Classes="workbench toolbar" Padding="10,3" Content="Open Debugger"
-              IsEnabled="{Binding !!SelectedSession}" Click="OnOpenDebuggerClick"/>
-    </StackPanel>
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+      <Button x:Name="DebugSessionsResume" Classes="workbench toolbar" Padding="10,3" Content="Resume..."
+              IsEnabled="{Binding CanControlSelected}" ToolTip.Tip="Continue or step the selected stop without switching runspaces"
+              Click="OnResumeClick"/>
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+        <Button x:Name="DebugSessionsClose" Classes="workbench toolbar" Padding="10,3" Content="Close" Click="OnCloseClick"/>
+        <Button x:Name="DebugSessionsReveal" Classes="workbench toolbar" Padding="10,3" Content="Show Statement"
+                IsEnabled="{Binding SelectedSession.CanRevealSource, FallbackValue=False}"
+                ToolTip.Tip="Reveal the selected session's verified local stop" Click="OnShowStatementClick"/>
+        <Button x:Name="DebugSessionsOpen" Classes="workbench toolbar" Padding="10,3" Content="Open Debugger"
+                IsEnabled="{Binding !!SelectedSession}" Click="OnOpenDebuggerClick"/>
+      </StackPanel>
+    </Grid>
   </Grid>
 </Window>
