@@ -19,7 +19,7 @@ public sealed class GroupedResultFilterTests
         Assert.Same(north, Assert.Single(match.Match(table)));
 
         var updated = Row(0, "North", "Ready");
-        Assert.Empty(match.Match(table with { Rows = [updated, south] }));
+        Assert.Empty(match.Match(new ResultTableProjection(table.Columns, [updated, south])));
         Assert.Same(north, Assert.Single(match.Match(table)));
     }
 

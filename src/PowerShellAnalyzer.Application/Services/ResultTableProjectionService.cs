@@ -17,8 +17,9 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
     {
         ArgumentNullException.ThrowIfNull(values);
 
-        var rows = previous is { Rows.Count: > 0 } ? new List<ResultTableRow>(previous.Rows) : [];
-        var columns = rows.Count > 0 ? new List<string>(previous!.Columns) : [ResultTableColumn.OutputClassKey];
+        var previousCount = previous?.Rows.Count ?? 0;
+        var rows = new List<ResultTableRow>();
+        var columns = previousCount > 0 ? new List<string>(previous!.Columns) : [ResultTableColumn.OutputClassKey];
 
         foreach (var value in values)
         {
@@ -46,7 +47,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
                 }
             }
 
-            rows.Add(new ResultTableRow(value, cells.Display, rows.Count, cells.SortKeys, outputClass, cells.SequenceNotes));
+            rows.Add(new ResultTableRow(value, cells.Display, previousCount + rows.Count, cells.SortKeys, outputClass, cells.SequenceNotes));
         }
 
         if (columns.Count == 1)
@@ -54,7 +55,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             columns.Add("Value");
         }
 
-        return new ResultTableProjection(columns, rows);
+        return previous?.Append(columns, rows) ?? new ResultTableProjection(columns, rows);
     }
 
     public static string DescribeConfirmedSequenceItems(IEnumerable<object?> confirmedItems) =>
@@ -77,7 +78,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
 
     public static ResultTableProjection ReplaceCapturedSequencePreview(ResultTableProjection projection, object owner,
         string member, object previous, object replacement, string display) =>
-        ReplaceCapturedRows(projection, owner, row => row.WithConfirmedSequence(ResultTableColumn.PropertyKey(member), previous, replacement, display));
+        projection.PatchOccurrences([owner], row => row.WithConfirmedSequence(ResultTableColumn.PropertyKey(member), previous, replacement, display));
 
     public static ResultTableProjection ReplaceCapturedScalar(ResultTableProjection projection, object owner,
         string member, object previous, object replacement)
@@ -90,7 +91,7 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
         var previousDisplay = DescribeInlineValue(previous);
         var previousSortKey = ResultSortKey.CaptureTyped(previous, previousDisplay) ?? ResultSortKey.Display(previousDisplay);
         var display = DescribeInlineValue(replacement);
-        return ReplaceCapturedRows(projection, owner, row => row.WithConfirmedScalar(column, previousDisplay, previousSortKey, replacement, display));
+        return projection.PatchOccurrences([owner], row => row.WithConfirmedScalar(column, previousDisplay, previousSortKey, replacement, display));
     }
 
     public static bool MatchesCapturedScalar(ResultTableRow row, string member, object previous)
@@ -113,36 +114,11 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
             byOwner.Add(change.Owner, (ResultTableColumn.PropertyKey(change.Confirmed.Name), previous,
                 ResultSortKey.CaptureTyped(change.Previous, previous) ?? ResultSortKey.Display(previous), value, DescribeInlineValue(value)));
         }
-        ResultTableRow[]? rows = null;
-        for (var index = 0; index < projection.Rows.Count; index++)
+        return projection.PatchOccurrences(byOwner.Keys, row =>
         {
-            var row = projection.Rows[index];
-            if (row.Source is not { } owner || !byOwner.TryGetValue(owner, out var edit)) continue;
-            var updated = row.WithConfirmedScalar(edit.Column, edit.PreviousDisplay, edit.Previous, edit.Value, edit.Display);
-            if (!ReferenceEquals(updated, row)) (rows ??= projection.Rows.ToArray())[index] = updated;
-        }
-        return rows is null ? projection : projection with { Rows = rows };
-    }
-
-    private static ResultTableProjection ReplaceCapturedRows(ResultTableProjection projection, object owner,
-        Func<ResultTableRow, ResultTableRow> patch)
-    {
-        ResultTableRow[]? rows = null;
-        for (var i = 0; i < projection.Rows.Count; i++)
-        {
-            var row = projection.Rows[i];
-            if (!ReferenceEquals(row.Source, owner))
-            {
-                continue;
-            }
-            var updated = patch(row);
-            if (!ReferenceEquals(row, updated))
-            {
-                rows ??= projection.Rows.ToArray();
-                rows[i] = updated;
-            }
-        }
-        return rows is null ? projection : projection with { Rows = rows };
+            var edit = byOwner[row.Source!];
+            return row.WithConfirmedScalar(edit.Column, edit.PreviousDisplay, edit.Previous, edit.Value, edit.Display);
+        });
     }
 
     private static RowCells BuildCells(object? value, string outputClass)

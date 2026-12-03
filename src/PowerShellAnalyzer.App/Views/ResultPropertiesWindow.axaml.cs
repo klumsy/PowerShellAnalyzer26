@@ -114,7 +114,7 @@ public partial class ResultPropertiesWindow : Window
         {
             _working = false;
             UpdateButtons();
-            if (close) Close();
+            if (close) Close(true);
             else if (!_retired) SharedPropertyLiteral.Focus(NavigationMethod.Tab);
         }
     }

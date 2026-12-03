@@ -1,3 +1,5 @@
+using System.Management.Automation;
+
 namespace PowerShellAnalyzer.Application.Models;
 
 public sealed class ResultTableRow
@@ -33,6 +35,8 @@ public sealed class ResultTableRow
             : string.Empty;
 
     public IReadOnlyDictionary<string, string> Cells => _cells;
+
+    internal bool CanPatchCapturedNotes => _capturedSequenceNotes is { Count: > 0 } || Source is PSObject { BaseObject: PSCustomObject };
 
     public ResultGroupingKey GetGroupingKey(string columnName) => GetSortKey(columnName).ToGroupingKey();
 

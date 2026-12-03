@@ -5,7 +5,9 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
@@ -27,12 +29,20 @@ public sealed class GroupedResultBatchUiTests
     private const string Visualize = "Visualize Selected Rows";
     private const string SharedProperties = "Properties for Selected Outputs...";
 
-    [AvaloniaFact]
-    public async Task SharedPropertiesEditsAnExactSelectionAndRefreshesItsLiveViews()
+    [AvaloniaTheory]
+    [InlineData(0, false)]
+    [InlineData(2500, false)]
+    [InlineData(2500, true)]
+    public async Task SharedPropertiesEditsAnExactSelectionAndRefreshesItsLiveViews(int extraRows, bool moveFocus)
     {
-        await using var shell = await UiTestHost.LaunchMainWindowAsync();
-        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        using var layout = moveFocus ? new PausedPropertyArrangement() : null;
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+        {
+            if (layout is not null) services.AddSingleton<GroupedResultLayoutBuilder>(layout);
+        });
+        var (window, owner, runspace, grid) = await PopulateAsync(shell, extraRows);
         var originalOutputs = runspace.ResultRows.ToArray();
+        var unchangedRows = runspace.VisibleResultRows.Where(row => row.OutputIndex >= 3).OrderBy(row => row.OutputIndex).ToArray();
         runspace.IsHierarchicalResultsMode = true;
         var hierarchy = runspace.HierarchicalResultsTreeSource!;
         hierarchy.Expand(0);
@@ -58,24 +68,63 @@ public sealed class GroupedResultBatchUiTests
         input.Text = "10+20";
         Click(dialog, apply);
         await UiTestHost.WaitForAsync(() => dialog.FindControl<TextBlock>("ResultPropertyNotice")!.Text?.Contains("valid Int32", StringComparison.Ordinal) == true);
-        Assert.Equal(["10", "20", "10", "40", "30"], runspace.VisibleResultRows.OrderBy(row => row.OutputIndex).Select(row => row["Signal"]));
+        Assert.Equal(["10", "20", "10", "40", "30"], runspace.VisibleResultRows.OrderBy(row => row.OutputIndex).Take(5).Select(row => row["Signal"]));
 
         input.Text = "31";
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-shared-property-review.png", shell.ContentRoot)));
+        if (extraRows == 0)
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-shared-property-review.png", shell.ContentRoot)));
         Press(dialog, Key.Enter, PhysicalKey.Enter, PlatformCommand(dialog));
+        if (layout is not null)
+        {
+            try
+            {
+                await UiTestHost.WaitForAsync(() => layout.Entered && !dialog.IsVisible && runspace.IsGroupedResultsUpdating);
+                Assert.True(UiTestHost.FindRequiredDescendant<TextBox>(window, "CommandBox").Focus());
+            }
+            finally { layout.Release(); }
+        }
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible && !runspace.IsGroupedResultsUpdating &&
             runspace.VisibleResultRows.Count(row => row["Signal"] == "31") == 3 &&
-            runspace.InspectorEntries.Any(row => row.Name == "Signal" && row.Value == "31"));
+            runspace.InspectorEntries.Any(row => row.Name == "Signal" && row.Value == "31") && (moveFocus || grid.IsKeyboardFocusWithin));
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        if (moveFocus) Assert.True(UiTestHost.FindRequiredDescendant<TextBox>(window, "CommandBox").IsFocused);
         Assert.Equal([0, 1, 2], Selected(runspace));
         Assert.Same(selectedObject, runspace.CurrentInspectorRawValue);
         Assert.True(originalOutputs.SequenceEqual(runspace.ResultRows, ReferenceEqualityComparer.Instance));
-        Assert.Equal(["31", "31", "31", "40", "30"], runspace.VisibleResultRows.OrderBy(row => row.OutputIndex).Select(row => row["Signal"]));
+        Assert.Equal(["31", "31", "31", "40", "30"], runspace.VisibleResultRows.OrderBy(row => row.OutputIndex).Take(5).Select(row => row["Signal"]));
+        Assert.Equal(unchangedRows, runspace.VisibleResultRows.Where(row => row.OutputIndex >= 3).OrderBy(row => row.OutputIndex).ToArray());
         Assert.Equal(execution, runspace.LatestExecutionRequestId);
         Assert.Equal(command, runspace.CommandText);
         Assert.Equal("Updated Signal on 2 objects.", owner.StatusText);
-        Assert.True(grid.IsKeyboardFocusWithin);
         Assert.Equal("31", roots[0].Children.Single(node => node.Name == "Signal").Contents);
         Assert.Equal("31", roots[2].Children.Single(node => node.Name == "Signal").Contents);
+        if (extraRows > 0)
+        {
+            Assert.Equal("10", runspace.VisibleResultRows.Single(row => row.OutputIndex == 5)["Signal"]);
+            Assert.Equal(originalOutputs.Length + 2, runspace.GroupedResultsTreeSource!.Rows.Count);
+            if (!moveFocus)
+                Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-large-shared-property-edit.png", shell.ContentRoot)));
+        }
+    }
+
+    private sealed class PausedPropertyArrangement : GroupedResultLayoutBuilder, IDisposable
+    {
+        private readonly ManualResetEventSlim _release = new();
+        private int _entered;
+        internal bool Entered => Volatile.Read(ref _entered) == 1;
+
+        internal override GroupedResultLayout Build(GroupedResultLayoutInput input, CancellationToken token)
+        {
+            if (input.Table.Rows[0]["Signal"] == "31")
+            {
+                Volatile.Write(ref _entered, 1);
+                if (!_release.Wait(TimeSpan.FromSeconds(12), token)) throw new TimeoutException("The edited layout was not released.");
+            }
+            return base.Build(input, token);
+        }
+
+        internal void Release() => _release.Set();
+        public void Dispose() => _release.Dispose();
     }
 
     [AvaloniaFact]
@@ -273,16 +322,21 @@ public sealed class GroupedResultBatchUiTests
         Assert.DoesNotContain("outputs selected", runspace.ResultSummaryText);
     }
 
-    private static async Task<(MainWindow, MainWindowViewModel, RunspaceTabViewModel, TreeDataGrid)> PopulateAsync(UiShellHandle shell)
+    private static async Task<(MainWindow, MainWindowViewModel, RunspaceTabViewModel, TreeDataGrid)> PopulateAsync(UiShellHandle shell, int extraRows = 0)
     {
         var (window, owner) = (shell.Window, shell.ViewModel);
         window.Width = 1140;
         window.Height = 810;
         var runspace = owner.SelectedRunspace!;
         runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
-        runspace.CommandText = Fixture;
+        runspace.CommandText = extraRows == 0 ? Fixture : Fixture + "\n" + $$"""
+            [pscustomobject]@{ Team = 'Harbor'; Station = 'Alder'; Signal = 10 }
+            1..{{extraRows - 1}} | ForEach-Object {
+                [pscustomobject]@{ Team = 'Ridge'; Station = "Relay $_"; Signal = 100 + $_ }
+            }
+            """;
         await owner.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 5);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 5 + extraRows);
         runspace.SetResultGroupingKeys(["Team"]);
         runspace.SelectedResultSortColumn = "Signal";
         runspace.IsResultSortDescending = false;
