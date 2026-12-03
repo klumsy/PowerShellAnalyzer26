@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Language;
+using Microsoft.PowerShell.Commands;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -58,6 +59,7 @@ internal static class SourceOutputCompletion
             declaration = resolve(request with { Caller = request.Caller with { Text = original }, CaretOffset = name.Extent.StartOffset }, slot.Receiver);
         if (declaration is null) return null;
         var witness = declaration.Witness;
+        var singleResultStage = false;
         foreach (var stage in slot.Stages)
         {
             if (stage.InvocationOperator != TokenKind.Unknown || stage.Redirections.Count != 0 ||
@@ -66,6 +68,7 @@ internal static class SourceOutputCompletion
                 !CalculatedPipelineCompletion.IsPassThrough(stock.ImplementingType, stage))
                 return null;
             witness = watchConsumer(witness, nameOfStage, stock.ImplementingType);
+            singleResultStage |= stock.ImplementingType == typeof(SelectObjectCommand) && IsSingleRecordLimit(stage);
         }
         if (slot.Consumer is { } consumer)
         {
@@ -78,13 +81,19 @@ internal static class SourceOutputCompletion
             witness = watchConsumer(witness, consumerName, cmdlet.ImplementingType);
         }
 
-        if (declaration.Shape is Shape.Record(var fields))
+        if (declaration.Shape is Shape.Record(var record, var maxRecords))
         {
+            // Member enumeration can change the meaning of later map/array indexes.
+            if (slot.Path is { Count: > 0 } && slot.Consumer?.IsMember != true &&
+                (slot.RootIndex is { } rootIndex ? rootIndex >= (singleResultStage ? 1 : maxRecords) :
+                    IsMaterializedArray(slot.Producer) || maxRecords != 1 && !singleResultStage))
+                return null;
+            if (ResolvePath(record, slot.Path) is not SourceRecordOutput.Fields fields) return null;
             // Native rows remain first for a draft. Never ask native completion to load a workspace module.
             var rows = local ? readNative().Where(row => row.Kind is CompletionKind.Property or CompletionKind.Method &&
                 row.ReplacementIndex == slot.Start && row.ReplacementLength == slot.Length).ToList() : [];
             var changed = false;
-            foreach (var field in fields.Order(Names))
+            foreach (var field in fields.Members.Keys.Order(Names))
             {
                 if (!field.StartsWith(slot.Prefix, StringComparison.OrdinalIgnoreCase) ||
                     slot.Consumer?.IsMember == false && WildcardPattern.ContainsWildcardCharacters(field)) continue;
@@ -101,7 +110,7 @@ internal static class SourceOutputCompletion
             }
             return changed ? rows.ToArray() : null;
         }
-        if (slot.Quoted) return null;
+        if (slot.Quoted || slot.Path is { Count: > 0 }) return null;
 
         // Ask the SDK only about a typed null and an exact member prefix. Neither
         // the source producer nor an argument completer on the consumer can run here.
@@ -122,6 +131,20 @@ internal static class SourceOutputCompletion
             script.Find(node => node is FunctionDefinitionAst function &&
                 Names.Equals(CommandSignatureContext.UnqualifiedName(function), candidate[(candidate.LastIndexOf('\\') + 1)..]), true) is not null;
     }
+
+    private static bool IsSingleRecordLimit(CommandAst stage)
+    {
+        var parameter = stage.CommandElements switch
+        {
+            [_, CommandParameterAst { Argument: ConstantExpressionAst { Value: 1 } } attached] => attached,
+            [_, CommandParameterAst { Argument: null } separate, ConstantExpressionAst { Value: 1 }] => separate,
+            _ => null
+        };
+        return parameter is not null && (Names.Equals(parameter.ParameterName, "First") || Names.Equals(parameter.ParameterName, "Last"));
+    }
+
+    private static bool IsMaterializedArray(CommandAst producer) =>
+        producer.Parent is PipelineAst { Parent: StatementBlockAst { Parent: ArrayExpressionAst } };
 
     private static Declaration? ReadDraftDeclaration(ScriptBlockAst script, Slot slot, StringConstantExpressionAst name,
         Token[] tokens, ParseError[] errors, Func<string, VariablePath?, IDefinitionDiskWitness?> witnessBinding,
@@ -163,15 +186,68 @@ internal static class SourceOutputCompletion
         if (member?.Member is not StringConstantExpressionAst word || ReadWord(word, text, caret) is not { } span)
             return null;
         var length = inserted ? 0 : span.Length;
-        var receiver = CalculatedPipelineCompletion.UnwrapResultIndex(member.Expression);
-        var expression = receiver is VariableExpressionAst variable
-            ? CalculatedPipelineCompletion.FindAssignedPipeline(member, variable, hasLiveVariable)
-            : CalculatedPipelineCompletion.ResultPipeline(receiver);
-        if (expression is not null && FromPipeline(expression, expression.PipelineElements.Count) is { } output)
-            return new(output.Producer, span.Start, length, span.Prefix, null, output.Stages, span.Quoted,
-                (receiver as VariableExpressionAst)?.VariablePath);
-        return CalculatedPipelineCompletion.FindConsumer(word) is { IsMember: true } consumer
-            ? FromConsumer(consumer, span.Start, length, span.Prefix, span.Quoted, hasLiveVariable) : null;
+        var path = new List<PathStep>();
+        var current = member.Expression;
+        for (var depth = 0; depth < 12; depth++)
+        {
+            var receiver = CalculatedPipelineCompletion.UnwrapResultIndex(current);
+            var expression = receiver is VariableExpressionAst variable
+                ? CalculatedPipelineCompletion.FindAssignedPipeline(member, variable, hasLiveVariable)
+                : CalculatedPipelineCompletion.ResultPipeline(receiver);
+            if (expression is not null && FromPipeline(expression, expression.PipelineElements.Count) is { } output)
+                return new(output.Producer, span.Start, length, span.Prefix, null, output.Stages, span.Quoted,
+                    (receiver as VariableExpressionAst)?.VariablePath, RootPath(),
+                    current is IndexExpressionAst { Index: ConstantExpressionAst { Value: int index } } ? index : null);
+
+            switch (current)
+            {
+                case VariableExpressionAst item when CalculatedPipelineCompletion.FindPipelineItemUse(item, member) is { } consumer &&
+                    FromConsumer(consumer, span.Start, length, span.Prefix, span.Quoted, hasLiveVariable) is { } input:
+                    return input with { Path = RootPath() };
+                case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } field
+                    when field is not InvokeMemberExpressionAst:
+                    path.Add(new PathStep(property.Value, false));
+                    current = field.Expression;
+                    break;
+                case IndexExpressionAst { Index: StringConstantExpressionAst key } dictionary:
+                    path.Add(new PathStep(key.Value, true));
+                    current = dictionary.Target;
+                    break;
+                case IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 and var index } } sequence:
+                    path.Add(new PathStep(null, true, index));
+                    current = sequence.Target;
+                    break;
+                default:
+                    return null;
+            }
+        }
+        return null;
+
+        IReadOnlyList<PathStep>? RootPath()
+        {
+            if (path.Count == 0) return null;
+            path.Reverse();
+            return path;
+        }
+    }
+
+    private static SourceRecordOutput.Value? ResolvePath(SourceRecordOutput.Fields root, IReadOnlyList<PathStep>? path)
+    {
+        SourceRecordOutput.Value? value = root;
+        if (path is null) return value;
+        foreach (var step in path)
+        {
+            value = (value, step) switch
+            {
+                (SourceRecordOutput.Fields fields, { Name: { } name }) when !step.IsIndex || fields.IsDictionary
+                    => fields.Members.GetValueOrDefault(name),
+                (SourceRecordOutput.Items sequence, { Name: null, Index: var index }) when index < sequence.Elements.Count
+                    => sequence.Elements[index],
+                _ => null
+            };
+            if (value is null) return null;
+        }
+        return value;
     }
 
     private static Slot? FindProperty(ScriptBlockAst script, string text, int caret, Func<VariablePath, bool> hasLiveVariable)
@@ -245,11 +321,26 @@ internal static class SourceOutputCompletion
         if (pipeline.Parent is ParenExpressionAst or StatementBlockAst { Parent: ArrayExpressionAst })
         {
             var expression = pipeline.Parent is ParenExpressionAst paren ? (ExpressionAst)paren : (ArrayExpressionAst)pipeline.Parent.Parent!;
-            var receiver = expression.Parent is IndexExpressionAst index ? index : expression;
-            if (receiver.Parent is MemberExpressionAst { Static: false } member &&
-                ReferenceEquals(CalculatedPipelineCompletion.UnwrapResultIndex(member.Expression), expression) &&
-                DraftMethodReceiver.FindBody(member) is { } body && ReferenceEquals(body.Block, block))
-                return block.Statements[body.Index];
+            ExpressionAst receiver = expression;
+            for (var depth = 0; depth < 12; depth++)
+            {
+                ExpressionAst? outer = receiver.Parent switch
+                {
+                    MemberExpressionAst { Static: false, Member: StringConstantExpressionAst } field
+                        when field is not InvokeMemberExpressionAst && ReferenceEquals(field.Expression, receiver) => field,
+                    IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 }
+                        or StringConstantExpressionAst } index when ReferenceEquals(index.Target, receiver) => index,
+                    _ => null
+                };
+                if (outer is null)
+                {
+                    if (DraftMethodReceiver.FindBody(receiver) is { } body && ReferenceEquals(body.Block, block) &&
+                        (!ReferenceEquals(receiver, expression) || block.Statements[body.Index] is AssignmentStatementAst))
+                        return block.Statements[body.Index];
+                    return null;
+                }
+                receiver = outer;
+            }
         }
         return null;
     }
@@ -271,16 +362,17 @@ internal static class SourceOutputCompletion
     }
 
     internal static Shape? ReadShape(ScriptBlockAst body, ScriptBlockAst? typeScope, bool allowDeclaredType, CancellationToken token) =>
-        SourceRecordOutput.Read(body, token) is { } fields ? new Shape.Record(fields) :
+        SourceRecordOutput.Read(body, token) is { } output ? new Shape.Record(output.Record, output.MaxRecords) :
         allowDeclaredType && GetDeclaredType(body, typeScope) is { } name ? new Shape.Clr(name) : null;
 
     internal abstract record Shape
     {
         internal sealed record Clr(string TypeName) : Shape;
-        internal sealed record Record(string[] Fields) : Shape;
+        internal sealed record Record(SourceRecordOutput.Fields Fields, int MaxRecords) : Shape;
     }
     internal sealed record Declaration(Shape Shape, string Path, IReadOnlySet<string> PossibleShadows,
         IDefinitionDiskWitness Witness);
     private sealed record Slot(CommandAst Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
-        CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null);
+        CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null);
+    private readonly record struct PathStep(string? Name, bool IsIndex, int Index = 0);
 }

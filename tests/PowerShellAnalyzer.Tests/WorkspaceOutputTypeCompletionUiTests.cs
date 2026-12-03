@@ -11,6 +11,70 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceOutputTypeCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(files.ModulePath, SourceRecordOutputCompletionTests.NestedProducer, token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1180;
+        window.Height = 750;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
+        var document = vm.SelectedDocument!;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        const string prefix = """
+            Import-Module -Name "$PSScriptRoot/Route.psm1"
+            $report = Get-PsaRelaySurvey | Sort-Object -Property Zone
+            """ + "\n\n$report[0].Survey.Readings[1].";
+        const string suffix = " # preserve this comment";
+        const string draft = prefix + "SigTypo" + suffix;
+        SetDraft();
+        await CompleteAsync("SignalDb");
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "nested-record-source-intellisense.png", shell.ContentRoot)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => document.Text == prefix + "SignalDb" + suffix);
+        Assert.Equal(prefix.Length + "SignalDb".Length, document.CaretOffset);
+
+        SetDraft();
+        await CompleteAsync("SignalDb");
+        await File.WriteAllTextAsync(files.ModulePath, SourceRecordOutputCompletionTests.NestedProducer
+            .Replace("SignalDb", "SignalLevelDb", StringComparison.Ordinal), token);
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+        Assert.Equal(draft, document.Text);
+        await CompleteAsync("SignalLevelDb");
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => document.Text == prefix + "SignalLevelDb" + suffix);
+        Assert.DoesNotContain(vm.Documents, open => open.SourcePath == files.ModulePath);
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+
+        void SetDraft()
+        {
+            document.Text = draft;
+            document.CaretOffset = prefix.Length + 3;
+            Assert.True(view.FocusEditor());
+        }
+
+        async Task CompleteAsync(string expected)
+        {
+            Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => view.VisibleCompletionItems.Contains(expected) &&
+                window.GetVisualDescendants().OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+            Assert.Equal(expected, Assert.Single(view.VisibleCompletionItems));
+            var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+            Assert.Contains("Source record output: Route.psm1", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        }
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task CompanionOutputRepairsTheExactPropertyAndRetiresWhenTheTargetDraftChanges()
     {
         using var files = new WorkspaceScriptInvocationTests.Files();

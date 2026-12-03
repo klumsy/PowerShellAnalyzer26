@@ -18,6 +18,30 @@ public sealed class SourceRecordOutputCompletionTests
         }
         """;
     private const string CallerFunction = ModuleProducer + "\n\n";
+    internal const string NestedProducer = """
+        function Get-PsaRelaySurvey {
+            [pscustomobject]@{
+                Zone = 'Coastal'
+                Survey = [ordered]@{
+                    'Relay''s status' = [pscustomobject]@{ FirmwareVersion = '2.8'; Ready = $true }
+                    Readings = @(
+                        [pscustomobject]@{ SignalDb = 42; 'Noise floor' = 10 }
+                        [pscustomobject]@{ SignalDb = 39; 'Noise floor' = 11 }
+                    )
+                }
+            }
+            [pscustomobject]@{
+                Survey = [ordered]@{
+                    Readings = @(
+                        [pscustomobject]@{ 'Noise floor' = 9; SignalDb = 43 },
+                        [pscustomobject]@{ 'Noise floor' = 11; SignalDb = 41 }
+                    )
+                    'Relay''s status' = [pscustomobject]@{ Ready = $true; FirmwareVersion = '2.9' }
+                }
+                Zone = 'Harbor'
+            }
+        }
+        """;
     private const string Import = "Import-Module -Name \"$PSScriptRoot/Route.psm1\"\n";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -43,6 +67,92 @@ public sealed class SourceRecordOutputCompletionTests
                 Assert.True(await witness.IsCurrentAsync(Token));
         }
         Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaTowerReading", CommandTypes.Function, false));
+    }
+
+    [Theory]
+    [InlineData("(Get-PsaRelaySurvey)[0].Survey.Readings[0].Sig^Typo", "SigTypo", "SignalDb")]
+    [InlineData("(Get-PsaRelaySurvey | Select-Object -First 1).Survey.Readings[0].Sig^Typo", "SigTypo", "SignalDb")]
+    [InlineData("$report = Get-PsaRelaySurvey | Select-Object -First 1\n$report.Survey.Readings[1].'No^Typo'", "'NoTypo'", "'Noise floor'")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report[0].Survey['Relay''s status'].Firm^Typo", "FirmTypo", "FirmwareVersion")]
+    [InlineData("Get-PsaRelaySurvey | Sort-Object -Property Zone | Where-Object { $_.Survey.Readings[0].Sig^Typo -gt 40 }", "SigTypo", "SignalDb")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report | ForEach-Object { $PSItem.Survey.'Relay''s status'.Re^Typo }", "ReTypo", "Ready")]
+    [InlineData("@(Get-PsaRelaySurvey)[0].Survey.'Relay''s status'.^", "", "Ready")]
+    [InlineData("$report = @(Get-PsaRelaySurvey)\n$report[0].Survey.Readings[1].Sig^Typo", "SigTypo", "SignalDb")]
+    public async Task NestedDraftRecordsCompleteTheExactLeafWithoutRunningTheProducer(string query, string replaced, string expected)
+    {
+        var (text, caret) = RemoveMarker(NestedProducer + "\n\n" + query);
+        await using var session = new PowerShellSession("nested-draft-record");
+        foreach (var candidates in new[] { await session.CompleteEditorAsync(text, caret, Token), await session.CompleteAsync(text, caret, Token) })
+        {
+            var result = Assert.Single(candidates, item => item.CompletionText == expected);
+            Assert.Equal(replaced, text.Substring(result.ReplacementIndex, result.ReplacementLength));
+        }
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaRelaySurvey", CommandTypes.Function, false));
+    }
+
+    [Fact]
+    public async Task CheckedInDemoShowsNestedCompletionBeforeTheRegionRuns()
+    {
+        var demo = await File.ReadAllTextAsync(Path.Combine(TestPaths.FindRepoRoot(),
+            "scripts", "66s-Nested-Record-Completion-Demo.ps1"), Token);
+        var (text, caret) = RemoveMarker(demo.Replace("Readings[0].SignalDb", "Readings[0].Sig^Typo", StringComparison.Ordinal));
+        await using var session = new PowerShellSession("nested-demo");
+        var row = Assert.Single(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+        Assert.Equal("SignalDb", row.CompletionText);
+        Assert.Equal("SigTypo", text.Substring(row.ReplacementIndex, row.ReplacementLength));
+    }
+
+    [Theory]
+    [InlineData("(Get-PsaRelaySurvey).Survey['Relay''s status'].Firm^")]
+    [InlineData("(Get-PsaRelaySurvey | Select-Object -First 1)[1].Survey.Readings[0].Sig^")]
+    [InlineData("@(Get-PsaRelaySurvey | Select-Object -First 1).Survey['Relay''s status'].Firm^")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report.Survey.Readings[$index].Sig^")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report.Survey.Readings[7].Sig^")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report.Survey.Contains('Readings').Sig^")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report.Survey[$key].Sig^")]
+    [InlineData("$report = Get-PsaRelaySurvey\n$report.Survey.Readings = @()\n$report.Survey.Readings[0].Sig^")]
+    [InlineData("Get-PsaRelaySurvey | Where-Object { $_ = $alternate; $_.Survey.Readings[0].Sig^ }")]
+    public async Task NestedCompletionDoesNotGuessDynamicPathsOrRuntimeChanges(string query)
+    {
+        var (text, caret) = RemoveMarker(NestedProducer + "\n\n" + query);
+        await using var session = new PowerShellSession("unverified-nested-draft-record");
+        Assert.DoesNotContain(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
+    }
+
+    [Fact]
+    public async Task NestedModuleFieldsMatchBothPipelineRecordsAndRecaptureAfterSourceChanges()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await File.WriteAllTextAsync(files.ModulePath, NestedProducer, Token);
+        var request = files.Request(Import + "$report = Get-PsaRelaySurvey\n$report[0].Survey.Readings[0].Sig^Typo");
+        await using var editor = new PowerShellSession("nested-module-record");
+        var row = Assert.Single(await editor.CompleteEditorAsync(request, Token), IsRecord);
+        Assert.Equal("SignalDb", row.CompletionText);
+        Assert.Equal("SigTypo", request.Caller.Text.Substring(row.ReplacementIndex, row.ReplacementLength));
+        Assert.StartsWith("Source record output: Route.psm1", row.ToolTip);
+        Assert.Empty(editor.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaRelaySurvey", CommandTypes.Function, false));
+        var proof = Assert.IsAssignableFrom<IDefinitionDiskWitness>(row.SourceDiskWitness);
+        Assert.True(await proof.IsCurrentAsync(Token));
+
+        await using var native = new PowerShellSession("native-nested-module-record");
+        var path = files.ModulePath.Replace("'", "''", StringComparison.Ordinal);
+        var output = await ReadOutputAsync(native,
+            $"Import-Module -Name '{path}'; Get-PsaRelaySurvey | ForEach-Object {{ $_.Survey.Readings[0].{row.CompletionText} }}");
+        Assert.Equal(new object?[] { 42, 43 }, output);
+
+        var last = NestedProducer.LastIndexOf("SignalDb", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(files.ModulePath, NestedProducer.Remove(last, "SignalDb".Length).Insert(last, "SignalStrength"), Token);
+        Assert.False(await proof.IsCurrentAsync(Token));
+        var mismatch = files.Request(Import + "$report = Get-PsaRelaySurvey\n$report[0].Survey.Readings[1].Sig^Typo");
+        Assert.DoesNotContain(await editor.CompleteEditorAsync(mismatch, Token), IsRecord);
+        Assert.Contains(await editor.CompleteEditorAsync(request, Token), item => IsRecord(item) && item.CompletionText == "SignalDb");
+
+        // A variable emitted before the literal records can shift every subsequent slot.
+        await File.WriteAllTextAsync(files.ModulePath, NestedProducer.Replace("Readings = @(",
+            "Readings = @(\n    $extraReadings", StringComparison.Ordinal), Token);
+        Assert.DoesNotContain(await editor.CompleteEditorAsync(request, Token), IsRecord);
+        var outer = files.Request(Import + "$report = Get-PsaRelaySurvey\n$report[0].Sur^Typo");
+        Assert.Contains(await editor.CompleteEditorAsync(outer, Token), item => IsRecord(item) && item.CompletionText == "Survey");
     }
 
     [Fact]
@@ -108,6 +218,28 @@ public sealed class SourceRecordOutputCompletionTests
         var row = Assert.Single(await session.CompleteEditorAsync(request, Token), IsRecord);
         Assert.Equal("SignalDb", row.CompletionText);
         Assert.StartsWith("Source record output: Readings.ps1", row.ToolTip);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FollowsANestedResultFromAVerifiedCompanionScriptOrDotSourcedHelper(bool companion)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var helper = Path.Combine(files.Root, "Readings.ps1");
+        await File.WriteAllTextAsync(helper, companion
+            ? "param()\n[pscustomobject]@{ Survey = @{ Readings = @([pscustomobject]@{ SignalDb = 42 }) } }"
+            : NestedProducer, Token);
+        var use = companion ? "(& \"$PSScriptRoot/Readings.ps1\").Survey.Readings[0].Sig^Typo"
+            : ". \"$PSScriptRoot/Readings.ps1\"\n(Get-PsaRelaySurvey)[0].Survey.Readings[0].Sig^Typo";
+        var request = files.Request(use);
+        await using var session = new PowerShellSession("nested-companion-record-output");
+        var row = Assert.Single(await session.CompleteEditorAsync(request, Token), IsRecord);
+        Assert.Equal("SignalDb", row.CompletionText);
+        Assert.Equal("SigTypo", request.Caller.Text.Substring(row.ReplacementIndex, row.ReplacementLength));
+        Assert.StartsWith("Source record output: Readings.ps1", row.ToolTip);
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaRelaySurvey", CommandTypes.Function, false));
     }
 
     [Theory]

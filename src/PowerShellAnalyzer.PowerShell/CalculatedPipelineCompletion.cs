@@ -240,29 +240,36 @@ internal static class CalculatedPipelineCompletion
             member is not InvokeMemberExpressionAst && ReferenceEquals(member.Member, target) &&
             variable.VariablePath.IsUnqualified && (Names.Equals(variable.VariablePath.UserPath, "_") ||
                 Names.Equals(variable.VariablePath.UserPath, "PSItem")))
-        {
-            // A single expression (or literal comparison) in the consumer's
-            // own block leaves no preceding statement to change the pipeline item.
-            var clause = member.Parent is BinaryExpressionAst comparison &&
-                ReferenceEquals(comparison.Left, member) && comparison.Right is ConstantExpressionAst
-                ? comparison.Parent : member.Parent;
-            if (clause is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
-                { Background: false, PipelineElements.Count: 1 } bodyPipeline }) return null;
-            if (FindSingleBodyArgument(bodyPipeline) is { } argument)
-                return FindArgumentUse(argument, isMember: true);
-
-            if (bodyPipeline.Parent is HashtableAst { Parent: ConvertExpressionAst
-                { Parent: CommandExpressionAst { Parent: PipelineAst recordPipeline } } } table &&
-                FindSingleBodyArgument(recordPipeline) is { } mapArgument &&
-                FindArgumentUse(mapArgument, isMember: true) is { } use &&
-                ReadRecordMap(use.Command) is { } map && ReferenceEquals(map.Table, table) &&
-                IsVerifiedMapInput(table, bodyPipeline))
-                return use with { IsRecordMap = true };
-
-            return null;
-        }
+            return FindPipelineItemUse(variable, member);
 
         return FindArgumentUse(target, isMember: false);
+    }
+
+    internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, MemberExpressionAst access)
+    {
+        if (!variable.VariablePath.IsUnqualified || !(Names.Equals(variable.VariablePath.UserPath, "_") ||
+            Names.Equals(variable.VariablePath.UserPath, "PSItem")))
+            return null;
+
+        // A single expression (or literal comparison) in the consumer's
+        // own block leaves no preceding statement to change the pipeline item.
+        var clause = access.Parent is BinaryExpressionAst comparison &&
+            ReferenceEquals(comparison.Left, access) && comparison.Right is ConstantExpressionAst
+            ? comparison.Parent : access.Parent;
+        if (clause is not CommandExpressionAst { Redirections.Count: 0, Parent: PipelineAst
+            { Background: false, PipelineElements.Count: 1 } bodyPipeline }) return null;
+        if (FindSingleBodyArgument(bodyPipeline) is { } argument)
+            return FindArgumentUse(argument, isMember: true);
+
+        if (bodyPipeline.Parent is HashtableAst { Parent: ConvertExpressionAst
+            { Parent: CommandExpressionAst { Parent: PipelineAst recordPipeline } } } table &&
+            FindSingleBodyArgument(recordPipeline) is { } mapArgument &&
+            FindArgumentUse(mapArgument, isMember: true) is { } use &&
+            ReadRecordMap(use.Command) is { } map && ReferenceEquals(map.Table, table) &&
+            IsVerifiedMapInput(table, bodyPipeline))
+            return use with { IsRecordMap = true };
+
+        return null;
     }
 
     private static ScriptBlockExpressionAst? FindSingleBodyArgument(PipelineAst pipeline) => pipeline.Parent is NamedBlockAst
