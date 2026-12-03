@@ -58,7 +58,17 @@ public sealed class ResultTableProjectionService : IResultTableProjectionService
     }
 
     public static string DescribeConfirmedArrayItems(IEnumerable<object?> confirmedItems) =>
-        string.Join(", ", confirmedItems.Take(5).Select(DescribeInlineValue));
+        string.Join(", ", confirmedItems.Take(5).Select(DescribeConfirmedItem));
+
+    public static string DescribeConfirmedItem(object? value)
+    {
+        if (SensitiveOutputDisplay.GetMarker(value) is { } marker) return marker;
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        if (raw is null) return "<null>";
+        if (raw is PSCustomObject) return PassiveLabels.DescribePassiveIdentity(value);
+        if (IsScalar(raw)) return raw.ToString() ?? string.Empty;
+        return raw is Array array ? $"[{array.Length} items]" : raw.GetType().Name;
+    }
 
     public static ResultTableProjection ReplaceCapturedArrayPreview(ResultTableProjection projection, object owner,
         string member, object previous, Array replacement, string display) =>

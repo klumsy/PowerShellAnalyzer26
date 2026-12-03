@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Management.Automation;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using LegacyOrderedDictionary = System.Collections.Specialized.OrderedDictionary;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -13,7 +14,7 @@ public sealed partial class PowerShellSession
         typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(uint), typeof(ulong), typeof(float)
     ];
 
-    private static CollectionEditState? ReadEditableCollection(object raw, bool allowMixedArray = false)
+    private static CollectionEditState? ReadEditableCollection(object raw, bool allowMixedArray = false, bool allowReferences = false)
     {
         var collection = UnwrapEditableCollection(raw);
         if (collection is Array { Length: <= MaxEditableCollectionItems } array &&
@@ -23,15 +24,16 @@ public sealed partial class PowerShellSession
             return new(element, (Array)array.Clone());
         }
 
-        if (allowMixedArray && collection is object?[] { Length: <= MaxEditableCollectionItems } mixedArray &&
+        if ((allowMixedArray || allowReferences) && collection is object?[] { Length: <= MaxEditableCollectionItems } mixedArray &&
             mixedArray.GetType() == typeof(object[]))
         {
             var items = (object?[])mixedArray.Clone();
             var types = items.Select(item => item?.GetType() ?? typeof(string)).ToArray();
-            return types.All(IsCollectionScalar) ? new(typeof(object), items, ItemTypes: types) : null;
+            return items.All(item => CanStageItem(item, collection, allowReferences))
+                ? new(typeof(object), items, ItemTypes: types, AllowsReferences: allowReferences) : null;
         }
 
-        if (collection is not IDictionary map || GetEditableDictionaryValueType(map.GetType()) is not { } value ||
+        if (collection is not IDictionary map || GetEditableDictionaryValueType(map.GetType(), allowReferences) is not { } value ||
             map.IsReadOnly || map.Count is not (<= MaxEditableCollectionItems and var count))
         {
             return null;
@@ -60,7 +62,7 @@ public sealed partial class PowerShellSession
                 if (itemTypes is not null)
                 {
                     var itemType = item?.GetType() ?? typeof(string);
-                    if (!IsCollectionScalar(itemType))
+                    if (!CanStageItem(item, collection, allowReferences))
                     {
                         return null;
                     }
@@ -68,7 +70,7 @@ public sealed partial class PowerShellSession
                 }
                 values.SetValue(item, i);
             }
-            return entries.MoveNext() || map.Count != count ? null : new(value, values, keys, comparer, itemTypes);
+            return entries.MoveNext() || map.Count != count ? null : new(value, values, keys, comparer, itemTypes, allowReferences);
         }
         catch (InvalidOperationException)
         {
@@ -79,6 +81,10 @@ public sealed partial class PowerShellSession
             (entries as IDisposable)?.Dispose();
         }
     }
+
+    private static bool CanStageItem(object? item, object collection, bool allowReferences) =>
+        item is null || IsCollectionScalar(item.GetType()) || allowReferences && SensitiveOutputDisplay.GetMarker(item) is null &&
+        !ReferenceEquals(item is PSObject wrapper ? wrapper.BaseObject : item, collection);
 
     private static CollectionEditState? ParseDictionaryEdits(CollectionEditState state,
         IReadOnlyList<InspectorDictionaryEntryEdit> entries, CancellationToken cancellationToken, out string? error)
@@ -122,7 +128,7 @@ public sealed partial class PowerShellSession
                     candidate.Name == (entry.NewValueType ?? nameof(String)));
             }
 
-            if (type is null || !TryParseCollectionItem(entry.Value, type, out var value))
+            if (type is null || !TryReadSubmittedItem(state, entry.SourceIndex, type, entry.Value, entry.KeepOriginal, out var value))
             {
                 error = $"Value for '{entry.Key}' must be a valid {type?.Name ?? "supported literal"} value.";
                 return null;
@@ -137,7 +143,7 @@ public sealed partial class PowerShellSession
         return state with { Keys = keys, Values = values, ItemTypes = itemTypes };
     }
 
-    private static Type? GetEditableDictionaryValueType(Type type)
+    private static Type? GetEditableDictionaryValueType(Type type, bool allowReferences)
     {
         if (type == typeof(Hashtable) || type == typeof(LegacyOrderedDictionary))
         {
@@ -145,7 +151,8 @@ public sealed partial class PowerShellSession
         }
         return type.IsGenericType && type.GetGenericTypeDefinition() is var definition &&
             (definition == typeof(Dictionary<,>) || definition == typeof(OrderedDictionary<,>)) &&
-            type.GetGenericArguments() is [var key, var value] && key == typeof(string) && IsCollectionScalar(value)
+            type.GetGenericArguments() is [var key, var value] && key == typeof(string) &&
+            (IsCollectionScalar(value) || allowReferences && value == typeof(object))
                 ? value : null;
     }
 

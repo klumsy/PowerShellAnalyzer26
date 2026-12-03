@@ -10,6 +10,148 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorCollectionEditIntegrationTests
 {
+    [Fact]
+    public async Task MixedArrayRetainsExactObjectsMovesAndEditsLiteralsWithoutRunningCode()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("live-mixed-array");
+        var output = await RunAsync(session, """
+            $global:psaRetainedGetterReads = 0
+            $survey = [pscustomobject]@{ Station = 'North Pier'; Ready = $true }
+            $survey | Add-Member ScriptProperty Deferred { $global:psaRetainedGetterReads++; throw 'not evaluated' }
+            $values = [object[]]@($survey, 7, 'inspect')
+            [pscustomobject]@{ Plan = $values }
+            [pscustomobject]@{ Plan = $values }
+            """, token);
+        var target = Assert.IsType<PSObject>(output.OutputObjects[0]);
+        var sibling = Assert.IsType<PSObject>(output.OutputObjects[1]);
+        var original = Assert.IsType<object[]>(target.Properties["Plan"].Value);
+        var held = Assert.IsType<PSObject>(original[0]);
+        var snapshot = await CaptureAsync(session, target, token);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Plan", token));
+        Assert.Equal(new string?[] { null, "7", "inspect" }, draft.Items);
+        var retained = Assert.Single(draft.RetainedItems!).Value;
+        Assert.Equal("North Pier", Assert.Single(retained.Children, row => row.Name == "Station").Text);
+        Assert.Equal(ResultSnapshotKind.Deferred, Assert.Single(retained.Children, row => row.Name == "Deferred").Kind);
+
+        Assert.Null((await session.ApplyInspectorMixedArrayEditAsync(draft, [new(null, 0)], token)).Snapshot);
+        Assert.Null((await session.ApplyInspectorMixedArrayEditAsync(draft,
+            [new(null, 0, KeepOriginal: true), new(null, 0, KeepOriginal: true)], token)).Snapshot);
+        Assert.Null((await session.ApplyInspectorMixedArrayEditAsync(draft, [new("forged", 0, KeepOriginal: true)], token)).Snapshot);
+        Assert.Null((await session.ApplyInspectorMixedArrayEditAsync(draft, [new(null, 1, KeepOriginal: true)], token)).Snapshot);
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, [null, "7", "inspect"], token)).Snapshot);
+        Assert.Same(original, target.Properties["Plan"].Value);
+
+        var result = await session.ApplyInspectorMixedArrayEditAsync(draft,
+            [new("42", 1), new(null, 0, KeepOriginal: true), new("true", null, nameof(Boolean))], token);
+        Assert.Null(result.Error);
+        var updated = Assert.IsType<ObjectInspectionSnapshot>(result.Snapshot);
+        var replacement = Assert.IsType<object[]>(target.Properties["Plan"].Value);
+        Assert.Equal(42, replacement[0]);
+        Assert.Same(held, replacement[1]);
+        Assert.Equal(true, replacement[2]);
+        Assert.Same(original, sibling.Properties["Plan"].Value);
+        Assert.Equal(7, original[1]);
+        Assert.Equal("inspect", original[2]);
+        var branch = Child(updated, "Plan");
+        Assert.Equal("$.Plan[1].Station", Assert.Single(branch.Children[1].Children, row => row.Name == "Station").CapturedPath);
+        var reopened = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, updated, "Plan", token));
+        Assert.Equal(1, Assert.Single(reopened.RetainedItems!).Key);
+        replacement[1] = PSObject.AsPSObject(new object());
+        Assert.Null((await session.ApplyInspectorMixedArrayEditAsync(reopened,
+            [new("99", 0), new(null, 1, KeepOriginal: true)], token)).Snapshot);
+        Assert.Same(replacement, target.Properties["Plan"].Value);
+        Assert.Equal(42, replacement[0]);
+        Assert.Equal(0, session.NativeRunspace.SessionStateProxy.GetVariable("psaRetainedGetterReads"));
+    }
+
+    [Theory]
+    [InlineData("Dictionary")]
+    [InlineData("OrderedDictionary")]
+    public async Task MixedMapRenamesOneRetainedKeyAndPreservesOriginalReferenceAndComparer(string type)
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("live-mixed-dictionary");
+        var output = await RunAsync(session, $$"""
+            $survey = [pscustomobject]@{ Station = 'North Pier'; Limits = [int[]](12, 24) }
+            $map = [System.Collections.Generic.{{type}}[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+            $map.Add('North', $survey)
+            $map.Add('Level', 7)
+            [pscustomobject]@{ Stations = $map; Original = $map }
+            """, token);
+        var target = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var original = Assert.IsAssignableFrom<IDictionary>(target.Properties["Stations"].Value);
+        var held = Assert.IsType<PSObject>(original["North"]);
+        var snapshot = await CaptureAsync(session, target, token);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Stations", token));
+        var retainedIndex = Assert.Single(draft.RetainedItems!).Key;
+        var keys = Assert.IsAssignableFrom<IReadOnlyList<string>>(draft.Keys);
+        var literalIndex = Array.IndexOf(keys.ToArray(), "Level");
+        Assert.Equal("North", keys[retainedIndex]);
+        Assert.Null((await session.ApplyInspectorDictionaryEditAsync(draft, [
+            new("NEW", null, retainedIndex, KeepOriginal: true), new("new", "40", literalIndex)
+        ], token)).Snapshot);
+        Assert.Same(held, original["North"]);
+
+        var edited = await session.ApplyInspectorDictionaryEditAsync(draft, [
+            new("O'Brien", null, retainedIndex, KeepOriginal: true), new("Level", "40", literalIndex)
+        ], token);
+        var updated = Assert.IsType<ObjectInspectionSnapshot>(edited.Snapshot);
+        var replacement = Assert.IsAssignableFrom<IDictionary>(target.Properties["Stations"].Value);
+        Assert.Same(held, replacement["o'brien"]);
+        Assert.Equal(40, replacement["level"]);
+        Assert.Same(original, target.Properties["Original"].Value);
+        Assert.Equal(7, original["level"]);
+        Assert.Equal(original.GetType(), replacement.GetType());
+        Assert.Equal("$.Stations['O''Brien'].Station", Assert.Single(
+            Assert.Single(Child(updated, "Stations").Children, row => row.Name == "O'Brien").Children, row => row.Name == "Station").CapturedPath);
+        var reopened = await session.OpenInspectorNestedCollectionEditAsync(target, updated, "$.Stations['O''Brien'].Limits", token);
+        Assert.Equal(new[] { "12", "24" }, reopened?.Items);
+    }
+
+    [Fact]
+    public async Task OpaqueItemsNeverRunObjectHooksAndUnsafeReferencesRemainBrowseOnly()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("opaque-object-retention");
+        var item = new ObjectWithHooks();
+        var original = new object?[] { item, 11 };
+        var target = ArrayTarget(original);
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, await CaptureAsync(session, target, token), "Samples", token));
+        var preview = Assert.Single(draft.RetainedItems!).Value;
+        Assert.Equal(ResultSnapshotKind.Opaque, preview.Kind);
+        Assert.Contains("not evaluated", preview.Text);
+        Assert.Equal(nameof(ObjectWithHooks), ResultTableProjectionService.DescribeConfirmedItem(item));
+        var applied = await session.ApplyInspectorMixedArrayEditAsync(draft,
+            [new("23", 1), new(null, 0, KeepOriginal: true)], token);
+        Assert.Null(applied.Error);
+        var replacement = Assert.IsType<object[]>(target.Properties["Samples"].Value);
+        Assert.Same(item, replacement[1]);
+        Assert.Equal(23, replacement[0]);
+
+        using var passphrase = new System.Security.SecureString();
+        var sensitive = ArrayTarget(new object?[] { new PSCredential("fixture", passphrase), 11 });
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(sensitive,
+            await CaptureAsync(session, sensitive, token), "Samples", token));
+        var cycle = new object?[1];
+        cycle[0] = cycle;
+        var cyclic = ArrayTarget(cycle);
+        Assert.Null(await session.OpenInspectorCollectionEditAsync(cyclic,
+            await CaptureAsync(session, cyclic, token), "Samples", token));
+    }
+
+    private sealed class ObjectWithHooks
+    {
+        public string Unread => throw new InvalidOperationException("A getter must not run.");
+        public override string ToString() => throw new InvalidOperationException("Formatting must not run.");
+        public override bool Equals(object? obj) => throw new InvalidOperationException("User equality must not run.");
+        public override int GetHashCode() => throw new InvalidOperationException("User hashing must not run.");
+    }
+
     private const string SharedArrayScript = """
         $global:psaCollectionGetterReads = 0
         $global:psaCollectionOriginal = [int[]](4, 7, 9)
@@ -596,7 +738,13 @@ public sealed class InspectorCollectionEditIntegrationTests
         Assert.NotNull(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Direct", ct));
         var empty = Assert.IsType<InspectorCollectionEditDraft>(await session.OpenInspectorCollectionEditAsync(target, snapshot, "Empty", ct));
         Assert.Empty(empty.Items);
-        foreach (var name in new[] { "Partial", "Untyped", "Jagged", "Matrix", "Offset", "List", "Dictionary", "Alias", "Computed", "TypeData" })
+        var mixedArray = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Untyped", ct));
+        Assert.Equal(["4", "7"], mixedArray.Items);
+        var mixedMap = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenInspectorCollectionEditAsync(target, snapshot, "Dictionary", ct));
+        Assert.Single(mixedMap.RetainedItems!);
+        foreach (var name in new[] { "Partial", "Jagged", "Matrix", "Offset", "List", "Alias", "Computed", "TypeData" })
         {
             Assert.Contains(snapshot.SummaryEntries, entry => entry.Name == name);
             Assert.Null(await session.OpenInspectorCollectionEditAsync(target, snapshot, name, ct));

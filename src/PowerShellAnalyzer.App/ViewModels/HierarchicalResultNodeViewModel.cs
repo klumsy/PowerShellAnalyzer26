@@ -171,7 +171,8 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
                { IsContinuation: false, IsPlaceholder: false, Shape: ResultHierarchyRowShape.Sequence } row &&
                row.Name == items[retained].Name)
         {
-            row.RefreshCapturedCollectionItem(items[retained++]);
+            UpdateConfirmedSlot(retained, row, items[retained]);
+            retained++;
         }
 
         // Sequence rows represent indices. Keep their captured nodes and replace only the unmatched tail.
@@ -226,7 +227,7 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
                 {
                     Children.Move(previous, index);
                 }
-                Children[index].RefreshCapturedCollectionItem(item);
+                UpdateConfirmedSlot(index, Children[index], item);
             }
 
             var row = Children[index];
@@ -241,6 +242,18 @@ public sealed class HierarchicalResultNodeViewModel : ViewModelBase
             Children.RemoveRange(items.Length, Children.Count - items.Length);
         }
         HasChildren = true;
+    }
+
+    private void UpdateConfirmedSlot(int index, HierarchicalResultNodeViewModel row, ConfirmedHierarchyItem item)
+    {
+        if (item.CanReuseValue(row.RawValue))
+        {
+            row.RefreshCapturedCollectionItem(item);
+            return;
+        }
+        var replacement = item.CreateNode();
+        replacement.StartsBranch = row.StartsBranch;
+        Children[index] = replacement;
     }
 
     internal void RefreshContents(string contents)

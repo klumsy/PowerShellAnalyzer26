@@ -398,6 +398,10 @@ public interface IPowerShellSession : IAsyncDisposable
         IReadOnlyList<InspectorDictionaryEntryEdit> entries, CancellationToken cancellationToken = default) =>
         Task.FromResult(new InspectorCollectionEditResult(null, "This runspace cannot edit dictionary keys."));
 
+    Task<InspectorCollectionEditResult> ApplyInspectorMixedArrayEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<InspectorArrayEntryEdit> entries, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new InspectorCollectionEditResult(null, "This runspace cannot edit mixed array items."));
+
     void DiscardInspectorCollectionEdit(InspectorCollectionEditDraft draft) { }
 
     Task SetInspectablePropertyAsync(object target, string propertyName, object? value,

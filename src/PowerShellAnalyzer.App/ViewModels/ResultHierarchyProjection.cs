@@ -24,6 +24,15 @@ internal static class ResultHierarchyProjection
         }
     }
 
+    internal static HierarchicalResultNodeViewModel ProjectConfirmedSlot(string name, string typeName, string contents,
+        object? value, ResultHierarchyRowShape rowShape)
+    {
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        return raw is PSCustomObject or Array || raw is IDictionary dictionary && IsDictionaryNoteShape(dictionary.GetType())
+            ? ProjectNode(name, value, ancestors: null, rowShape)
+            : new(name, raw?.GetType().Name ?? typeName, contents, value, shape: rowShape);
+    }
+
     private static HierarchicalResultNodeViewModel ProjectNode(
         string name, object? value, Ancestor? ancestors, ResultHierarchyRowShape rowShape)
     {

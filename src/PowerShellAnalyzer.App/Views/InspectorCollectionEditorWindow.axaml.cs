@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -50,9 +51,10 @@ public partial class InspectorCollectionEditorWindow : Window
         _maximumItems = draft.MaximumItems;
         _nextSlotId = draft.Items.Count;
         _slots = new(draft.Items.Select((value, index) => new StagedSlot(index, index, index, value,
-            draft.ItemTypes?[index] ?? _commonType, draft.Keys?[index])));
+            draft.ItemTypes?[index] ?? _commonType, draft.Keys?[index], draft.RetainedItems?.GetValueOrDefault(index))));
 
         InitializeComponent();
+        if (draft.RetainedItems is { Count: > 0 }) Height = 455;
         if (contextLabel is not null) CollectionContextLabel.Text = contextLabel;
         CollectionPropertyName.Text = draft.PropertyName;
         ToolTip.SetTip(CollectionPropertyName, draft.PropertyName);
@@ -133,6 +135,7 @@ public partial class InspectorCollectionEditorWindow : Window
             CollectionKey.Text = slot?.Key ?? string.Empty;
             CollectionNewValueType.SelectedItem = slot is { SourceIndex: null } ? slot.Type : null;
             _loadingEditor = false;
+            SetRetainedPreview(slot?.Retained);
         }
 
         UpdateSelectionLabel(slot);
@@ -140,10 +143,16 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionNoSelection.IsVisible = slot is null;
         CollectionValuePane.IsVisible = slot is not null;
         CollectionNewTypePane.IsVisible = _hasItemTypes && slot is { SourceIndex: null };
-        CollectionSetNull.IsVisible = slot is { AllowsNull: true };
-        CollectionValueHeading.Text = _hasItemTypes && slot is not null ? $"VALUE / {slot.TypeName.ToUpperInvariant()}" : "VALUE";
+        CollectionSetNull.IsVisible = slot is { AllowsNull: true, Retained: null };
+        CollectionValue.IsVisible = slot is { Retained: null };
+        CollectionRetainedPane.IsVisible = slot?.Retained is not null;
+        CollectionValueHeading.Text = slot is { Retained: not null } ? "STORED MEMBERS" :
+            _hasItemTypes && slot is not null ? $"VALUE / {slot.TypeName.ToUpperInvariant()}" : "VALUE";
         CollectionValueHint.Text = slot switch
         {
+            { Retained: not null } => _isDictionary
+                ? "Read-only members. Rename or remove the key without editing its object."
+                : "Read-only members. You can move or remove the original object.",
             { AllowsNull: true } => "Leave Value blank for an empty string. Use Set to null for no value.",
             { TypeName: "Boolean" } => "Enter true or false.",
             { TypeName: "Char" } => "Enter one character.",
@@ -151,6 +160,25 @@ public partial class InspectorCollectionEditorWindow : Window
         };
         AutomationProperties.SetHelpText(CollectionValue, CollectionValueHint.Text);
         UpdateControls();
+    }
+
+    private void SetRetainedPreview(ResultSnapshotNode? retained)
+    {
+        if (retained is null)
+        {
+            CollectionRetainedMembers.Source = null;
+            return;
+        }
+        var root = retained with { Name = "Object" };
+        var source = new HierarchicalTreeDataGridSource<ResultSnapshotNode>([root]);
+        source.Columns.Add(new HierarchicalExpanderColumn<ResultSnapshotNode>(
+            new TextColumn<ResultSnapshotNode, string>("Member", row => row.Name, width: new GridLength(1, GridUnitType.Star),
+                options: new TextColumnOptions<ResultSnapshotNode> { MinWidth = new GridLength(106) }),
+            row => row.Children));
+        source.Columns.Add(new TextColumn<ResultSnapshotNode, string>("Value", row => row.Text, width: new GridLength(1.2, GridUnitType.Star),
+            options: new TextColumnOptions<ResultSnapshotNode> { MinWidth = new GridLength(132) }));
+        CollectionRetainedMembers.Source = source;
+        if (root.Children.Count != 0) source.Expand(0);
     }
 
     private void UpdateSelectionLabel(StagedSlot? slot)
@@ -175,7 +203,7 @@ public partial class InspectorCollectionEditorWindow : Window
         CollectionMoveUp.IsEnabled = _editorSlot is { Position: > 0 };
         CollectionMoveDown.IsEnabled = _editorSlot is { } slot && slot.Position < _slots.Count - 1;
         CollectionSetNull.IsEnabled = _editorSlot is { AllowsNull: true };
-        CollectionValue.IsEnabled = _editorSlot is { IsNull: false };
+        CollectionValue.IsEnabled = _editorSlot is { IsNull: false, Retained: null };
     }
 
     private void StageKey()
@@ -361,11 +389,12 @@ public partial class InspectorCollectionEditorWindow : Window
 
         var submission = _isDictionary
             ? new InspectorCollectionEditSubmission([], Array.AsReadOnly(_slots.Select(slot => new InspectorDictionaryEntryEdit(
-                slot.Key!, slot.IsNull ? null : slot.Text, slot.SourceIndex, slot.SourceIndex is null && _hasItemTypes ? slot.TypeName : null)).ToArray()))
+                slot.Key!, slot.IsNull ? null : slot.Text, slot.SourceIndex, slot.SourceIndex is null && _hasItemTypes ? slot.TypeName : null,
+                KeepOriginal: slot.Retained is not null)).ToArray()))
             : _hasItemTypes
                 ? new InspectorCollectionEditSubmission([], MixedArrayEntries: Array.AsReadOnly(_slots.Select(slot =>
                     new InspectorArrayEntryEdit(slot.IsNull ? null : slot.Text, slot.SourceIndex,
-                        slot.SourceIndex is null ? slot.TypeName : null)).ToArray()))
+                        slot.SourceIndex is null ? slot.TypeName : null, KeepOriginal: slot.Retained is not null)).ToArray()))
                 : new InspectorCollectionEditSubmission(Array.AsReadOnly(_slots.Select(slot => slot.IsNull ? null : slot.Text).ToArray()));
         using var pending = new CancellationTokenSource();
         _pendingApply = pending;
@@ -416,6 +445,10 @@ public partial class InspectorCollectionEditorWindow : Window
         {
             CollectionValue.Focus(NavigationMethod.Tab);
         }
+        else if (_editorSlot.Retained is not null)
+        {
+            FocusSelection();
+        }
         else
         {
             CollectionSetNull.Focus(NavigationMethod.Tab);
@@ -429,7 +462,8 @@ public partial class InspectorCollectionEditorWindow : Window
         ToolTip.SetTip(CollectionStatusBand, isError ? text : null);
     }
 
-    private sealed class StagedSlot(int index, int id, int? sourceIndex, string? value, InspectorCollectionValueType type, string? key) : INotifyPropertyChanged
+    private sealed class StagedSlot(int index, int id, int? sourceIndex, string? value, InspectorCollectionValueType type, string? key,
+        ResultSnapshotNode? retained = null) : INotifyPropertyChanged
     {
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -443,6 +477,7 @@ public partial class InspectorCollectionEditorWindow : Window
         public string? Key { get; private set; } = key;
         public bool IsArraySlot => Key is null;
         public bool HasKey => !IsArraySlot;
+        public ResultSnapshotNode? Retained { get; } = retained;
         public InspectorCollectionValueType Type { get; set; } = type;
         public bool AllowsNull => Type.AllowsNull;
         public string TypeName => Type.Name;
@@ -455,6 +490,10 @@ public partial class InspectorCollectionEditorWindow : Window
         {
             get
             {
+                if (Retained is { } captured)
+                {
+                    return $"{captured.TypeName} (keep)";
+                }
                 if (IsNull)
                 {
                     return "(null)";

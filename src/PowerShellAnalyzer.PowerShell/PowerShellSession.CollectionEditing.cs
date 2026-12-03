@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
@@ -55,17 +56,26 @@ public sealed partial class PowerShellSession
         {
             return await Task.Run(() =>
             {
+                CollectionEditStamp stamp;
                 lock (_pipelineSync)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (GetCollectionEditStamp() is not { } stamp || stamp.ExecutionVersion != executionVersion ||
-                        stamp.ExecutionVersion != owner.ExecutionVersion ||
+                    if (GetCollectionEditStamp() is not { } current || current.ExecutionVersion != executionVersion ||
+                        current.ExecutionVersion != owner.ExecutionVersion ||
                         !IsCollectionRunspaceIdle() || !OwnsCollectionEdit(snapshot, owner) ||
                         !MatchesCapturedSlot(captured))
                     {
                         return null;
                     }
-                    var draft = CreateCollectionEditDraft(nested ? captured.Path : captured.Note.Name, captured.State);
+                    stamp = current;
+                }
+                var draft = CreateCollectionEditDraft(nested ? captured.Path : captured.Note.Name, captured.State, cancellationToken);
+                lock (_pipelineSync)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (GetCollectionEditStamp() != stamp || !IsCollectionRunspaceIdle() ||
+                        !OwnsCollectionEdit(snapshot, owner) || !MatchesCapturedSlot(captured))
+                        return null;
                     _collectionEditLeases.Add(draft, new(snapshot, owner, captured, stamp));
                     return draft;
                 }
@@ -79,14 +89,18 @@ public sealed partial class PowerShellSession
 
     public Task<InspectorCollectionEditResult> ApplyInspectorCollectionEditAsync(InspectorCollectionEditDraft draft,
         IReadOnlyList<string?> items, CancellationToken cancellationToken = default) =>
-        ApplyInspectorCollectionCoreAsync(draft, items, entries: null, cancellationToken);
+        ApplyInspectorCollectionCoreAsync(draft, new(items), cancellationToken);
 
     public Task<InspectorCollectionEditResult> ApplyInspectorDictionaryEditAsync(InspectorCollectionEditDraft draft,
         IReadOnlyList<InspectorDictionaryEntryEdit> entries, CancellationToken cancellationToken = default) =>
-        ApplyInspectorCollectionCoreAsync(draft, [], entries, cancellationToken);
+        ApplyInspectorCollectionCoreAsync(draft, new([], entries), cancellationToken);
+
+    public Task<InspectorCollectionEditResult> ApplyInspectorMixedArrayEditAsync(InspectorCollectionEditDraft draft,
+        IReadOnlyList<InspectorArrayEntryEdit> entries, CancellationToken cancellationToken = default) =>
+        ApplyInspectorCollectionCoreAsync(draft, new([], MixedArrayEntries: entries), cancellationToken);
 
     private async Task<InspectorCollectionEditResult> ApplyInspectorCollectionCoreAsync(InspectorCollectionEditDraft draft,
-        IReadOnlyList<string?> items, IReadOnlyList<InspectorDictionaryEntryEdit>? entries, CancellationToken cancellationToken)
+        InspectorCollectionEditSubmission submission, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_collectionEditLeases.TryGetValue(draft, out var lease))
@@ -100,7 +114,7 @@ public sealed partial class PowerShellSession
 
         try
         {
-            return await Task.Run(() => Apply(lease, draft, items, entries, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => Apply(lease, draft, submission, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -117,11 +131,14 @@ public sealed partial class PowerShellSession
     }
 
     private InspectorCollectionEditResult Apply(CollectionEditLease lease, InspectorCollectionEditDraft draft,
-        IReadOnlyList<string?> items, IReadOnlyList<InspectorDictionaryEntryEdit>? entries, CancellationToken cancellationToken)
+        InspectorCollectionEditSubmission submission, CancellationToken cancellationToken)
     {
         var (snapshot, owner, original, stamp) = lease;
         var state = original.State;
-        if (ParseCollectionEdits(state, items, entries, cancellationToken, out var error) is not { } proposed)
+        var proposed = submission.MixedArrayEntries is { } mixed
+            ? ParseMixedArrayEdits(state, mixed, cancellationToken, out var error)
+            : ParseCollectionEdits(state, submission.Values, submission.DictionaryEntries, cancellationToken, out error);
+        if (proposed is null)
             return new(null, error);
         var parsed = proposed.Values;
         object replacement = parsed;
@@ -143,7 +160,8 @@ public sealed partial class PowerShellSession
                     : ObjectInspectionService.ReplaceCapturedArray(snapshot, entry, parsed);
             if (ReferenceEquals(updated, snapshot)) return new(null, CollectionChanged);
         }
-        var updatedSlots = updated is null ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement, proposed);
+        var recaptureSlots = ContainsRetainedItems(state);
+        var updatedSlots = updated is null || recaptureSlots ? null : AdvanceCollectionEditSlots(owner, original, updated, replacement, proposed);
 
         // Linearize the last check and exact note assignment against new execution admission.
         lock (_pipelineSync)
@@ -157,7 +175,7 @@ public sealed partial class PowerShellSession
                 return new(null, CollectionChanged);
             }
             _collectionEditLeases.Remove(draft);
-            if (updated is null || updatedSlots is null)
+            if (updated is null)
             {
                 return new(snapshot, null);
             }
@@ -165,7 +183,10 @@ public sealed partial class PowerShellSession
             original.Note.Value = replacement;
             _collectionEditOwners.Remove(snapshot);
             _collectionEditWriteVersion++;
-            _collectionEditOwners.Add(updated, owner with { Slots = updatedSlots });
+            if (updatedSlots is not null)
+                _collectionEditOwners.Add(updated, owner with { Slots = updatedSlots });
+            else
+                updated = CaptureCollectionEdits(owner.Target, updated);
             updated = CaptureNestedNoteEdits(owner.Target, updated);
             if (_inspectorSnapshotOwners.TryGetValue(snapshot, out var inspectionOwner))
             {
@@ -180,23 +201,41 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private static InspectorCollectionEditDraft CreateCollectionEditDraft(string name, CollectionEditState state) =>
-        new(name, state.ElementType.Name, state.ElementType == typeof(string),
-            Array.AsReadOnly(state.Values.Cast<object?>().Select(FormatCollectionItem).ToArray()))
+    private static InspectorCollectionEditDraft CreateCollectionEditDraft(string name, CollectionEditState state,
+        CancellationToken token = default)
+    {
+        var retained = new Dictionary<int, ResultSnapshotNode>();
+        if (ContainsRetainedItems(state))
+        {
+            var indexes = Enumerable.Range(0, state.Values.Length).Where(index => !IsCollectionScalar(state.ItemTypes![index])).ToArray();
+            var snapshot = ResultSnapshotProjection.Capture(indexes.Select(index => state.Values.GetValue(index)).ToArray(), indexes.Length, token);
+            for (var index = 0; index < indexes.Length; index++)
+                retained.Add(indexes[index], index < snapshot.Roots.Count ? snapshot.Roots[index] :
+                    new ResultSnapshotNode("Value", state.ItemTypes![indexes[index]].Name, "<capture limit>", ResultSnapshotKind.Truncated, []));
+        }
+        return new(name, state.ElementType.Name, state.ElementType == typeof(string),
+            Array.AsReadOnly(state.Values.Cast<object?>().Select(value => IsLiteralItem(value) ? FormatCollectionItem(value) : null).ToArray()))
         {
             Keys = state.Keys is { } keys ? Array.AsReadOnly(keys) : null,
+            RetainedItems = retained.Count != 0 ? new ReadOnlyDictionary<int, ResultSnapshotNode>(retained) : null,
             MaximumItems = MaxEditableCollectionItems,
             NewItemTypes = state.ItemTypes is null ? [] : Array.AsReadOnly(NewCollectionValueTypes.Select(type =>
                 new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()),
             ItemTypes = state.ItemTypes is { } types ? Array.AsReadOnly(types.Select(type =>
                 new InspectorCollectionValueType(type.Name, type == typeof(string))).ToArray()) : null
         };
+    }
 
     private static CollectionEditState? ParseCollectionEdits(CollectionEditState state, IReadOnlyList<string?> items,
         IReadOnlyList<InspectorDictionaryEntryEdit>? entries, CancellationToken token, out string? error)
     {
         if (entries is not null) return ParseDictionaryEdits(state, entries, token, out error);
         error = null;
+        if (state.Keys is null && state.ItemTypes is not null || ContainsRetainedItems(state))
+        {
+            error = "Submit each mixed item with its exact source slot.";
+            return null;
+        }
         if (state.Keys is not null && items.Count != state.Values.Length)
         {
             error = "Supply keys to change the dictionary size.";
@@ -245,7 +284,7 @@ public sealed partial class PowerShellSession
                 ? (uint)source < (uint)originalTypes.Length && sources.Add(source) && entry.NewValueType is null
                     ? originalTypes[source] : null
                 : NewCollectionValueTypes.FirstOrDefault(candidate => candidate.Name == (entry.NewValueType ?? nameof(String)));
-            if (type is null || !TryParseCollectionItem(entry.Value, type, out values[index]))
+            if (type is null || !TryReadSubmittedItem(state, entry.SourceIndex, type, entry.Value, entry.KeepOriginal, out values[index]))
             {
                 error = $"Item {index + 1} needs a valid {type?.Name ?? "supported literal"} value and a unique source slot.";
                 return null;
@@ -254,6 +293,18 @@ public sealed partial class PowerShellSession
         }
         return state with { Values = values, ItemTypes = itemTypes };
     }
+
+    private static bool TryReadSubmittedItem(CollectionEditState state, int? source, Type type, string? text,
+        bool keepOriginal, out object? value)
+    {
+        value = null;
+        if (IsCollectionScalar(type)) return !keepOriginal && TryParseCollectionItem(text, type, out value);
+        return state.AllowsReferences && keepOriginal && text is null && source is { } index &&
+               (value = state.Values.GetValue(index)) is not null;
+    }
+
+    private static bool ContainsRetainedItems(CollectionEditState state) =>
+        state.AllowsReferences && state.ItemTypes?.Any(static type => !IsCollectionScalar(type)) == true;
 
     private static bool EqualsCollectionProposal(CollectionEditState current, CollectionEditState proposed) =>
         SameCollectionValues(proposed.Values, current.Values) &&
@@ -352,14 +403,14 @@ public sealed partial class PowerShellSession
         for (var index = 0; index < state.Values.Length; index++)
         {
             var value = state.Values.GetValue(index);
-            var text = FormatCollectionItem(value);
             var node = branch.Children[index];
-            if (value is float f && !float.IsFinite(f) || value is double d && !double.IsFinite(d) ||
-                text is { Length: > MaxEditableCollectionTextLength } ||
-                node.TypeName != (value?.GetType().Name ?? "null") ||
-                node.CapturedPath != (state.Keys is { } keys
+            if (node.CapturedPath != (state.Keys is { } keys
                     ? CapturedPropertyPath.DictionaryKey(path, keys[index], index)
-                    : CapturedPropertyPath.Index(path, index)) || node.DisplayValue != (text ?? "<null>"))
+                    : CapturedPropertyPath.Index(path, index)) ||
+                (IsLiteralItem(value)
+                    ? !HasValidLiteralPreview(value) || node.TypeName != (value?.GetType().Name ?? "null") ||
+                        node.DisplayValue != (FormatCollectionItem(value) ?? "<null>")
+                    : !ReferenceEquals(node.CapturedValue?.Value, value)))
             {
                 return false;
             }
@@ -385,7 +436,8 @@ public sealed partial class PowerShellSession
 
     private static bool MatchesEditableCollection(object raw, CollectionEditState original)
     {
-        if (ReadEditableCollection(raw, allowMixedArray: original.Keys is null && original.ItemTypes is not null) is not { } live)
+        if (ReadEditableCollection(raw, allowMixedArray: original.Keys is null && original.ItemTypes is not null,
+            allowReferences: original.AllowsReferences) is not { } live)
             return false;
         if (live.ElementType != original.ElementType || !ReferenceEquals(live.Comparer, original.Comparer))
         {
@@ -426,8 +478,15 @@ public sealed partial class PowerShellSession
     {
         (float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b),
         (double a, double b) => BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b),
-        _ => Equals(left, right)
+        _ => ReferenceEquals(left, right) || left is not null && right is not null &&
+            left.GetType() == right.GetType() && IsCollectionScalar(left.GetType()) && left.Equals(right)
     };
+
+    private static bool IsLiteralItem(object? value) => value is null || IsCollectionScalar(value.GetType());
+
+    private static bool HasValidLiteralPreview(object? value) => !IsLiteralItem(value) ||
+        (value is not float f || float.IsFinite(f)) && (value is not double d || double.IsFinite(d)) &&
+        FormatCollectionItem(value) is not { Length: > MaxEditableCollectionTextLength };
 
     private static string? FormatCollectionItem(object? item) =>
         item is IFormattable formatted ? formatted.ToString(null, CultureInfo.InvariantCulture) : item?.ToString();
@@ -481,7 +540,7 @@ public sealed partial class PowerShellSession
     private sealed record CollectionEditSlot(string Path, object Container, PSNoteProperty Note, object RawValue,
         CollectionEditState State, Func<bool>[] Route, ObjectInspectionEntry? Entry = null);
     private sealed record CollectionEditState(Type ElementType, Array Values,
-        string[]? Keys = null, object? Comparer = null, Type[]? ItemTypes = null);
+        string[]? Keys = null, object? Comparer = null, Type[]? ItemTypes = null, bool AllowsReferences = false);
     private sealed record CollectionEditLease(ObjectInspectionSnapshot Snapshot, CollectionEditOwner Owner,
         CollectionEditSlot Slot, CollectionEditStamp Stamp);
 }

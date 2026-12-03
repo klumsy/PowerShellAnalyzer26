@@ -241,15 +241,37 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         {
             var key = keys?[index];
             var itemPath = key is null ? CapturedPropertyPath.Index(path, index) : CapturedPropertyPath.DictionaryKey(path, key, index);
-            return new ObjectInspectionNode(key ?? itemPath[path.Length..], item?.GetType().Name ?? "null",
+            var name = key ?? itemPath[path.Length..];
+            var raw = item is PSObject wrapped ? wrapped.BaseObject : item;
+            // Keep the captured subtree of the exact retained object, not that of the old slot or key.
+            if (item is not null && raw is not null && !IsScalar(raw.GetType()) &&
+                node.Children.FirstOrDefault(child => ReferenceEquals(child.CapturedValue?.Value, item)) is
+                    { CapturedPath: { } sourcePath } retained)
+                return RebaseRetainedNode(retained, sourcePath, itemPath) with { Name = name };
+            return new ObjectInspectionNode(name, raw?.GetType().Name ?? "null",
                 DescribeValue(item, evaluate: false), [], itemPath)
             {
                 CapturedValue = CaptureReusableValue(item),
                 ComparisonKind = GetComparisonKind(item),
-                ComparisonType = (item is PSObject wrapped ? wrapped.BaseObject : item)?.GetType().FullName ?? "null"
+                ComparisonType = raw?.GetType().FullName ?? "null"
             };
         }).ToArray()
     };
+
+    private static ObjectInspectionNode RebaseRetainedNode(ObjectInspectionNode node, string previous, string current)
+    {
+        if (previous == current) return node;
+        return node with
+        {
+            CapturedPath = node.CapturedPath is { } captured && captured.StartsWith(previous, StringComparison.Ordinal)
+                ? current + captured[previous.Length..] : null,
+            Children = node.Children.Select(child => RebaseRetainedNode(child, previous, current)).ToArray(),
+            CollectionContinuation = null,
+            ComparisonChildrenComplete = node.ComparisonChildrenComplete && node.CollectionContinuation is null,
+            CanEditNestedNote = false,
+            CanEditNestedCollection = false
+        };
+    }
 
     private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken)
     {

@@ -9,7 +9,7 @@ public sealed partial class PowerShellSession
     {
         if (branch is not { CapturedPath: { } path, CollectionContinuation: null } ||
             ReadCollectionNote(container, branch.Name) is not { } note || !ReferenceEquals(note.Value, raw) ||
-            !ReferenceEquals(branch.CapturedValue?.Value, raw) || ReadEditableCollection(raw) is not { } state)
+            !ReferenceEquals(branch.CapturedValue?.Value, raw) || ReadEditableCollection(raw, allowReferences: true) is not { } state)
             return null;
 
         // At the normal inspection depth limit, a nested note may have an unexpanded typed collection.
@@ -17,8 +17,7 @@ public sealed partial class PowerShellSession
         var depthLimited = summary is null && branch.Children.Count == 0 && branch.DisplayValue != "<cycle>";
         if (!depthLimited && (branch.Children.Count != state.Values.Length ||
             !branch.HasCapturedCollectionItems && state.Values.Length != 0 || !CapturedItemsMatch(path, branch, state))) return null;
-        if (depthLimited && state.Values.Cast<object?>().Any(value => value is float f && !float.IsFinite(f) ||
-            value is double d && !double.IsFinite(d) || FormatCollectionItem(value) is { Length: > MaxEditableCollectionTextLength })) return null;
+        if (depthLimited && state.Values.Cast<object?>().Any(value => !HasValidLiteralPreview(value))) return null;
 
         return new(path, container, note, raw, state, route, summary);
     }

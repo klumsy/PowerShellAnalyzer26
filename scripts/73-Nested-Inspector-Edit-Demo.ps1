@@ -63,3 +63,14 @@ $nightPlan
 # or Samples. Try changing North pier to 46. The separate reference keeps 12.
 # Expand Stations > North Bay to find the same Rates property through a map.
 #endregion
+
+#region @5 Reorder a mixed collection without replacing its objects
+$relay = [pscustomobject]@{ Name = 'North pier'; Duty = 'Night relay'; Ready = $true }
+$relaySteps = [object[]]@($relay, 7, 'inspect')
+$relayMap = [ordered]@{ 'Primary relay' = $relay; Limit = 7 }
+[pscustomobject]@{ Name = 'Editable plan'; Steps = $relaySteps; Relays = $relayMap }
+[pscustomobject]@{ Name = 'Original reference'; Steps = $relaySteps; Relays = $relayMap }
+# Select Editable plan, then open Edit Items on Steps. Move the relay to slot 1
+# and change 7 to 46. Open Relays and try renaming Primary relay. The second
+# result still points to the old collections; the relay object itself is unchanged.
+#endregion

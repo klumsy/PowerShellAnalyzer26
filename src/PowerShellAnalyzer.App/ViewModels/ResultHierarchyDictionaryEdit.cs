@@ -7,8 +7,7 @@ internal sealed class ResultHierarchyDictionaryEdit(object owner, string member,
     public string Member { get; } = member;
 
     private readonly ConfirmedHierarchyItem[] _items = values.Select((value, index) =>
-        new ConfirmedHierarchyItem(keys[index], value?.GetType().Name ?? "null", value?.ToString() ?? "<null>",
-            value, ResultHierarchyRowShape.Dictionary)).ToArray();
+        ConfirmedHierarchyItem.Capture(keys[index], value, ResultHierarchyRowShape.Dictionary)).ToArray();
 
     public void Apply(HierarchicalResultNodeViewModel node)
     {

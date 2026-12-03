@@ -70,7 +70,9 @@ public sealed partial class MainWindowViewModel
         var history = runspace.ResultHistory;
         var result = await (submission.DictionaryEntries is { } entries
             ? runspace.Session.ApplyInspectorDictionaryEditAsync(draft, entries, cancellationToken)
-            : runspace.Session.ApplyInspectorCollectionEditAsync(draft, submission.Values, cancellationToken)).ConfigureAwait(false);
+            : submission.MixedArrayEntries is { } mixed
+                ? runspace.Session.ApplyInspectorMixedArrayEditAsync(draft, mixed, cancellationToken)
+                : runspace.Session.ApplyInspectorCollectionEditAsync(draft, submission.Values, cancellationToken)).ConfigureAwait(false);
         if (result.Snapshot is not { } updated)
         {
             return result.Error ?? "Could not apply the collection changes.";

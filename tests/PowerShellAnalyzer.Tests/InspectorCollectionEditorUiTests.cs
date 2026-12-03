@@ -26,6 +26,146 @@ public sealed class InspectorCollectionEditorUiTests
     private const string OtherItemsPath = "$.OtherItems";
 
     [AvaloniaFact]
+    public async Task MixedCollectionEditorShowsStoredMembersAndDoesNotLeaveStaleExpandedRowsAfterAMove()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1100;
+        window.Height = 750;
+        window.SetInspectorPaneWidth(270);
+        var owner = Assert.Single(vm.Runspaces);
+        owner.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        owner.IsHierarchicalResultsMode = true;
+        owner.CommandText = """
+            $task = [pscustomobject]@{ Station = 'North Pier'; Duty = 'Night relay'; Ready = $true }
+            $task | Add-Member ScriptProperty Unread { throw 'not evaluated' }
+            $plan = [object[]]@($task, 7, 'inspect')
+            [pscustomobject]@{ Name = 'Relay plan'; Plan = $plan }
+            [pscustomobject]@{ Name = 'Original plan'; Plan = $plan }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !owner.IsBusy && owner.HierarchicalResultRoots.Count == 2 && owner.InspectorTargets.Count == 2);
+        var source = owner.HierarchicalResultsTreeSource!;
+        var (plan, path) = await ExpandPlanAsync(0);
+        var (sibling, _) = await ExpandPlanAsync(1);
+        var original = plan.RawValue;
+        var retained = plan.Children[0].RawValue;
+        source.Expand(path.Append(0));
+        await UiTestHost.WaitForAsync(() => plan.Children[0].Children.Any(child => child.Name == "Station"));
+        var oldFirst = plan.Children[0];
+        owner.SelectedInspectorTarget = Assert.Single(owner.InspectorTargets, item => ReferenceEquals(item.RawValue, owner.ResultRows[0]));
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        Button? edit = null;
+        await UiTestHost.WaitForAsync(() => (edit = inspector.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
+            button is { Name: "InspectorEditCollectionButton", IsEffectivelyVisible: true, Bounds.Width: > 0,
+                DataContext: PropertyEntryViewModel { Name: "Plan" } })) is not null);
+        var execution = owner.LatestExecutionRequestId;
+        Click(edit!);
+        var dialog = await FindDialogAsync(window, "Plan", "Value types vary by slot");
+        var slots = DialogControl<ListBox>(dialog, "CollectionSlots");
+        var value = DialogControl<TextBox>(dialog, "CollectionValue");
+        var preview = DialogControl<TreeDataGrid>(dialog, "CollectionRetainedMembers");
+        Assert.False(value.IsEffectivelyVisible);
+        var members = Assert.IsType<HierarchicalTreeDataGridSource<ResultSnapshotNode>>(preview.Source);
+        Assert.Equal("Night relay", Assert.Single(Assert.Single(members.Items).Children, row => row.Name == "Duty").Text);
+        Assert.Equal(ResultSnapshotKind.Deferred, Assert.Single(Assert.Single(members.Items).Children, row => row.Name == "Unread").Kind);
+        await UiTestHost.WaitForAsync(() => slots.ContainerFromIndex(0) is { IsFocused: true } && preview.Bounds.Height > 70);
+        Press(dialog, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Assert.Equal(1, slots.SelectedIndex);
+        Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(0)));
+        Assert.True(value.IsEffectivelyVisible);
+        value.Text = "46";
+        Click(Assert.IsType<ListBoxItem>(slots.ContainerFromIndex(1)));
+        await UiTestHost.WaitForAsync(() => preview.Source is HierarchicalTreeDataGridSource<ResultSnapshotNode> rendered &&
+            rendered.Columns[0].ActualWidth >= 106 && rendered.Columns[1].ActualWidth >= 132);
+        await CaptureAsync(dialog, "inspector-retained-object-collection.png", shell.ContentRoot);
+        Assert.Same(original, plan.RawValue);
+        Click(DialogControl<Button>(dialog, "CollectionApply"));
+        await WaitForDismissalAsync(window, dialog);
+        await UiTestHost.WaitForAsync(() => plan.Children[0].Contents == "46" && ReferenceEquals(retained, plan.Children[1].RawValue));
+        Assert.NotSame(oldFirst, plan.Children[0]);
+        Assert.Empty(plan.Children[0].Children);
+        source.Expand(path.Append(1));
+        await UiTestHost.WaitForAsync(() => plan.Children[1].Children.Any(child => child.Name == "Station" && child.Contents == "North Pier"));
+        Assert.Same(original, sibling.RawValue);
+        Assert.Same(retained, sibling.Children[0].RawValue);
+        Assert.Equal("7", sibling.Children[1].Contents);
+        Assert.Equal(execution, owner.LatestExecutionRequestId);
+        Assert.Same(source, owner.HierarchicalResultsTreeSource);
+
+        async Task<(HierarchicalResultNodeViewModel Node, IndexPath Path)> ExpandPlanAsync(int index)
+        {
+            var rootPath = new IndexPath(index);
+            Assert.True(source.TryGetModelAt(rootPath, out var root));
+            source.Expand(rootPath);
+            await UiTestHost.WaitForAsync(() => root!.Children.Any(child => child.Name == "Plan"));
+            var branch = Assert.Single(root!.Children, child => child.Name == "Plan");
+            var branchPath = rootPath.Append(root.Children.IndexOf(branch));
+            source.Expand(branchPath);
+            await UiTestHost.WaitForAsync(() => branch.Children.Count == 3);
+            return (branch, branchPath);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task RetainedDictionaryValueStaysReadOnlyWhileItsKeyCanBeRenamedOrCancelled()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 900;
+        window.Height = 700;
+        window.SetInspectorPaneWidth(260);
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            $relay = [pscustomobject]@{ Station = 'North Pier'; State = 'Ready' }
+            $map = [ordered]@{ 'Primary relay' = $relay; Limit = 7 }
+            [pscustomobject]@{ Relays = $map; Original = $map }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.ResultRows.Count == 1);
+        var target = Assert.IsType<PSObject>(Assert.Single(runspace.ResultRows));
+        var original = Assert.IsAssignableFrom<System.Collections.IDictionary>(target.Properties["Relays"].Value);
+        var held = original["Primary relay"];
+        runspace.SelectedInspectorTarget = Assert.IsType<InspectorTargetViewModel>(runspace.FindInspectorTarget(target));
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var execution = runspace.LatestExecutionRequestId;
+
+        var draft = await OpenAsync();
+        var key = DialogControl<TextBox>(draft, "CollectionKey");
+        key.Text = "Cancelled relay";
+        draft.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await WaitForDismissalAsync(window, draft);
+        Assert.Same(original, target.Properties["Relays"].Value);
+
+        draft = await OpenAsync();
+        key = DialogControl<TextBox>(draft, "CollectionKey");
+        key.Text = "Backup relay";
+        Click(DialogControl<Button>(draft, "CollectionApply"));
+        await WaitForDismissalAsync(window, draft);
+        var replacement = Assert.IsAssignableFrom<System.Collections.IDictionary>(target.Properties["Relays"].Value);
+        Assert.NotSame(original, replacement);
+        Assert.Same(held, replacement["Backup relay"]);
+        Assert.Same(held, original["Primary relay"]);
+        Assert.Same(original, target.Properties["Original"].Value);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+
+        async Task<InspectorCollectionEditorWindow> OpenAsync()
+        {
+            Button? edit = null;
+            await UiTestHost.WaitForAsync(() => (edit = inspector.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
+                button is { Name: "InspectorEditCollectionButton", IsEffectivelyVisible: true, Bounds.Width: > 0,
+                    DataContext: PropertyEntryViewModel { Name: "Relays" } })) is not null);
+            Click(edit!);
+            var dialog = await FindDialogAsync(window, "Relays", "Value types vary by key", "2 keys");
+            Assert.Equal("Primary relay", DialogControl<TextBox>(dialog, "CollectionKey").Text);
+            Assert.False(DialogControl<TextBox>(dialog, "CollectionValue").IsEffectivelyVisible);
+            Assert.True(DialogControl<TreeDataGrid>(dialog, "CollectionRetainedMembers").IsEffectivelyVisible);
+            return dialog;
+        }
+    }
+
+    [AvaloniaFact]
     public async Task NestedCollectionDialogUsesTheSelectedPathAndRefreshesLiveResultAliases()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

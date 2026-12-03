@@ -149,6 +149,14 @@
                      TextWrapping="Wrap" AcceptsReturn="True" ClearSelectionOnLostFocus="True"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      AutomationProperties.AutomationId="CollectionValue" AutomationProperties.Name="Selected item value"/>
+            <Border x:Name="CollectionRetainedPane" Grid.Row="3" IsVisible="False"
+                    Background="{StaticResource CollectionInset}" BorderBrush="{StaticResource CollectionRule}"
+                    BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+              <TreeDataGrid x:Name="CollectionRetainedMembers" TabIndex="8"
+                            CanUserSortColumns="False" CanUserResizeColumns="True"
+                            ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                            AutomationProperties.Name="Captured members of the retained object"/>
+            </Border>
             <TextBlock x:Name="CollectionValueHint" Grid.Row="4" TextWrapping="Wrap" FontSize="11"
                        Foreground="{StaticResource CollectionMuted}"/>
           </Grid>

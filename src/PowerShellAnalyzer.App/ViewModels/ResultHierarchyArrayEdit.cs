@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Management.Automation;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
@@ -25,8 +26,8 @@ internal sealed class ResultHierarchyArrayEdit : IResultHierarchyCollectionEdit
         _previous = previous;
         _replacement = replacement;
         _tablePreview = ResultTableProjectionService.DescribeConfirmedArrayItems(values);
-        _items = values.Select(static (value, index) => new ConfirmedHierarchyItem(
-            index.ToString(CultureInfo.InvariantCulture), value?.GetType().Name ?? "null", value?.ToString() ?? "<null>", value))
+        _items = values.Select(static (value, index) => ConfirmedHierarchyItem.Capture(
+            index.ToString(CultureInfo.InvariantCulture), value, ResultHierarchyRowShape.Sequence))
             .ToArray();
     }
 
@@ -49,5 +50,16 @@ internal sealed class ResultHierarchyArrayEdit : IResultHierarchyCollectionEdit
 internal readonly record struct ConfirmedHierarchyItem(string Name, string TypeName, string Contents, object? Value,
     ResultHierarchyRowShape Shape = ResultHierarchyRowShape.Sequence)
 {
-    public HierarchicalResultNodeViewModel CreateNode() => new(Name, TypeName, Contents, Value, shape: Shape);
+    public static ConfirmedHierarchyItem Capture(string name, object? value, ResultHierarchyRowShape shape)
+    {
+        var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
+        return new(name, raw?.GetType().Name ?? "null", ResultTableProjectionService.DescribeConfirmedItem(value), value, shape);
+    }
+
+    public HierarchicalResultNodeViewModel CreateNode() =>
+        ResultHierarchyProjection.ProjectConfirmedSlot(Name, TypeName, Contents, Value, Shape);
+
+    public bool CanReuseValue(object? previous) => ReferenceEquals(previous, Value) ||
+        (previous is null || ResultHierarchyProjection.GetScalarType(previous) is not null) &&
+        (Value is null || ResultHierarchyProjection.GetScalarType(Value) is not null);
 }
