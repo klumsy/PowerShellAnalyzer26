@@ -15,9 +15,12 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application;
+using PowerShellAnalyzer.Application.Abstractions;
+using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.Infrastructure;
 using PowerShellAnalyzer.PowerShell;
 using WorkbenchApp = PowerShellAnalyzer.App.App;
@@ -29,14 +32,15 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"])
+        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and not [_, "--runspace-tools"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools]");
             return 2;
         }
 
         var contentRoot = Directory.GetCurrentDirectory();
         var reportDirectory = Directory.CreateDirectory(args[0]).FullName;
+        var scenario = args.ElementAtOrDefault(1);
         using var scratch = new TemporaryProfile();
         Environment.SetEnvironmentVariable("PSA_PROFILE_ROOT", Path.Combine(scratch.Path, "Profile"));
         if (OperatingSystem.IsWindows())
@@ -46,10 +50,13 @@ internal static class Program
             services.AddPowerShellAnalyzerApplication();
             services.AddPowerShellAnalyzerInfrastructure(contentRoot);
             services.AddPowerShellAnalyzerPowerShell();
+            // This native replay verifies the local provider article even on an offline guest.
+            if (scenario == "--runspace-tools")
+                services.AddSingleton<IOnlineHelpEnrichmentService>(new OnlineHelpEnrichmentService((_, _) => Task.FromResult(string.Empty)));
         }).Build();
         host.Start();
         WorkbenchApp.Services = host.Services;
-        var run = new SmokeRun(reportDirectory, scratch.Path, args.ElementAtOrDefault(1));
+        var run = new SmokeRun(reportDirectory, scratch.Path, scenario);
         return AppBuilder.Configure(() => new SmokeApp(run)).UsePlatformDetect().WithInterFont()
             .StartWithClassicDesktopLifetime([], ShutdownMode.OnExplicitShutdown);
     }
@@ -119,6 +126,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--workbench-parity" => "Workbench parity",
                 "--file-clipboard" => "Native file clipboard",
                 "--workspace-files" => "Workspace file lifecycle",
+                "--runspace-tools" => "Runspace and editor authoring tools",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -132,6 +140,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 _report["Input"] = "Avalonia routed keys, automation peers and tree selection; not OS keyboard injection";
                 if (scenario == "--file-clipboard") await VerifyFileClipboardAsync(window, vm, runspace);
                 else if (scenario == "--workspace-files") await VerifyWorkspaceFilesAsync(window, vm, runspace);
+                else if (scenario == "--runspace-tools") await VerifyRunspaceToolsAsync(window, vm, runspace);
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");

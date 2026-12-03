@@ -189,6 +189,8 @@ public sealed class EditorDraftCompletionTests
     [InlineData("function Get-PsaDraftWidget { param($Destination,) }; Get-PsaDr^")]
     [InlineData("function Get-PsaDraftWidget { param($Destination, $DESTINATION) }; Get-PsaDraftWidget -Des^")]
     [InlineData("function Get-PsaDraftWidget { param([ValidateScript({ throw 'do not evaluate' })]$Destination) }; Get-PsaDraftWidget -Des^")]
+    [InlineData("function Get-PsaDraftWidget { param([ValidateRange(100, 1)][int]$Destination) }; Get-PsaDraftWidget -Des^")]
+    [InlineData("function Get-PsaDraftWidget { param([ValidateRange((Get-Date), 100)][int]$Destination) }; Get-PsaDraftWidget -Des^")]
     [InlineData("function Get-PsaDraftWidget { param($Destination) dynamicparam { throw 'do not evaluate' } }; Get-PsaDraftWidget -Des^")]
     [InlineData("function Get-PsaDraftWidget { param($Destination) }; Get-PsaDraftWidget -- -Des^")]
     [InlineData("function Get-PsaDraftWidget { param($Destination) }; Get-PsaDraftWidget --% -Des^")]

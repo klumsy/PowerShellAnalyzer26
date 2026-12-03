@@ -183,6 +183,7 @@ internal sealed record DraftFunctionSignature(
         var aliases = new List<string>();
         string[]? choices = null;
         var hasHints = false;
+        var hasRange = false;
         foreach (var attribute in parameter.Attributes)
         {
             switch (attribute)
@@ -209,14 +210,31 @@ internal sealed record DraftFunctionSignature(
                     choices = literalHints;
                     hasHints = true;
                     break;
+                case AttributeAst declaration when !hasRange && IsLiteralIntegralRange(declaration):
+                    hasRange = true;
+                    break;
                 default:
                     return null;
             }
         }
 
+        if (hasRange && (choices is not null || type?.DisplayName is not (nameof(Int32) or nameof(Int64))))
+            return null;
+
         return choices is not null && type?.IsSwitch == true ? null :
             new(name.UserPath, type ?? new DeclaredType(nameof(Object)), bindings, aliases.ToArray(), choices, hasHints);
     }
+
+    private static bool IsLiteralIntegralRange(AttributeAst attribute) =>
+        (IsAttribute(attribute, "ValidateRange") || IsAttribute(attribute, "System.Management.Automation.ValidateRange")) &&
+        attribute.NamedArguments.Count == 0 && attribute.PositionalArguments is
+        [ConstantExpressionAst { Value: var start }, ConstantExpressionAst { Value: var end }] &&
+        (start, end) switch
+        {
+            (int min, int max) => min <= max,
+            (long min, long max) => min <= max,
+            _ => false
+        };
 
     private static string[]? ReadLiteralAttribute(AttributeAst attribute, string name)
     {

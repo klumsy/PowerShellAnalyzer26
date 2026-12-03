@@ -17,12 +17,12 @@ internal static class WorkspaceModuleFolderLoad
     private static readonly Regex Folder = new(@"\A(?:/[A-Za-z0-9_](?:[A-Za-z0-9_. -]*[A-Za-z0-9_-])?)*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    internal sealed record Load(string FolderSuffix, bool Recursive, string[] Commands, string? LoopVariable = null);
+    internal sealed record Load(string FolderSuffix, bool Recursive, bool UsesLiteralPath, string[] Commands, string? LoopVariable = null);
     internal sealed record ListAssignment(string Variable, bool IsArray, Load Listing);
     internal sealed record ListLoop(string? Variable, string[] Lists, string? Command = null);
     internal sealed record BaseNameProjection(string[] Lists, string? Command = null);
     internal sealed record JoinedPath(string Relative, string Command);
-    private sealed record Enumeration(string FolderSuffix, bool Recursive, string[] Commands);
+    private sealed record Enumeration(string FolderSuffix, bool Recursive, bool UsesLiteralPath, string[] Commands);
     internal sealed record DirectoryVersion(string Path, DiskSiblingSource.Stamp Stamp);
     internal sealed record Snapshot(string Path, bool Recursive, DirectoryVersion[] Directories, string[] Files)
     {
@@ -35,11 +35,12 @@ internal static class WorkspaceModuleFolderLoad
         if (ReadForEach(statement) is { } loop && ReadEnumerationCommand(loop.Condition) is { } enumerate)
         {
             return ReadEnumeration(enumerate) is { } listing
-                ? new(listing.FolderSuffix, listing.Recursive, listing.Commands, loop.Variable) : null;
+                ? new(listing.FolderSuffix, listing.Recursive, listing.UsesLiteralPath, listing.Commands, loop.Variable) : null;
         }
         if (statement is PipelineAst { PipelineElements: [CommandAst list, CommandAst each] } && IsDotSourceStage(each) &&
             ReadEnumeration(list) is { } listingPipeline)
-            return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, [.. listingPipeline.Commands, each.GetCommandName()!]);
+            return new(listingPipeline.FolderSuffix, listingPipeline.Recursive, listingPipeline.UsesLiteralPath,
+                [.. listingPipeline.Commands, each.GetCommandName()!]);
         return null;
     }
 
@@ -61,7 +62,7 @@ internal static class WorkspaceModuleFolderLoad
         // author omits -File. Recursive listings still require that switch.
         return command is not null && ReadEnumeration(command) is { } listing
             ? new(target.VariablePath.UserPath, assignment.Right is CommandExpressionAst,
-                new(listing.FolderSuffix, listing.Recursive, listing.Commands)) : null;
+                new(listing.FolderSuffix, listing.Recursive, listing.UsesLiteralPath, listing.Commands)) : null;
     }
 
     internal static ListLoop? ParseListLoop(StatementAst statement)
@@ -257,7 +258,7 @@ internal static class WorkspaceModuleFolderLoad
         var glob = relative.EndsWith("/*.ps1", StringComparison.Ordinal);
         if (glob == filter || glob && literal || recursive && !(literal && file && filter)) return null;
         var folder = glob ? relative[..^6] : relative;
-        return Folder.IsMatch(folder) ? new(folder.TrimStart('/'), recursive,
+        return Folder.IsMatch(folder) ? new(folder.TrimStart('/'), recursive, literal,
             joined is null ? [command.GetCommandName()!] : [command.GetCommandName()!, joined.Command]) : null;
     }
 

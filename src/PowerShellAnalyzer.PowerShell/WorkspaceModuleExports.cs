@@ -378,7 +378,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                         (!relative.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || relative.Contains('*') || IsShadowed(joined.Command)) ||
                         DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
                             relative.Replace('/', Path.DirectorySeparatorChar))) is not { } child ||
-                        joined is not null && child.IndexOfAny(['[', ']', '*', '?', '`']) >= 0 ||
+                        joined is not null && HasPathPatternCharacters(child) ||
                         !IsInside(workspace, child) || !ReadScope(child, depth + 1, fromFolder))
                         return false;
                     if (joined is not null) LoaderCommands.Add(joined.Command);
@@ -437,7 +437,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             if (explicitExports || _folderReads.Count >= MaximumNestedModules || load.Commands.Any(IsShadowed) ||
                 DiskSiblingSource.NormalizeLocalPath(Path.Combine(Path.GetDirectoryName(file)!,
                     load.FolderSuffix.Replace('/', Path.DirectorySeparatorChar))) is not { } folder ||
-                folder.IndexOfAny(['[', ']', '*', '?', '`']) >= 0 || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
+                !load.UsesLiteralPath && HasPathPatternCharacters(folder) || !(Paths.Equals(workspace, folder) || IsInside(workspace, folder)) ||
                 WorkspaceModuleFolderLoad.Read(folder, token, load.Recursive) is not { } snapshot)
                 return null;
 

@@ -58,6 +58,40 @@ public sealed class WorkspaceModulePipelineExportsTests
             output.SkipLast(1).Cast<string>().Select(name => "Network\\" + name).Order(StringComparer.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task LiteralEnumerationsSupportExplicitImportsFromBracketedFolders()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files(" [field workspace]");
+        var literalLoader = Loader.Replace(
+            "Get-ChildItem \"$PSScriptRoot/Private/*.ps1\"",
+            "Get-ChildItem -LiteralPath \"$PSScriptRoot/Private\" -File -Filter '*.ps1'", StringComparison.Ordinal);
+        var target = await WorkspaceModuleFileListTests.WriteFixtureAsync(files, Token, literalLoader + PipedExport);
+        await using var session = Session();
+        const string explicitImport = "Import-Module -Name \"$PSScriptRoot/Network.psd1\"\n";
+        var row = Assert.Single(await session.CompleteEditorAsync(files.Request(explicitImport + $"Network\\{Command} -Station No^"), Token),
+            candidate => candidate.CompletionText == "'North Lab'");
+        var jump = Assert.IsType<WorkspaceModuleDefinitionLocation>(await session.GetWorkspaceModuleDefinitionAsync(
+            files.Request(explicitImport + "Network\\psa^reading"), Token));
+        Assert.Equal(target, jump.Target.SourcePath);
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+
+        var path = files.ManifestPath.Replace("'", "''", StringComparison.Ordinal);
+        foreach (var requirement in new[] { Import, $"using module '{path}'\n", $"#requires -Modules '{path}'\n" })
+        {
+            Assert.DoesNotContain(await session.CompleteEditorAsync(files.Request(requirement + "Network\\^"), Token),
+                candidate => candidate.ToolTip.StartsWith("Exported by Network", StringComparison.Ordinal));
+            Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(requirement + "Network\\psa^reading"), Token));
+        }
+
+        await File.WriteAllTextAsync(files.ModulePath, Loader + PipedExport, Token);
+        Assert.False(await row.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(explicitImport + "Network\\psa^reading"), Token));
+        await File.WriteAllTextAsync(files.ModulePath, literalLoader + PipedExport, Token);
+
+        var outputs = await ExecuteAsync(session, $"Import-Module -Name '{path}' -ErrorAction Stop; Network\\psareading");
+        Assert.Equal("corrected", Assert.Single(outputs));
+    }
+
     [Theory]
     [InlineData("Set-Alias select Where-Object -Option AllScope -Force")]
     [InlineData("Set-Alias % Where-Object -Option AllScope -Force")]

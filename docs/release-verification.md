@@ -70,6 +70,14 @@ dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestRes
 
 This checks completion, signature help and source navigation through a joined import and versioned nested module, captured number and date ranges, nested Properties matches, Quick Open's Reveal and Preview actions, and native HTML across runspaces. It also validates exact group ranking and typed collection edits. The report identifies the native window backend and includes screenshots. Routed replay does not prove OS keyboard delivery.
 
+To replay the editor and runspace tools in an isolated native window:
+
+```sh
+dotnet run --project tests/PowerShellAnalyzer.DesktopSmoke -c Release -- TestResults/runspace-tools --runspace-tools
+```
+
+This uses the packaged pipeline-module demo to verify IntelliSense and Go to Definition without importing the module. It opens Editor Appearance and Console Display through the Command Palette, checks the host's actual width, reviews and stops two background runs, and opens offline provider help with F1. The replay does not change the clipboard, fetch online help, or exercise the debugger.
+
 For a Windows x64 replay from a published harness, copy the production publish's `Modules` directory beside `PowerShellAnalyzer.DesktopSmoke.exe` and point the process's `PSModulePath` there. This also supplies the pinned Management module at runspace startup so the import proof can confirm the real `Join-Path` without autoloading it. The hosted non-debugger step stages these files from the same x64 application publish.
 
 On Windows, the file clipboard check uses Windows Forms to publish real file and folder items outside the workbench, then reads the workbench's published items after its process exits. Run it only in an isolated signed-in desktop session. If using a VM, turn off host clipboard sharing first. This replaces and clears the test session's clipboard.

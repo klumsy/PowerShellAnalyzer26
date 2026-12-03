@@ -23,9 +23,10 @@ internal sealed partial class WorkspaceModuleExports
     private static string? ResolveRequirementPath(string workspace, string? directory, string value)
     {
         if (value.Length is <= 0 or > 4096) return null;
+        // The engine's path-based module requirements do not use literal path semantics.
         if (Path.IsPathFullyQualified(value))
         {
-            return DiskSiblingSource.NormalizeLocalPath(value) is { } path && IsInside(workspace, path) &&
+            return DiskSiblingSource.NormalizeLocalPath(value) is { } path && !HasPathPatternCharacters(path) && IsInside(workspace, path) &&
                 Path.GetRelativePath(workspace, path).Replace('\\', '/') is { } relative && LocalPath.IsMatch(relative)
                 ? path : null;
         }
@@ -34,8 +35,10 @@ internal sealed partial class WorkspaceModuleExports
         var local = value.Replace('\\', '/');
         if (local.StartsWith("./", StringComparison.Ordinal)) local = local[2..];
         else if (!local.Contains('/')) return null; // Bare names can bind via PSModulePath.
-        return ResolvePath(workspace, directory, local);
+        return ResolvePath(workspace, directory, local) is { } resolved && !HasPathPatternCharacters(resolved) ? resolved : null;
     }
+
+    private static bool HasPathPatternCharacters(string path) => path.IndexOfAny(['[', ']', '*', '?', '`']) >= 0;
 
     internal static Requirement[]? ReadRequirements(ExpressionAst value)
     {
