@@ -10,6 +10,7 @@ public interface IWorkspacePathPicker
     Task<string?> PickFileAsync(Window owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
+    Task<string?> PickInspectorSheetPathAsync(Window owner) => Task.FromResult<string?>(null);
     Task<string?> PickResultsHtmlPathAsync(Window owner) => Task.FromResult<string?>(null);
     Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickResultsLayoutPathAsync(Window owner, bool save) => Task.FromResult<string?>(null);
@@ -23,6 +24,9 @@ public interface IWorkspacePathPicker
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public Task<string?> PickInspectorSheetPathAsync(Window owner) =>
+        PickCsvPathAsync(owner, "Export Captured Properties as CSV", "properties.csv");
+
     public async Task<string?> PickResultsHtmlPathAsync(Window owner)
     {
         using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -212,12 +216,15 @@ internal sealed class WorkspacePathPicker : IWorkspacePathPicker
         return GetLocalPath(item);
     }
 
-    public async Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName)
+    public Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) =>
+        PickCsvPathAsync(owner, "Export Grouped Results as CSV", suggestedName);
+
+    private static async Task<string?> PickCsvPathAsync(Window owner, string title, string suggestedName)
     {
         var csv = new FilePickerFileType("CSV data") { Patterns = ["*.csv"], MimeTypes = ["text/csv"] };
-        var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Export Grouped Results as CSV",
+            Title = title,
             SuggestedFileName = suggestedName,
             DefaultExtension = "csv",
             FileTypeChoices = [csv],

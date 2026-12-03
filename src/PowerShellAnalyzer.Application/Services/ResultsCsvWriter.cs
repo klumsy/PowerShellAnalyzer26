@@ -6,12 +6,18 @@ namespace PowerShellAnalyzer.Application.Services;
 public static class ResultsCsvWriter
 {
     public static void Write(TextWriter writer, IReadOnlyList<string> columns, IEnumerable<ResultTableRow> rows,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => WriteDelimited(writer, columns, rows, ',', cancellationToken);
+
+    public static void WriteTabSeparated(TextWriter writer, IReadOnlyList<string> columns, IEnumerable<ResultTableRow> rows,
+        CancellationToken cancellationToken = default) => WriteDelimited(writer, columns, rows, '\t', cancellationToken);
+
+    private static void WriteDelimited(TextWriter writer, IReadOnlyList<string> columns, IEnumerable<ResultTableRow> rows,
+        char separator, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         for (var index = 0; index < columns.Count; index++)
         {
-            if (index != 0) writer.Write(',');
+            if (index != 0) writer.Write(separator);
             WriteField(writer, ResultTableColumn.Label(columns[index]), isNumber: false);
         }
         writer.Write("\r\n");
@@ -20,7 +26,7 @@ public static class ResultsCsvWriter
             cancellationToken.ThrowIfCancellationRequested();
             for (var index = 0; index < columns.Count; index++)
             {
-                if (index != 0) writer.Write(',');
+                if (index != 0) writer.Write(separator);
                 var key = columns[index];
                 WriteField(writer, row[key], row.GetSortKey(key).IsNumber);
             }

@@ -1,0 +1,74 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.InspectorSheetShareWindow" x:DataType="vm:InspectorSheetShare"
+        Title="Share Visible Properties" Width="780" Height="420" MinWidth="470" MinHeight="300"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Background" Value="#1C2836"/>
+      <Setter Property="Foreground" Value="#B6C9DD"/>
+      <Setter Property="Padding" Value="8,0"/>
+    </Style>
+    <Style Selector="TextBlock.export-cell">
+      <Setter Property="Margin" Value="7,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="9" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <StackPanel Spacing="3">
+        <TextBlock Text="Share Visible Properties" FontWeight="SemiBold" FontSize="17"/>
+        <TextBlock Text="{Binding Source}" Foreground="#AEBBCD" FontSize="11"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Source}"/>
+      </StackPanel>
+      <Border Grid.Column="1" Background="#18342F" BorderBrush="#365D53" BorderThickness="1"
+              CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Coverage}" Foreground="#C2E4DB" FontSize="11"/>
+      </Border>
+    </Grid>
+    <Border Grid.Row="1" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+      <DataGrid x:Name="SharePropertyGrid" Classes="compact-grid" ItemsSource="{Binding Rows}" IsReadOnly="True"
+                AutoGenerateColumns="False" CanUserSortColumns="False" CanUserReorderColumns="False"
+                HeadersVisibility="Column" SelectionMode="Single" RowHeight="24" GridLinesVisibility="Horizontal"
+                HorizontalGridLinesBrush="#263647" AutomationProperties.Name="Captured properties to share">
+        <DataGrid.Columns>
+          <DataGridTemplateColumn Header="Path" Width="1.3*" MinWidth="115">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:InspectorSheetShare+Row">
+                <TextBlock Text="{Binding Path}" ToolTip.Tip="{Binding Path}" Classes="export-cell" FontWeight="SemiBold"
+                           TextTrimming="LeadingCharacterEllipsis"/>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="Captured Value" Width="1.7*" MinWidth="140">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:InspectorSheetShare+Row">
+                <TextBlock Text="{Binding Value}" ToolTip.Tip="{Binding Value}" Classes="export-cell"/>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTemplateColumn Header="Type" Width="*" MinWidth="75">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate x:DataType="vm:InspectorSheetShare+Row">
+                <TextBlock Text="{Binding Type}" ToolTip.Tip="{Binding Type}" Classes="export-cell" Foreground="#AEBBCD"/>
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+        </DataGrid.Columns>
+      </DataGrid>
+    </Border>
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto" RowSpacing="6">
+      <TextBlock x:Name="ShareNotice" Text="Review before sharing. Captured values can contain private data."
+                 Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+        <Button x:Name="ShareCopy" Classes="workbench toolbar" Content="Copy TSV" Click="OnCopyClick"/>
+        <Button x:Name="ShareSave" Classes="workbench toolbar" Content="Save CSV..." Click="OnSaveClick"/>
+        <Button x:Name="ShareClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>
