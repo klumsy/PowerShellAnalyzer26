@@ -116,8 +116,8 @@
         <!-- Top Menu -->
         <Menu DockPanel.Dock="Top">
             <MenuItem x:Name="FileMenu" Header="_File">
-                <MenuItem Header="New File" Command="{Binding NewDocumentCommand}" InputGesture="Ctrl+N"/>
-                <MenuItem Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
+                <MenuItem x:Name="NewFileMenuItem" Header="New File" Command="{Binding NewDocumentCommand}" InputGesture="Ctrl+N"/>
+                <MenuItem x:Name="OpenFileMenuItem" Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
                 <MenuItem x:Name="WorkspaceQuickOpenMenuItem" Header="Quick Open..." Click="OnWorkspaceQuickOpenClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+T"/>
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
@@ -141,9 +141,9 @@
                 <MenuItem x:Name="CloseOtherFilesMenuItem" Header="Close Other Files"
                           Command="{Binding CloseOtherDocumentsCommand}" CommandParameter="{Binding SelectedDocument}"/>
                 <Separator/>
-                <MenuItem Header="Save" Click="OnSaveMenuItemClick" InputGesture="Ctrl+S"/>
+                <MenuItem x:Name="SaveFileMenuItem" Header="Save" Click="OnSaveMenuItemClick" InputGesture="Ctrl+S"/>
                 <MenuItem x:Name="SaveAllMenuItem" Header="Save All" Click="OnSaveAllMenuItemClick"/>
-                <MenuItem Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
+                <MenuItem x:Name="SaveAsFileMenuItem" Header="Save As..." Click="OnSaveAsMenuItemClick" InputGesture="Ctrl+Shift+S"/>
                 <MenuItem x:Name="CompareWithDiskMenuItem" Header="Compare with Disk..." Click="OnCompareWithDiskClick"
                           IsEnabled="{Binding SelectedDocument.SourcePath, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"/>
                 <MenuItem x:Name="ExternalFileChangesMenuItem" Header="External File Changes..." Click="OnExternalFileChangesClick"/>
@@ -173,7 +173,7 @@
                           Click="OnOpenResultsSnapshotClick"/>
                 <Separator/>
                 <MenuItem Header="Runspaces">
-                    <MenuItem Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
+                    <MenuItem x:Name="NewRunspaceMenuItem" Header="New Runspace" Command="{Binding NewRunspaceCommand}"/>
                     <MenuItem x:Name="RenameRunspaceMenuItem" Header="Rename Runspace..." Click="OnRenameRunspaceMenuClick"
                               IsEnabled="{Binding CanRenameSelectedRunspace}"/>
                     <MenuItem x:Name="ResetRunspaceMenuItem" Header="Reset Runspace..." Click="OnResetRunspaceMenuClick"
@@ -184,12 +184,15 @@
                     <MenuItem x:Name="RunspaceStartupProfileMenuItem" Header="Startup Profile..." Click="OnRunspaceStartupProfileClick"/>
                 </MenuItem>
                 <MenuItem Header="Refresh Providers" Command="{Binding RefreshProvidersCommand}"/>
-                <MenuItem Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
-                <MenuItem Header="Toggle Inspector" Command="{Binding TogglePropertyPaneCommand}"/>
+                <MenuItem x:Name="ToggleSidebarMenuItem" Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
+                <MenuItem x:Name="ToggleInspectorMenuItem" Header="Toggle Inspector" Command="{Binding TogglePropertyPaneCommand}"/>
                 <MenuItem Header="Reset Layout" Click="OnResetLayoutMenuItemClick"/>
                 <MenuItem Header="Exit"/>
             </MenuItem>
             <MenuItem Header="_View">
+                <MenuItem x:Name="CommandPaletteMenuItem" Header="Command Palette..." Click="OnCommandPaletteClick"
+                          InputGesture="{x:Static views:MainWindow.CommandPaletteGesture}"/>
+                <Separator/>
                 <MenuItem x:Name="CenterShowBothMenuItem" Header="Show Editor and Runspace" ToggleType="Radio" IsChecked="True"
                           Click="OnShowBothCenterPanes"/>
                 <MenuItem x:Name="CenterMaximizeRunspaceMenuItem" Header="Maximize Runspace" ToggleType="Radio"
@@ -198,7 +201,7 @@
                           InputGesture="Ctrl+Alt+Down" Click="OnMaximizeEditorPane"/>
             </MenuItem>
             <MenuItem x:Name="RunMenu" Header="_Run" SubmenuOpened="OnRunMenuOpened">
-                <MenuItem Header="Run Command" Command="{Binding RunCommandCommand}"/>
+                <MenuItem x:Name="RunCommandMenuItem" Header="Run Command" Command="{Binding RunCommandCommand}"/>
                 <MenuItem x:Name="CommandBuilderMenuItem" Header="Build Command..." Click="OnCommandBuilderClick"/>
                 <MenuItem x:Name="QuickCommandHistoryMenuItem" Header="Quick Command History" Click="OnQuickCommandHistoryClick"
                           InputGesture="Ctrl+R"/>
@@ -214,14 +217,14 @@
                           Click="OnSaveConsoleTranscriptClick" IsEnabled="{Binding !!SelectedRunspace}"/>
                 <MenuItem x:Name="HistoryScriptBuilderMenuItem" Header="Build Script from History..." Click="OnHistoryScriptBuilderClick"
                           IsEnabled="{Binding !!SelectedRunspace}"/>
-                <MenuItem Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>
+                <MenuItem x:Name="RunDocumentMenuItem" Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>
                 <MenuItem x:Name="RunWithArgumentsMenuItem" Header="Run with Arguments..." Click="OnRunWithArgumentsClick"/>
                 <MenuItem x:Name="RunSelectionMenuItem" Header="Run Selection" Click="OnRunSelectionClick"
                           InputGesture="{x:Static views:MainWindow.RunSelectionGesture}"
                           AutomationProperties.HelpText="Run only the selected text in the active runspace"/>
                 <MenuItem Header="Run Paragraph" Command="{Binding RunParagraphCommand}" InputGesture="F6"/>
                 <MenuItem Header="Run Single Line" Command="{Binding RunSingleLineCommand}" InputGesture="F7"/>
-                <MenuItem Header="Parse Now" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
+                <MenuItem x:Name="ParseNowMenuItem" Header="Parse Now" Command="{Binding ParseDocumentCommand}" InputGesture="F8"/>
                 <MenuItem x:Name="AutoParseMenuItem" Header="Auto Parse"
                           ToggleType="CheckBox" IsChecked="{Binding AutoParse, Mode=TwoWay}"/>
                 <MenuItem Header="{Binding SelectedRunspace.StopActionLabel, FallbackValue=Stop}"

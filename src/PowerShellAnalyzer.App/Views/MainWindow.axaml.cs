@@ -111,6 +111,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private async void OnClosed(object? sender, EventArgs e)
     {
+        CloseCommandPalette();
         CancelExternalWorkspaceDrop();
         _debuggerSessionsWindow?.Close();
         _resultSummaryWindow?.Close();
@@ -147,6 +148,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CloseCommandPalette();
         CancelExternalWorkspaceDrop();
         _debuggerSessionsWindow?.Close();
         _scriptLaunchWindow?.Close();
@@ -351,6 +353,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     {
         if (DataContext is not MainWindowViewModel viewModel)
         {
+            return;
+        }
+
+        if (e.Key == Key.P && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift))
+        {
+            e.Handled = true;
+            _ = ShowCommandPaletteAsync();
             return;
         }
 

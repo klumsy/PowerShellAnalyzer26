@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.CommandPaletteWindow" x:DataType="vm:CommandPaletteViewModel"
+        Title="Command Palette" Width="566" Height="392" MinWidth="380" MinHeight="290"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="7">
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+      <PathIcon Data="M2,3 H14 V13 H2 Z M4,5 V11 H12 V5 Z M5,6 L7,8 L5,10 L5.8,10.5 L8.1,8 L5.8,5.5 Z M9,9 H11 V10 H9 Z"
+                Foreground="#8CBFEF" Width="16" Height="16"/>
+      <TextBlock Grid.Column="1" Text="Workbench commands" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </Grid>
+    <TextBox x:Name="PaletteQuery" Grid.Row="1" Classes="workbench-input" Text="{Binding Query, Mode=TwoWay}"
+             MaxLength="120" PlaceholderText="Search by action, category, or abbreviation"
+             AutomationProperties.Name="Search workbench commands"
+             AutomationProperties.HelpText="Up and Down select a command. Enter runs it, and Escape returns without running."/>
+    <Grid Grid.Row="2">
+      <ListBox x:Name="PaletteResults" ItemsSource="{Binding Matches}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+               IsVisible="{Binding HasMatches}" DoubleTapped="OnMatchDoubleTapped"
+               Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Matching workbench commands">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding AccessibleName}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+          </Style>
+          <Style Selector="Grid.palette-row.unavailable">
+            <Setter Property="Opacity" Value="0.73"/>
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:PaletteMatch">
+            <Grid Classes="palette-row" Classes.unavailable="{Binding IsUnavailable}"
+                  ColumnDefinitions="78,*,Auto,Auto" ColumnSpacing="7">
+              <TextBlock Text="{Binding Group}" Foreground="#AAC7E2" FontSize="10.5" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="Medium" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+              <TextBlock Grid.Column="2" Text="Unavailable" Foreground="#C2AC95" FontSize="10.5"
+                         IsVisible="{Binding IsUnavailable}" VerticalAlignment="Center"/>
+              <Border Grid.Column="3" Background="#232D3B" CornerRadius="3" Padding="4,1" IsVisible="{Binding HasShortcut}">
+                <TextBlock Text="{Binding Shortcut}" FontSize="10" Foreground="#D9E8F8"/>
+              </Border>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <Border IsVisible="{Binding !HasMatches}" BorderThickness="1" BorderBrush="#2A3446" Background="#0F141C" Padding="10">
+        <TextBlock Text="No matching commands. Try a category like Results or Help." TextWrapping="Wrap" Foreground="#AEBBCD"/>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="7">
+      <TextBlock Text="{Binding Status}" AutomationProperties.LiveSetting="Polite" FontSize="10.5"
+                 Foreground="#AEBBCD" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}"/>
+      <Button x:Name="RunPaletteAction" Grid.Column="1" Classes="workbench toolbar" Content="Run" IsEnabled="{Binding CanRun}"
+              Click="OnRunClick" ToolTip.Tip="Run the selected command (Enter)"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
+    </Grid>
+  </Grid>
+</Window>
