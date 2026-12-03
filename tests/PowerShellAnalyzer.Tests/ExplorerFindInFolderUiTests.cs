@@ -170,7 +170,7 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaFact]
     public async Task OpenBufferCannotBypassPathValidationWhenItsFileBecomesALink()
     {
-        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch || OperatingSystem.IsWindows()) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new Folders();
@@ -202,7 +202,7 @@ public sealed class ExplorerFindInFolderUiTests
     [InlineData(true)]
     public async Task IntermediateAliasRetargetCannotReadOrOpenTheOtherWorkspace(bool pivotAfterResults)
     {
-        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch || OperatingSystem.IsWindows()) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new Folders();
@@ -250,7 +250,7 @@ public sealed class ExplorerFindInFolderUiTests
     [InlineData(true)]
     public async Task AliasedWorkspacePreviewsOnlyVerifiedDiskBytesAndNeverCreatesOrReusesATab(bool alreadyOpen)
     {
-        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch || OperatingSystem.IsWindows()) return;
 
         var token = TestContext.Current.CancellationToken;
         using var files = new Folders();
@@ -517,7 +517,7 @@ public sealed class ExplorerFindInFolderUiTests
     [AvaloniaFact]
     public async Task RetainedNativeReplyAfterParentRedirectCanOnlyProduceAReadOnlySnapshot()
     {
-        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch) return;
+        if (!WorkspaceTextSearchTests.HasAnchoredFolderSearch || OperatingSystem.IsWindows()) return;
 
         const string originalText = "# needle\n# owned source";
         const string outsideText = "# needle\n# outside source";

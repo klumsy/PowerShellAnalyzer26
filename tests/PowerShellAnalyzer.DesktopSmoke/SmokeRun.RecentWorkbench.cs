@@ -112,6 +112,7 @@ internal sealed partial class SmokeRun
         _report["QuickHistory"] = new { Recalled = "station history ridge", DraftRestored = true, Submitted = false };
 
         await VerifyRecentEditingToolsAsync(window, model, runspace);
+        if (OperatingSystem.IsWindows()) await VerifyWindowsFolderSearchAsync(window, model);
         await VerifyWorkbenchProvidersAsync(model, runspace);
         await VerifyWorkbenchHtmlAsync(window, model, runspace, submit);
     }

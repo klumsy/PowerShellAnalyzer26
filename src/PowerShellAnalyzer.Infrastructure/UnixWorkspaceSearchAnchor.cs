@@ -7,7 +7,7 @@ namespace PowerShellAnalyzer.Infrastructure;
 
 // The native backends are enabled only for verified ABIs. No path-based scoped fallback.
 internal sealed class UnixWorkspaceSearchAnchor(
-    SafeFileHandle root, string logicalRoot, string canonicalRoot, UnixWorkspaceSearchAnchor.FileId id) : IDisposable
+    SafeFileHandle root, string logicalRoot, string canonicalRoot, UnixWorkspaceSearchAnchor.FileId id) : WorkspaceSearchAnchor
 {
     private const int ReadFlags = 0x4 | 0x01000000; // O_NONBLOCK | O_CLOEXEC
     private const int NoFollow = 0x100;
@@ -59,7 +59,7 @@ internal sealed class UnixWorkspaceSearchAnchor(
         }
     }
 
-    internal void CheckCurrent(CancellationToken token)
+    internal override void CheckCurrent(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (Volatile.Read(ref _disposed)) throw new IOException("The workspace search root was retired.");
@@ -71,13 +71,13 @@ internal sealed class UnixWorkspaceSearchAnchor(
         }
     }
 
-    internal string? GetRelativePath(string path) =>
+    internal override string? GetRelativePath(string path) =>
         WorkspaceFileDiscovery.GetDescendantRelativePath(logicalRoot, path) ??
         WorkspaceFileDiscovery.GetDescendantRelativePath(canonicalRoot, path);
 
-    internal string GetCanonicalPath(string relative) => Path.Combine(canonicalRoot, relative);
+    internal override string GetCanonicalPath(string relative) => Path.Combine(canonicalRoot, relative);
 
-    internal FileStream? OpenRead(string relative, CancellationToken token, out FileWitness witness, out SafeFileHandle? retainedParent)
+    internal override FileStream? OpenRead(string relative, CancellationToken token, out FileWitness witness, out IDisposable? retainedParent)
     {
         witness = default;
         retainedParent = null;
@@ -91,7 +91,7 @@ internal sealed class UnixWorkspaceSearchAnchor(
             try
             {
                 if (GetStat(file) is not { } attributes || (attributes.Mode & TypeMask) != RegularFile) return null;
-                witness = new(new(attributes.Identity, directory.Identity),
+                witness = new(new UnixFileIdentity(attributes.Identity, directory.Identity),
                     OperatingSystem.IsMacOS() && FPathConf(parent, CaseSensitive) == 0);
                 var stream = new FileStream(file, FileAccess.Read);
                 retainedParent = parent;
@@ -110,24 +110,18 @@ internal sealed class UnixWorkspaceSearchAnchor(
         }
     }
 
-    internal FileWitness? ProbeFile(string relative, CancellationToken token)
+    internal override bool IsVisibleFile(string relative, FileWitness witness)
     {
-        using var stream = OpenRead(relative, token, out var witness, out var retainedParent);
-        using var parent = retainedParent;
-        return stream is not null && IsVisibleFile(relative, witness) ? witness : null;
-    }
-
-    internal bool IsVisibleFile(string relative, FileWitness witness)
-    {
+        if (witness.Identity is not UnixFileIdentity identity) return false;
         // The bytes came from the relative open. Only publish a path that still identifies that file.
         var path = GetCanonicalPath(relative);
         using var parent = OpenPath(Path.GetDirectoryName(path)!, DirectoryFlag | NoSymlinksInPath);
-        if (GetStat(parent)?.Identity != witness.Identity.Parent) return false;
+        if (GetStat(parent)?.Identity != identity.Parent) return false;
         using var visible = OpenPath(path, NoSymlinksInPath);
-        return GetStat(visible)?.Identity == witness.Identity.File;
+        return GetStat(visible)?.Identity == identity.File;
     }
 
-    internal WorkspaceFileSnapshot Scan(string folder, Func<string, bool> includeDirectory, Func<string, bool> includeFile,
+    internal override WorkspaceFileSnapshot Scan(string folder, Func<string, bool> includeDirectory, Func<string, bool> includeFile,
         CancellationToken token, Func<string, bool, bool>? includePath = null)
     {
         var files = new List<WorkspaceFileMatch>();
@@ -301,7 +295,7 @@ internal sealed class UnixWorkspaceSearchAnchor(
         return -1;
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         lock (_gate)
         {
@@ -328,7 +322,6 @@ internal sealed class UnixWorkspaceSearchAnchor(
     internal readonly record struct FileId(ulong Device, ulong Inode);
     internal readonly record struct FileStat(FileId Identity, ushort Mode);
     internal sealed record UnixFileIdentity(FileId File, FileId Parent) : WorkspaceSearchFileIdentity;
-    internal readonly record struct FileWitness(UnixFileIdentity Identity, bool CaseInsensitive);
 
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct DarwinStat

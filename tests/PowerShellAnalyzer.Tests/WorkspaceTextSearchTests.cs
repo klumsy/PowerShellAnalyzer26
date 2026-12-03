@@ -240,7 +240,7 @@ public sealed class WorkspaceTextSearchTests
     [Fact]
     public async Task ScopedSearchRejectsNonLinkFolderBeneathALinkAndDoesNotOverlayLinkedBuffers()
     {
-        if (!HasAnchoredFolderSearch) return;
+        if (!HasAnchoredFolderSearch || OperatingSystem.IsWindows()) return;
 
         var token = TestContext.Current.CancellationToken;
         using var inside = new SearchFiles();
@@ -268,7 +268,10 @@ public sealed class WorkspaceTextSearchTests
     internal static bool IsSupportedLinux => OperatingSystem.IsLinux() &&
         RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.X64;
     internal static bool HasAnchoredFolderSearch =>
-        IsSupportedLinux || (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
+        IsSupportedLinux || (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64) ||
+        (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64 &&
+            new DriveInfo(Path.GetPathRoot(Path.GetTempPath())!).DriveType == DriveType.Fixed &&
+            new DriveInfo(Path.GetPathRoot(Path.GetTempPath())!).DriveFormat == "NTFS");
 
     [Fact]
     public async Task LinuxDoesNotCaptureAWorkspaceThroughAFinalSymlink()
