@@ -69,6 +69,40 @@ public sealed class PowerShellHelpTopicsTests
     }
 
     [Fact]
+    public void ParameterJumpPrefersExactNamesAndStopsAfterReadingOrNavigatingElsewhere()
+    {
+        var browser = new HelpBrowserViewModel();
+        var local = PowerShellConceptTopics.MissingLocalReference("about_Profiles", PowerShellConceptTopics.GetReferenceUri("about_Profiles")!);
+        var alias = new HelpParameter("Target", "string", "false", "named", "false", "", "false", ["p", "Path"], []);
+        var exact = alias with { Name = "Path", Aliases = [] };
+        var enriched = local with { Parameters = [alias, exact], HasOnlineEnrichment = true };
+
+        browser.Visit(local, "PATH");
+        Assert.Equal(-1, browser.FindPendingParameterIndex(local));
+        browser.UpdateVisit(local, enriched);
+        browser.RememberArticleOffset(local, 42);
+        Assert.Equal(1, browser.FindPendingParameterIndex(enriched));
+        browser.RememberArticleOffset(enriched, 125);
+        Assert.Equal(-1, browser.FindPendingParameterIndex(enriched));
+
+        browser.Visit(enriched, "P");
+        Assert.Equal(0, browser.FindPendingParameterIndex(enriched));
+        browser.Visit(enriched, "Ta");
+        Assert.Equal(-1, browser.FindPendingParameterIndex(enriched));
+
+        browser.Visit(local, "Path");
+        browser.RememberArticleOffset(local, 250);
+        browser.UpdateVisit(local, enriched);
+        Assert.Equal(-1, browser.FindPendingParameterIndex(enriched));
+        Assert.Equal(250, browser.ReadArticleOffset(enriched));
+        browser.Visit(enriched, "Path");
+        browser.Visit(local with { Query = "other" });
+        Assert.Same(enriched, browser.Navigate(-1));
+        Assert.Equal(-1, browser.FindPendingParameterIndex(enriched));
+        Assert.Equal(250, browser.ReadArticleOffset(enriched));
+    }
+
+    [Fact]
     public async Task NativeCatalogIncludesColdModuleCommandsAndLiveAliasesWithoutImportingOrExecutingThem()
     {
         var token = TestContext.Current.CancellationToken;

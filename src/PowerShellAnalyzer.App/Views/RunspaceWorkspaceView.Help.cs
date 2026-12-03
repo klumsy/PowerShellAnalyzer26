@@ -116,7 +116,20 @@ public partial class RunspaceWorkspaceView
         {
             if (revision != _helpScrollRevision) return;
             if (HelpArticleScrollViewer.IsEffectivelyVisible)
+            {
                 ScrollHelpTo(article is null ? 0 : runspace!.HelpBrowser.ReadArticleOffset(article));
+                if (GetDisplayedHelpArticle() is { } displayed && ReferenceEquals(displayed.Article, article))
+                {
+                    var index = displayed.Runspace.HelpBrowser.FindPendingParameterIndex(displayed.Article);
+                    if (index >= 0 && HelpParameterItems.ContainerFromIndex(index) is { IsEffectivelyVisible: true } card &&
+                        ReferenceEquals(card.DataContext, displayed.Article.Parameters[index]) &&
+                        card.TranslatePoint(default, HelpArticleBody) is { } location)
+                    {
+                        ScrollHelpTo(location.Y - 4);
+                        displayed.Runspace.HelpBrowser.RememberArticleOffset(displayed.Article, HelpArticleScrollViewer.Offset.Y);
+                    }
+                }
+            }
             _restoringHelpScroll = false;
             RebuildHelpSectionsMenu();
         }, DispatcherPriority.Loaded);

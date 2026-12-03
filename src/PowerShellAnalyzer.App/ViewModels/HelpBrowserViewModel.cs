@@ -93,15 +93,17 @@ public sealed class HelpBrowserViewModel : ViewModelBase
         _ => $"{_matchCount} matching topics"
     };
 
-    internal void Visit(HelpContent content)
+    internal void Visit(HelpContent content, string? parameterName = null)
     {
         if (_visitIndex >= 0 && string.Equals(_visits[_visitIndex].Content.Query, content.Query, StringComparison.OrdinalIgnoreCase))
         {
             _visits[_visitIndex].Content = content;
+            _visits[_visitIndex].PendingParameter = parameterName;
             return;
         }
         if (CanGoForward) _visits.RemoveRange(_visitIndex + 1, _visits.Count - _visitIndex - 1);
-        _visits.Add(new(content));
+        if (_visitIndex >= 0) _visits[_visitIndex].PendingParameter = null;
+        _visits.Add(new(content) { PendingParameter = parameterName });
         if (_visits.Count > HistoryLimit) _visits.RemoveAt(0);
         _visitIndex = _visits.Count - 1;
         NotifyHistoryChanged();
@@ -115,18 +117,38 @@ public sealed class HelpBrowserViewModel : ViewModelBase
     internal HelpContent? Navigate(int direction)
     {
         if (direction < 0 ? !CanGoBack : !CanGoForward) return null;
+        _visits[_visitIndex].PendingParameter = null;
         _visitIndex += direction;
         NotifyHistoryChanged();
         return _visits[_visitIndex].Content;
     }
 
-    internal double ReadArticleOffset(HelpContent content) =>
-        _visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex].Content, content) ? _visits[_visitIndex].Offset : 0;
+    private HelpVisit? FindCurrentVisit(HelpContent content) =>
+        _visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex].Content, content) ? _visits[_visitIndex] : null;
+
+    internal double ReadArticleOffset(HelpContent content) => FindCurrentVisit(content)?.Offset ?? 0;
+
+    internal int FindPendingParameterIndex(HelpContent content)
+    {
+        if (FindCurrentVisit(content)?.PendingParameter is not { } parameterName) return -1;
+        var aliasIndex = -1;
+        for (var index = 0; index < content.Parameters.Count; index++)
+        {
+            var parameter = content.Parameters[index];
+            if (string.Equals(parameter.Name, parameterName, StringComparison.OrdinalIgnoreCase)) return index;
+            if (parameter.Aliases.Contains(parameterName, StringComparer.OrdinalIgnoreCase))
+                aliasIndex = aliasIndex == -1 ? index : -2;
+        }
+        return aliasIndex >= 0 ? aliasIndex : -1;
+    }
 
     internal void RememberArticleOffset(HelpContent content, double offset)
     {
-        if (_visitIndex >= 0 && ReferenceEquals(_visits[_visitIndex].Content, content) && double.IsFinite(offset))
-            _visits[_visitIndex].Offset = Math.Max(0, offset);
+        if (FindCurrentVisit(content) is { } visit && double.IsFinite(offset))
+        {
+            visit.Offset = Math.Max(0, offset);
+            visit.PendingParameter = null;
+        }
     }
 
     private void NotifyHistoryChanged()
@@ -141,5 +163,6 @@ public sealed class HelpBrowserViewModel : ViewModelBase
     {
         public HelpContent Content { get; set; } = content;
         public double Offset { get; set; }
+        public string? PendingParameter { get; set; }
     }
 }

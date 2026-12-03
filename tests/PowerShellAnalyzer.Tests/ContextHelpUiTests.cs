@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -36,6 +37,79 @@ public sealed class ContextHelpUiTests
         PressF1(shell.Window);
         await UiTestHost.WaitForAsync(() => runspace.HelpContent?.CommandName == "Get-Location");
         Assert.Equal("Get-Location -PSProvider FileSystem", runspace.CommandText);
+    }
+
+    [AvaloniaFact]
+    public async Task EditorAndCommandBarJumpToExactParameterCardsWithoutExecutingTheCommand()
+    {
+        await using var shell = await LaunchAsync(new PassthroughEnrichment());
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        runspace.CommandText = """
+            function Get-PsaRelayStatus {
+                <#
+                .SYNOPSIS
+                Reads observations from the relay network.
+                .DESCRIPTION
+                Compares delivery and retry counts for a selected relay. Choose a region to narrow the observations before applying the report filters.
+                .PARAMETER Channel
+                Selects the transport channel that carried the observations.
+                .PARAMETER Region
+                Narrows the report to the selected region. Omitting this filter includes all regions in the local cache.
+                .PARAMETER Window
+                Limits observations to the last number of minutes. The value is relative to the time the report is opened.
+                .EXAMPLE
+                Get-PsaRelayStatus -Region West -Window 30
+                Displays observations reported by west-region relays within the last half hour.
+                .NOTES
+                The cached observations are grouped by relay; separate observations from the same relay can appear in multiple channels.
+                #>
+                [CmdletBinding()]
+                param([string] $Channel, [Alias('Area')] [string] $Region, [int] $Window)
+                dynamicparam { $global:PsaHelpFixtureRan = $true }
+                end { $global:PsaHelpFixtureRan = $true; throw 'The help lookup must not execute this command.' }
+            }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        vm.SelectedDocument!.Text = "# Inspect the report parameters with F1\n\n#region @1 Relay observations\nGet-PsaRelayStatus -Channel Push -Region West -Window 30\n#endregion";
+        vm.SelectedDocument.CaretOffset = vm.SelectedDocument.Text.IndexOf("-Region", StringComparison.Ordinal) + 2;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var scroll = workspace.FindControl<ScrollViewer>("HelpArticleScrollViewer")!;
+        var body = workspace.FindControl<StackPanel>("HelpArticleBody")!;
+        var cards = workspace.FindControl<ItemsControl>("HelpParameterItems")!;
+
+        Assert.True(editor.FocusEditor());
+        PressF1(shell.Window);
+        await UiTestHost.WaitForAsync(() => IsAnchored("Region"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "powershell-help-parameter-f1.png", shell.ContentRoot)));
+
+        command.Text = "Get-PsaRelayStatus -Channel Push";
+        command.CaretIndex = command.Text.IndexOf("-Channel", StringComparison.Ordinal) + 2;
+        Assert.True(workspace.FocusCommandEntry());
+        PressF1(shell.Window);
+        await UiTestHost.WaitForAsync(() => IsAnchored("Channel"));
+        command.Text = "Get-PsaRelayStatus -aReA West";
+        command.CaretIndex = command.Text.IndexOf("-aReA", StringComparison.Ordinal) + 2;
+        Assert.True(workspace.FocusCommandEntry());
+        PressF1(shell.Window);
+        await UiTestHost.WaitForAsync(() => IsAnchored("Region"));
+        Assert.Equal("Get-PsaRelayStatus -aReA West", runspace.CommandText);
+        command.Text = "[bool]$global:PsaHelpFixtureRan";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        Assert.Contains("False", runspace.TranscriptBlocks.Last().OutputTranscriptText);
+
+        bool IsAnchored(string name)
+        {
+            var maximum = scroll.Extent.Height - scroll.Viewport.Height;
+            return maximum > 0 && scroll.Offset.Y > 0 && cards.GetRealizedContainers().Any(card =>
+                card.DataContext is HelpParameter parameter && parameter.Name == name &&
+                card.TranslatePoint(default, body) is { } location &&
+                Math.Abs(scroll.Offset.Y - Math.Clamp(location.Y - 4, 0, maximum)) <= 1);
+        }
     }
 
     [AvaloniaFact]

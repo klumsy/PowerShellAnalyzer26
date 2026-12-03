@@ -27,4 +27,21 @@ public sealed class ContextHelpSourceTests
         var text = marked.Remove(caret, 1);
         Assert.Equal(expected, new ContextHelpSource(text, caret, selection).Resolve());
     }
+
+    [Theory]
+    [InlineData("Get-Process -Na^me pwsh", null, "Get-Process", "Name")]
+    [InlineData("Get-Item -lp^ .", null, "Get-Item", "lp")]
+    [InlineData("Write-Output $(Get-Date -Fo^rmat o)", null, "Get-Date", "Format")]
+    [InlineData("Get-Item -Pa^th:.", null, "Get-Item", "Path")]
+    [InlineData("Get-Item -Path:'fi^le'", null, "Get-Item", null)]
+    [InlineData("Get-Item '-Pa^th'", null, "Get-Item", null)]
+    [InlineData("Get-Item -Path . # -Pa^th", null, null, null)]
+    [InlineData("Get-Item -Pa^th .", "about_Providers", "about_Providers", null)]
+    public void FindsOnlyTheFlagAtTheCaret(string marked, string? selection, string? query, string? parameter)
+    {
+        var caret = marked.IndexOf('^');
+        var target = new ContextHelpSource(marked.Remove(caret, 1), caret, selection).ResolveTarget();
+        Assert.Equal(query, target?.Query);
+        Assert.Equal(parameter, target?.ParameterName);
+    }
 }

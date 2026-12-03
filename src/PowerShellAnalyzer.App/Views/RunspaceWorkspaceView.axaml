@@ -1670,7 +1670,7 @@
 
                     <StackPanel x:Name="HelpParametersSection" IsVisible="{Binding SelectedRunspace.HasHelpParameters}" Spacing="6">
                       <TextBlock Text="Parameters" FontSize="14" FontWeight="Bold"/>
-                      <ItemsControl ItemsSource="{Binding SelectedRunspace.HelpContent.Parameters}">
+                      <ItemsControl x:Name="HelpParameterItems" ItemsSource="{Binding SelectedRunspace.HelpContent.Parameters}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="models:HelpParameter">
                             <Border Background="#111826"

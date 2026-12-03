@@ -3706,17 +3706,23 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         }
 
         function ConvertTo-PSAParameter {
-            param($Parameter)
+            param($Parameter, $StaticParameters)
+
+            $name = [string]$Parameter.name
 
             [pscustomobject]@{
-                Name = [string]$Parameter.name
+                Name = $name
                 TypeName = if ($Parameter.PSObject.Properties.Match('parameterValue').Count -gt 0) { [string]$Parameter.parameterValue } else { '' }
                 Required = [string]$Parameter.required
                 Position = [string]$Parameter.position
                 PipelineInput = [string]$Parameter.pipelineInput
                 DefaultValue = [string]$Parameter.defaultValue
                 AcceptsWildcards = [string]$Parameter.globbing
-                Aliases = @(ConvertTo-PSAStringArray $Parameter.aliases)
+                Aliases = @(if ($null -ne $StaticParameters -and $StaticParameters.ContainsKey($name)) {
+                    $StaticParameters[$name].Aliases
+                } else {
+                    ConvertTo-PSAStringArray $Parameter.aliases
+                })
                 DescriptionParagraphs = @(ConvertTo-PSAStringArray $Parameter.description)
             }
         }
@@ -3757,6 +3763,12 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         $moduleName = if ($command -and $command.ModuleName) { [string]$command.ModuleName } elseif ($help.PSObject.Properties.Match('ModuleName').Count -gt 0) { [string]$help.ModuleName } else { '' }
         $aliasTarget = if ($command -is [System.Management.Automation.AliasInfo]) { [string]$command.Definition } else { $null }
         $resolvedCommandName = if ($command -and $command -is [System.Management.Automation.AliasInfo]) { $aliasTarget } elseif ($command) { [string]$command.Name } else { [string]$help.Name }
+        # CommandInfo.Parameters can invoke dynamic parameter discovery. Use declared metadata instead.
+        $staticParameters = $null
+        if ($command) {
+            try { $staticParameters = [System.Management.Automation.CommandMetadata]::new($command).Parameters }
+            catch { }
+        }
         $relatedLinks = @($help.RelatedLinks.NavigationLink | ForEach-Object { ConvertTo-PSARelatedLink $_ })
         $onlineHelpUri = ($relatedLinks | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Uri) } | Select-Object -First 1 -ExpandProperty Uri)
         $rawText = $help | Out-String -Width 220
@@ -3771,7 +3783,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             Synopsis = Join-PSALines $help.Synopsis
             SyntaxItems = @($help.Syntax.SyntaxItem | ForEach-Object { ConvertTo-PSASyntaxItem $_ })
             DescriptionParagraphs = @(ConvertTo-PSAStringArray $help.Description)
-            Parameters = @($help.Parameters.Parameter | ForEach-Object { ConvertTo-PSAParameter $_ })
+            Parameters = @($help.Parameters.Parameter | ForEach-Object { ConvertTo-PSAParameter $_ $staticParameters })
             Examples = @($help.Examples.Example | ForEach-Object { ConvertTo-PSAExample $_ })
             InputTypes = @(ConvertTo-PSATypeNameArray $help.inputTypes.inputType)
             OutputTypes = @(ConvertTo-PSATypeNameArray $help.returnValues.returnValue)

@@ -89,13 +89,13 @@ public sealed partial class MainWindowViewModel
 
     public Task LoadHelpForQueryAsync(string query, bool activateHelpTab = true) =>
         string.IsNullOrWhiteSpace(query) ? Task.CompletedTask
-            : LoadHelpRequestAsync(_ => Task.FromResult<string?>(query.Trim()), activateHelpTab);
+            : LoadHelpRequestAsync(_ => Task.FromResult<ContextHelpTarget?>(new(query.Trim())), activateHelpTab);
 
     internal Task LoadHelpAtCaretAsync(ContextHelpSource source) =>
-        LoadHelpRequestAsync(token => Task.Run(source.Resolve, token), activateHelpTab: true);
+        LoadHelpRequestAsync(token => Task.Run(source.ResolveTarget, token), activateHelpTab: true);
 
     private async Task LoadHelpRequestAsync(
-        Func<CancellationToken, Task<string?>> resolveQuery, bool activateHelpTab)
+        Func<CancellationToken, Task<ContextHelpTarget?>> resolveTarget, bool activateHelpTab)
     {
         if (SelectedRunspace is not { } runspace || _isDisposing)
         {
@@ -108,12 +108,14 @@ public sealed partial class MainWindowViewModel
         previous?.Cancel();
         var originalQuery = runspace.HelpQuery;
         var originalTab = runspace.SelectedWorkspaceTab;
+        ContextHelpTarget? target = null;
         string? query = null;
         bool IsCurrent() => !_isDisposing && ReferenceEquals(runspace.HelpRequest, request);
 
         try
         {
-            query = await resolveQuery(request.Token).ConfigureAwait(false);
+            target = await resolveTarget(request.Token).ConfigureAwait(false);
+            query = target?.Query;
             var shouldLoad = await _uiDispatcher.InvokeAsync(() =>
             {
                 if (!IsCurrent() || runspace.HelpQuery != originalQuery)
@@ -193,7 +195,7 @@ public sealed partial class MainWindowViewModel
 
             if (help is not null)
             {
-                if (visit) runspace.HelpBrowser.Visit(help);
+                if (visit) runspace.HelpBrowser.Visit(help, target?.ParameterName);
                 else if (before is not null) runspace.HelpBrowser.UpdateVisit(before, help);
             }
             if (help is not null || runspace.HelpContent is null) runspace.HelpContent = help;
