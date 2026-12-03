@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(uname -s) != Linux || $# != 2 ]]; then
-    printf 'Usage on Linux: bash %s <app executable or DLL> <new report directory>\n' "$0" >&2
+if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only) ]]; then
+    printf 'Usage on Linux: bash %s <app executable or DLL> <new report directory> [--workbench-only]\n' "$0" >&2
     exit 2
 fi
 
@@ -67,16 +67,29 @@ copy() { timeout 3 xclip -selection clipboard -out -target UTF8_STRING; }
 ps_path() { printf "'%s'" "${1//\'/\'\'}"; }
 is_text() { [[ -f $1 && $(<"$1") == "$2" ]]; }
 is_absent() { [[ ! -e $1 ]]; }
-assert_editor() {
+assert_clipboard() {
     local expected=$1
+    local surface=$2
     key ctrl+a ctrl+c
     local actual
     actual=$(copy)
     if [[ $actual != "$expected" ]]; then
-        printf 'Editor text did not match. Expected <%s>; got <%s>.\n' "$expected" "$actual" >&2
+        printf '%s did not match. Expected <%s>; got <%s>.\n' "$surface" "$expected" "$actual" >&2
         return 1
     fi
 }
+assert_editor() { assert_clipboard "$1" 'Editor text'; }
+assert_input() { assert_clipboard "$1" 'Command input'; }
+
+printf 'Native runspace readiness\n'
+ready_command="[IO.File]::WriteAllText($(ps_path "$report/ready.txt"), 'ready')"
+for attempt in 1 2 3; do
+    key ctrl+p ctrl+a
+    xdotool type --clearmodifiers --delay 8 "$ready_command"
+    key Return
+    if wait_for 'the embedded runspace accepted the readiness command' is_text "$report/ready.txt" ready; then break; fi
+    if [[ $attempt == 3 ]]; then exit 1; fi
+done
 
 printf 'Native IntelliSense and document focus\n'
 key ctrl+n ctrl+e
@@ -86,7 +99,7 @@ sleep .4
 key End
 xdotool key --clearmodifiers --repeat "${#completion_suffix}" Left
 key ctrl+space
-sleep .8
+sleep 3
 shot native-completion
 key Tab
 sleep .4
@@ -138,6 +151,47 @@ xdotool key --clearmodifiers --repeat "${#selection}" shift+Right
 key ctrl+Return
 wait_for 'Ctrl+Enter executed only the selection' is_text "$report/execute-proof.txt" "${expected}S"
 printf 'PASS Ctrl+Enter executed the selected expression, not its neighbor.\n'
+
+printf 'Native quick command history and draft restoration\n'
+history_proof="$report/history-proof.txt"
+older="[IO.File]::AppendAllText($(ps_path "$history_proof"), 'A') # HistoryRelay"
+newer="[IO.File]::AppendAllText($(ps_path "$history_proof"), 'B') # HistoryRelay"
+key ctrl+p ctrl+a
+paste "$older"
+key Return
+wait_for 'the older command finished' is_text "$history_proof" A
+key ctrl+p ctrl+a
+paste "$newer"
+key Return
+wait_for 'the newer command finished' is_text "$history_proof" AB
+
+draft='draft preserved'
+key ctrl+p ctrl+a
+paste "$draft"
+key End shift+ctrl+Left ctrl+r
+xdotool type --clearmodifiers --delay 25 HistoryRelay
+key Escape ctrl+c
+[[ $(copy) == preserved ]]
+assert_input "$draft"
+key ctrl+r
+xdotool type --clearmodifiers --delay 25 HistoryRelay
+key Up
+shot native-quick-history
+# Hold the key across the focus change: typematic Enter must not execute the recalled command.
+xdotool keydown Return
+sleep 1.2
+xdotool keyup Return
+is_text "$history_proof" AB
+assert_input "$older"
+key End Return
+wait_for 'a fresh Enter executed the exact recalled command' is_text "$history_proof" ABA
+printf 'PASS Ctrl+R, Up, Escape and Enter preserved the draft and recalled without executing.\n'
+
+if [[ ${3:-} == --workbench-only ]]; then
+    kill -0 "$app_pid"
+    printf 'PASS native Linux workbench keyboard replay (no debugger).\n'
+    exit 0
+fi
 
 printf 'Native breakpoint and stepping\n'
 debug=$(ps_path "$report/debug-proof.txt")

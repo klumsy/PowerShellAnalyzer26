@@ -99,4 +99,6 @@ mkdir -p TestResults
 bash eng/linux/test-native-keyboard.sh artifacts/linux-x64/PowerShellAnalyzer.App TestResults/linux-keyboard
 ```
 
-The report directory must be new. The replay starts its own X11 display and window manager, with a disposable app profile and clipboard. It sends OS-level input through X11 and checks which text IntelliSense actually inserted, which code ran for F6/F7, Ctrl+1 through Ctrl+9, and Ctrl+Enter, whether Ctrl+P and Ctrl+E sent input to the intended controls, and which statements ran after F9/F5/F10/Continue. Logs, proof files, and screenshots stay under the report directory. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
+The report directory must be new. The replay starts its own X11 display and window manager, with a disposable app profile and clipboard. It sends OS-level input through X11 and checks IntelliSense insertion, F6/F7, all nine region shortcuts, exact selection execution, editor and command focus, and Quick Command History. History checks Escape restores the selection and draft, and holding Enter recalls a command without running it. By default it also checks F9/F5/F10/Continue; append `--workbench-only` to skip the debugger stages.
+
+Run the same replay against the extracted Linux release ZIP to check the packaged app. Logs, proof files, and screenshots stay under the report directory. Record whether the executable ran natively or under translation. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
