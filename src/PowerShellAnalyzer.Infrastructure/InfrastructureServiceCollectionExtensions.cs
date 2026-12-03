@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using PowerShellAnalyzer.Application.Abstractions;
 
 namespace PowerShellAnalyzer.Infrastructure;
@@ -8,8 +9,9 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddPowerShellAnalyzerInfrastructure(this IServiceCollection services, string contentRoot)
     {
         var snippetDirectory = Path.Combine(contentRoot, "snippets");
-        services.AddSingleton<ISnippetCatalog>(_ => new FileSnippetCatalog(
-            Directory.Exists(snippetDirectory) ? snippetDirectory : Path.Combine(AppContext.BaseDirectory, "snippets")));
+        services.AddSingleton<ISnippetCatalog>(provider => new FileSnippetCatalog(
+            Directory.Exists(snippetDirectory) ? snippetDirectory : Path.Combine(AppContext.BaseDirectory, "snippets"),
+            provider.GetService<ILogger<FileSnippetCatalog>>()));
         services.AddSingleton<IWorkspaceFileService, WorkspaceFileService>();
         services.AddSingleton<IWorkspaceTrashService, WorkspaceTrashService>();
         services.AddSingleton<IWorkspaceFileDiscovery, WorkspaceFileDiscovery>();

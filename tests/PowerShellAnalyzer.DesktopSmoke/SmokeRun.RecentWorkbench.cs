@@ -111,6 +111,7 @@ internal sealed partial class SmokeRun
         Require(input.Text == unsent && input.CaretIndex == 8, "History recall did not restore the original draft and caret.");
         _report["QuickHistory"] = new { Recalled = "station history ridge", DraftRestored = true, Submitted = false };
 
+        await VerifyRecentEditingToolsAsync(window, model, runspace);
         await VerifyWorkbenchProvidersAsync(model, runspace);
         await VerifyWorkbenchHtmlAsync(window, model, runspace, submit);
     }
