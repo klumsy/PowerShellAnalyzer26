@@ -398,6 +398,14 @@ public partial class RunspaceWorkspaceView
                 if (current) await window.ShowResultChartAsync(runspace, groupSource, group);
             };
             menu.Items.Add(chart);
+            var report = new MenuItem { Header = "Preview This Group as HTML", StaysOpenOnClick = true };
+            report.Click += async (_, _) =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                if (current) await window.ShowResultsHtmlAsync(runspace, groupSource, group);
+            };
+            menu.Items.Add(report);
             if (chartOwner.CanSummarizeGroupedResults(runspace))
             {
                 var summary = new MenuItem { Header = "Summarize This Group...", StaysOpenOnClick = true };

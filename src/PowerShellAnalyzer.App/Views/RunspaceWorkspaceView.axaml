@@ -1770,7 +1770,17 @@
         </TabItem>
 
         <TabItem Header="HTML">
-          <Grid Margin="6">
+          <DockPanel Margin="6">
+            <Grid x:Name="ResultsHtmlBar" DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="0,0,0,4"
+                  IsVisible="{Binding SelectedRunspace.HasResultsHtml}">
+              <TextBlock Text="{Binding SelectedRunspace.ResultsHtmlCaption}" FontSize="11" FontWeight="SemiBold"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+              <Button x:Name="SaveResultsHtmlButton" Grid.Column="1" Classes="workbench toolbar" Content="Save HTML..."
+                      Click="OnSaveResultsHtmlClick"/>
+              <Button x:Name="CloseResultsHtmlButton" Grid.Column="2" Classes="workbench toolbar" Content="Close Report"
+                      ToolTip.Tip="Return to pipeline HTML output" Click="OnCloseResultsHtmlClick"/>
+            </Grid>
+            <Grid>
             <Border IsVisible="{Binding SelectedRunspace.ShowEmbeddedHtml}"
                     Background="{DynamicResource ThemeControlLowBrush}"
                     CornerRadius="6"
@@ -1832,7 +1842,8 @@
                          Text="{Binding SelectedRunspace.HtmlDocumentContent}"/>
               </TabItem>
             </TabControl>
-          </Grid>
+            </Grid>
+          </DockPanel>
         </TabItem>
 
         <TabItem Header="Chart">

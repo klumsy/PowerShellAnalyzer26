@@ -1966,6 +1966,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.SelectedOutput = null;
                 RetireDocumentPreviews(runspace);
                 runspace.PublishHtmlPreview(RunspaceTabViewModel.EmptyHtmlDocument, []);
+                runspace.CloseResultsHtml();
                 break;
 
             case ProgressUpdatedEvent progress:

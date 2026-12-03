@@ -155,6 +155,8 @@
                           Command="{Binding ToggleWorkspaceCrashRecoveryCommand}"/>
                 <MenuItem x:Name="ExportGroupedResultsMenuItem" Header="Export Grouped Results as CSV..."
                           Command="{Binding ExportGroupedResultsCommand}"/>
+                <MenuItem x:Name="PreviewResultsHtmlMenuItem" Header="Preview Grouped Results as HTML" Click="OnPreviewResultsHtmlClick"
+                          IsEnabled="{Binding CanOpenGroupedResultChart}"/>
                 <MenuItem Header="Results Layout" IsEnabled="{Binding CanUseResultsLayout}">
                     <MenuItem x:Name="SaveResultsLayoutMenuItem" Header="Save Results Layout..." Click="OnSaveResultsLayoutClick"/>
                     <MenuItem x:Name="ApplyResultsLayoutMenuItem" Header="Apply Results Layout..." Click="OnApplyResultsLayoutClick"/>

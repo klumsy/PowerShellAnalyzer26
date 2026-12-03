@@ -10,6 +10,7 @@ public interface IWorkspacePathPicker
     Task<string?> PickFileAsync(Window owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
+    Task<string?> PickResultsHtmlPathAsync(Window owner) => Task.FromResult<string?>(null);
     Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickResultsLayoutPathAsync(Window owner, bool save) => Task.FromResult<string?>(null);
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
@@ -22,6 +23,16 @@ public interface IWorkspacePathPicker
 
 internal sealed class WorkspacePathPicker : IWorkspacePathPicker
 {
+    public async Task<string?> PickResultsHtmlPathAsync(Window owner)
+    {
+        using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Results Report", SuggestedFileName = "results-report.html", DefaultExtension = "html", ShowOverwritePrompt = false,
+            FileTypeChoices = [new("HTML document") { Patterns = ["*.html"], MimeTypes = ["text/html"] }]
+        });
+        return GetLocalPath(item);
+    }
+
     public async Task<string?> PickResultsLayoutPathAsync(Window owner, bool save)
     {
         var layout = new FilePickerFileType("PowerShell Analyzer results layout") { Patterns = ["*.psa-layout.json"] };

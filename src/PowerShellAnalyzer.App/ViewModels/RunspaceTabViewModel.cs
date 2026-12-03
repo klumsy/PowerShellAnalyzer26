@@ -320,7 +320,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     private IReadOnlyList<HtmlBlockViewModel> _htmlBlocks = [];
-    public IReadOnlyList<HtmlBlockViewModel> HtmlBlocks => _htmlBlocks;
+    public IReadOnlyList<HtmlBlockViewModel> HtmlBlocks => _resultsHtmlBlocks ?? _htmlBlocks;
 
     private IReadOnlyList<CompletionSuggestionViewModel> _commandSuggestions = [];
 
@@ -855,11 +855,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     internal const string EmptyHtmlDocument = "<html><body><p>HTML output will appear here.</p></body></html>";
     private string _htmlDocumentContent = EmptyHtmlDocument;
 
-    public string HtmlDocumentContent
-    {
-        get => _htmlDocumentContent;
-        set => SetProperty(ref _htmlDocumentContent, value);
-    }
+    public string HtmlDocumentContent => ActiveResultsHtml?.Document ?? _htmlDocumentContent;
 
     private int _htmlSurfaceVersion;
 
@@ -871,8 +867,15 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal void PublishHtmlPreview(string document, IReadOnlyList<HtmlBlockViewModel> blocks)
     {
-        HtmlDocumentContent = document;
-        SetProperty(ref _htmlBlocks, blocks, nameof(HtmlBlocks));
+        _htmlDocumentContent = document;
+        _htmlBlocks = blocks;
+        if (!HasResultsHtml) NotifyHtmlDocument();
+    }
+
+    private void NotifyHtmlDocument()
+    {
+        OnPropertyChanged(nameof(HtmlDocumentContent));
+        OnPropertyChanged(nameof(HtmlBlocks));
         HtmlSurfaceVersion++;
     }
 
