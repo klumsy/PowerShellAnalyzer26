@@ -96,6 +96,7 @@
         <DataGrid x:Name="ComparisonGrid" Classes="compact-grid" ItemsSource="{Binding VisibleRows}"
                   IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single"
                   CanUserSortColumns="False" HeadersVisibility="Column" RowHeight="25" ClipboardCopyMode="IncludeHeader"
+                  SelectionChanged="OnComparisonSelectionChanged" DoubleTapped="OnComparisonDoubleTapped"
                   AutomationProperties.Name="Captured differences">
           <DataGrid.Columns>
             <DataGridTemplateColumn x:DataType="models:CapturedPropertyComparison+Row"
@@ -149,8 +150,11 @@
     <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="10">
       <TextBlock Text="{Binding Coverage}"
                  TextWrapping="Wrap" FontSize="11" Foreground="#9FB2CD" VerticalAlignment="Center"/>
-      <Button Grid.Column="1" x:Name="ComparisonClose" Classes="workbench toolbar" Content="Close"
-              Padding="12,3" Click="OnCloseClick"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <Button x:Name="ComparisonViewValues" Classes="workbench toolbar" Content="View Values"
+                IsEnabled="False" Padding="12,3" Click="OnViewValuesClick" ToolTip.Tip="View captured values (Enter in the grid)"/>
+        <Button x:Name="ComparisonClose" Classes="workbench toolbar" Content="Close" Padding="12,3" Click="OnCloseClick"/>
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

@@ -9,46 +9,67 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class ComparedFieldValuesWindow : Window
 {
-    private readonly CapturedOutputComparison.ComparedOutputField? _field;
+    private readonly string? _path;
+    private readonly Side _baseline;
+    private readonly Side _current;
     private bool _copying;
 
     public ComparedFieldValuesWindow()
     {
         InitializeComponent();
-        Opened += (_, _) => (_field?.After is null ? ComparedFieldBaselineValue : ComparedFieldCurrentValue).Focus();
+        Opened += (_, _) => (_current.CopyText is null && _baseline.CopyText is not null
+            ? ComparedFieldBaselineValue : ComparedFieldCurrentValue).Focus();
         AddHandler(KeyDownEvent, OnKeyPressed, RoutingStrategies.Tunnel);
         UpdateCopyButtons();
     }
 
-    internal ComparedFieldValuesWindow(string identity, CapturedOutputComparison.ComparedOutputField field) : this()
+    internal ComparedFieldValuesWindow(string identity, CapturedOutputComparison.ComparedOutputField field) : this(identity,
+        field.Name, field.State, Describe(field.Before, field.BeforeText, field.Difference == CapturedOutputComparison.Status.Added),
+        Describe(field.After, field.AfterText, field.Difference == CapturedOutputComparison.Status.Removed))
     {
-        _field = field;
+    }
+
+    internal ComparedFieldValuesWindow(string identity, CapturedPropertyComparison.Row field) : this(identity,
+        field.Path, field.Status, Describe(field.BaselineScalar, field.BaselineValue, field.BaselineAbsent, field.BaselineType),
+        Describe(field.CurrentScalar, field.CurrentValue, field.CurrentAbsent, field.CurrentType))
+    {
+    }
+
+    private ComparedFieldValuesWindow(string identity, string path, string state, Side baseline, Side current) : this()
+    {
+        _path = path;
+        _baseline = baseline;
+        _current = current;
         ComparedFieldContext.Text = identity;
-        ComparedFieldPath.Text = field.Name;
-        ComparedFieldState.Text = field.State;
-        SetSide(ComparedFieldBaselineValue, ComparedFieldBaselineType, field.Before, field.BeforeText);
-        SetSide(ComparedFieldCurrentValue, ComparedFieldCurrentType, field.After, field.AfterText);
+        ComparedFieldPath.Text = path;
+        ComparedFieldState.Text = state;
+        SetSide(ComparedFieldBaselineValue, ComparedFieldBaselineType, baseline);
+        SetSide(ComparedFieldCurrentValue, ComparedFieldCurrentType, current);
         UpdateCopyButtons();
     }
 
-    private static void SetSide(TextBox editor, TextBlock type, CapturedOutputScalar? scalar, string display)
+    private static Side Describe(CapturedOutputScalar? scalar, string display, bool absent, string? previewType = null) =>
+        scalar is not null ? new(scalar.Text, scalar.TypeName, scalar.Text) :
+            new(display, absent ? "Absent" : previewType is null ? "Unavailable" : $"{previewType} (preview only)", null);
+
+    private static void SetSide(TextBox editor, TextBlock type, Side side)
     {
-        editor.Text = display;
-        editor.PlaceholderText = scalar is { Text.Length: 0 } ? "(empty captured text)" : null;
-        type.Text = scalar?.TypeName ?? (display == "(not present)" ? "Absent" : "Unavailable");
+        editor.Text = side.Display;
+        editor.PlaceholderText = side.CopyText is "" ? "(empty captured text)" : null;
+        type.Text = side.Type;
         ToolTip.SetTip(type, type.Text);
     }
 
     private void UpdateCopyButtons()
     {
-        ComparedFieldCopyPath.IsEnabled = !_copying && _field is not null;
-        ComparedFieldCopyBaseline.IsEnabled = !_copying && _field?.Before is not null;
-        ComparedFieldCopyCurrent.IsEnabled = !_copying && _field?.After is not null;
+        ComparedFieldCopyPath.IsEnabled = !_copying && _path is not null;
+        ComparedFieldCopyBaseline.IsEnabled = !_copying && _baseline.CopyText is not null;
+        ComparedFieldCopyCurrent.IsEnabled = !_copying && _current.CopyText is not null;
     }
 
-    private async void OnCopyPath(object? sender, RoutedEventArgs e) => await CopyAsync(_field?.Name, "field path");
-    private async void OnCopyBaseline(object? sender, RoutedEventArgs e) => await CopyAsync(_field?.Before?.Text, "baseline value");
-    private async void OnCopyCurrent(object? sender, RoutedEventArgs e) => await CopyAsync(_field?.After?.Text, "current value");
+    private async void OnCopyPath(object? sender, RoutedEventArgs e) => await CopyAsync(_path, "field path");
+    private async void OnCopyBaseline(object? sender, RoutedEventArgs e) => await CopyAsync(_baseline.CopyText, "baseline value");
+    private async void OnCopyCurrent(object? sender, RoutedEventArgs e) => await CopyAsync(_current.CopyText, "current value");
 
     private async Task CopyAsync(string? text, string label)
     {
@@ -85,4 +106,6 @@ public partial class ComparedFieldValuesWindow : Window
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
+
+    private readonly record struct Side(string Display, string Type, string? CopyText);
 }

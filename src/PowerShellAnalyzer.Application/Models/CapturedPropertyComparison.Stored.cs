@@ -33,14 +33,14 @@ public static partial class CapturedPropertyComparison
                 foreach (var child in record.Children)
                 {
                     // Keep a record's literal property separate from the whole value of a scalar or container.
-                    var key = child.Key.StartsWith('\0') ? "\0" + child.Key : child.Key;
+                    var key = PropertyKey(child.Key);
                     if (!properties.TryAdd(key, child.Value))
                         properties[key] = new(child.Value.Name, "<ambiguous name>", null, false, true);
                 }
                 complete = record.Complete;
             }
             else
-                properties.Add("\0value", captured);
+                properties.Add(WholeOutputKey, captured);
             return new(label, type?.FullName ?? "null", false, properties.AsReadOnly()) { HasCompleteProperties = complete };
         }
 
@@ -52,10 +52,10 @@ public static partial class CapturedPropertyComparison
             var raw = wrapper is null ? value : wrapper.BaseObject;
             var type = raw?.GetType();
             var typeName = type?.FullName ?? "null";
-            if (raw is null) return new(name, "<null>", typeName, true, false);
+            if (raw is null) return CaptureScalar(name, "<null>", typeName, true);
             if (SensitiveOutputDisplay.GetMarker(raw) is { } redacted) return Unavailable(redacted);
             if (ResultSnapshotProjection.GetScalarText(raw) is { } text)
-                return new(name, Bound(text), typeName, false, text.Length > DisplayLimit);
+                return CaptureScalar(name, text, typeName, false);
 
             var kind = raw switch
             {

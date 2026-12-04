@@ -37,11 +37,12 @@ public static partial class CapturedPropertyComparison
             remaining--;
             var key = node.ComparisonKind == InspectionComparisonKind.PropertyBag ? child.Name : path[parent.Length..];
             var isBranch = IsBranch(child.ComparisonKind);
-            var value = new Property(child.Name, Bound(child.DisplayValue), child.ComparisonType, child.ComparisonType == "null",
-                !isBranch && (child.ComparisonKind != InspectionComparisonKind.Scalar || child.DisplayValue.Length > DisplayLimit))
-            {
-                Branch = isBranch ? CaptureBranch(child, ref remaining, token, depth + 1) : null
-            };
+            var value = child.ComparisonKind == InspectionComparisonKind.Scalar
+                ? CaptureScalar(child.Name, child.DisplayValue, child.ComparisonType, child.ComparisonType == "null")
+                : new Property(child.Name, Bound(child.DisplayValue), child.ComparisonType, false, !isBranch)
+                {
+                    Branch = isBranch ? CaptureBranch(child, ref remaining, token, depth + 1) : null
+                };
             children.Add(new(key, path, value));
         }
         return new(node.ComparisonKind, node.ComparisonType, complete, children.AsReadOnly());
@@ -56,7 +57,7 @@ public static partial class CapturedPropertyComparison
         _ => false
     };
 
-    private static void CompareProperty(string name, Property? before, Property? after, bool knowsBefore, bool knowsAfter,
+    private static void CompareProperty(string name, string path, Property? before, Property? after, bool knowsBefore, bool knowsAfter,
         List<Row> rows, CancellationToken token, bool nested = false)
     {
         if (before is { IsUnavailable: false, Branch: { } oldBranch } && after is { IsUnavailable: false, Branch: { } newBranch } &&
@@ -78,14 +79,23 @@ public static partial class CapturedPropertyComparison
             ({ IsUnavailable: true }, _) or (_, { IsUnavailable: true }) => Difference.Unavailable,
             ({ Branch: { } }, { Branch: { } }) => Difference.Changed,
             ({ Branch: not null }, _) or (_, { Branch: not null }) when before.TypeName == after.TypeName => Difference.Unavailable,
-            _ => before.Display == after.Display && before.TypeName == after.TypeName && before.IsNull == after.IsNull
+            _ => (before.Scalar?.Text ?? before.Display) == (after.Scalar?.Text ?? after.Display) &&
+                 before.TypeName == after.TypeName && before.IsNull == after.IsNull
                 ? Difference.SameDisplay : Difference.Changed
         };
         rows.Add(Describe(difference));
 
         Row Describe(Difference kind, string? coverage = null) =>
             new(name, kind, Show(before, knowsBefore), Show(after, knowsAfter), before?.TypeName, after?.TypeName)
-            { IsNested = nested, CoverageNotice = coverage };
+            {
+                Path = path,
+                BaselineScalar = before?.Scalar,
+                CurrentScalar = after?.Scalar,
+                BaselineAbsent = before is null && knowsBefore,
+                CurrentAbsent = after is null && knowsAfter,
+                IsNested = nested,
+                CoverageNotice = coverage
+            };
 
         static string Show(Property? value, bool known) => value?.Display ?? (known ? "(not present)" : "(not captured)");
     }
@@ -111,9 +121,18 @@ public static partial class CapturedPropertyComparison
                 });
                 continue;
             }
-            CompareProperty(path, left.FirstOrDefault()?.Value, right.FirstOrDefault()?.Value,
+            CompareProperty(path, path, left.FirstOrDefault()?.Value, right.FirstOrDefault()?.Value,
                 baseline.Complete, current.Complete, rows, token, nested: true);
         }
+    }
+
+    private static Property CaptureScalar(string name, string text, string? type, bool isNull)
+    {
+        var complete = text.Length <= ResultSnapshot.MaxTextLength;
+        return new(name, Bound(text), type, isNull, !complete)
+        {
+            Scalar = complete ? new(type ?? (isNull ? "null" : "Captured value"), text) : null
+        };
     }
 
     private static string Bound(string text)

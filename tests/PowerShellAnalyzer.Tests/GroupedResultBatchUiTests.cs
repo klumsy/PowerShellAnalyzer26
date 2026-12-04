@@ -74,6 +74,18 @@ public sealed class GroupedResultBatchUiTests
             Assert.Equal(("10", "20"), (signal.BaselineValue, signal.CurrentValue));
             Assert.True(signal.IsChanged);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-compare-selected-outputs.png", shell.ContentRoot)));
+            var comparisonGrid = dialog.FindControl<DataGrid>("ComparisonGrid")!;
+            comparisonGrid.SelectedItem = signal;
+            var viewValues = dialog.FindControl<Button>("ComparisonViewValues")!;
+            Click(dialog, viewValues);
+            await UiTestHost.WaitForAsync(() => dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>().Any(child => child.IsVisible));
+            var values = Assert.Single(dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>());
+            Assert.Equal("$.Signal", values.FindControl<TextBox>("ComparedFieldPath")!.Text);
+            Assert.Equal("10", values.FindControl<TextBox>("ComparedFieldBaselineValue")!.Text);
+            Assert.Equal("20", values.FindControl<TextBox>("ComparedFieldCurrentValue")!.Text);
+            Press(values, Key.Escape, PhysicalKey.Escape, RawInputModifiers.None);
+            await UiTestHost.WaitForAsync(() => !values.IsVisible && viewValues.IsFocused);
+            Assert.Same(signal, comparisonGrid.SelectedItem);
         }
         Press(dialog, Key.Escape, PhysicalKey.Escape, RawInputModifiers.None);
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible);

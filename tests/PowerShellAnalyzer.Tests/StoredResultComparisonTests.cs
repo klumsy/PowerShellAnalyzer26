@@ -28,6 +28,8 @@ public sealed class StoredResultComparisonTests
         Assert.Equal(Removed, Row("OnlyBefore").Kind);
         Assert.Equal(Added, Row("OnlyAfter").Kind);
         Assert.Equal(Unavailable, Row("Secret").Kind);
+        Assert.Null(Row("Secret").BaselineScalar);
+        Assert.Null(Row("Secret").CurrentScalar);
         Assert.Equal(Unavailable, Row("Opaque").Kind);
         Assert.Equal(0, tripwire.Calls);
         Assert.Equal(("Ready", "Service"), (Row("$.State['bearing, west']").BaselineValue, Row("$.State['bearing, west']").CurrentValue));
@@ -45,7 +47,7 @@ public sealed class StoredResultComparisonTests
     public void LimitsAndUnsupportedKeysDoNotEstablishAbsenceOrEquality()
     {
         var token = TestContext.Current.CancellationToken;
-        var text = new string('c', 1200);
+        var text = new string('c', ResultSnapshot.MaxTextLength);
         var key = new ThrowOnRead();
         var cycle = Record(("Name", "cycle"));
         cycle.Properties.Add(new PSNoteProperty("Self", cycle));
@@ -59,6 +61,8 @@ public sealed class StoredResultComparisonTests
         Assert.True(pair.Current.HasCompleteProperties);
         Assert.Equal(Unavailable, Row("Another property").Kind);
         Assert.Equal(Unavailable, Row("Text").Kind);
+        Assert.Null(Row("Text").BaselineScalar);
+        Assert.Null(Row("Text").CurrentScalar);
         Assert.Equal(Unavailable, Row("$.Cycle.Self").Kind);
         Assert.Equal(Unavailable, Row("$.OpaqueKey['new']").Kind);
         Assert.NotNull(Row("OpaqueKey").CoverageNotice);
@@ -71,11 +75,33 @@ public sealed class StoredResultComparisonTests
     }
 
     [Fact]
+    public void MatchesExactTextBeyondTheGridPreviewAndKeepsAbsenceDistinctFromLiteralData()
+    {
+        var prefix = new string('a', 1900);
+        var before = prefix + "\r\nPermit pending.  \r\n";
+        var after = prefix + "\r\nPermit approved.  \r\n";
+        var pair = CapturedPropertyComparison.CompareStoredOutputs("before", Record(("Relay note", before)),
+            "after", Record(("Relay note", after), ("Status", "(not present)")), TestContext.Current.CancellationToken);
+        var note = Assert.Single(pair.Rows, row => row.Name == "Relay note");
+        Assert.Equal(Changed, note.Kind);
+        Assert.Equal(note.BaselineValue, note.CurrentValue);
+        Assert.Equal((before, after), (note.BaselineScalar?.Text, note.CurrentScalar?.Text));
+        Assert.Equal("$.'Relay note'", note.Path);
+        Assert.Equal("System.String", note.CurrentScalar?.TypeName);
+        var status = Assert.Single(pair.Rows, row => row.Name == "Status");
+        Assert.True(status.BaselineAbsent);
+        Assert.Null(status.BaselineScalar);
+        Assert.False(status.CurrentAbsent);
+        Assert.Equal("(not present)", status.CurrentScalar?.Text);
+    }
+
+    [Fact]
     public void WholeOutputAndALiteralPropertyOfTheSameNameAreDifferentPaths()
     {
         var pair = CapturedPropertyComparison.CompareStoredOutputs("scalar", 19, "record", Record(("(output value)", 19)),
             TestContext.Current.CancellationToken);
         Assert.Equal(new[] { Removed, Added }, pair.Rows.Select(row => row.Kind));
+        Assert.Equal(new[] { "$", "$.'(output value)'" }, pair.Rows.Select(row => row.Path));
     }
 
     [Fact]

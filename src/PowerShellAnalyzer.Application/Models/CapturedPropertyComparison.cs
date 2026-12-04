@@ -2,6 +2,8 @@ namespace PowerShellAnalyzer.Application.Models;
 
 public static partial class CapturedPropertyComparison
 {
+    private const string WholeOutputKey = "\0value";
+
     public static Snapshot Capture(string label, ObjectInspectionSnapshot snapshot, CancellationToken token)
     {
         var nested = snapshot.Tree.Where(root => root.CapturedPath == CapturedPropertyPath.Root)
@@ -15,19 +17,26 @@ public static partial class CapturedPropertyComparison
             var path = CapturedPropertyPath.Property(CapturedPropertyPath.Root, entry.Name);
             var node = nested[path].Take(2).ToArray();
             var value = node is [var single] ? single : null;
-            properties.TryAdd(entry.Name, new(entry.Name, entry.IsDeferred ? "Not read" : entry.Value,
-                entry.ValueType?.FullName, entry.RawValue is null,
-                entry.IsDeferred || entry.IsError || node.Length > 1 || entry.ComparisonKind == InspectionComparisonKind.Unavailable ||
-                value?.ComparisonKind == InspectionComparisonKind.Unavailable)
+            var unavailable = entry.IsDeferred || entry.IsError || node.Length > 1 ||
+                entry.ComparisonKind == InspectionComparisonKind.Unavailable || value?.ComparisonKind == InspectionComparisonKind.Unavailable;
+            var display = entry.IsDeferred ? "Not read" : entry.Value;
+            var type = entry.ValueType?.FullName;
+            var isNull = entry.RawValue is null;
+            var captured = !unavailable && entry.ComparisonKind == InspectionComparisonKind.Scalar
+                ? CaptureScalar(entry.Name, display, type, isNull)
+                : new Property(entry.Name, Bound(display), type, isNull, unavailable || display.Length > DisplayLimit)
             {
                 Branch = value is not null && IsBranch(value.ComparisonKind)
                     ? CaptureBranch(value, ref budget, token)
                     : IsBranch(entry.ComparisonKind) ? new(entry.ComparisonKind, entry.ValueType?.FullName, false, []) : null
-            });
+            };
+            properties.TryAdd(PropertyKey(entry.Name), captured);
         }
 
         return new(label, snapshot.TypeName, snapshot.IsPreview, properties.AsReadOnly());
     }
+
+    private static string PropertyKey(string name) => name.StartsWith('\0') ? "\0" + name : name;
 
     public static IReadOnlyList<Row> Compare(Snapshot baseline, Snapshot current, CancellationToken token)
     {
@@ -39,7 +48,9 @@ public static partial class CapturedPropertyComparison
             token.ThrowIfCancellationRequested();
             baseline.Properties.TryGetValue(name, out var before);
             current.Properties.TryGetValue(name, out var after);
-            CompareProperty(after?.Name ?? before!.Name, before, after, baseline.HasCompleteProperties, current.HasCompleteProperties, rows, token);
+            var caption = after?.Name ?? before!.Name;
+            var path = name == WholeOutputKey ? CapturedPropertyPath.Root : CapturedPropertyPath.Property(CapturedPropertyPath.Root, caption);
+            CompareProperty(caption, path, before, after, baseline.HasCompleteProperties, current.HasCompleteProperties, rows, token);
         }
         return rows.AsReadOnly();
     }
@@ -55,12 +66,18 @@ public static partial class CapturedPropertyComparison
     public sealed record Property(string Name, string Display, string? TypeName, bool IsNull, bool IsUnavailable)
     {
         internal Branch? Branch { get; init; }
+        internal CapturedOutputScalar? Scalar { get; init; }
     }
 
     public enum Difference { Added, Removed, Changed, Unavailable, SameDisplay }
 
     public sealed record Row(string Name, Difference Kind, string BaselineValue, string CurrentValue, string? BaselineType, string? CurrentType)
     {
+        public string Path { get; init; } = Name;
+        public CapturedOutputScalar? BaselineScalar { get; init; }
+        public CapturedOutputScalar? CurrentScalar { get; init; }
+        public bool BaselineAbsent { get; init; }
+        public bool CurrentAbsent { get; init; }
         public bool IsNested { get; init; }
         public string? CoverageNotice { get; init; }
         public string Status => Kind == Difference.SameDisplay ? "Same display" : Kind.ToString();

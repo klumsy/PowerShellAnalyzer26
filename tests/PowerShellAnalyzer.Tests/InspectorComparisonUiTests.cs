@@ -25,7 +25,9 @@ public sealed class InspectorComparisonUiTests
             .FindControl<Button>("InspectorPropertyLayoutButton")!;
         await RunAsync(shell, runspace, """
             $global:nestedCompareReads = 0
-            $phase = [pscustomobject]@{ State = 'Warm'; Owner = 'Field Ops' }
+            $phase = [pscustomobject]@{ State = 'Warm'; Owner = 'Field Ops'
+                'Service notes' = "Harbor relay 07`r`nCheck the north cabinet.`r`nAwait the permit.  `r`n"
+                Narrative = ('x' * 1500) + 'permit pending' }
             $phase | Add-Member ScriptProperty LiveProbe { $global:nestedCompareReads++; 123 }
             [pscustomobject]@{ Name = 'Relay before'; Phase = $phase; Samples = @(9,12,15)
                 Metrics = [ordered]@{ East = 32; West = 41 } }
@@ -34,7 +36,9 @@ public sealed class InspectorComparisonUiTests
         await UiTestHost.WaitForAsync(() => runspace.InspectorBaseline is not null);
 
         await RunAsync(shell, runspace, """
-            $phase = [pscustomobject]@{ State = 'Ready'; Owner = 'Field Ops' }
+            $phase = [pscustomobject]@{ State = 'Ready'; Owner = 'Field Ops'
+                'Service notes' = "Harbor relay 07`r`nCheck the south cabinet.`r`nPermit approved.  `r`n"
+                Narrative = ('x' * 1500) + 'permit printed' }
             $phase | Add-Member ScriptProperty LiveProbe { $global:nestedCompareReads++; 456 }
             [pscustomobject]@{ Name = 'Relay follow-up'; Phase = $phase; Samples = @(9,18,15)
                 Metrics = [ordered]@{ West = 41; East = 37 } }
@@ -60,6 +64,50 @@ public sealed class InspectorComparisonUiTests
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "inspector-compare-nested-paths-590.png", shell.ContentRoot)));
 
         var filter = dialog.FindControl<TextBox>("ComparisonFilter")!;
+        filter.Text = "permit printed";
+        await UiTestHost.WaitForAsync(() => model.VisibleRows.Count == 1);
+        Assert.Equal("$.Phase.Narrative", model.VisibleRows[0].Path);
+        Assert.True(model.VisibleRows[0].IsChanged);
+
+        var viewValues = dialog.FindControl<Button>("ComparisonViewValues")!;
+        filter.Text = "Service notes";
+        await UiTestHost.WaitForAsync(() => model.VisibleRows.Count == 1);
+        var notes = model.VisibleRows[0];
+        grid.SelectedItem = notes;
+        Assert.True(viewValues.IsEnabled);
+        Assert.True(grid.Focus());
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await UiTestHost.WaitForAsync(() => dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>().Any(window => window.IsVisible));
+        var detail = Assert.Single(dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>());
+        detail.Width = detail.MinWidth;
+        const string path = "$.Phase.'Service notes'";
+        const string original = "Harbor relay 07\r\nCheck the north cabinet.\r\nAwait the permit.  \r\n";
+        const string revised = "Harbor relay 07\r\nCheck the south cabinet.\r\nPermit approved.  \r\n";
+        var before = detail.FindControl<TextBox>("ComparedFieldBaselineValue")!;
+        var after = detail.FindControl<TextBox>("ComparedFieldCurrentValue")!;
+        Assert.True(before.IsReadOnly && after.IsReadOnly);
+        Assert.Equal(original, before.Text);
+        Assert.Equal(revised, after.Text);
+        Assert.Equal(path, detail.FindControl<TextBox>("ComparedFieldPath")!.Text);
+        await UiTestHost.WaitForAsync(() => detail.ClientSize.Width == detail.MinWidth && before.Bounds.Width > 190 && after.Bounds.Width > 190);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(detail, "inspector-compare-full-values.png", shell.ContentRoot)));
+        await ExpectCopy("ComparedFieldCopyBaseline", "baseline value", original);
+        await ExpectCopy("ComparedFieldCopyCurrent", "current value", revised);
+        await ExpectCopy("ComparedFieldCopyPath", "field path", path);
+        detail.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !detail.IsVisible && grid.IsKeyboardFocusWithin);
+        Assert.Same(notes, grid.SelectedItem);
+
+        filter.Text = "LiveProbe";
+        await UiTestHost.WaitForAsync(() => model.VisibleRows.Count == 1);
+        grid.SelectedItem = model.VisibleRows[0];
+        Click(viewValues);
+        await UiTestHost.WaitForAsync(() => dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>().Any(window => window.IsVisible));
+        var unavailable = Assert.Single(dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>());
+        Assert.False(unavailable.FindControl<Button>("ComparedFieldCopyBaseline")!.IsEnabled);
+        Assert.False(unavailable.FindControl<Button>("ComparedFieldCopyCurrent")!.IsEnabled);
+        unavailable.Close();
+
         filter.Text = "samples";
         await UiTestHost.WaitForAsync(() => model.VisibleRows.Count == 1);
         Assert.Equal("$.Samples[1]", model.VisibleRows[0].Name);
@@ -70,6 +118,14 @@ public sealed class InspectorComparisonUiTests
         Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);
         Assert.Equal(readCount, session.NativeRunspace.SessionStateProxy.GetVariable("nestedCompareReads"));
         dialog.Close();
+
+        async Task ExpectCopy(string button, string label, string expected)
+        {
+            await detail.Clipboard!.SetTextAsync("Other clipboard contents");
+            Click(detail.FindControl<Button>(button)!);
+            await UiTestHost.WaitForAsync(() => detail.FindControl<TextBlock>("ComparedFieldNotice")!.Text == $"Copied {label}.");
+            Assert.Equal(expected, await detail.Clipboard.TryGetTextAsync());
+        }
     }
 
     [AvaloniaTheory]

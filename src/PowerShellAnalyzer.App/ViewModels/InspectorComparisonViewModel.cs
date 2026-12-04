@@ -68,8 +68,9 @@ public sealed class InspectorComparisonViewModel(
         var query = Filter.Trim();
         _filtered = query.Length == 0 ? null : (ShowSameDisplay ? rows : _differences).Where(row =>
             row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            row.BaselineValue.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            row.CurrentValue.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+            row.Path.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            (row.BaselineScalar?.Text ?? row.BaselineValue).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            (row.CurrentScalar?.Text ?? row.CurrentValue).Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
         OnPropertyChanged(nameof(VisibleRows));
         OnPropertyChanged(nameof(VisibleCount));
         OnPropertyChanged(nameof(IsEmpty));
