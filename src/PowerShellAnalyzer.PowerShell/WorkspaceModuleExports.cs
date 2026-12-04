@@ -284,6 +284,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var functionExports = new List<string>();
         var aliasExports = new List<string>();
         var fileLists = new Dictionary<string, (WorkspaceModuleFolderLoad.Snapshot Folder, bool IsArray)>(Names);
+        var literalLists = new LiteralExportLists(token);
         var explicitExports = false;
         var literalValues = true;
         var generatedExports = false;
@@ -325,7 +326,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                     definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, true);
                     continue;
                 }
-                if (IsLiteralInitializer(statement))
+                if (literalLists.TryRemember(statement, fromFolder) || IsLiteralInitializer(statement))
                 {
                     var target = (VariableExpressionAst)((AssignmentStatementAst)statement).Left;
                     if (fileLists.ContainsKey(target.VariablePath.UserPath.Split(':')[^1])) return false;
@@ -340,6 +341,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 {
                     if (fileLists.ContainsKey(assignment.Variable) || ReadFolder(file, assignment.Listing) is not { } folder)
                         return false;
+                    literalLists.Forget(assignment.Variable);
                     fileLists.Add(assignment.Variable, (folder, assignment.IsArray));
                     continue;
                 }
@@ -347,6 +349,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 {
                     if (explicitExports || loop.Variable is { } item && fileLists.ContainsKey(item) ||
                         loop.Command is { } loader && IsShadowed(loader)) return false;
+                    if (loop.Variable is { } iteration) literalLists.Forget(iteration);
                     foreach (var list in loop.Lists)
                     {
                         if (!fileLists.TryGetValue(list, out var resolved) || !resolved.IsArray &&
@@ -361,17 +364,33 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 {
                     if (load.LoopVariable is { } variable && fileLists.ContainsKey(variable) || ReadFolder(file, load) is not { } snapshot)
                         return false;
+                    if (load.LoopVariable is { } iteration) literalLists.Forget(iteration);
                     // Unique names and stable loader bindings make the projection independent of provider order.
                     if (snapshot.Files.Any(child => !ReadScope(child, depth + 1, fromFolder: true))) return false;
                     continue;
                 }
-                if (depth == 0 && statement is PipelineAst { PipelineElements: [var input, CommandAst selector, CommandAst exporter] } &&
+                if (depth == 0 && statement is PipelineAst { Background: false, PipelineElements:
+                    [CommandExpressionAst { Redirections.Count: 0, Expression: var listInput }, CommandAst listExporter] } &&
+                    listExporter is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } &&
+                    IsCommand(listExporter, "Export-ModuleMember"))
+                {
+                    var exportName = listExporter.GetCommandName()!;
+                    // No input is not evidence that the exporter processed a function name.
+                    if (IsShadowed(exportName) || ReadLiteralExports(listInput) is not { Length: > 0 } entries ||
+                        !ReadExportCommand(listExporter, functionExports, aliasExports, ReadComputedExports, pipedFunctions: true))
+                        return false;
+                    functionExports.AddRange(entries);
+                    LoaderCommands.Add(exportName);
+                    explicitExports = true;
+                    continue;
+                }
+                if (depth == 0 && statement is PipelineAst { Background: false, PipelineElements: [var input, CommandAst selector, CommandAst exporter] } &&
                     exporter is { InvocationOperator: TokenKind.Unknown, Redirections.Count: 0 } && IsCommand(exporter, "Export-ModuleMember"))
                 {
                     var exportName = exporter.GetCommandName()!;
                     if (IsShadowed(exportName) || WorkspaceModuleFolderLoad.ReadBaseNames(input, selector) is not { } projection ||
                         ResolveFileBaseNames(projection) is not { } names ||
-                        !ReadExportCommand(exporter, functionExports, aliasExports, ReadFileBaseNames, pipedFunctions: true))
+                        !ReadExportCommand(exporter, functionExports, aliasExports, ReadComputedExports, pipedFunctions: true))
                         return false;
                     functionExports.AddRange(names);
                     LoaderCommands.Add(exportName);
@@ -403,7 +422,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                     return false;
                 if (depth == 0 && IsCommand(command, "Export-ModuleMember"))
                 {
-                    if (!ReadExportCommand(command, functionExports, aliasExports, ReadFileBaseNames)) return false;
+                    if (!ReadExportCommand(command, functionExports, aliasExports, ReadComputedExports)) return false;
                     LoaderCommands.Add(invokedName);
                     explicitExports = true;
                 }
@@ -419,8 +438,20 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             }
             return true;
 
-            string[]? ReadFileBaseNames(ExpressionAst expression) => WorkspaceModuleFolderLoad.ReadBaseNames(expression) is { } projection
-                ? ResolveFileBaseNames(projection) : null;
+            string[]? ReadComputedExports(ExpressionAst expression, bool functions)
+            {
+                if (functions && WorkspaceModuleFolderLoad.ReadBaseNames(expression) is { } projection)
+                    return ResolveFileBaseNames(projection);
+                return ReadLiteralExports(expression);
+            }
+
+            string[]? ReadLiteralExports(ExpressionAst expression)
+            {
+                if (literalLists.Read(expression) is not { } list) return null;
+                UsesLiteralExportExpressions = generatedExports = true;
+                ExportListVariables.UnionWith(list.Variables);
+                return list.Patterns;
+            }
 
             string[]? ResolveFileBaseNames(WorkspaceModuleFolderLoad.BaseNameProjection projection)
             {
@@ -568,7 +599,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     };
 
     private static bool ReadExportCommand(CommandAst command, List<string> functions, List<string> aliases,
-        Func<ExpressionAst, string[]?> readFileBaseNames, bool pipedFunctions = false)
+        Func<ExpressionAst, bool, string[]?> readComputed, bool pipedFunctions = false)
     {
         var args = command.CommandElements;
         var flags = new HashSet<string>(Names);
@@ -577,18 +608,20 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             if (index + 1 == args.Count || args[index] is not CommandParameterAst { Argument: null } flag ||
                 args[index + 1] is not ExpressionAst value || !flags.Add(flag.ParameterName)) return false;
             if (!pipedFunctions && Names.Equals(flag.ParameterName, "Function") &&
-                (ReadPatterns(value) ?? readFileBaseNames(value)) is { } functionsToAdd)
+                (ReadPatterns(value) ?? readComputed(value, true)) is { } functionsToAdd)
                 functions.AddRange(functionsToAdd);
-            else if (Names.Equals(flag.ParameterName, "Alias") && ReadPatterns(value) is { } aliasesToAdd)
+            else if (Names.Equals(flag.ParameterName, "Alias") &&
+                (ReadPatterns(value) ?? readComputed(value, false)) is { } aliasesToAdd)
                 aliases.AddRange(aliasesToAdd);
             else return false;
         }
         return true;
     }
 
-    private static string[]? ReadPatterns(ExpressionAst value) => ReadLiterals(value,
-        static name => name.Length is > 0 and <= 128 &&
-            name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '*' or '?'), 512);
+    private static string[]? ReadPatterns(ExpressionAst value) => ReadLiterals(value, IsExportPattern, 512);
+
+    private static bool IsExportPattern(string name) => name.Length is > 0 and <= 128 &&
+        name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '*' or '?');
 
     private static string[]? ReadLiterals(ExpressionAst value, Func<string, bool> accept, int maximum)
     {
@@ -603,8 +636,8 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 return true;
             }
             return item is ArrayLiteralAst list && list.Elements.All(Read) ||
-                item is ArrayExpressionAst array && array.SubExpression.Statements.All(statement =>
-                    GetExpression(statement) is { } expression && Read(expression));
+                item is ArrayExpressionAst { SubExpression: { Traps: null or { Count: 0 } } body } &&
+                    body.Statements.All(statement => GetExpression(statement) is { } expression && Read(expression));
         }
     }
 
@@ -614,10 +647,10 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     private static bool IsBare(string name) => CommandSignatureContext.IsBareName(name);
 
     internal static CommandAst? GetDirectCommand(StatementAst statement) =>
-        statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
+        statement is PipelineAst { Background: false, PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
 
     private static ExpressionAst? GetExpression(StatementAst statement) =>
-        statement is PipelineAst { PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } expression] }
+        statement is PipelineAst { Background: false, PipelineElements: [CommandExpressionAst { Redirections.Count: 0 } expression] }
             ? expression.Expression : null;
 
     internal static bool IsLiteralInitializer(StatementAst statement) => statement is AssignmentStatementAst

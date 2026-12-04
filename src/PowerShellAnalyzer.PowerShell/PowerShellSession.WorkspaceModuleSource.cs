@@ -231,6 +231,9 @@ public sealed partial class PowerShellSession
         if (bindings.NamedModulePath is { } path && WorkspaceNamedModuleLookup.ReadModulePath() != path) return false;
         if (bindings.PendingCommand is { } pending && HasEditorCompletionCommand(commands, pending)) return false;
         if (bindings.PathVariables?.Any(HasLiveDraftVariable) == true) return false;
+        if (bindings.ExportListVariables?.Any(name =>
+            IsAllScope(_watchSessionState.PSVariable.Get(name)) || IsAllScope(_watchSessionState.PSVariable.Get("global:" + name))) == true)
+            return false;
         if (bindings.DirectCallers?.Any(name => commands.GetCommands(name, CommandTypes.Alias, nameIsPattern: false)
             .Any(alias => alias.Visibility == SessionStateEntryVisibility.Public)) == true) return false;
         if ((bindings.HasRelativeImport || bindings.DependencyGraph.Count > 0) && !HasNoModuleInvocationDefaults() ||
@@ -291,6 +294,8 @@ public sealed partial class PowerShellSession
         {
             return false;
         }
+
+        static bool IsAllScope(PSVariable? variable) => variable?.Options.HasFlag(ScopedItemOptions.AllScope) == true;
     }
 
     private Task<WorkspaceModuleCompletion.RequirementContext?> CaptureWorkspaceRequirementsAsync(WorkspaceModuleCompletion.Preamble? preamble,

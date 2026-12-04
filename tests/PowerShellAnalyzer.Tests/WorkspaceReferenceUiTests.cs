@@ -40,7 +40,7 @@ public sealed class WorkspaceReferenceUiTests
         Assert.Equal(alias, selected.Source.Text.Substring(selected.Offset, selected.Length));
         list.SelectedItem = selected;
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "prefixed-workspace-references.png", shell.ContentRoot)));
-        Press(dialog, Key.Enter, PhysicalKey.Enter);
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument?.SourcePath == other && ActiveEditor(window).SelectedText == alias);
         vm.NavigateSourceBackCommand.Execute(null);
         await UiTestHost.WaitForAsync(() => ReferenceEquals(caller, vm.SelectedDocument) && area.ActiveEditorHasFocus());
@@ -84,7 +84,8 @@ public sealed class WorkspaceReferenceUiTests
             Assert.Equal(splat, row.Source.Path);
             list.SelectedItem = row;
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(picker, "workspace-parameter-references.png", shell.ContentRoot)));
-            Press(picker, Key.Enter, PhysicalKey.Enter);
+            // Enter can close the picker while the headless backend drains input jobs.
+            picker.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             await UiTestHost.WaitForAsync(() => !picker.IsVisible && vm.SelectedDocument?.SourcePath == splat &&
                 ActiveEditor(window).SelectedText == "'Delay'");
             vm.NavigateSourceBackCommand.Execute(null);
@@ -129,7 +130,7 @@ public sealed class WorkspaceReferenceUiTests
             Assert.True(list.IsKeyboardFocusWithin);
             Assert.Equal(diskPath, Assert.IsType<WorkspaceReference>(list.SelectedItem).Source.Path);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(picker, "workspace-find-references.png", shell.ContentRoot)));
-            Press(picker, Key.Enter, PhysicalKey.Enter);
+            picker.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             await UiTestHost.WaitForAsync(() => !picker.IsVisible && vm.SelectedDocument?.SourcePath == diskPath &&
                 ActiveEditor(window).SelectedText == "Get-PsaRelayStatus");
             vm.NavigateSourceBackCommand.Execute(null);

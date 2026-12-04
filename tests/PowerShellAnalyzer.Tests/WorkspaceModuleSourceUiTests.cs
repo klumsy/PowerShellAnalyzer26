@@ -240,6 +240,60 @@ public sealed class WorkspaceModuleSourceUiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task LiteralExportListAliasCompletesAndNavigatesFromAnUnsavedAssignment()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        var token = TestContext.Current.CancellationToken;
+        var scripts = Path.Combine(shell.ContentRoot, "scripts");
+        var path = Path.Combine(scripts, "67c-Literal-Export-List-IntelliSense-Demo.ps1");
+        var target = Path.Combine(scripts, "RelayExportLists", "Readings.ps1");
+        await vm.OpenFolderAsync(scripts, token);
+        await vm.OpenDocumentFromPathAsync(path, token);
+        var caller = vm.SelectedDocument!;
+        var initial = caller.Text;
+        const string alias = "Get-PSARelaySample";
+        const string function = "Get-PSARelayMeasurement";
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        Assert.True(view.FocusEditor());
+        editor.CaretOffset = initial.IndexOf("'North Lab'", StringComparison.Ordinal) + "'North".Length;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen);
+        Assert.Equal(["'North Lab'", "'North Ridge'"], view.VisibleCompletionItems);
+        Press(Key.Down, PhysicalKey.ArrowDown);
+        Press(Key.Tab, PhysicalKey.Tab);
+        var edited = initial.Replace("'North Lab'", "'North Ridge'", StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => caller.Text == edited);
+        editor.CaretOffset = edited.IndexOf("'North Ridge'", StringComparison.Ordinal) + 4;
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module file | RelayExportLists | RelayExportLists/Readings.ps1" &&
+            card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "intellisense-literal-export-list.png", shell.ContentRoot)));
+
+        var call = caller.Text.IndexOf(alias, StringComparison.Ordinal) + 4;
+        editor.CaretOffset = call;
+        Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+        var source = await File.ReadAllTextAsync(target, token);
+        var declaration = source.IndexOf("function " + function, StringComparison.Ordinal) + "function ".Length;
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == target &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == declaration);
+        Press(Key.OemMinus, PhysicalKey.Minus, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedDocument, caller) &&
+            UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor").CaretOffset == call);
+        Assert.True(caller.IsDirty);
+        Assert.Equal(initial, await File.ReadAllTextAsync(path, token));
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("66d-Required-Module-IntelliSense-Demo.ps1", "intellisense-join-caller-import.png")]
     [InlineData("66zv-Assigned-Module-Path-IntelliSense-Demo.ps1", "intellisense-assigned-module-path.png")]

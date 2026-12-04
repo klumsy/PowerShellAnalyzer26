@@ -27,7 +27,7 @@ internal sealed partial class WorkspaceModuleExports
                 }
                 else if (IsCommand(command, "Export-ModuleMember"))
                 {
-                    if (!ReadExportCommand(command, [], [], _ => null)) return false;
+                    if (!ReadExportCommand(command, [], [], (_, _) => null)) return false;
                     for (var index = 1; index < command.CommandElements.Count; index += 2)
                         if (command.CommandElements[index] is CommandParameterAst flag && Names.Equals(flag.ParameterName, "Function") &&
                             !ReadFunctionPatterns((ExpressionAst)command.CommandElements[index + 1])) return false;

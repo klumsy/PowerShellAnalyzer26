@@ -99,7 +99,8 @@ internal static class WorkspaceModuleTypeCompletion
         if (graph.Select(module => module.Name).Distinct(Names).Count() != graph.Count) return null;
         return new(types, reader, new(reader.LoaderCommands.ToArray(), reader.UsesFileBaseNames,
             graph, RequiredDirectory: neededDirectory, NamedModulePath: reader.UsedNamedLookup ? requirements.ModulePath : null,
-            TypeBindings: typeBindings, HasRelativeImport: usesCurrentDirectory));
+            TypeBindings: typeBindings, HasRelativeImport: usesCurrentDirectory,
+            ExportListVariables: reader.ExportListVariables.ToArray()));
     }
 
     private static (int Start, int End, bool IsType)? FindSlot(Token[] tokens, int caret)

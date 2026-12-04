@@ -212,7 +212,8 @@ internal static class WorkspaceModuleCompletion
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
         IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory, string? NamedModulePath,
         IReadOnlyList<ModuleTypeBinding>? TypeBindings = null, bool HasRelativeImport = false, string? PendingCommand = null,
-        IReadOnlyList<string>? DirectCallers = null, IReadOnlyList<VariablePath>? PathVariables = null);
+        IReadOnlyList<string>? DirectCallers = null, IReadOnlyList<VariablePath>? PathVariables = null,
+        IReadOnlyList<string>? ExportListVariables = null);
 
     internal sealed record ModuleTypeBinding(string ModulePath, IReadOnlyDictionary<string, string> Declarations);
 
@@ -365,19 +366,20 @@ internal static class WorkspaceModuleCompletion
                 WorkspaceModuleFolderLoad.AliasTarget(name) is { } target && localNames.Contains(target))) return null;
         var hasPathAssignment = pathVariables.Count > 0;
         var graph = reader.GetDependencyGraph(hasRequirements || inheritsUsing || inheritsImport || hasRelativeImport || hasJoinedImport || hasPathAssignment ||
-            hasVersionedUsing || reader.UsesCommandPrefixes);
+            hasVersionedUsing || reader.UsesCommandPrefixes || reader.UsesLiteralExportExpressions);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(export => WorkspaceModuleExports.ShadowsLoader(export) || directCallers.Contains(export.Name)))) return null;
         importers.UnionWith(reader.LoaderCommands);
         var useVerifiedCompletion = inheritsUsing || inheritsImport || hasRelativeImport || hasJoinedImport || hasPathAssignment || hasVersionedUsing ||
-            reader.UsedNamedLookup || reader.UsesNestedManifests || reader.UsesCommandPrefixes;
+            reader.UsedNamedLookup || reader.UsesNestedManifests || reader.UsesCommandPrefixes || reader.UsesLiteralExportExpressions;
         var usesFolderBindings = importers.Select(WorkspaceModuleFolderLoad.NativeName).Any(native =>
             (Names.Equals(native, WorkspaceModuleFolderLoad.JoinPath) || Names.Equals(native, WorkspaceModuleFolderLoad.Enumerate)));
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport,
                 DirectCallers: inheritsImport ? directCallers.ToArray() : null,
-                PathVariables: hasPathAssignment ? pathVariables.Values.ToArray() : null),
+                PathVariables: hasPathAssignment ? pathVariables.Values.ToArray() : null,
+                ExportListVariables: reader.ExportListVariables.ToArray()),
             hasRequirements || useVerifiedCompletion || usesFolderBindings, useVerifiedCompletion);
 
         bool VerifyEnclosingScope(ScriptBlockAst scope, bool allowImports)
