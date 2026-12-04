@@ -307,7 +307,9 @@ public sealed class OutputHistoryComparisonUiTests
         var runspace = vm.SelectedRunspace!;
         runspace.CommandText = command;
         await vm.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CommandText.Length == 0);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CommandText.Length == 0 &&
+            runspace.TranscriptBlocks.LastOrDefault(block => block.HasCommandText) is { HasCompletionPrompt: true } &&
+            runspace.ConsoleTranscript.TrimEnd().EndsWith(runspace.CurrentPromptText.TrimEnd(), StringComparison.Ordinal));
     }
 
     private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None) =>

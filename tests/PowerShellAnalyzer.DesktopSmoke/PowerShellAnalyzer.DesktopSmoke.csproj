@@ -11,5 +11,9 @@
              Link="Fixtures/PipelineModule/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/FieldReadings/**/*"
              Link="Fixtures/PipelineModule/FieldReadings/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/66b-Nested-Module-IntelliSense-Demo.ps1"
+             Link="Fixtures/SignalSurvey/Survey.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/SignalSurvey/**/*"
+             Link="Fixtures/SignalSurvey/SignalSurvey/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

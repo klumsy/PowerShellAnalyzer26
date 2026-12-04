@@ -93,8 +93,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $modules = Join-Path $app 'Modules'
           Copy-Item -LiteralPath $modules -Destination $smoke -Recurse -ErrorAction Stop
-          foreach ($name in 'App', 'Application', 'Infrastructure', 'PowerShell') {
-            $assembly = "PowerShellAnalyzer.$name.dll"
+          foreach ($assembly in 'PowerShellAnalyzer.App.dll', 'PowerShellAnalyzer.Application.dll', 'PowerShellAnalyzer.Infrastructure.dll', 'PowerShellAnalyzer.PowerShell.dll', 'Avalonia.Controls.TreeDataGrid.dll') {
             if ((Get-FileHash (Join-Path $app $assembly)).Hash -ne (Get-FileHash (Join-Path $smoke $assembly)).Hash) {
               throw "The harness assembly $assembly does not match the published app."
             }
@@ -172,6 +171,18 @@ jobs:
       - name: Validate the native keyboard fixture and scan-code encoding
         if: always() && !cancelled()
         run: ./eng/windows/Test-NativeKeyboardContract.ps1
+
+      - name: Replay split-module authoring and compare captured output with Win32 keys
+        if: always() && !cancelled() && steps.workbench.outcome == 'success'
+        timeout-minutes: 4
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+          PSExecutionPolicyPreference: RemoteSigned
+          PSA_SMOKE_PRIVATE_WINDOWS: '1'
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
+          $env:PSModulePath = Join-Path $smoke 'Modules'
+          & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/project-workflows --windows-project-workflows
 
       - name: Verify file clipboard handoff between Windows processes
         if: always() && !cancelled() && steps.publish.outcome == 'success'

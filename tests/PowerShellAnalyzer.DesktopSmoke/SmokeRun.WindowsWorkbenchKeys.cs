@@ -30,52 +30,68 @@ internal sealed partial class SmokeRun
         await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyWindowsResultColumnJumpAsync(window, runspace, SubmitAsync, SendAsync);
 
-        bool HasForeground() => window.IsActive && NativeWindowsKeyboard.IsForeground(handle, process);
-
         async Task SubmitAsync(string script, int expectedRows)
-        {
-            var input = FindById<TextBox>(window, "PsaConsoleInput");
-            var revision = runspace.ExecutionRevision;
-            Peer<IValueProvider>(input).SetValue(script);
-            var run = FindById<Button>(window, "PsaConsoleRun");
-            await WaitUntilAsync(() => run.IsEffectivelyEnabled);
-            Invoke(run);
-            await WaitUntilAsync(() => !runspace.IsBusy && runspace.ExecutionRevision > revision &&
-                runspace.ResultRows.Count == expectedRows);
-        }
+            => await SubmitWindowsFixtureAsync(window, runspace, script, expectedRows);
 
         Task SendAsync(Key key, KeyModifiers modifiers)
         {
-            var code = key switch
-            {
-                Key.Space => 0x39,
-                Key.Tab => 0x0f,
-                Key.F5 => 0x3f,
-                Key.F12 => 0x58,
-                Key.S => 0x1f,
-                Key.Enter => 0x1c,
-                Key.PageDown => 0xe051,
-                Key.C => 0x2e,
-                Key.G => 0x22,
-                Key.End => 0xe04f,
-                Key.Home => 0xe047,
-                _ => throw new ArgumentOutOfRangeException(nameof(key))
-            };
-            ushort[] scanCodes = modifiers switch
-            {
-                KeyModifiers.None => [(ushort)code],
-                KeyModifiers.Control => [0x1d, (ushort)code],
-                KeyModifiers.Control | KeyModifiers.Shift => [0x1d, 0x2a, (ushort)code],
-                KeyModifiers.Alt => [0x38, (ushort)code],
-                _ => throw new ArgumentOutOfRangeException(nameof(modifiers))
-            };
-            Require(HasForeground(),
-                $"Windows focus left the test window before {modifiers}+{key}.");
-            Console.WriteLine($"Win32: {modifiers}+{key}");
-            NativeWindowsKeyboard.Chord(handle, process, scanCodes, 1);
+            SendWindowsKey(window, key, modifiers);
             return Task.CompletedTask;
         }
     }
+
+    private static async Task SubmitWindowsFixtureAsync(MainWindow window, RunspaceTabViewModel runspace, string script, int expectedRows)
+    {
+        var input = FindById<TextBox>(window, "PsaConsoleInput");
+        var revision = runspace.ExecutionRevision;
+        Peer<IValueProvider>(input).SetValue(script);
+        var run = FindById<Button>(window, "PsaConsoleRun");
+        await WaitUntilAsync(() => run.IsEffectivelyEnabled);
+        Invoke(run);
+        await WaitUntilAsync(() => !runspace.IsBusy && runspace.ExecutionRevision > revision &&
+            runspace.ResultRows.Count == expectedRows);
+    }
+
+    private static void SendWindowsKey(Window target, Key key, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        var code = key switch
+        {
+            Key.Space => 0x39,
+            Key.Tab => 0x0f,
+            Key.F3 => 0x3d,
+            Key.F5 => 0x3f,
+            Key.F12 => 0x58,
+            Key.S => 0x1f,
+            Key.Enter => 0x1c,
+            Key.Escape => 0x01,
+            Key.PageDown => 0xe051,
+            Key.Down => 0xe050,
+            Key.C => 0x2e,
+            Key.F => 0x21,
+            Key.G => 0x22,
+            Key.End => 0xe04f,
+            Key.Home => 0xe047,
+            Key.OemMinus => 0x0c,
+            _ => throw new ArgumentOutOfRangeException(nameof(key))
+        };
+        ushort[] scanCodes = modifiers switch
+        {
+            KeyModifiers.None => [(ushort)code],
+            KeyModifiers.Control => [0x1d, (ushort)code],
+            KeyModifiers.Shift => [0x2a, (ushort)code],
+            KeyModifiers.Control | KeyModifiers.Shift => [0x1d, 0x2a, (ushort)code],
+            KeyModifiers.Alt => [0x38, (ushort)code],
+            _ => throw new ArgumentOutOfRangeException(nameof(modifiers))
+        };
+        var handle = ForegroundWindowsHandle(target);
+        Console.WriteLine($"Win32: {modifiers}+{key}");
+        NativeWindowsKeyboard.Chord(handle, Environment.ProcessId, scanCodes, 1);
+    }
+
+    private static IntPtr ForegroundWindowsHandle(Window target) =>
+        target.IsActive && target.TryGetPlatformHandle() is { HandleDescriptor: "HWND", Handle: var handle } &&
+            NativeWindowsKeyboard.IsForeground(handle, Environment.ProcessId)
+            ? handle : throw new InvalidOperationException($"Windows focus left the test window '{target.Title}'.");
 
     private async Task VerifyWindowsResultColumnJumpAsync(MainWindow window, RunspaceTabViewModel runspace,
         Func<string, int, Task> submit, Func<Key, KeyModifiers, Task> send)

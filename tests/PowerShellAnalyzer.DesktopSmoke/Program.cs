@@ -34,9 +34,9 @@ internal static class Program
     {
         if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and
             not [_, "--runspace-tools"] and not [_, "--compact-workbench"] and not [_, "--html-native"] and not [_, "--html-fallback"] and
-            not [_, "--large-results-x11"] and not [_, "--windows-workbench-keys"])
+            not [_, "--large-results-x11"] and not [_, "--windows-workbench-keys"] and not [_, "--windows-project-workflows"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback | --large-results-x11 | --windows-workbench-keys]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback | --large-results-x11 | --windows-workbench-keys | --windows-project-workflows]");
             return 2;
         }
 
@@ -50,10 +50,10 @@ internal static class Program
             Console.Error.WriteLine("Run --large-results-x11 via eng/linux/test-native-keyboard.sh on a private X11 display.");
             return 2;
         }
-        if (scenario == "--windows-workbench-keys" && (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
+        if (scenario is "--windows-workbench-keys" or "--windows-project-workflows" && (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
             !Environment.UserInteractive || Environment.GetEnvironmentVariable("PSA_SMOKE_PRIVATE_WINDOWS") != "1"))
         {
-            Console.Error.WriteLine("Run --windows-workbench-keys in an isolated Windows desktop with PSA_SMOKE_PRIVATE_WINDOWS=1 (uses keyboard and clipboard).");
+            Console.Error.WriteLine($"Run {scenario} in an isolated Windows desktop with PSA_SMOKE_PRIVATE_WINDOWS=1 (uses keyboard and clipboard).");
             return 2;
         }
         using var scratch = new TemporaryProfile();
@@ -147,6 +147,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--html-fallback" => "Structured HTML preview without a web view",
                 "--large-results-x11" => "X11 Results and Provider tree keyboard navigation",
                 "--windows-workbench-keys" => "Win32 editor, Provider and Results keyboard navigation",
+                "--windows-project-workflows" => "Win32 project-wide IntelliSense and captured comparison navigation",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -165,6 +166,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 else if (scenario is "--html-native" or "--html-fallback") await VerifyHtmlPreviewAsync(window, vm, runspace, scenario == "--html-native");
                 else if (scenario == "--large-results-x11") await VerifyLargeResultsX11Async(window, vm, runspace);
                 else if (scenario == "--windows-workbench-keys") await VerifyWindowsWorkbenchKeysAsync(window, vm, runspace);
+                else if (scenario == "--windows-project-workflows") await VerifyWindowsProjectWorkflowsAsync(window, vm, runspace);
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");
