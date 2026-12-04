@@ -5,14 +5,14 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
 
-public sealed class PowerShellFunctionHelpScaffoldService : IFunctionHelpScaffoldService
+public sealed partial class PowerShellCommentHelpScaffoldService : ICommentHelpScaffoldService
 {
     private const string Synopsis = "Describe what this function does.";
 
-    public Task<FunctionHelpScaffold?> CreateAsync(string source, int caret, CancellationToken cancellationToken) =>
+    public Task<CommentHelpScaffold?> CreateAsync(string source, int caret, CancellationToken cancellationToken) =>
         Task.Run(() => Create(source, caret, cancellationToken), cancellationToken);
 
-    private static FunctionHelpScaffold? Create(string source, int caret, CancellationToken cancellationToken)
+    private static CommentHelpScaffold? Create(string source, int caret, CancellationToken cancellationToken)
     {
         if ((uint)caret >= (uint)source.Length ||
             CommandSignatureContext.ParseWithoutDiscovery(source, out var tokens, out var errors) is not { } script ||
@@ -43,8 +43,7 @@ public sealed class PowerShellFunctionHelpScaffoldService : IFunctionHelpScaffol
         var names = parameters?.Select(parameter => parameter.Name.VariablePath.UserPath).ToArray() ?? [];
         // Leave inline parameter help intact rather than shadowing it with generated descriptions.
         var declarationEnd = function.Body.ParamBlock?.Extent.EndOffset ?? function.Body.Extent.StartOffset;
-        if (names.Length > 0 && (names.Any(name => name.Length == 0 ||
-                name.Any(ch => !(char.IsLetterOrDigit(ch) || ch is '_' or '-'))) ||
+        if (names.Length > 0 && (!ValidParameterNames(names) ||
             tokens.Any(token => token.Kind == TokenKind.Comment && token.Extent.StartOffset >= function.Extent.StartOffset &&
                 token.Extent.StartOffset < declarationEnd)))
         {
@@ -77,7 +76,7 @@ public sealed class PowerShellFunctionHelpScaffoldService : IFunctionHelpScaffol
         return edit;
     }
 
-    private static FunctionHelpScaffold BuildScaffold(
+    private static CommentHelpScaffold BuildScaffold(
         string source, FunctionDefinitionAst function, Token openBrace, Token following, string[] names)
     {
         var outerIndent = LeadingIndent(function.Extent);
@@ -94,20 +93,8 @@ public sealed class PowerShellFunctionHelpScaffoldService : IFunctionHelpScaffol
         var lineEnd = afterBrace.IndexOfAny('\r', '\n');
         var newline = lineEnd < 0 ? "\n" : afterBrace[lineEnd..].StartsWith("\r\n", StringComparison.Ordinal)
             ? "\r\n" : afterBrace[lineEnd].ToString();
-        var builder = new StringBuilder().Append(newline).Append(innerIndent).Append("<#");
-        Line(".SYNOPSIS");
-        Line(Synopsis);
-        var synopsisOffset = builder.Length - Synopsis.Length;
-        builder.Append(newline);
-        Line(".DESCRIPTION");
-        Line("Describe the behavior in more detail.");
-        foreach (var name in names)
-        {
-            builder.Append(newline);
-            Line($".PARAMETER {name}");
-            Line($"Describe {name}.");
-        }
-        Line("#>");
+        var builder = new StringBuilder().Append(newline);
+        var synopsisOffset = AppendHelpBlock(builder, newline, innerIndent, Synopsis, names);
         // Separate the scaffold from existing comments. Keep original code and whitespace byte-for-byte.
         builder.Append(newline);
         if (following.Kind is TokenKind.Function or TokenKind.Filter)
@@ -120,10 +107,32 @@ public sealed class PowerShellFunctionHelpScaffoldService : IFunctionHelpScaffol
             builder.Append(newline).Append(following.Kind == TokenKind.RCurly ? outerIndent : innerIndent);
         }
 
-        return new FunctionHelpScaffold(offset, builder.ToString(), synopsisOffset, Synopsis.Length);
-
-        void Line(string content) => builder.Append(newline).Append(innerIndent).Append(content);
+        return new CommentHelpScaffold(offset, builder.ToString(), synopsisOffset, Synopsis.Length);
     }
+
+    private static int AppendHelpBlock(StringBuilder builder, string newline, string indent, string synopsis, string[] names)
+    {
+        builder.Append(indent).Append("<#");
+        Line(".SYNOPSIS");
+        Line(synopsis);
+        var synopsisOffset = builder.Length - synopsis.Length;
+        builder.Append(newline);
+        Line(".DESCRIPTION");
+        Line("Describe the behavior in more detail.");
+        foreach (var name in names)
+        {
+            builder.Append(newline);
+            Line($".PARAMETER {name}");
+            Line($"Describe {name}.");
+        }
+        Line("#>");
+        return synopsisOffset;
+
+        void Line(string content) => builder.Append(newline).Append(indent).Append(content);
+    }
+
+    private static bool ValidParameterNames(string[] names) => names.All(name =>
+        name.Length > 0 && name.All(ch => char.IsLetterOrDigit(ch) || ch is '_' or '-'));
 
     private static bool IsCommentOrStringAtCaret(Token token, int caret)
     {

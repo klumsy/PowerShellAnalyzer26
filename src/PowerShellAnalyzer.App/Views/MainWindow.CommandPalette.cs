@@ -107,6 +107,9 @@ public partial class MainWindow
         Add(FormatDocumentMenuItem, "Edit", "beautify indent");
         Add(SnippetLibraryMenuItem, "Edit", "templates import snippets");
         Add(ExpandAliasMenuItem, "Edit", "expand command alias");
+        Add(InsertFunctionHelpMenuItem, "Edit", "document function synopsis parameter", requiresUnchangedDraft: true);
+        Add(InsertScriptHelpMenuItem, "Edit", "document script synopsis parameter",
+            () => owner.SelectedDocument?.IsPowerShellScript == true, requiresUnchangedDraft: true);
         Add(NewRunspaceMenuItem, "Run", "new session tab");
         Add(CommandBuilderMenuItem, "Run", "compose parameters signature", () => CanBuildCommand(owner.SelectedRunspace));
         Add(CommandHistoryMenuItem, "Run", "previous command repl");

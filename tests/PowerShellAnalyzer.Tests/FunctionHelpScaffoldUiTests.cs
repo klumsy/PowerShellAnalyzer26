@@ -88,13 +88,15 @@ public sealed class FunctionHelpScaffoldUiTests
     }
 
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DelayedScaffoldCannotEditAfterMovingCaretOrSwitchingTabs(bool switchTab)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task DelayedScaffoldCannotEditAfterMovingCaretOrSwitchingTabs(bool script, bool switchTab)
     {
         var service = new DelayedScaffold();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
-            services.AddSingleton<IFunctionHelpScaffoldService>(service));
+            services.AddSingleton<ICommentHelpScaffoldService>(service));
         var document = Assert.Single(shell.ViewModel.Documents);
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
@@ -102,7 +104,7 @@ public sealed class FunctionHelpScaffoldUiTests
         document.CaretOffset = Source.IndexOf("Get-Widget", StringComparison.Ordinal);
         Assert.True(view.FocusEditor());
 
-        var request = view.InsertFunctionHelpAsync();
+        var request = view.InsertCommentHelpAsync(script);
         var token = await service.Request.WaitAsync(TestContext.Current.CancellationToken);
         if (switchTab)
         {
@@ -116,7 +118,7 @@ public sealed class FunctionHelpScaffoldUiTests
             editor.CaretOffset = oldCaret;
         }
 
-        service.Reply(new FunctionHelpScaffold(0, "stale", 0, 5));
+        service.Reply(new CommentHelpScaffold(0, "stale", 0, 5));
         await request;
         Assert.True(token.IsCancellationRequested);
         Assert.Equal(Source, document.Text);
@@ -129,19 +131,22 @@ public sealed class FunctionHelpScaffoldUiTests
     private static void Scaffold(UiShellHandle shell, RawInputModifiers modifier = RawInputModifiers.Control) =>
         shell.Window.KeyPress(Key.D, modifier | RawInputModifiers.Shift, PhysicalKey.D, null);
 
-    private sealed class DelayedScaffold : IFunctionHelpScaffoldService
+    private sealed class DelayedScaffold : ICommentHelpScaffoldService
     {
         private readonly TaskCompletionSource<CancellationToken> _request = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource<FunctionHelpScaffold?> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<CommentHelpScaffold?> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<CancellationToken> Request => _request.Task;
 
-        public Task<FunctionHelpScaffold?> CreateAsync(string source, int caret, CancellationToken cancellationToken)
+        public Task<CommentHelpScaffold?> CreateAsync(string source, int caret, CancellationToken cancellationToken)
         {
             _request.SetResult(cancellationToken);
             return _reply.Task;
         }
 
-        public void Reply(FunctionHelpScaffold edit) => _reply.SetResult(edit);
+        public Task<CommentHelpScaffold?> CreateScriptAsync(string source, CancellationToken cancellationToken) =>
+            CreateAsync(source, 0, cancellationToken);
+
+        public void Reply(CommentHelpScaffold edit) => _reply.SetResult(edit);
     }
 }

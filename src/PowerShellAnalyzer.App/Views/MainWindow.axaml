@@ -299,7 +299,9 @@
                 <MenuItem x:Name="InsertSnippetMenuItem" Header="Insert Snippet"/>
                 <MenuItem x:Name="SnippetLibraryMenuItem" Header="Snippet Library..." Click="OnSnippetLibraryClick"/>
                 <MenuItem x:Name="SaveSelectionAsSnippetMenuItem" Header="Save Selection as Snippet..." Click="OnSaveSelectionAsSnippetClick"/>
-                <MenuItem Header="Insert Function Help" Click="OnInsertFunctionHelpMenuItemClick" InputGesture="Ctrl+Shift+D"/>
+                <MenuItem x:Name="InsertFunctionHelpMenuItem" Header="Insert Function Help" Click="OnInsertFunctionHelpMenuItemClick" InputGesture="Ctrl+Shift+D"/>
+                <MenuItem x:Name="InsertScriptHelpMenuItem" Header="Insert Script Help"
+                          IsEnabled="{Binding SelectedDocument.IsPowerShellScript, FallbackValue=False}" Click="OnInsertScriptHelpMenuItemClick"/>
             </MenuItem>
             <MenuItem x:Name="WorkbenchSearchMenu" Header="_Search">
                 <MenuItem Header="Find" Click="OnFindMenuItemClick" InputGesture="Ctrl+F"/>

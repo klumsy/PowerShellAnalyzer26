@@ -766,6 +766,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(HasHelpAlias));
                 OnPropertyChanged(nameof(HelpHeaderText));
                 OnPropertyChanged(nameof(HelpHeaderDetailText));
+                OnPropertyChanged(nameof(HelpScriptPath));
                 OnPropertyChanged(nameof(HelpAliasText));
             }
         }
@@ -829,6 +830,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     public bool HasHelpAlias => !string.IsNullOrWhiteSpace(HelpAliasText);
 
+    public string? HelpScriptPath => HelpContent is { CommandType: "ExternalScript" } script ? script.CommandName : null;
+
     public string HelpHeaderText
     {
         get
@@ -837,6 +840,9 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             {
                 return "PowerShell Help";
             }
+
+            if (HelpScriptPath is { } path && Path.GetFileName(path) is { Length: > 0 } name)
+                return name;
 
             return string.Equals(HelpContent.CommandName, HelpContent.ResolvedCommandName, StringComparison.OrdinalIgnoreCase)
                 ? HelpContent.CommandName
@@ -856,7 +862,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             var parts = new List<string>();
             if (!string.IsNullOrWhiteSpace(HelpContent.CommandType))
             {
-                parts.Add(HelpContent.CommandType);
+                parts.Add(HelpScriptPath is null ? HelpContent.CommandType : "Script");
             }
 
             if (!string.IsNullOrWhiteSpace(HelpContent.ModuleName))

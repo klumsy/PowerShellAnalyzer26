@@ -1679,7 +1679,9 @@
                         Padding="12">
                   <StackPanel Spacing="10">
                     <StackPanel Spacing="3">
-                      <TextBlock Text="{Binding SelectedRunspace.HelpHeaderText}" FontSize="18" FontWeight="Bold" TextWrapping="Wrap"/>
+                      <TextBlock x:Name="HelpArticleTitle" Text="{Binding SelectedRunspace.HelpHeaderText}"
+                                 ToolTip.Tip="{Binding SelectedRunspace.HelpScriptPath}"
+                                 FontSize="18" FontWeight="Bold" TextWrapping="Wrap"/>
                       <TextBlock IsVisible="{Binding SelectedRunspace.HasHelpHeaderDetail}"
                                  Text="{Binding SelectedRunspace.HelpHeaderDetailText}"
                                  Opacity="0.76"

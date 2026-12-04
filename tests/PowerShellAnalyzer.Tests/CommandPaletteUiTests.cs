@@ -159,6 +159,70 @@ public sealed class CommandPaletteUiTests
         Press(builder, Key.Escape, PhysicalKey.Escape);
     }
 
+    [AvaloniaFact]
+    public async Task ScriptHelpInsertsIntoTheActiveDraftAndSelectsTheSynopsis()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        window.Width = 1210;
+        window.Height = 850;
+        var document = owner.SelectedDocument!;
+        const string source = "#!/usr/bin/env pwsh\n[CmdletBinding()]\nparam([string]$Station)\n\n" +
+            "[pscustomobject]@{ Station = $Station; Status = 'Ready' }";
+        document.Text = source;
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
+        Assert.True(view.FocusEditor());
+
+        var palette = await OpenAsync(window, RawInputModifiers.Control);
+        palette.KeyTextInput("insert script help");
+        var model = Assert.IsType<CommandPaletteViewModel>(palette.DataContext);
+        Assert.Equal("Insert Script Help", model.Selected!.Title);
+        Assert.True(model.CanRun);
+        Press(palette, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !palette.IsVisible && editor.SelectedText == "Describe what this script does.");
+        Assert.StartsWith("#!/usr/bin/env pwsh\n\n<#", document.Text);
+        Assert.Contains(".PARAMETER Station", document.Text);
+        Assert.True(view.IsEditorFocused);
+        Assert.DoesNotContain(owner.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "script-help-scaffold.png", shell.ContentRoot)));
+
+        Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal(source, document.Text);
+        var menu = window.FindControl<MenuItem>("InsertScriptHelpMenuItem")!;
+        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await UiTestHost.WaitForAsync(() => editor.SelectedText == "Describe what this script does.");
+        const string synopsis = "Reports the status of a survey station.";
+        window.KeyTextInput(synopsis);
+        Assert.Contains(synopsis, document.Text);
+        Assert.DoesNotContain("Describe what this script does.", document.Text);
+
+        var file = Path.Combine(files.Root, "Survey station.ps1");
+        await owner.SaveSelectedDocumentAsAsync(file, TestContext.Current.CancellationToken);
+        Assert.False(document.IsDirty);
+        await owner.LoadHelpForQueryAsync(file);
+        var runspace = owner.SelectedRunspace!;
+        Assert.Equal(RunspaceWorkspaceTab.Help, runspace.SelectedWorkspaceTab);
+        var heading = UiTestHost.FindRequiredDescendant<TextBlock>(window, "HelpArticleTitle");
+        Assert.Equal("Survey station.ps1", heading.Text);
+        Assert.Equal(file, ToolTip.GetTip(heading));
+        Assert.Equal(synopsis, runspace.HelpContent?.Synopsis.Trim());
+        Assert.Contains(runspace.HelpContent!.Parameters, parameter =>
+            parameter.Name == "Station" && parameter.DescriptionParagraphs.Contains("Describe Station."));
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "script-help-saved-article.png", shell.ContentRoot)));
+
+        await owner.SaveSelectedDocumentAsAsync(Path.Combine(files.Root, "notes.txt"), TestContext.Current.CancellationToken);
+        Assert.False(menu.IsEffectivelyEnabled);
+        palette = await OpenAsync(window, RawInputModifiers.Control);
+        palette.KeyTextInput("insert script help");
+        model = Assert.IsType<CommandPaletteViewModel>(palette.DataContext);
+        Assert.Equal("Insert Script Help", model.Selected!.Title);
+        Assert.False(model.CanRun);
+        Press(palette, Key.Escape, PhysicalKey.Escape);
+    }
+
     private static Task<CommandPaletteWindow> OpenAsync(Window window, RawInputModifiers primary)
     {
         Press(window, Key.P, PhysicalKey.P, primary | RawInputModifiers.Shift);

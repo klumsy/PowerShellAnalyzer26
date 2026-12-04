@@ -27,7 +27,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly string _artifactRoot;
     private CancellationTokenSource? _commandCompletionRefresh;
     private readonly ICommandTextEditService _commandTextEditService;
-    private readonly IFunctionHelpScaffoldService _functionHelpScaffoldService;
+    private readonly ICommentHelpScaffoldService _commentHelpScaffoldService;
     private readonly IHtmlPresentationService _htmlPresentationService;
     private readonly IObjectDisplayTextService _objectDisplayTextService;
     private readonly IOnlineHelpEnrichmentService _onlineHelpEnrichmentService;
@@ -79,7 +79,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRunspaceProfileStore runspaceProfileStore,
         IScriptLaunchProfileStore scriptLaunchProfileStore,
         IScriptParseService scriptParseService,
-        IFunctionHelpScaffoldService functionHelpScaffoldService,
+        ICommentHelpScaffoldService commentHelpScaffoldService,
         IOwnedScriptDebugLauncher ownedScriptDebugLauncher,
         string artifactRoot,
         bool persistBreakpoints = false,
@@ -146,7 +146,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Documents.CollectionChanged += OnRestartDocumentsChanged;
         _scriptParseService = scriptParseService;
         _workspaceDiagnostics = workspaceDiagnostics;
-        _functionHelpScaffoldService = functionHelpScaffoldService;
+        _commentHelpScaffoldService = commentHelpScaffoldService;
         Documents.CollectionChanged += OnParseDocumentsChanged;
         ParseDocumentCommand = new AsyncRelayCommand(
             ParseDocumentAsync, () => !_isDisposing && SelectedDocument is not null,
@@ -3099,8 +3099,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             : runspace.Session.CompleteEditorAsync(text, caretIndex, cancellationToken);
     }
 
-    internal Task<FunctionHelpScaffold?> CreateFunctionHelpScaffoldAsync(string text, int caret, CancellationToken cancellationToken) =>
-        _functionHelpScaffoldService.CreateAsync(text, caret, cancellationToken);
+    internal Task<CommentHelpScaffold?> CreateCommentHelpScaffoldAsync(string text, int caret, bool script, CancellationToken cancellationToken) =>
+        script ? _commentHelpScaffoldService.CreateScriptAsync(text, cancellationToken)
+            : _commentHelpScaffoldService.CreateAsync(text, caret, cancellationToken);
 
     private static IReadOnlyList<string> NormalizeLines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal)

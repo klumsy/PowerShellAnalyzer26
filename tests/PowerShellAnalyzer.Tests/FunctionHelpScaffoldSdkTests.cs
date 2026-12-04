@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class FunctionHelpScaffoldSdkTests
 {
-    private readonly PowerShellFunctionHelpScaffoldService _service = new();
+    private readonly PowerShellCommentHelpScaffoldService _service = new();
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -15,7 +15,7 @@ public sealed class FunctionHelpScaffoldSdkTests
     {
         var caret = draft.IndexOf('|');
         var source = draft.Remove(caret, 1);
-        var edit = Assert.IsType<FunctionHelpScaffold>(await _service.CreateAsync(source, caret, Cancellation));
+        var edit = Assert.IsType<CommentHelpScaffold>(await _service.CreateAsync(source, caret, Cancellation));
         Assert.Equal(source.IndexOf('{') + 1, edit.Offset);
         Assert.Equal("Describe what this function does.", edit.Text.Substring(edit.SynopsisOffset, edit.SynopsisLength));
         Assert.True(edit.Text.IndexOf(".PARAMETER Widget", StringComparison.Ordinal) <
@@ -49,10 +49,10 @@ public sealed class FunctionHelpScaffoldSdkTests
                 Get-Help Get-PsaInner -Full | Out-String
             }
             """;
-        var outer = Assert.IsType<FunctionHelpScaffold>(await _service.CreateAsync(source, 0, Cancellation));
+        var outer = Assert.IsType<CommentHelpScaffold>(await _service.CreateAsync(source, 0, Cancellation));
         Assert.DoesNotContain(".PARAMETER", outer.Text);
         var nestedCaret = source.IndexOf("Get-PsaInner", StringComparison.Ordinal);
-        var inner = Assert.IsType<FunctionHelpScaffold>(await _service.CreateAsync(source, nestedCaret, Cancellation));
+        var inner = Assert.IsType<CommentHelpScaffold>(await _service.CreateAsync(source, nestedCaret, Cancellation));
         Assert.True(inner.Offset > outer.Offset);
         Assert.Contains(".PARAMETER Inner", inner.Text);
 
@@ -99,7 +99,7 @@ public sealed class FunctionHelpScaffoldSdkTests
         var before = await RunAsync(session, source + "\nGet-Help Get-PsaLegacy -Full | Out-String");
         Assert.DoesNotContain("Legacy doc text", before);
 
-        var edit = Assert.IsType<FunctionHelpScaffold>(await _service.CreateAsync(source, source.IndexOf("function", StringComparison.Ordinal), Cancellation));
+        var edit = Assert.IsType<CommentHelpScaffold>(await _service.CreateAsync(source, source.IndexOf("function", StringComparison.Ordinal), Cancellation));
         var edited = source.Insert(edit.Offset, edit.Text);
         Assert.StartsWith("### <summary>Legacy doc text</summary>\n", edited);
         var after = await RunAsync(session, edited + "\nGet-Help Get-PsaLegacy -Full | Out-String");
@@ -118,7 +118,7 @@ public sealed class FunctionHelpScaffoldSdkTests
                 end { throw 'The function was executed' }
             }
             """;
-        var edit = Assert.IsType<FunctionHelpScaffold>(await _service.CreateAsync(source, source.IndexOf("function", StringComparison.Ordinal), Cancellation));
+        var edit = Assert.IsType<CommentHelpScaffold>(await _service.CreateAsync(source, source.IndexOf("function", StringComparison.Ordinal), Cancellation));
         Assert.Contains(".PARAMETER Widget", edit.Text);
 
         var directory = Directory.CreateDirectory(Path.Combine(TestPaths.FindRepoRoot(), "Agentworking", $"help-module-{Guid.NewGuid():N}"));

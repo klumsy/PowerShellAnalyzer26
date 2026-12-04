@@ -14,7 +14,7 @@ public partial class DocumentEditorView
                                              or (KeyModifiers.Meta | KeyModifiers.Shift))
         {
             e.Handled = true;
-            _ = InsertFunctionHelpAsync();
+            _ = InsertCommentHelpAsync(script: false);
             return true;
         }
 
@@ -29,13 +29,14 @@ public partial class DocumentEditorView
         return false;
     }
 
-    internal async Task InsertFunctionHelpAsync()
+    internal async Task InsertCommentHelpAsync(bool script)
     {
         CancelCommentHelpScaffold();
         if (!Editor.TextArea.IsFocused || Editor.IsReadOnly || Editor.SelectionLength != 0 ||
             DataContext is not DocumentTabViewModel document ||
             this.FindAncestorOfType<MainWindow>() is not { DataContext: MainWindowViewModel owner } window ||
-            !ReferenceEquals(owner.SelectedDocument, document))
+            !ReferenceEquals(owner.SelectedDocument, document) ||
+            script && !document.IsPowerShellScript)
         {
             return;
         }
@@ -50,21 +51,24 @@ public partial class DocumentEditorView
         window.DataContextChanged += OnWindowChanged;
         var textDocument = Editor.Document;
         var version = textDocument.Version;
+        var sourcePathRevision = document.SourcePathRevision;
         var caret = Editor.CaretOffset;
         try
         {
-            var scaffold = await owner.CreateFunctionHelpScaffoldAsync(textDocument.Text, caret, request.Token);
+            var scaffold = await owner.CreateCommentHelpScaffoldAsync(textDocument.Text, caret, script, request.Token);
             if (request.IsCancellationRequested || !Editor.TextArea.IsFocused || Editor.IsReadOnly ||
                 Editor.SelectionLength != 0 || Editor.CaretOffset != caret ||
                 !ReferenceEquals(owner.SelectedDocument, document) || !ReferenceEquals(Editor.Document, textDocument) ||
-                !ReferenceEquals(textDocument.Version, version))
+                !ReferenceEquals(textDocument.Version, version) || document.SourcePathRevision != sourcePathRevision)
             {
                 return;
             }
 
             if (scaffold is null)
             {
-                owner.StatusText = "No help inserted. Place the caret in an undocumented function in a parseable draft.";
+                owner.StatusText = script
+                    ? "No help inserted. Script help requires a parseable, unsigned draft without existing script or parameter help."
+                    : "No help inserted. Place the caret in an undocumented function in a parseable draft.";
                 return;
             }
 
@@ -74,7 +78,8 @@ public partial class DocumentEditorView
             Editor.CaretOffset = synopsisStart + scaffold.SynopsisLength;
             Editor.Select(synopsisStart, scaffold.SynopsisLength);
             Editor.TextArea.Caret.BringCaretToView();
-            owner.StatusText = "Function help inserted. Replace the selected synopsis.";
+            owner.StatusText = script ? "Script help inserted. Replace the selected synopsis."
+                : "Function help inserted. Replace the selected synopsis.";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {

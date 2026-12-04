@@ -276,9 +276,9 @@ public partial class DocumentAreaView : UserControl
             ? editor.ExpandAliasAtCaretAsync()
             : Task.CompletedTask;
 
-    internal Task InsertActiveEditorFunctionHelpAsync() =>
+    internal Task InsertActiveEditorCommentHelpAsync(bool script) =>
         GetActiveEditorView() is { } editor && editor.FocusEditor()
-            ? editor.InsertFunctionHelpAsync()
+            ? editor.InsertCommentHelpAsync(script)
             : Task.CompletedTask;
 
     public void ShowFindInActiveEditor() => ShowSearchBar(withReplace: false);

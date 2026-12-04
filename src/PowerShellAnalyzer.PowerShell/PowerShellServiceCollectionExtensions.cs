@@ -14,7 +14,7 @@ public static class PowerShellServiceCollectionExtensions
         services.AddSingleton<IWorkspaceSymbolParser, WorkspaceSymbolParser>();
         services.AddSingleton<IRegionExecutionService, RegionExecutionService>();
         services.AddSingleton<IParagraphExecutionService, ParagraphExecutionService>();
-        services.AddSingleton<IFunctionHelpScaffoldService, PowerShellFunctionHelpScaffoldService>();
+        services.AddSingleton<ICommentHelpScaffoldService, PowerShellCommentHelpScaffoldService>();
         return services;
     }
 }

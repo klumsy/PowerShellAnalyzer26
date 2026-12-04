@@ -934,7 +934,12 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private async void OnInsertFunctionHelpMenuItemClick(object? sender, RoutedEventArgs e)
     {
-        await DocumentArea.InsertActiveEditorFunctionHelpAsync();
+        await DocumentArea.InsertActiveEditorCommentHelpAsync(script: false);
+    }
+
+    private async void OnInsertScriptHelpMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        await DocumentArea.InsertActiveEditorCommentHelpAsync(script: true);
     }
 
     private void OnFindMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

@@ -49,6 +49,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(DisplayTitle));
                 OnPropertyChanged(nameof(TabTitleLabel));
+                OnPropertyChanged(nameof(IsPowerShellScript));
             }
         }
     }
@@ -68,8 +69,11 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             SourcePathRevision++;
             DiskState = OpenDocumentDiskState.Unchecked;
             SetProperty(ref _sourcePath, value);
+            OnPropertyChanged(nameof(IsPowerShellScript));
         }
     }
+
+    public bool IsPowerShellScript => string.Equals(Path.GetExtension(SourcePath ?? Title), ".ps1", StringComparison.OrdinalIgnoreCase);
 
     internal long SourcePathRevision { get; private set; }
     internal bool AwaitingFirstRestoredParse { get; set; }
@@ -523,6 +527,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         }
         OnPropertyChanged(nameof(Text));
         OnPropertyChanged(nameof(SourcePath));
+        OnPropertyChanged(nameof(IsPowerShellScript));
         OnPropertyChanged(nameof(WorkingCopyPath));
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(DisplayTitle));
