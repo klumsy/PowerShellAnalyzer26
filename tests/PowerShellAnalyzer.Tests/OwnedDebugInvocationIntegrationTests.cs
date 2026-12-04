@@ -42,6 +42,18 @@ public sealed class OwnedDebugInvocationIntegrationTests
             : null;
         var spec = new OwnedScriptBreakpoint(0, filter, condition) { Kind = kind, Target = target, Access = access };
         await using var owner = new PowerShellSession("private-named-breakpoints");
+        if (kind == BreakpointKind.Variable && withPolicy)
+        {
+            var debugger = owner.NativeRunspace.Debugger;
+            var warmup = debugger.SetVariableBreakpoint("psaWarmDispatch", VariableAccessMode.Write, ScriptBlock.Create("$null = 0"), null);
+            try
+            {
+                var warmed = await FinishAsync(await owner.ExecuteAsync(new("for ($i = 0; $i -lt 2000; $i++) { $psaWarmDispatch = $i }"), token), token);
+                Assert.Empty(warmed.Errors);
+                Assert.Equal(2000, warmup.HitCount);
+            }
+            finally { debugger.RemoveBreakpoint(warmup); }
+        }
         int? priorId = null;
 
         for (var launch = 0; launch < 2; launch++)

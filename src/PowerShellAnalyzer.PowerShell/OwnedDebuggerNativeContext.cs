@@ -23,6 +23,15 @@ internal static class OwnedDebuggerNativeContext
     private static readonly FieldInfo? NativeDebuggerCommand = NativeDebugger?.GetField("_psDebuggerCommand", PrivateInstance);
     private static readonly MethodInfo? NativeVariableDispatch = NativeDebugger?.GetMethod("GetVariableBreakpointsToTrigger", PrivateInstance,
         [typeof(string), typeof(bool)]);
+    private static readonly MethodInfo? NativeCheckVariableRead = NativeDebugger?.GetMethod("CheckVariableRead", PrivateInstance, [typeof(string)]);
+    private static readonly MethodInfo? NativeCheckVariableWrite = NativeDebugger?.GetMethod("CheckVariableWrite", PrivateInstance, [typeof(string)]);
+    private static readonly MethodInfo? NativeBreakpointTrigger = typeof(Breakpoint).GetMethod("Trigger", PrivateInstance, Type.EmptyTypes);
+    private static readonly MethodInfo? NativeVariableTrigger = typeof(VariableBreakpoint).GetMethod("Trigger", PrivateInstance, [typeof(string), typeof(bool)]);
+    private static readonly MethodInfo? NativeVariablePredicate = NativeDebugger?.GetNestedTypes(BindingFlags.NonPublic)
+        .Select(type => type.GetMethod("<GetVariableBreakpointsToTrigger>b__0", PrivateInstance, [typeof(VariableBreakpoint)]))
+        .FirstOrDefault(method => method is { ReturnType: var result } && result == typeof(bool));
+    private static readonly MethodInfo? WhereToList = typeof(Enumerable).Assembly
+        .GetType("System.Linq.Enumerable+IEnumerableWhereIterator`1")?.GetMethod(nameof(Enumerable.ToList), Type.EmptyTypes);
     private static readonly PropertyInfo? BreakpointList =
         typeof(ReadOnlyCollection<Breakpoint>).GetProperty("Items", PrivateInstance);
     private static readonly FieldInfo? NativePosition = typeof(InvocationInfo).GetField("_scriptPosition", PrivateInstance);
@@ -55,8 +64,34 @@ internal static class OwnedDebuggerNativeContext
 
     // The variable dispatcher invokes its actions under a native try/finally, without
     // setting InBreakpoint. Keep that proof separate from line and command actions.
-    internal static bool IsVariableActionDispatch(Debugger debugger) => NativeDebugger == debugger.GetType() &&
-        CanVerifyVariableAction && new StackTrace(fNeedFileInfo: false).GetFrames().Any(frame => Equals(frame.GetMethod(), NativeVariableDispatch));
+    internal static bool IsVariableActionDispatch(Debugger debugger) => NativeDebugger == debugger.GetType() && CanVerifyVariableAction &&
+        IsVariableDispatchStack(new StackTrace(fNeedFileInfo: false).GetFrames().Select(frame => frame.GetMethod()).ToArray());
+
+    internal static bool IsVariableDispatchStack(IReadOnlyList<MethodBase?> frames)
+    {
+        for (var index = 0; index < frames.Count; index++)
+        {
+            if (Matches(frames[index], NativeVariableDispatch)) return true;
+            if (!Matches(frames[index], NativeBreakpointTrigger)) continue;
+
+            // The JIT can inline the dispatcher into the read/write check, and the
+            // predicate and variable trigger into ToList. Require the adjacent native
+            // chain that remains; an unrelated trigger or read farther down is not proof.
+            var caller = index + 1;
+            if (caller < frames.Count && Matches(frames[caller], NativeVariableTrigger)) caller++;
+            if (caller < frames.Count && Matches(frames[caller], NativeVariablePredicate)) caller++;
+            if (caller + 1 < frames.Count && WhereToList is not null &&
+                frames[caller] is MethodInfo { Name: nameof(Enumerable.ToList), DeclaringType.IsGenericType: true } enumeration &&
+                enumeration.HasSameMetadataDefinitionAs(WhereToList) &&
+                (Matches(frames[caller + 1], NativeCheckVariableRead) || Matches(frames[caller + 1], NativeCheckVariableWrite)))
+            {
+                return true;
+            }
+        }
+        return false;
+
+        static bool Matches(MethodBase? frame, MethodInfo? expected) => expected is not null && Equals(frame, expected);
+    }
 
     internal static bool IsExactActionFrame(CallStackFrame frame, ScriptBlock? action) => action is not null &&
         FrameContext?.GetValue(frame) is { } context && ReferenceEquals(ContextScriptBlock?.GetValue(context), action);
