@@ -252,7 +252,7 @@ public sealed class ResultsGroupingFollowUpUiTests
         Assert.True(ui.Row(ready)!.TryGetCell(0)!.Focus());
         ui.Press(Key.Enter, PhysicalKey.Enter);
         Assert.Contains(ui.Source.Rows, row => ReferenceEquals(row.Model, ready.Children[0]));
-        ui.Click(ui.Row(parent)!.TryGetCell(0)!);
+        Assert.True(ui.Row(parent)!.TryGetCell(0)!.Focus());
         ui.Press(Key.Enter, PhysicalKey.Enter);
         Assert.DoesNotContain(ui.Source.Rows, row => ReferenceEquals(row.Model, ready));
 

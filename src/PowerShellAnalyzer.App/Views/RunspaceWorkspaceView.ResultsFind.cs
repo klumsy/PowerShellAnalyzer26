@@ -246,7 +246,7 @@ public partial class RunspaceWorkspaceView
             {
                 return;
             }
-            RevealResultsFindColumn(grid, match.Column);
+            RevealResultColumn(grid, match.Column);
             if (OwnsReveal() && rows.ModelIndexToRowIndex(match.Path) == row)
             {
                 selection.SelectedIndex = match.Path;
@@ -265,7 +265,7 @@ public partial class RunspaceWorkspaceView
                             grid.RowsPresenter?.BringIntoView(currentRow);
                             if (OwnsMatch())
                             {
-                                RevealResultsFindColumn(grid, match.Column);
+                                RevealResultColumn(grid, match.Column);
                             }
                         }
                     }, DispatcherPriority.Loaded);
@@ -289,7 +289,7 @@ public partial class RunspaceWorkspaceView
             IsCapturedMatch(capture.Source, match);
     }
 
-    private static void RevealResultsFindColumn(TreeDataGrid grid, int index)
+    private static void RevealResultColumn(TreeDataGrid grid, int index)
     {
         if (grid.Scroll is not ScrollViewer scroll || scroll.Viewport.Width <= 0 || grid.Columns is not { } columns || index >= columns.Count)
         {

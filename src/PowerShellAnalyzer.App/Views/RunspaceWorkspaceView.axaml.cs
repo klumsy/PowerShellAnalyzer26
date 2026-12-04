@@ -287,6 +287,9 @@ public partial class RunspaceWorkspaceView : UserControl
         {
             RefreshResultHierarchyPath();
         }
+        if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowGroupedResults)
+            or nameof(RunspaceTabViewModel.GroupedResultsTreeSource))
+            ++_resultColumnJumpRevision;
         if (_resultColumnChooser is { } columns && !IsCurrentColumnChooser(columns))
         {
             CloseResultColumnChooser();

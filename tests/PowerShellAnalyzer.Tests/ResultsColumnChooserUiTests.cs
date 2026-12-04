@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -12,6 +14,143 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsColumnChooserUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(700)]
+    [InlineData(1180)]
+    public async Task JumpRevealsAndFocusesTheFarColumnOfTheSameCapturedRow(int width)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = width;
+        window.Height = 700;
+        var runspace = await PopulateAsync(shell);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var source = runspace.GroupedResultsTreeSource!;
+        var history = runspace.ResultHistory;
+        var execution = runspace.LatestExecutionRequestId;
+        var group = Assert.Single(source.Items);
+        source.Expand(new IndexPath(0));
+        var rowPath = new IndexPath(0, 1);
+        source.RowSelection!.SelectedIndex = rowPath;
+        var row = source.RowSelection.SelectedItem!;
+        var captured = row.Row!;
+        var rowIndex = source.Rows.ModelIndexToRowIndex(rowPath);
+        await UiTestHost.WaitForAsync(() => grid.TryGetCell(0, rowIndex) is { Bounds.Width: > 0 } &&
+            runspace.SelectedResultRow?.OutputIndex == captured.OutputIndex);
+        var origin = grid.TryGetCell(0, rowIndex)!;
+        Assert.True(origin.Focus());
+        var inspector = runspace.CurrentInspectorRawValue;
+        var scroll = Assert.IsType<ScrollViewer>(grid.Scroll);
+        var last = source.Columns.Count - 1;
+        var key = Assert.IsType<string>(source.Columns[last].Tag);
+        var label = Assert.IsType<string>(source.Columns[last].Header);
+        Assert.True(scroll.Offset.X < 1 && scroll.Extent.Width > scroll.Viewport.Width + 100);
+
+        var button = workspace.FindControl<Button>("ResultColumnChooserButton")!;
+        var flyout = Assert.IsType<Flyout>(button.Flyout);
+        Assert.True(flyout.Popup.ShouldUseOverlayLayer);
+        var filter = workspace.FindControl<TextBox>("ResultColumnChooserFilter")!;
+        var list = workspace.FindControl<ListBox>("ResultColumnChooserList")!;
+        var go = workspace.FindControl<Button>("ResultColumnChooserJump");
+        Assert.NotNull(go);
+        Press(window, Key.G, PhysicalKey.G, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => filter.IsFocused);
+        var popup = TopLevel.GetTopLevel(filter)!;
+        popup.KeyTextInput(label);
+        await UiTestHost.WaitForAsync(() => list.SelectedItem is ResultColumnChoice choice && choice.Key == key && go.IsEnabled);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"results-find-column-{width}.png", shell.ContentRoot)));
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && grid.TryGetCell(last, rowIndex) is { IsFocused: true });
+        var target = grid.TryGetCell(last, rowIndex)!;
+        var viewport = target.FindAncestorOfType<ScrollContentPresenter>()!;
+        var left = target.TranslatePoint(default, viewport)!.Value.X;
+        Assert.InRange(left, -1, viewport.Bounds.Width - target.Bounds.Width + 1);
+        Assert.True(scroll.Offset.X > 100);
+        Assert.Same(source, grid.Source);
+        Assert.Same(row, source.RowSelection.SelectedItem);
+        Assert.Same(inspector, runspace.CurrentInspectorRawValue);
+        Assert.Same(history, runspace.ResultHistory);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Assert.Equal(captured[key], await window.Clipboard!.TryGetTextAsync());
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, $"results-revealed-column-{width}.png", shell.ContentRoot)));
+
+        Press(window, Key.G, PhysicalKey.G, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => filter.IsFocused);
+        popup = TopLevel.GetTopLevel(filter)!;
+        popup.KeyTextInput("LatencyMs");
+        await UiTestHost.WaitForAsync(() => list.SelectedItem is ResultColumnChoice { Key: "LatencyMs" } && go.IsEnabled);
+        Press(popup, Key.Down, PhysicalKey.ArrowDown);
+        Press(popup, Key.Space, PhysicalKey.Space);
+        Assert.False(go.IsEnabled);
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        Assert.True(flyout.IsOpen);
+        Press(popup, Key.Escape, PhysicalKey.Escape);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && target.IsFocused);
+        Assert.Contains("LatencyMs", runspace.GetDisplayedGroupedResultColumns());
+    }
+
+    [AvaloniaTheory]
+    [InlineData("none")]
+    [InlineData("visibility")]
+    [InlineData("tab round trip")]
+    public async Task HeaderJumpDoesNotExpandAGroupOrFollowAReplacementProjection(string change)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = window.MinWidth;
+        var runspace = await PopulateAsync(shell);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        var source = runspace.GroupedResultsTreeSource!;
+        var group = Assert.Single(source.Items);
+        var selected = source.RowSelection!.SelectedItem;
+        var index = source.Columns.Count - 1;
+        var name = Assert.IsType<string>(source.Columns[index].Header);
+        await UiTestHost.WaitForAsync(() => grid.ColumnHeadersPresenter?.TryGetElement(0) is { Bounds.Width: > 0 });
+        Assert.True(grid.ColumnHeadersPresenter!.TryGetElement(0)!.Focus());
+        Press(window, Key.G, PhysicalKey.G, RawInputModifiers.Control);
+        var filter = workspace.FindControl<TextBox>("ResultColumnChooserFilter")!;
+        await UiTestHost.WaitForAsync(() => filter.IsFocused);
+        var popup = TopLevel.GetTopLevel(filter)!;
+        popup.KeyTextInput(name);
+        var go = workspace.FindControl<Button>("ResultColumnChooserJump")!;
+        await UiTestHost.WaitForAsync(() => go.IsEffectivelyEnabled);
+        if (change != "none")
+        {
+            var flyout = workspace.FindControl<Button>("ResultColumnChooserButton")!.Flyout!;
+            flyout.Closed += (_, _) =>
+            {
+                if (change == "tab round trip")
+                {
+                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Console;
+                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+                    return;
+                }
+                var shown = runspace.GetDisplayedGroupedResultColumns().Where(column => column != "LatencyMs")
+                    .ToHashSet(StringComparer.Ordinal);
+                Assert.True(shell.ViewModel.ApplyGroupedResultColumnVisibility(runspace, shown));
+            };
+        }
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        if (change != "none")
+        {
+            if (change == "visibility") await UiTestHost.WaitForAsync(() => !ReferenceEquals(grid.Source, source));
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(static () => { }, Avalonia.Threading.DispatcherPriority.Background);
+            Assert.NotEqual($"Showing column {name}.", shell.ViewModel.StatusText);
+            Assert.False(grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
+                .Any(header => header.IsFocused && Equals(header.Header, name)));
+        }
+        else
+        {
+            await UiTestHost.WaitForAsync(() => grid.ColumnHeadersPresenter?.TryGetElement(index) is { IsFocused: true });
+            Assert.Same(source, grid.Source);
+            Assert.Same(selected, source.RowSelection.SelectedItem);
+        }
+        Assert.False(group.IsGroupExpanded);
+    }
+
     [AvaloniaFact]
     public async Task FilterStagesChangesAndOneApplyRetainsTheExactGroupRowAndInspector()
     {
@@ -125,6 +264,7 @@ public sealed class ResultsColumnChooserUiTests
         var filter = workspace.FindControl<TextBox>("ResultColumnChooserFilter")!;
         var list = workspace.FindControl<ListBox>("ResultColumnChooserList")!;
         var apply = workspace.FindControl<Button>("ResultColumnChooserApply")!;
+        var go = workspace.FindControl<Button>("ResultColumnChooserJump")!;
         TreeDataGridColumnHeader? header = null;
         await UiTestHost.WaitForAsync(() => (header = grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>()
             .FirstOrDefault(item => Equals(item.Header, "Temperature") && item.Bounds.Width > 0)) is not null);
@@ -136,6 +276,13 @@ public sealed class ResultsColumnChooserUiTests
         Click(menu);
         await UiTestHost.WaitForAsync(() => filter.IsFocused);
         var popup = TopLevel.GetTopLevel(filter)!;
+        popup.KeyTextInput("StationOwner");
+        await UiTestHost.WaitForAsync(() => list.SelectedItem is ResultColumnChoice { Shown: false, Key: "StationOwner" });
+        Assert.False(go.IsEnabled);
+        Press(popup, Key.Enter, PhysicalKey.Enter);
+        Assert.True(grid.IsEffectivelyVisible);
+        Assert.True(filter.IsFocused);
+        filter.SelectAll();
         popup.KeyTextInput("Temperature");
         await UiTestHost.WaitForAsync(() => list.SelectedItem is ResultColumnChoice { Shown: true, CanToggle: false });
         Press(popup, Key.Down, PhysicalKey.ArrowDown);

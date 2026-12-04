@@ -628,7 +628,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.G && InspectorPropertiesView.TryHandleInspectorPathShortcut())
+        if (e.Key == Key.G && (InspectorPropertiesView.TryHandleInspectorPathShortcut() ||
+            RunspaceWorkspace.TryOpenResultsColumnJump()))
         {
             e.Handled = true;
             return;

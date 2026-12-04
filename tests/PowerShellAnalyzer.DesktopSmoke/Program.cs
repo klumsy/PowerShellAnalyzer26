@@ -146,7 +146,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--html-native" => "Native HTML preview",
                 "--html-fallback" => "Structured HTML preview without a web view",
                 "--large-results-x11" => "X11 Results and Provider tree keyboard navigation",
-                "--windows-workbench-keys" => "Win32 editor and Provider tree keyboard navigation",
+                "--windows-workbench-keys" => "Win32 editor, Provider and Results keyboard navigation",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
