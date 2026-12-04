@@ -32,6 +32,24 @@ public sealed record WorkspaceSessionTab(string Title, string? Path, int Caret, 
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkspaceTabFolds? Folds { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceTabEditorView? EditorView { get; init; }
+}
+
+public sealed record WorkspaceTabEditorView(string SourceHash, WorkspaceEditorPane? Primary, WorkspaceEditorPane? Secondary)
+{
+    public bool IsUsable() => SourceHash is { Length: 64 } && SourceHash.All(Uri.IsHexDigit) &&
+        (Primary is not null || Secondary is not null) && Primary?.IsUsable() != false && Secondary?.IsUsable() != false;
+}
+
+public sealed record WorkspaceEditorPane(int Caret, int Anchor, int Active, double HorizontalOffset, double VerticalOffset)
+{
+    public bool IsUsable() => IsOffset(Caret) && IsOffset(Anchor) && IsOffset(Active) &&
+        IsScroll(HorizontalOffset) && IsScroll(VerticalOffset);
+
+    private static bool IsOffset(int value) => value is >= 0 and <= WorkspaceSession.MaxDocumentCharacters;
+    private static bool IsScroll(double value) => value is >= 0 and <= 32_000_000;
 }
 
 public sealed record WorkspaceFoldAnchor(int Offset, ScriptFoldKind Kind);

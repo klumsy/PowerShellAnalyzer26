@@ -56,10 +56,12 @@ public sealed class DocumentEditorSplitView : Grid
     internal bool IsSyncingBuffer => _primary.IsSyncingBuffer;
     internal void ResetSecondaryOutline() => _secondary?.ResetOutline();
 
-    internal void StashPaneOutlines()
+    internal void StashPaneViewState()
     {
         _primary.StashOutlineViewState();
         _secondary?.StashOutlineViewState();
+        _primary.StashEditorViewState();
+        _secondary?.StashEditorViewState();
     }
 
     public EditorAppearance Appearance

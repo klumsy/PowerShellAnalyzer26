@@ -18,7 +18,8 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
         MaxDepth = 8,
-        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter(), new BookmarkStateConverter(), new FoldStateConverter() }
+        Converters = { new WorkbenchLayoutConverter(), new ExplorerStateConverter(), new BookmarkStateConverter(), new FoldStateConverter(),
+            new EditorViewStateConverter() }
     };
 
     public Task<IDisposable?> TryAcquireAsync(string profileRoot, CancellationToken cancellationToken) =>
@@ -249,6 +250,33 @@ public sealed class JsonWorkspaceSessionStore : IWorkspaceSessionStore
         public override void Write(Utf8JsonWriter writer, WorkspaceTabBookmarks value, JsonSerializerOptions options)
         {
             if (value.IsUsable()) JsonSerializer.Serialize(writer, value, BookmarkOptions);
+            else writer.WriteNullValue();
+        }
+    }
+
+    private sealed class EditorViewStateConverter : JsonConverter<WorkspaceTabEditorView>
+    {
+        private static readonly JsonSerializerOptions ViewOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        };
+
+        public override WorkspaceTabEditorView? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            try
+            {
+                return value.RootElement.Deserialize<WorkspaceTabEditorView>(ViewOptions) is { } editorView && editorView.IsUsable()
+                    ? editorView : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        public override void Write(Utf8JsonWriter writer, WorkspaceTabEditorView value, JsonSerializerOptions options)
+        {
+            if (value.IsUsable()) JsonSerializer.Serialize(writer, value, ViewOptions);
             else writer.WriteNullValue();
         }
     }

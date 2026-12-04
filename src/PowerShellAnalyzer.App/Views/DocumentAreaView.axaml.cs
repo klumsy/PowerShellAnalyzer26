@@ -377,10 +377,10 @@ public partial class DocumentAreaView : UserControl
     private DocumentEditorSplitView? GetEditorSplitHost() => this.GetVisualDescendants()
         .OfType<DocumentEditorSplitView>().FirstOrDefault(view => view.IsEffectivelyVisible);
 
-    internal void StashEditorOutlines()
+    internal void StashEditorViewState()
     {
         foreach (var split in this.GetVisualDescendants().OfType<DocumentEditorSplitView>())
-            split.StashPaneOutlines();
+            split.StashPaneViewState();
     }
 
     private void OnDocumentSplitClick(object? sender, RoutedEventArgs e) =>

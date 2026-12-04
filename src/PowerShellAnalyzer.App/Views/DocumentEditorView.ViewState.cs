@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -19,6 +20,16 @@ public partial class DocumentEditorView
         Editor.AddHandler(KeyDownEvent, (_, _) => CancelViewportRestore(), RoutingStrategies.Tunnel);
         Editor.AddHandler(PointerPressedEvent, (_, _) => CancelViewportRestore(), RoutingStrategies.Tunnel);
         Editor.AddHandler(PointerWheelChangedEvent, (_, _) => CancelViewportRestore(), RoutingStrategies.Tunnel);
+        Editor.TextArea.SelectionChanged += (_, _) => NotifyEditorViewChanged();
+        Editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => NotifyEditorViewChanged();
+    }
+
+    private void NotifyEditorViewChanged()
+    {
+        if (!_syncingFromViewModel && !_viewportRestorePending && SplitHost?.IsSyncingBuffer != true &&
+            _attachedDocument is not null && TopLevel.GetTopLevel(this)?.DataContext is MainWindowViewModel
+                { WorkspaceCrashRecoveryEnabled: true, IsRestoringWorkspaceSession: false } owner)
+            owner.NoteEditorViewportOrSelectionChanged();
     }
 
     internal void StashEditorViewState()

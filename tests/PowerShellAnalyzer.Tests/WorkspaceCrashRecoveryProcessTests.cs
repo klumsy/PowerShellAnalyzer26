@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Avalonia.Headless.XUnit;
+using AvaloniaEdit;
+using AvaloniaEdit.Editing;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
@@ -75,6 +77,10 @@ public sealed class WorkspaceCrashRecoveryProcessTests
             Assert.False(restored.IsPinned);
             Assert.Equal(Draft, restored.Text);
             Assert.Equal(8, restored.CaretOffset);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(reopened.Window, "Editor");
+            Assert.Equal(4, editor.SelectionLength);
+            Assert.Equal(12, editor.Document.GetOffset(editor.TextArea.Selection.StartPosition.Location));
+            Assert.Equal(8, editor.Document.GetOffset(editor.TextArea.Selection.EndPosition.Location));
             Assert.True(restored.IsDirty);
             Assert.Null(restored.SourcePath);
             Assert.Equal(source, restored.RecoveredFromPath);
@@ -117,6 +123,8 @@ public sealed class WorkspaceCrashRecoveryProcessTests
         vm.SelectedFileExplorerItem = Assert.Single(branch.Children);
         document.Text = Draft;
         document.CaretOffset = 8;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(shell.Window, "Editor");
+        editor.TextArea.Selection = Selection.Create(editor.TextArea, 12, 8);
         var store = shell.Host.Services.GetRequiredService<IWorkspaceSessionStore>();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
@@ -125,7 +133,8 @@ public sealed class WorkspaceCrashRecoveryProcessTests
         Assert.True(vm.TryMoveDocumentTab(document, notes, after: true));
         await WaitForCheckpointAsync(session => session.Tabs is [{ Title: NotesFile, IsPinned: false }, { IsPinned: false, Draft: Draft, Caret: 8 }]);
         Assert.True(vm.TryToggleDocumentPin(notes));
-        var committed = await WaitForCheckpointAsync(session => session.Tabs is [{ Title: NotesFile, IsPinned: true }, { IsPinned: false, Draft: Draft, Caret: 8 }]);
+        var committed = await WaitForCheckpointAsync(session => session.Tabs is [{ Title: NotesFile, IsPinned: true },
+            { IsPinned: false, Draft: Draft, Caret: 8, EditorView.Primary: { Caret: 8, Anchor: 12, Active: 8 } }]);
         // Simulate termination after the next write was prepared but before publication.
         using var unpublished = await store.PrepareAsync(root,
             committed with { Tabs = [committed.Tabs[1] with { Draft = "'not committed'" }], ActiveTab = 0 }, deadline.Token);

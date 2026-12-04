@@ -131,6 +131,28 @@ public sealed class WorkspaceSessionStoreTests
     }
 
     [Theory]
+    [InlineData("false")]
+    [InlineData("""{"caret":5,"anchor":-1,"active":5,"horizontalOffset":0,"verticalOffset":0}""")]
+    [InlineData("""{"caret":0,"anchor":0,"active":0,"horizontalOffset":"NaN","verticalOffset":0}""")]
+    [InlineData("""{"caret":0,"anchor":0,"active":0,"horizontalOffset":0,"verticalOffset":999999999}""")]
+    public async Task AnInvalidEditorViewDoesNotDiscardTheSavedDraft(string pane)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("psa-invalid-editor-view-");
+        try
+        {
+            var path = Path.Combine(root.CreateSubdirectory("Workspace").FullName, "session.json");
+            var hash = new string('A', 64);
+            await File.WriteAllTextAsync(path,
+                $$$"""{"version":1,"session":{"folder":null,"explorerVisible":true,"tabs":[{"title":"Draft.ps1","path":null,"caret":0,"draft":"kept","savedTextHash":null,"editorView":{"sourceHash":"{{{hash}}}","primary":{{{pane}}},"secondary":null}}],"activeTab":0}}""", token);
+            var tab = Assert.Single((await new JsonWorkspaceSessionStore().LoadAsync(root.FullName, token))!.Tabs);
+            Assert.Equal("kept", tab.Draft);
+            Assert.Null(tab.EditorView);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
     [InlineData("""{"sidebarWidth":999999,"inspectorWidth":240,"runspaceFraction":0.5,"inspectorVisible":true,"centerMode":0,"editorSplit":false,"primaryEditorFraction":0.5}""")]
     [InlineData("""{"sidebarWidth":"wrong type","unexpected":1}""")]
     [InlineData("""{"sidebarWidth":236,"inspectorWidth":240,"runspaceFraction":0.5,"inspectorVisible":true,"centerMode":99,"editorSplit":false,"primaryEditorFraction":0.5}""")]

@@ -239,7 +239,7 @@ public sealed partial class MainWindowViewModel
 
     private RecoveryState CaptureRecoveryState(DocumentTabViewModel? discard = null, bool removeTab = false)
     {
-        RefreshEditorOutlineViewState?.Invoke();
+        RefreshEditorViewState?.Invoke();
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         return new(folder, IsFileExplorerVisible, ReadWorkbenchLayout?.Invoke(), CaptureExplorerSession(folder),
             Documents.Where(document => !document.IsPreview && !(removeTab && ReferenceEquals(document, discard)))
@@ -249,7 +249,9 @@ public sealed partial class MainWindowViewModel
                     document.LastSavedText, document.RecoveredFromPath, ReferenceEquals(document, SelectedDocument), document.IsPinned,
                     document.DiskBaseline.Encoding, !ReferenceEquals(document, discard) ? document.BookmarkLines.ToArray() : [],
                     document.TextRevision, !ReferenceEquals(document, discard) ? document.PrimaryOutlineViewState : null,
-                    !ReferenceEquals(document, discard) ? document.SecondaryOutlineViewState : null)).ToArray());
+                    !ReferenceEquals(document, discard) ? document.SecondaryOutlineViewState : null,
+                    !ReferenceEquals(document, discard) ? document.PrimaryEditorViewState : null,
+                    !ReferenceEquals(document, discard) ? document.SecondaryEditorViewState : null)).ToArray());
     }
 
     private static WorkspaceSession BuildRecoverySession(RecoveryState captured, bool enabled)
@@ -292,7 +294,9 @@ public sealed partial class MainWindowViewModel
                 Encoding = tab.Encoding,
                 Bookmarks = draft == tab.Draft ? CaptureTabBookmarks(draft ?? tab.Baseline, tab.Bookmarks) : null,
                 Folds = draft == tab.Draft
-                    ? CaptureTabFolds(draft ?? tab.Baseline, tab.Revision, tab.PrimaryFolds, tab.SecondaryFolds, ref remainingFolds) : null
+                    ? CaptureTabFolds(draft ?? tab.Baseline, tab.Revision, tab.PrimaryFolds, tab.SecondaryFolds, ref remainingFolds) : null,
+                EditorView = draft == tab.Draft
+                    ? CaptureTabEditorView(draft ?? tab.Baseline, tab.Revision, tab.PrimaryView, tab.SecondaryView) : null
             }));
         }
         retained.Sort((left, right) => left.Tab.Index.CompareTo(right.Tab.Index));
@@ -315,7 +319,8 @@ public sealed partial class MainWindowViewModel
         RecoveryTab[] Tabs);
     private sealed record RecoveryTab(int Index, string Title, string? Path, int Caret, string? Draft, string Baseline,
         string? RecoveredFrom, bool Active, bool Pinned, WorkspaceTextEncoding? Encoding, int[] Bookmarks, long Revision,
-        DocumentOutlineViewState? PrimaryFolds, DocumentOutlineViewState? SecondaryFolds);
+        DocumentOutlineViewState? PrimaryFolds, DocumentOutlineViewState? SecondaryFolds,
+        EditorPaneViewState? PrimaryView, EditorPaneViewState? SecondaryView);
     private sealed class RecoveryPause(Action resume) : IDisposable
     {
         private Action? _resume = resume;

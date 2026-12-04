@@ -16,7 +16,7 @@ public sealed partial class MainWindowViewModel
     private bool _applyingWorkbenchLayout;
 
     internal Func<WorkbenchLayout>? ReadWorkbenchLayout { get; set; }
-    internal Action? RefreshEditorOutlineViewState { get; set; }
+    internal Action? RefreshEditorViewState { get; set; }
     internal event Action<WorkbenchLayout>? RestoreWorkbenchLayoutRequested;
 
     internal void NoteWorkbenchLayoutChange()
@@ -34,10 +34,11 @@ public sealed partial class MainWindowViewModel
     {
         if (!OwnsWorkspaceSession) return null;
 
-        RefreshEditorOutlineViewState?.Invoke();
+        RefreshEditorViewState?.Invoke();
         var tabs = Documents.Select(document => new TabWitness(document, document.TextRevision, document.SourcePathRevision,
             document.CaretOffset, document.IsDirty, document.IsPreview, document.IsPinned, document.DiskBaseline,
-            document.BookmarkLines.ToArray(), document.PrimaryOutlineViewState, document.SecondaryOutlineViewState)).ToArray();
+            document.BookmarkLines.ToArray(), document.PrimaryOutlineViewState, document.SecondaryOutlineViewState,
+            document.PrimaryEditorViewState, document.SecondaryEditorViewState)).ToArray();
         var selected = SelectedDocument;
         var folder = CanOpenWorkspaceQuickOpen ? WorkspaceFolderPath : null;
         var folderRevision = Volatile.Read(ref _workspaceOpenRequest);
@@ -66,7 +67,9 @@ public sealed partial class MainWindowViewModel
                 Encoding = tab.Baseline.Encoding,
                 Bookmarks = retained || !tab.Dirty ? CaptureTabBookmarks(document.Text, tab.Bookmarks) : null,
                 Folds = retained || !tab.Dirty
-                    ? CaptureTabFolds(document.Text, tab.TextRevision, tab.PrimaryFolds, tab.SecondaryFolds, ref remainingFolds) : null
+                    ? CaptureTabFolds(document.Text, tab.TextRevision, tab.PrimaryFolds, tab.SecondaryFolds, ref remainingFolds) : null,
+                EditorView = retained || !tab.Dirty
+                    ? CaptureTabEditorView(document.Text, tab.TextRevision, tab.PrimaryView, tab.SecondaryView) : null
             });
         }
         var checkpoint = await _workspaceSessionStore.PrepareAsync(_artifactRoot,
@@ -75,7 +78,7 @@ public sealed partial class MainWindowViewModel
 
         bool IsCurrent()
         {
-            RefreshEditorOutlineViewState?.Invoke();
+            RefreshEditorViewState?.Invoke();
             return !_isDisposing && ReferenceEquals(selected, SelectedDocument) && explorerVisible == IsFileExplorerVisible &&
                 explorerSelectionRevision == _fileExplorerSelectionRevision && explorerDisclosureRevision == _explorerSessionDisclosureRevision &&
                 crashRecovery == WorkspaceCrashRecoveryEnabled && layout == ReadWorkbenchLayout?.Invoke() &&
@@ -86,7 +89,8 @@ public sealed partial class MainWindowViewModel
                     tab.Document.CaretOffset == tab.Caret && ReferenceEquals(tab.Document.DiskBaseline, tab.Baseline) &&
                     tab.Bookmarks.SequenceEqual(tab.Document.BookmarkLines) &&
                     ReferenceEquals(tab.PrimaryFolds, tab.Document.PrimaryOutlineViewState) &&
-                    ReferenceEquals(tab.SecondaryFolds, tab.Document.SecondaryOutlineViewState));
+                    ReferenceEquals(tab.SecondaryFolds, tab.Document.SecondaryOutlineViewState) &&
+                    tab.PrimaryView == tab.Document.PrimaryEditorViewState && tab.SecondaryView == tab.Document.SecondaryEditorViewState);
         }
     }
 
@@ -178,6 +182,7 @@ public sealed partial class MainWindowViewModel
                     RestoreTabBookmarks(document, tab.Entry.Bookmarks);
                     RestoreTabFolds(document, tab.Entry.Folds);
                     RestoreCaret(document, tab.Entry.Caret);
+                    RestoreTabEditorView(document, tab.Entry.EditorView);
                     Documents.Insert(document.IsPinned ? Documents.TakeWhile(open => open.IsPinned).Count() : Documents.Count, document);
                     added++;
                     if (tab.IsActive) active = document;
@@ -283,7 +288,8 @@ public sealed partial class MainWindowViewModel
     private sealed record RestoredTab(WorkspaceSessionTab Entry, WorkspaceDocumentText? Disk, string? Path, bool IsActive);
     private sealed record TabWitness(DocumentTabViewModel Document, long TextRevision, long PathRevision, int Caret, bool Dirty,
         bool Preview, bool Pinned, DocumentDiskBaseline Baseline, int[] Bookmarks,
-        DocumentOutlineViewState? PrimaryFolds, DocumentOutlineViewState? SecondaryFolds);
+        DocumentOutlineViewState? PrimaryFolds, DocumentOutlineViewState? SecondaryFolds,
+        EditorPaneViewState? PrimaryView, EditorPaneViewState? SecondaryView);
 }
 
 internal sealed record PreparedWorkspaceClose(IWorkspaceSessionCheckpoint Checkpoint, Func<bool> IsCurrent) : IDisposable
