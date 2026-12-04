@@ -52,7 +52,9 @@ public sealed class ProviderRowActionsUiTests
         AssertUnchanged();
 
         Assert.True(aliasRow.TryGetCell(0)!.Focus(NavigationMethod.Tab));
-        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.False(aliasRow.ContextMenu?.IsOpen ?? false);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         menu = await OpenMenuAsync(tree);
         await window.Clipboard!.SetTextAsync("keyboard");
         var item = FindAction(menu, "Copy Path");

@@ -14,6 +14,40 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class DocumentTabStripUiTests
 {
     [AvaloniaFact]
+    public async Task KeyboardTabMenuWaitsForReleaseAndDoesNotFollowFocusToAnotherTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        var tabs = new TabStrip(window);
+        AddDocuments(vm, 1);
+        var active = vm.SelectedDocument!;
+        var other = vm.Documents.First();
+        await UiTestHost.WaitForAsync(() => tabs.Headers.Length == 2 && tabs.IsRevealed(active) &&
+            tabs.Header(other) is { IsEffectivelyVisible: true, Bounds.Width: > 0 });
+        var first = tabs.Header(active);
+        var second = tabs.Header(other);
+        Assert.True(first.Focus());
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.Null(first.ContextMenu);
+        Assert.True(second.Focus());
+        window.KeyRelease(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.Null(first.ContextMenu);
+        Assert.Null(second.ContextMenu);
+
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.Null(second.ContextMenu);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        await UiTestHost.WaitForAsync(() => second.ContextMenu is { IsOpen: true } menu &&
+            menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Pin Tab") && item.Bounds.Height > 0));
+        Assert.Null(first.ContextMenu);
+        var pin = second.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Pin Tab"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "document-tab-keyboard-menu.png", shell.ContentRoot)));
+        Click(TopLevel.GetTopLevel(pin)!, pin);
+        await UiTestHost.WaitForAsync(() => other.IsPinned);
+        Assert.False(active.IsPinned);
+    }
+
+    [AvaloniaFact]
     public async Task PartialTabsCannotExposeAnUnidentifiedCloseButton()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

@@ -270,6 +270,7 @@ public sealed class ResultsColumnChooserUiTests
             .FirstOrDefault(item => Equals(item.Header, "Temperature") && item.Bounds.Width > 0)) is not null);
         Assert.True(header!.Focus());
         Press(shell.Window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        shell.Window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         var menu = Assert.Single(grid.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Choose Columns..."));
         await UiTestHost.WaitForAsync(() => menu.Bounds.Height > 0);

@@ -13,16 +13,25 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
+    private Action? CaptureResultColumnKeyboardMenu(Control origin)
+    {
+        if (ResultsTreeGrid.ContextMenu?.IsOpen == true || _trackedRunspace is not { } runspace ||
+            !IsCurrentResultActionGrid(ResultsTreeGrid, runspace) || ResultsTreeGrid.Source is not { } source ||
+            GetGroupedHeader(origin) is not { ColumnIndex: >= 0 and var index } header || index >= source.Columns.Count)
+            return null;
+        var column = source.Columns[index];
+        var history = runspace.ResultHistory;
+        return () =>
+        {
+            if (IsCurrentResultActionGrid(ResultsTreeGrid, runspace) && ReferenceEquals(ResultsTreeGrid.Source, source) &&
+                ReferenceEquals(runspace.ResultHistory, history) && ReferenceEquals(GetGroupedHeader(origin), header) &&
+                header.ColumnIndex == index && index < source.Columns.Count && ReferenceEquals(source.Columns[index], column))
+                OpenGroupedResultColumnMenu(origin, fromPointer: false);
+        };
+    }
+
     private void OnResultColumnKeyDown(object? sender, KeyEventArgs e)
     {
-        if (ReferenceEquals(sender, ResultsTreeGrid) && IsGroupedColumnHeader(e.Source) &&
-            ((e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
-            (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None)))
-        {
-            e.Handled = OpenGroupedResultColumnMenu(e.Source, fromPointer: false);
-            return;
-        }
-
         if (ReferenceEquals(sender, ResultsTreeGrid) && e.KeyModifiers == (KeyModifiers.Alt | KeyModifiers.Shift) &&
             e.Key is Key.Left or Key.Right && _trackedRunspace is { } owner && _viewModel is { } vm &&
             GetGroupedColumnKey(e.Source) is { } column && IsActiveResultGrid(ResultsTreeGrid, owner))
@@ -68,9 +77,9 @@ public partial class RunspaceWorkspaceView
 
     private void OnResultColumnContextRequested(object? sender, ContextRequestedEventArgs e)
     {
-        if (IsGroupedColumnHeader(e.Source))
+        if (IsGroupedColumnHeader(e.Source) && e.TryGetPosition(ResultsTreeGrid, out _))
         {
-            e.Handled = OpenGroupedResultColumnMenu(e.Source, e.TryGetPosition(ResultsTreeGrid, out _));
+            e.Handled = OpenGroupedResultColumnMenu(e.Source, fromPointer: true);
         }
     }
 

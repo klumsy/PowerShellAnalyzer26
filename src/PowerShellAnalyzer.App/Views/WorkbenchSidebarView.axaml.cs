@@ -33,6 +33,7 @@ public partial class WorkbenchSidebarView : UserControl
         InitializeComponent();
         SidebarExplorerTree.AddHandler(KeyDownEvent, OnExplorerKeyDown, RoutingStrategies.Tunnel);
         SidebarExplorerTree.AddHandler(KeyUpEvent, OnExplorerKeyUp, RoutingStrategies.Tunnel);
+        KeyboardContextMenu.Attach(SidebarExplorerTree, CaptureExplorerKeyboardMenu);
         ConfigureExplorerSelection();
         ConfigureExplorerTypeNavigation();
         ConfigureExplorerDrag();
@@ -220,7 +221,7 @@ public partial class WorkbenchSidebarView : UserControl
             e.Handled = true;
             return;
         }
-        if (FindRow(e.Source) is not { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row ||
+        if (FindRow(e.Source) is not { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } ||
             DataContext is not MainWindowViewModel viewModel)
         {
             return;
@@ -244,17 +245,12 @@ public partial class WorkbenchSidebarView : UserControl
             e.Handled = true;
             await PasteClipboardForViewAsync(viewModel, item);
         }
-        // Shift can be released before F10-up, so use the modifiers on the press.
         else if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None } &&
             ReferenceEquals(SidebarExplorerTree.SelectedItem, item) && TopLevel.GetTopLevel(this) is Window renameOwner &&
             viewModel.CaptureExplorerRename(item) is { } rename)
         {
             e.Handled = true;
             await new ExplorerNewScriptWindow(item.FullPath, item.Name, rename).ShowDialog(renameOwner);
-        }
-        else if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift })
-        {
-            e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: false);
         }
         else if (e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers &&
             ReferenceEquals(SidebarExplorerTree.SelectedItem, item) && TopLevel.GetTopLevel(this) is MainWindow trashOwner &&
@@ -347,27 +343,33 @@ public partial class WorkbenchSidebarView : UserControl
         return null;
     }
 
-    private void OnExplorerKeyUp(object? sender, KeyEventArgs e)
+    private void OnExplorerKeyUp(object? sender, KeyEventArgs e) => _suppressExplorerTypeInput = false;
+
+    private Action? CaptureExplorerKeyboardMenu(Control origin)
     {
-        _suppressExplorerTypeInput = false;
-        if (e is { Key: Key.Apps, KeyModifiers: KeyModifiers.None } &&
-            FindRow(e.Source) is { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row &&
-            DataContext is MainWindowViewModel viewModel)
+        if (_explorerRowMenu?.IsOpen == true ||
+            FindRow(origin) is not { DataContext: FileExplorerItemViewModel { IsPlaceholder: false } item } row ||
+            DataContext is not MainWindowViewModel owner || owner.CaptureExplorerRow(item) is not { } target)
+            return null;
+        var selection = SidebarExplorerTree.SelectedItems.Cast<object>().ToArray();
+        return () =>
         {
-            e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: false);
-        }
+            if (ReferenceEquals(DataContext, owner) && ReferenceEquals(row.DataContext, item) && target.IsCurrent() &&
+                selection.SequenceEqual(SidebarExplorerTree.SelectedItems.Cast<object>(), ReferenceEqualityComparer.Instance))
+                OpenExplorerRowMenu(row, item, owner, fromPointer: false);
+        };
     }
 
     private void OnExplorerContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         var row = FindRow(e.Source);
-        if (row?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: false } item ||
+        if (row?.DataContext is not FileExplorerItemViewModel { IsPlaceholder: false } item || !e.TryGetPosition(row, out _) ||
             DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        e.Handled = OpenExplorerRowMenu(row, item, viewModel, e.TryGetPosition(row, out _));
+        e.Handled = OpenExplorerRowMenu(row, item, viewModel, fromPointer: true);
     }
 
     private bool OpenExplorerRowMenu(TreeViewItem row, FileExplorerItemViewModel item, MainWindowViewModel viewModel, bool fromPointer)

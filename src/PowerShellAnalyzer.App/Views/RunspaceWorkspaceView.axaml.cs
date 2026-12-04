@@ -59,6 +59,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureResultGroupFocus();
         ConfigureResultGroupDrag();
         ResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
+        KeyboardContextMenu.Attach(ResultsTreeGrid, CaptureResultColumnKeyboardMenu);
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);
         ProviderTreeGrid.DoubleTapped += OnProviderTreeDoubleTapped;

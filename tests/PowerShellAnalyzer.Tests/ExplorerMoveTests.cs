@@ -99,6 +99,7 @@ public sealed class ExplorerMoveTests
         vm.SelectedFileExplorerItem = source;
         Assert.True(row!.Focus());
         window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true } menu && menu.Items.OfType<MenuItem>()
             .Any(item => Equals(item.Header, "Move to Folder...") && item.Bounds.Width > 0));
         var action = Assert.Single(row.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Move to Folder..."));

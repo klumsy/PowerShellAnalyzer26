@@ -54,7 +54,9 @@ internal sealed partial class SmokeRun
         var pin = model.Documents.First(document => document.SourcePath != draftPath && document.SourcePath is not null);
         await WaitUntilAsync(() => viewport.GetVisualDescendants().OfType<TabItem>().Any(tab => ReferenceEquals(tab.DataContext, pin)));
         var pinHeader = viewport.GetVisualDescendants().OfType<TabItem>().Single(tab => ReferenceEquals(tab.DataContext, pin));
+        Require(pinHeader.Focus(), "Could not focus the pinned-tab target.");
         Press(pinHeader, Key.F10, PhysicalKey.F10, KeyModifiers.Shift);
+        pinHeader.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = Key.F10, PhysicalKey = PhysicalKey.F10 });
         await WaitUntilAsync(() => pinHeader.ContextMenu?.IsOpen == true);
         var pinAction = pinHeader.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Pin Tab"));
         pinAction.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));

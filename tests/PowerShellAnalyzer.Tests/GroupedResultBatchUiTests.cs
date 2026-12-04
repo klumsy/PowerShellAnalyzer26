@@ -19,6 +19,31 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class GroupedResultBatchUiTests
 {
+    [AvaloniaFact]
+    public async Task KeyboardMenuDoesNotFollowAChangedBatchBetweenPressAndRelease()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        var row = await LeafAsync(grid, 0);
+        Click(window, row.TryGetCell(0)!);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 1]));
+        var cell = row.TryGetCell(0)!;
+        Assert.True(cell.Focus());
+        var source = runspace.GroupedResultsTreeSource!;
+        Assert.True(owner.TryGetGroupedOutputPath(source, 1, out var selected));
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.Null(row.ContextMenu);
+        source.RowSelection!.Deselect(selected);
+        Assert.True(cell.IsFocused);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        Assert.Null(row.ContextMenu);
+
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true });
+        Assert.DoesNotContain(row.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, SharedProperties));
+    }
+
     private const string Fixture = """
         $shared = [pscustomobject]@{ Team = 'Harbor'; Station = 'Alder'; Signal = 10 }
         $shared

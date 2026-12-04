@@ -24,6 +24,17 @@ public partial class RunspaceWorkspaceView
         grid.AddHandler(PointerPressedEvent, OnProviderRowPointerPressed, RoutingStrategies.Tunnel);
         grid.AddHandler(PointerReleasedEvent, OnProviderRowPointerReleased, RoutingStrategies.Tunnel);
         grid.AddHandler(KeyDownEvent, OnProviderRowActionKeyDown, RoutingStrategies.Tunnel);
+        KeyboardContextMenu.Attach(grid, origin =>
+        {
+            if (_providerRowMenu?.IsOpen == true ||
+                FindProviderRowTarget(grid, origin, fromKeyboard: true) is not { } target || !IsCurrentProviderRow(target))
+                return null;
+            return () =>
+            {
+                if (IsCurrentProviderRow(target) && FindProviderRowTarget(grid, origin, fromKeyboard: true) == target)
+                    OpenProviderRowMenu(target, fromPointer: false);
+            };
+        });
     }
 
     private void OnProviderRowPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -63,21 +74,15 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
-        var menu = e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift ||
-                   e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None;
         var copy = e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
-        if ((!menu && !copy) || sender is not Control grid ||
+        if (!copy || sender is not Control grid ||
             FindProviderRowTarget(grid, e.Source as Control, fromKeyboard: true) is not { } target)
         {
             return;
         }
 
         e.Handled = true;
-        if (menu)
-        {
-            OpenProviderRowMenu(target, fromPointer: false);
-        }
-        else if (IsCurrentProviderRow(target) && ProviderDefaultCopyText(target) is { } text)
+        if (IsCurrentProviderRow(target) && ProviderDefaultCopyText(target) is { } text)
         {
             await CopyCapturedRowTextAsync(text);
         }

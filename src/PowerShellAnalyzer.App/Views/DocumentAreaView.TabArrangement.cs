@@ -22,6 +22,7 @@ public partial class DocumentAreaView
         AddHandler(PointerMovedEvent, OnDocumentTabDragMoved, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(PointerReleasedEvent, OnDocumentTabDragReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         DocumentTabs.AddHandler(KeyDownEvent, OnDocumentTabArrangementKeyDown, RoutingStrategies.Tunnel);
+        KeyboardContextMenu.Attach(DocumentTabs, CaptureDocumentTabKeyboardMenu);
         PointerCaptureLost += OnDocumentTabCaptureLost;
         DetachedFromVisualTree += (_, _) => EndDocumentTabDrag();
     }
@@ -58,17 +59,25 @@ public partial class DocumentAreaView
         }
     }
 
+    private Action? CaptureDocumentTabKeyboardMenu(Control origin)
+    {
+        if (FindDocumentHeader(origin) is not { DataContext: DocumentTabViewModel document } tab || tab.ContextMenu?.IsOpen == true ||
+            DataContext is not MainWindowViewModel { CanArrangeDocumentTabs: true } owner)
+            return null;
+        var version = owner.DocumentTabOrderVersion;
+        return () =>
+        {
+            if (ReferenceEquals(DataContext, owner) && owner.CanArrangeDocumentTabs && owner.DocumentTabOrderVersion == version &&
+                ReferenceEquals(FindDocumentHeader(origin), tab) && ReferenceEquals(tab.DataContext, document))
+                OpenDocumentTabMenu(tab, document, owner, fromPointer: false);
+        };
+    }
+
     private void OnDocumentTabArrangementKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Source is not Control origin || FindDocumentHeader(origin) is not TabItem { DataContext: DocumentTabViewModel document } tab ||
+        if (e.Source is not Control origin || FindDocumentHeader(origin) is not { DataContext: DocumentTabViewModel document } ||
             DataContext is not MainWindowViewModel { CanArrangeDocumentTabs: true } owner)
             return;
-        if (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift || e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None)
-        {
-            OpenDocumentTabMenu(tab, document, owner);
-            e.Handled = true;
-            return;
-        }
         if (e.Key is not (Key.PageUp or Key.PageDown) ||
             e.KeyModifiers != (KeyModifiers.Shift | KeyModifiers.Control) && e.KeyModifiers != (KeyModifiers.Shift | KeyModifiers.Meta))
             return;

@@ -96,6 +96,7 @@ public sealed class ResultsGroupColumnDragUiTests
         var headerForMenu = await ui.HeaderAsync("Score");
         Assert.True(headerForMenu.Focus());
         ui.Window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        ui.Window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => ui.Grid.ContextMenu?.IsOpen == true);
         var reset = Assert.Single(ui.Grid.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Reset Column Order"));
         await UiTestHost.WaitForAsync(() => reset.IsEffectivelyVisible && reset.Bounds.Width > 0);

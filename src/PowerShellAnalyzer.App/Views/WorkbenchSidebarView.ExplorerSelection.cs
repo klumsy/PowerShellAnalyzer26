@@ -111,9 +111,6 @@ public partial class WorkbenchSidebarView
             SidebarExplorerTree.SelectedItem = item;
             return e.Handled = true;
         }
-        if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift })
-            return e.Handled = OpenExplorerRowMenu(row, item, owner, fromPointer: false);
-
         if (e.Key == ExplorerTrashGesture.Key && e.KeyModifiers == ExplorerTrashGesture.KeyModifiers)
         {
             e.Handled = true;

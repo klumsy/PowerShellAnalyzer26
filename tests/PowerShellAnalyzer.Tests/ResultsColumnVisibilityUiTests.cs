@@ -41,6 +41,8 @@ public sealed class ResultsColumnVisibilityUiTests
         Click(header);
         await UiTestHost.WaitForAsync(() => header.IsKeyboardFocusWithin);
         window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.Null(grid.ContextMenu);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         var menu = grid.ContextMenu!;
         var score = menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Score");
@@ -93,6 +95,7 @@ public sealed class ResultsColumnVisibilityUiTests
         var typeHeader = await FindHeaderAsync("Output class");
         Assert.True(typeHeader.Focus());
         window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         var menu = grid.ContextMenu!;
         Assert.All(menu.Items.OfType<MenuItem>().Where(item => item.ToggleType == MenuItemToggleType.CheckBox),

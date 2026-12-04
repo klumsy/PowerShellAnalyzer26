@@ -76,6 +76,7 @@ public sealed class ResultsCsvExportUiTests
             .FirstOrDefault(candidate => Equals(candidate.Header, "Score") && candidate.IsEffectivelyVisible && candidate.Bounds.Width > 0)) is not null);
         Assert.True(header!.Focus());
         window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => grid.ContextMenu?.IsOpen == true);
         var menu = grid.ContextMenu!;
         var action = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Export Grouped Results as CSV..."));

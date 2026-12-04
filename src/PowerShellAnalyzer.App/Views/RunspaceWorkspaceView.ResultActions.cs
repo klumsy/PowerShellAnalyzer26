@@ -34,6 +34,29 @@ public partial class RunspaceWorkspaceView
         grid.ContextRequested += OnResultRowContextRequested;
         grid.GotFocus += OnResultGridGotFocus;
         grid.AddHandler(KeyDownEvent, OnResultRowKeyDown, RoutingStrategies.Tunnel);
+        KeyboardContextMenu.Attach(grid, origin =>
+        {
+            if (_resultRowMenu?.IsOpen == true || grid.ContextMenu?.IsOpen == true || _trackedRunspace is not { } runspace ||
+                !IsCurrentResultActionGrid(grid, runspace) || grid.Source is not { } source ||
+                FindResultActionRow(grid, origin, allowGridSelection: true) is not { } target)
+                return null;
+            var history = runspace.ResultHistory;
+            var model = target.Row.Model;
+            var batch = CaptureGroupedResultBatch(grid, target.Row);
+            return () =>
+            {
+                if (IsCurrentResultActionGrid(grid, runspace) && ReferenceEquals(source, grid.Source) &&
+                    ReferenceEquals(history, runspace.ResultHistory) &&
+                    FindResultActionRow(grid, origin, allowGridSelection: true) is { } current &&
+                    ReferenceEquals(current.Control, target.Control) && ReferenceEquals(current.Row.Model, model))
+                {
+                    var currentBatch = CaptureGroupedResultBatch(grid, current.Row);
+                    if (batch is null ? currentBatch is null : currentBatch is not null &&
+                        batch.Outputs.SequenceEqual(currentBatch.Outputs, ReferenceEqualityComparer.Instance))
+                        OpenResultRowMenu(grid, runspace, current, origin, fromPointer: false);
+                }
+            };
+        });
     }
 
     private void OnResultGridGotFocus(object? sender, FocusChangedEventArgs e)
@@ -67,11 +90,10 @@ public partial class RunspaceWorkspaceView
             return;
         }
 
-        var fromPointer = e.TryGetPosition(grid, out _);
-        if (FindResultActionRow(grid, e.Source, allowGridSelection: !fromPointer) is { } target)
+        if (e.TryGetPosition(grid, out _) && FindResultActionRow(grid, e.Source, allowGridSelection: false) is { } target)
         {
             e.Handled = true;
-            OpenResultRowMenu(grid, runspace, target, e.Source, fromPointer);
+            OpenResultRowMenu(grid, runspace, target, e.Source, fromPointer: true);
         }
     }
 
@@ -105,9 +127,7 @@ public partial class RunspaceWorkspaceView
         var drill = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
         var mark = e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None &&
             e.Source is not (Button or TextBox or TreeDataGridCell { IsEditing: true });
-        var menu = (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift) ||
-                   (e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None);
-        if ((!copy && !copyCell && !drill && !menu && !mark) || sender is not TreeDataGrid grid ||
+        if ((!copy && !copyCell && !drill && !mark) || sender is not TreeDataGrid grid ||
             _trackedRunspace is not { } runspace || !IsCurrentResultActionGrid(grid, runspace) ||
             FindResultActionRow(grid, e.Source, allowGridSelection: true) is not { } target)
         {
@@ -141,11 +161,6 @@ public partial class RunspaceWorkspaceView
             {
                 await CopyCapturedRowTextAsync(CapturedRowClipboardText.Format(target.Row.Model!, grid.Source!));
             }
-        }
-        else if (menu)
-        {
-            e.Handled = true;
-            OpenResultRowMenu(grid, runspace, target, e.Source, fromPointer: false);
         }
         else if (GetResultRowDrillAction(grid, runspace, target.Row) is { } action)
         {

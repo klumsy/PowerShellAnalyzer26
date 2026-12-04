@@ -135,19 +135,20 @@ public partial class DocumentAreaView : UserControl
     private void OnDocumentContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         var tab = e.Source as TabItem ?? (e.Source as Control)?.FindAncestorOfType<TabItem>();
-        if (tab?.DataContext is not DocumentTabViewModel document || DataContext is not MainWindowViewModel viewModel)
+        if (tab?.DataContext is not DocumentTabViewModel document || !e.TryGetPosition(tab, out _) ||
+            DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
         e.Handled = true;
-        OpenDocumentTabMenu(tab, document, viewModel);
+        OpenDocumentTabMenu(tab, document, viewModel, fromPointer: true);
     }
 
-    private void OpenDocumentTabMenu(TabItem tab, DocumentTabViewModel document, MainWindowViewModel viewModel)
+    private void OpenDocumentTabMenu(TabItem tab, DocumentTabViewModel document, MainWindowViewModel viewModel, bool fromPointer)
     {
         if (tab.ContextMenu?.IsOpen == true || !viewModel.Documents.Contains(document)) return;
-        var menu = new ContextMenu();
+        var menu = new ContextMenu { Placement = fromPointer ? PlacementMode.Pointer : PlacementMode.BottomEdgeAlignedLeft };
         if (document.IsPreview)
         {
             var keep = new MenuItem { Header = "Keep Open" };

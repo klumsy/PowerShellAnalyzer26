@@ -72,7 +72,9 @@ public sealed partial class ResultsExplorerRowActionsUiTests
         Click(window, state.TryGetCell(0)!);
         var nested = hierarchySource.RowSelection!.SelectedItem;
         Assert.Same(state.Model, nested);
-        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.False(state.ContextMenu?.IsOpen ?? false);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
         await UiTestHost.WaitForAsync(() => state.ContextMenu?.IsOpen == true);
         var menu = state.ContextMenu!;
         if (width == 960)

@@ -166,7 +166,9 @@ public sealed partial class ExplorerWorkspaceUiTests
         async Task<ContextMenu> OpenMenuAsync(Key key, PhysicalKey physicalKey, RawInputModifiers modifiers)
         {
             Assert.True(row.Focus(NavigationMethod.Directional));
-            Press(window, key, physicalKey, modifiers);
+            window.KeyPress(key, modifiers, physicalKey, null);
+            Assert.False(row.ContextMenu?.IsOpen ?? false);
+            window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
             await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true } menu &&
                 FindAction(menu, "Copy Relative Path").Bounds.Width > 0);
             return row.ContextMenu!;
