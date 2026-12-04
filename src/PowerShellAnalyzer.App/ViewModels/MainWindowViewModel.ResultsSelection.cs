@@ -514,6 +514,7 @@ public sealed partial class MainWindowViewModel
 
     private void ClearResultPresentation(RunspaceTabViewModel runspace)
     {
+        runspace.InspectorStoredUndo = null;
         CancelRichOutputTimer(runspace);
         RetireResultHistory(runspace);
         runspace.ResultHistory = new CancellationTokenSource();

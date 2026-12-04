@@ -1648,6 +1648,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public bool HasDeferredInspectionNotice => InspectionStatus == DeferredInspectionStatus;
     public bool HasDeferredInspectorReads => CurrentInspectorSnapshot?.HasDeferredReads == true;
     internal ObjectInspectionSnapshot? InspectorSessionSnapshot { get; set; }
+    internal (InspectorTargetViewModel Target, InspectorStoredEdit Edit)? InspectorStoredUndo { get; set; }
 
     public ObjectInspectionSnapshot? CurrentInspectorSnapshot
     {

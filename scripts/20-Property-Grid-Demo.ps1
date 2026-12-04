@@ -112,3 +112,11 @@ $harborRelay
 }
 $harborRelay
 #endregion
+
+#region @9 Edit and undo a direct stored property
+# Select North Quay in Results Explorer. In Properties, edit Timeout to 25.
+# Right-click Timeout (or Shift+F10), choose Undo Last Edit, and watch the
+# result return to 5. The other output keeps its own value the whole time.
+[pscustomobject]@{ Station = 'North Quay'; Timeout = 5; State = 'Ready' }
+[pscustomobject]@{ Station = 'South Pier'; Timeout = 10; State = 'Standby' }
+#endregion

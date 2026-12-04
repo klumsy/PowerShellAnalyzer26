@@ -436,6 +436,13 @@ public interface IPowerShellSession : IAsyncDisposable
 
     void DiscardInspectorCollectionEdit(InspectorCollectionEditDraft draft) { }
 
+    Task<InspectorStoredEdit?> SetCapturedInspectorNoteAsync(object target, ObjectInspectionSnapshot snapshot,
+        string propertyName, object? value, CancellationToken cancellationToken = default) =>
+        Task.FromException<InspectorStoredEdit?>(new InvalidOperationException("This session cannot verify stored property edits."));
+
+    Task UndoCapturedInspectorNoteAsync(InspectorStoredEdit edit, CancellationToken cancellationToken = default) =>
+        Task.FromException(new InvalidOperationException("This session cannot undo stored property edits."));
+
     Task SetInspectablePropertyAsync(object target, string propertyName, object? value,
         CancellationToken cancellationToken = default, DebugStopInfo? debuggerStop = null, int debuggerFrame = 0);
 }

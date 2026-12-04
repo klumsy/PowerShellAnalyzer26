@@ -160,6 +160,30 @@ public partial class InspectorToolView
         }
         if (isSheet && item is PropertyEntryViewModel property && snapshot is { IsPreview: false, TypeName.Length: > 0 })
         {
+            if (owner.FindInspectorStoredUndo(runspace, property) is { } storedEdit)
+            {
+                var undo = new MenuItem { Header = "Undo Last Edit", StaysOpenOnClick = true };
+                undo.Click += async (_, _) =>
+                {
+                    var current = menu.IsOpen && IsCurrentInspectorRowAction(action);
+                    menu.Close();
+                    if (!current || !IsCurrentInspectorRowCapture(action) ||
+                        !await owner.UndoInspectorStoredEditAsync(runspace, property, storedEdit)) return;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        var focused = topLevel.FocusManager?.GetFocusedElement();
+                        if (ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) &&
+                            ReferenceEquals(runspace.InspectedTarget, target) && runspace.SelectedInspectorEntry is { } restored &&
+                            restored.CapturedPath == property.CapturedPath &&
+                            (focused is null or TopLevel || ReferenceEquals(focused, origin) || InspectorPropertySheetList.IsKeyboardFocusWithin))
+                        {
+                            InspectorPropertySheetList.ScrollIntoView(restored);
+                            InspectorPropertySheetList.ContainerFromItem(restored)?.Focus(NavigationMethod.Tab);
+                        }
+                    }, DispatcherPriority.Loaded);
+                };
+                menu.Items.Add(undo);
+            }
             var pinned = property.IsPinned;
             var pin = new MenuItem { Header = pinned ? "Unpin Property" : "Pin Property", StaysOpenOnClick = true };
             pin.Click += (_, _) => ApplyInspectorRowPin(action, property, pinned);

@@ -13,11 +13,95 @@ using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class InspectorEditUiTests
 {
+    [AvaloniaFact]
+    public async Task StaleStoredNoteEditDoesNotOverwriteTheLiveValue()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        runspace.CommandText = "[pscustomobject]@{ Timeout = 5 }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.InspectionRequest is null &&
+            runspace.SelectedInspectorEntry is { DisplayValue: "5", IsEditable: true });
+        var entry = runspace.SelectedInspectorEntry!;
+        var bag = Assert.IsType<PSObject>(runspace.CurrentInspectorRawValue);
+        Assert.True(entry.BeginEdit());
+        entry.EditableText = "25";
+        bag.Properties["Timeout"].Value = 13;
+
+        Assert.False(await entry.CommitEditAsync());
+        Assert.Equal(13, bag.Properties["Timeout"].Value);
+        Assert.Contains("changed", entry.ErrorText, StringComparison.OrdinalIgnoreCase);
+        Assert.True(entry.IsEditing);
+    }
+
+    [AvaloniaFact]
+    public async Task UndoLastStoredEditRestoresOnlyItsRowAndKeepsTheReplUntouched()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        window.SetInspectorPaneWidth(260);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            $global:psaEditGetterCalls = 0
+            Update-TypeData -TypeName PSA.StoredEdit -DefaultDisplayPropertySet Station,Timeout
+            $relay = [pscustomobject]@{ PSTypeName = 'PSA.StoredEdit'; Station = 'North Quay'; Timeout = 5 }
+            $relay | Add-Member ScriptProperty Probe { $global:psaEditGetterCalls++; 7 }
+            $relay
+            [pscustomobject]@{ Station = 'South Pier'; Timeout = 5 }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.InspectionRequest is null &&
+            runspace.InspectorEntries.Any(entry => entry is { Name: "Timeout", DisplayValue: "5" }) &&
+            runspace.VisibleResultRows.Count == 2);
+        runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        var target = Assert.IsType<PSObject>(runspace.CurrentInspectorRawValue);
+        var other = Assert.IsType<PSObject>(runspace.ResultRows[1]);
+        var command = runspace.LatestExecutionRequestId;
+        runspace.CommandText = "Untouched command draft";
+
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window, "InspectorPropertiesView");
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        await ClickAsync(window, FindRow(list, "Timeout")!);
+        var entry = runspace.SelectedInspectorEntry!;
+        Assert.True(entry.BeginEdit());
+        entry.EditableText = "25";
+        Assert.True(await entry.CommitEditAsync());
+        await UiTestHost.WaitForAsync(() => runspace.SelectedInspectorEntry is { Name: "Timeout", DisplayValue: "25" } &&
+            runspace.VisibleResultRows.Any(row => row.OutputIndex == 0 && row.Cells.Values.Contains("25")));
+        Assert.Equal(25, target.Properties["Timeout"].Value);
+        Assert.Equal(5, other.Properties["Timeout"].Value);
+
+        var edited = FindRow(list, "Timeout")!;
+        Assert.True(edited.Focus());
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        await UiTestHost.WaitForAsync(() => edited.ContextMenu is { IsOpen: true });
+        var menu = edited.ContextMenu!;
+        var undo = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Undo Last Edit"));
+        var popup = TopLevel.GetTopLevel(menu)!;
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(popup, "inspector-undo-stored-edit.png", shell.ContentRoot)));
+        await ClickAsync(popup, undo);
+        await UiTestHost.WaitForAsync(() => !menu.IsOpen && runspace.InspectionStatus == "Restored Timeout." &&
+            runspace.SelectedInspectorEntry is { Name: "Timeout", DisplayValue: "5" } &&
+            !runspace.VisibleResultRows.Any(row => row.Cells.Values.Contains("25")));
+
+        Assert.Equal(5, target.Properties["Timeout"].Value);
+        Assert.Equal(5, other.Properties["Timeout"].Value);
+        Assert.Equal(0, Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace.SessionStateProxy.GetVariable("psaEditGetterCalls"));
+        Assert.Equal(command, runspace.LatestExecutionRequestId);
+        Assert.Equal("Untouched command draft", runspace.CommandText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-restored-stored-edit.png", shell.ContentRoot)));
+    }
+
     [AvaloniaFact]
     public async Task TextEditValidatesCommitsOnceAndPreservesExplicitFocusBehavior()
     {

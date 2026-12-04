@@ -154,6 +154,7 @@ public sealed partial class PowerShellSession
 
     private ObjectInspectionSnapshot RememberInspectionOwner(ObjectInspectionSnapshot snapshot, InspectionOwner owner)
     {
+        if (owner.Stop is null) CaptureStoredInspectorEdits(owner.Target, snapshot);
         if (snapshot.SummaryEntries.Any(static entry => entry.CanReadLive))
         {
             _inspectorSnapshotOwners.AddOrUpdate(snapshot, owner);

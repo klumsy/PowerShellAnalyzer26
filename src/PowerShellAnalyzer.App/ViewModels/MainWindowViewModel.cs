@@ -2626,6 +2626,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         var stop = runspace.CurrentDebuggerStop;
         var frame = GetSelectedDebuggerFrameIndex(runspace);
+        var sessionSnapshot = runspace.InspectorSessionSnapshot;
         var allowEditing = runspace.CurrentInspectorSnapshot is { IsPreview: false } && CanInspectTargetLive(runspace, target);
         var collectionPaths = runspace.CurrentInspectorSnapshot?.Tree.SelectMany(root => root.Children)
             .Where(node => node.HasCapturedCollectionItems).Select(node => node.CapturedPath).ToHashSet();
@@ -2651,7 +2652,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             if (isEditable)
             {
                 var propertyName = property.Name;
-                commit = (value, cancellationToken) =>
+                commit = async (value, cancellationToken) =>
                 {
                     if (!IsCurrentEntry())
                     {
@@ -2662,7 +2663,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                     {
                         runspace.InvalidateDebuggerCommandContext();
                     }
-                    return runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken, stop, frame);
+                    if (stop is null && property.IsDirectNote)
+                    {
+                        if (sessionSnapshot is null || !ReferenceEquals(runspace.InspectorSessionSnapshot, sessionSnapshot))
+                            throw new InvalidOperationException("The selected property capture has changed.");
+                        var storedEdit = await runspace.Session.SetCapturedInspectorNoteAsync(rawValue, sessionSnapshot,
+                            propertyName, value, cancellationToken);
+                        if (storedEdit is not null && IsCurrentEntry())
+                            runspace.InspectorStoredUndo = runspace.InspectorEvaluatesDeferred ? null : (target, storedEdit);
+                    }
+                    else
+                    {
+                        await runspace.Session.SetInspectablePropertyAsync(rawValue, propertyName, value, cancellationToken, stop, frame);
+                        if (stop is null && IsCurrentEntry()) runspace.InspectorStoredUndo = null;
+                    }
                 };
                 refresh = cancellationToken =>
                 {
