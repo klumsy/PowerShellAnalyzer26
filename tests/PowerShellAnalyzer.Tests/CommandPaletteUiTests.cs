@@ -223,6 +223,49 @@ public sealed class CommandPaletteUiTests
         Press(palette, Key.Escape, PhysicalKey.Escape);
     }
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RenameSymbolUsesTheCapturedEditorCaret(bool movedCaret)
+    {
+        using var files = WorkspaceModuleRenameTests.Files.Create();
+        var token = TestContext.Current.CancellationToken;
+        var source = await files.WriteAsync("Survey.ps1", "function Get-PsaReading {}\nfunction Get-PsaOther {}\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        await owner.OpenFolderAsync(files.Root, token);
+        await owner.OpenDocumentFromPathAsync(source.Path!, token);
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        Assert.True(editor.TextArea.Focus());
+        editor.CaretOffset = source.Text.IndexOf("Get-PsaReading", StringComparison.Ordinal) + 2;
+
+        var palette = await OpenAsync(window, RawInputModifiers.Control);
+        palette.KeyTextInput("rename symbol");
+        var model = Assert.IsType<CommandPaletteViewModel>(palette.DataContext);
+        Assert.Equal("Rename Symbol...", model.Selected?.Title);
+        Assert.True(model.CanRun);
+        if (movedCaret) editor.CaretOffset = source.Text.IndexOf("Get-PsaOther", StringComparison.Ordinal) + 2;
+        Press(palette, Key.Enter, PhysicalKey.Enter);
+        if (movedCaret)
+        {
+            await UiTestHost.WaitForAsync(() => !model.CanRun);
+            Assert.True(palette.IsVisible);
+            Assert.Empty(window.OwnedWindows.OfType<WorkspaceReplaceWindow>());
+            Press(palette, Key.Escape, PhysicalKey.Escape);
+        }
+        else
+        {
+            await UiTestHost.WaitForAsync(() => !palette.IsVisible &&
+                window.OwnedWindows.OfType<WorkspaceReplaceWindow>().Any(dialog => dialog.IsVisible));
+            var review = Assert.Single(window.OwnedWindows.OfType<WorkspaceReplaceWindow>());
+            Assert.Equal("Rename Symbol", review.Title);
+            Assert.True(review.FindControl<TextBox>("RenameSymbolInput")!.IsFocused);
+            review.Close();
+        }
+        Assert.Equal(source.Text, owner.SelectedDocument!.Text);
+        Assert.False(owner.HasWorkspaceReplacementUndo);
+    }
+
     private static Task<CommandPaletteWindow> OpenAsync(Window window, RawInputModifiers primary)
     {
         Press(window, Key.P, PhysicalKey.P, primary | RawInputModifiers.Shift);

@@ -21,5 +21,11 @@
              Link="Fixtures/RelayHelper/Relay.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/RelayHelperDemo/**/*"
              Link="Fixtures/RelayHelper/RelayHelperDemo/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/TypeReferencesDemo/**/*"
+             Link="Fixtures/TypeReferences/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/ModuleRenameDemo/**/*"
+             Link="Fixtures/ModuleRename/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/Station-Monitor.code-snippets"
+             Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

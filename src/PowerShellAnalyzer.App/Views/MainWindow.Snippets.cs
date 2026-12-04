@@ -29,7 +29,7 @@ public partial class MainWindow
         _snippetLibraryWindow = dialog;
         try
         {
-            var chosen = await dialog.ShowDialog<SnippetDefinition?>(this);
+            var chosen = await ShowKeyboardDialogAsync<SnippetDefinition?>(dialog);
             if (chosen is null || !IsVisible || !ReferenceEquals(DataContext, model)) return;
             if (target is not null && Equals(target, DocumentArea.GetSnippetEditorTarget()))
                 DocumentArea.InsertSnippetIntoActiveEditor(chosen);

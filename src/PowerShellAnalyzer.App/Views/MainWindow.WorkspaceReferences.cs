@@ -49,7 +49,7 @@ public partial class MainWindow
         var focusOrigin = FocusManager?.GetFocusedElement();
         var window = new WorkspaceReferencesWindow { Search = lookup };
         _workspaceReferencesWindow = window;
-        var jump = await window.ShowDialog<WorkspaceReferencesWindow.ReferenceJump?>(this);
+        var jump = await ShowKeyboardDialogAsync<WorkspaceReferencesWindow.ReferenceJump?>(window);
         if (!ReferenceEquals(_workspaceReferencesWindow, window))
             return;
         _workspaceReferencesWindow = null;
@@ -63,6 +63,22 @@ public partial class MainWindow
                      GetTopLevel(control) != this || !control.Focus())
                 DocumentArea.FocusActiveEditor();
         }, DispatcherPriority.Loaded);
+    }
+
+    private Task<TResult> ShowKeyboardDialogAsync<TResult>(Window dialog)
+    {
+        var result = dialog.ShowDialog<TResult>(this);
+        if (dialog.TryGetPlatformHandle() is { HandleDescriptor: "XID" })
+        {
+            // X11 can map the dialog without taking focus from the owner. Give the
+            // window manager one chance to finish mapping, then retry only in this app.
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (IsVisible && IsActive && dialog.IsVisible && !dialog.IsActive && OwnedWindows.Contains(dialog))
+                    dialog.Activate();
+            }, TimeSpan.FromMilliseconds(80));
+        }
+        return result;
     }
 
     private void CloseWorkspaceReferences()

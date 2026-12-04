@@ -61,7 +61,7 @@ public partial class MainWindow
         _workspaceReplacement = dialog;
         try
         {
-            if (await dialog.ShowDialog<bool>(this) && IsVisible && ReferenceEquals(DataContext, workspace))
+            if (await ShowKeyboardDialogAsync<bool>(dialog) && IsVisible && ReferenceEquals(DataContext, workspace))
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (IsVisible && ReferenceEquals(DataContext, workspace)) DocumentArea.FocusActiveEditor();

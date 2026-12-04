@@ -71,6 +71,7 @@ internal sealed partial class SmokeRun
             Key.C => 0x2e,
             Key.F => 0x21,
             Key.G => 0x22,
+            Key.P => 0x19,
             Key.End => 0xe04f,
             Key.Home => 0xe047,
             Key.OemMinus => 0x0c,

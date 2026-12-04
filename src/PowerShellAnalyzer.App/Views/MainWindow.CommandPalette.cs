@@ -40,7 +40,7 @@ public partial class MainWindow
             Height = Math.Min(392, Math.Max(290, ClientSize.Height - 40))
         };
         _commandPaletteWindow = window;
-        var chosen = await window.ShowDialog<PaletteAction?>(this);
+        var chosen = await ShowKeyboardDialogAsync<PaletteAction?>(window);
         if (!ReferenceEquals(_commandPaletteWindow, window)) return;
 
         _commandPaletteWindow = null;
@@ -78,6 +78,7 @@ public partial class MainWindow
         var actions = new List<PaletteAction>();
         var lineEditor = DocumentArea.GetActiveEditorView();
         var lineSelection = lineEditor?.LineSelection;
+        var renameCaret = DocumentArea.GetActiveEditorHelpSource()?.CaretOffset;
         Add(NewFileMenuItem, "File", "untitled script");
         Add(OpenFileMenuItem, "File", "pick script browse");
         Add(OpenFolderMenuItem, "Workspace", "open project directory");
@@ -103,6 +104,12 @@ public partial class MainWindow
         Add(BookmarksMenuItem, "Search", "marked lines go to source");
         Add(WorkspaceProblemsMenuItem, "Search", "diagnostics lint analyzer");
         Add(FindReferencesMenuItem, "Search", "usages callers");
+        Add(RenameWorkspaceSymbolMenuItem, "Search", "refactor function module export", () =>
+            renameCaret.HasValue && DocumentArea.GetActiveEditorHelpSource()?.CaretOffset == renameCaret &&
+            owner.SelectedDocument?.IsPowerShellScript == true && owner.CanOpenWorkspaceQuickOpen &&
+            owner.SelectedRunspace is { IsBusy: false, IsDebuggerStopped: false }, requiresUnchangedDraft: true);
+        Add(UndoWorkspaceReplaceMenuItem, "Search", "undo rename refactor replace workspace",
+            () => owner.HasWorkspaceReplacementUndo, requiresUnchangedDraft: true);
         Add(FindConsoleOutputMenuItem, "Search", "console transcript output");
         Add(FormatDocumentMenuItem, "Edit", "beautify indent");
         Add(SnippetLibraryMenuItem, "Edit", "templates import snippets");

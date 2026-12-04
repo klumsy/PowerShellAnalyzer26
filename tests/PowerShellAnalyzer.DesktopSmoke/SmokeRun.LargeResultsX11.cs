@@ -19,6 +19,8 @@ internal sealed partial class SmokeRun
         await WaitUntilAsync(() => window.IsActive && !runspace.IsStartingProfile && !runspace.IsBusy);
         _report["Input"] = "X11 XTEST keyboard through xdotool; automation peers for pipeline and grid setup only";
         var keys = new X11WorkbenchInput(window);
+        await VerifyNativeSourceToolsAsync(window, owner, runspace, "x11", X11WorkbenchInput.WaitForInputAsync,
+            X11WorkbenchInput.SendAsync, X11WorkbenchInput.TypeAsync);
         await VerifyNativeWorkbenchMenusAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
         await VerifyLargeResultsPagingAsync(window, owner, runspace, SubmitAsync, keys);
 
@@ -42,11 +44,11 @@ internal sealed partial class SmokeRun
         }
     }
 
-    private sealed class X11WorkbenchInput(MainWindow window)
+    private sealed class X11WorkbenchInput(Window window)
     {
-        private readonly string _windowId = window.TryGetPlatformHandle()!.Handle.ToInt64().ToString(CultureInfo.InvariantCulture);
+        internal Task SendAsync(Key key, KeyModifiers modifiers) => SendAsync(window, key, modifiers);
 
-        internal async Task SendAsync(Key key, KeyModifiers modifiers)
+        internal static async Task SendAsync(Window target, Key key, KeyModifiers modifiers)
         {
             var keys = (key, modifiers) switch
             {
@@ -65,15 +67,52 @@ internal sealed partial class SmokeRun
                 (Key.Tab, KeyModifiers.Control) => "ctrl+Tab",
                 (Key.F10, KeyModifiers.Shift) => "shift+F10",
                 (Key.F12, KeyModifiers.Alt) => "alt+F12",
+                (Key.F12, KeyModifiers.Shift) => "shift+F12",
                 (Key.F4, KeyModifiers.Alt) => "alt+F4",
                 (Key.G, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+g",
+                (Key.P, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+p",
                 (Key.OemMinus, KeyModifiers.Control) => "ctrl+minus",
                 _ => throw new ArgumentOutOfRangeException(nameof(key))
             };
-            var focus = await RunAsync("getwindowfocus");
-            Require(window.IsActive && focus.Trim() == _windowId, $"X11 focus left the test window before {keys}.");
-            Console.WriteLine($"X11 {_windowId}: {keys}");
+            var id = await RequireFocusAsync(target, keys);
+            Console.WriteLine($"X11 {id}: {keys}");
             await RunAsync("key", "--clearmodifiers", keys);
+        }
+
+        internal static async Task TypeAsync(Window target, string value)
+        {
+            await RequireFocusAsync(target, "typing into a test window");
+            await RunAsync("type", "--clearmodifiers", "--delay", "2", "--", value);
+        }
+
+        private static async Task<string> RequireFocusAsync(Window target, string action)
+        {
+            var id = Xid(target);
+            var focus = (await RunAsync("getwindowfocus")).Trim();
+            Require(target.IsVisible && focus == id,
+                $"X11 target '{target.Title}' ({id}) is not ready before {action}: visible={target.IsVisible}, focus={focus}.");
+            return id;
+        }
+
+        internal static async Task WaitForInputAsync(Window target)
+        {
+            var id = Xid(target);
+            var timer = Stopwatch.StartNew();
+            string focus;
+            do
+            {
+                focus = (await RunAsync("getwindowfocus")).Trim();
+                if (target.IsVisible && focus == id) return;
+                await Task.Delay(50);
+            } while (timer.Elapsed < TimeSpan.FromSeconds(5));
+            throw new TimeoutException($"X11 focus remained on {focus}, not '{target.Title}' ({id}); Avalonia active={target.IsActive}.");
+        }
+
+        private static string Xid(Window target)
+        {
+            var handle = target.TryGetPlatformHandle();
+            Require(handle is { HandleDescriptor: "XID" }, $"'{target.Title}' does not have an X11 window.");
+            return handle!.Handle.ToInt64().ToString(CultureInfo.InvariantCulture);
         }
 
         private static async Task<string> RunAsync(params string[] arguments)

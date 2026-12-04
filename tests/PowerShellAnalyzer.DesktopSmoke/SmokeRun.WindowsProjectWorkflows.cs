@@ -22,6 +22,7 @@ internal sealed partial class SmokeRun
         await WaitUntilAsync(() => !runspace.IsBusy && !runspace.IsStartingProfile && runspace.ProviderItems.Count > 0);
         _report["Input"] = "Win32 SendInput scan codes and Unicode text; automation peers for fixture setup";
         _report["RenderScaling"] = window.RenderScaling;
+        await VerifyNativeSourceToolsAsync(window, owner, runspace, "win32", WaitForWindowsInputAsync, SendToAsync, TypeAsync);
         await VerifyNativeWorkbenchMenusAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyNativeAssignedSurveyAndInspectorAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyWindowsSignalSurveyAsync(window, owner, runspace);
@@ -31,9 +32,20 @@ internal sealed partial class SmokeRun
         await VerifyNativeWorkspaceRestartAsync("win32");
 
         Task SubmitAsync(string script, int count) => SubmitWindowsFixtureAsync(window, runspace, script, count);
-        Task SendAsync(Key key, KeyModifiers modifiers)
+        static Task WaitForWindowsInputAsync(Window target) => WaitUntilAsync(() => target.IsActive &&
+            target.TryGetPlatformHandle() is { HandleDescriptor: "HWND", Handle: var handle } &&
+            NativeWindowsKeyboard.IsForeground(handle, Environment.ProcessId),
+            () => $"The OS did not give keyboard focus to '{target.Title}'.");
+        Task SendAsync(Key key, KeyModifiers modifiers) => SendToAsync(window, key, modifiers);
+        static Task SendToAsync(Window target, Key key, KeyModifiers modifiers)
         {
-            SendWindowsKey(window, key, modifiers);
+            SendWindowsKey(target, key, modifiers);
+            return Task.CompletedTask;
+        }
+
+        static Task TypeAsync(Window target, string text)
+        {
+            NativeWindowsKeyboard.TypeText(ForegroundWindowsHandle(target), Environment.ProcessId, text);
             return Task.CompletedTask;
         }
     }
