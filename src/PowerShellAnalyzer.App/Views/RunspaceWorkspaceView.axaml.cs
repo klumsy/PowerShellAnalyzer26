@@ -52,7 +52,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ConfigureResultFilter();
         ConfigureChartInspection();
         ConfigureHierarchyViewportHeadings();
-        AddHandler(KeyDownEvent, OnResultsPagingKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnTreePagingKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTraceFilterKeyDown, RoutingStrategies.Tunnel);
         ResultsTreeGrid.ContextRequested += OnResultColumnContextRequested;
         ConfigureResultSortHeaders();
@@ -61,6 +61,7 @@ public partial class RunspaceWorkspaceView : UserControl
         ResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         HierarchicalResultsTreeGrid.AddHandler(KeyDownEvent, OnResultColumnKeyDown, RoutingStrategies.Tunnel);
         ConfigureProviderRowActions(ProviderTreeGrid);
+        ProviderTreeGrid.DoubleTapped += OnProviderTreeDoubleTapped;
         ConfigureProviderRowActions(ProviderChildGrid);
         ConfigureProviderChildFilter();
         ProviderChildGrid.SelectionChanged += OnProviderChildSelectionChanged;

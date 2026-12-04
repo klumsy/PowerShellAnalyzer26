@@ -18,10 +18,11 @@ internal sealed partial class SmokeRun
         window.Activate();
         await WaitUntilAsync(() => window.IsActive && !runspace.IsStartingProfile && !runspace.IsBusy);
         _report["Input"] = "X11 XTEST keyboard through xdotool; automation peers for pipeline and grid setup only";
-        var keys = new X11ResultsInput(window);
+        var keys = new X11WorkbenchInput(window);
         await VerifyLargeResultsPagingAsync(window, owner, runspace, SubmitAsync, keys);
 
         await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
+        await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, keys);
 
         async Task SubmitAsync(string script, int expectedRows)
         {
@@ -36,7 +37,7 @@ internal sealed partial class SmokeRun
         }
     }
 
-    private sealed class X11ResultsInput(MainWindow window)
+    private sealed class X11WorkbenchInput(MainWindow window)
     {
         private readonly string _windowId = window.TryGetPlatformHandle()!.Handle.ToInt64().ToString(CultureInfo.InvariantCulture);
 
@@ -45,8 +46,11 @@ internal sealed partial class SmokeRun
             var keys = (key, modifiers) switch
             {
                 (Key.PageDown, KeyModifiers.None) => "Next",
+                (Key.Enter, KeyModifiers.None) => "Return",
                 (Key.Right, KeyModifiers.None) => "Right",
                 (Key.End, KeyModifiers.Control) => "ctrl+End",
+                (Key.Home, KeyModifiers.Control) => "ctrl+Home",
+                (Key.C, KeyModifiers.Control) => "ctrl+c",
                 (Key.C, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+c",
                 _ => throw new ArgumentOutOfRangeException(nameof(key))
             };

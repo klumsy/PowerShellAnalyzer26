@@ -12,9 +12,9 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
-    private int _resultsPagingRevealRevision;
+    private int _treePagingRevealRevision;
 
-    private void OnResultsPagingKeyDown(object? sender, KeyEventArgs e)
+    private void OnTreePagingKeyDown(object? sender, KeyEventArgs e)
     {
         var page = e is { KeyModifiers: KeyModifiers.None, Key: Key.PageUp or Key.PageDown };
         var endpoint = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.Home or Key.End;
@@ -22,8 +22,10 @@ public partial class RunspaceWorkspaceView
             _trackedRunspace is not { } runspace || TopLevel.GetTopLevel(this)?.FocusManager is not { } focus ||
             !ReferenceEquals(focus.GetFocusedElement(), origin)) return;
 
-        var grid = runspace.ShowGroupedResults ? ResultsTreeGrid : HierarchicalResultsTreeGrid;
-        if (!IsCurrentResultActionGrid(grid, runspace) || grid.Source is not { } source ||
+        var provider = runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ProviderExplorer;
+        var grid = provider ? ProviderTreeGrid : runspace.ShowGroupedResults ? ResultsTreeGrid : HierarchicalResultsTreeGrid;
+        var history = provider ? null : runspace.ResultHistory;
+        if (!OwnsGrid() || grid.Source is not { } source ||
             grid.Rows is not { Count: > 0 } rows || grid.RowsPresenter is not { } presenter ||
             grid.RowSelection is not { } selection) return;
 
@@ -34,9 +36,10 @@ public partial class RunspaceWorkspaceView
         TreeDataGridRow? originRow = null;
         if (!ReferenceEquals(origin, grid))
         {
-            if (origin is not (TreeDataGridCell { IsEditing: false } or TreeDataGridRow) ||
-                FindResultActionRow(grid, origin, allowGridSelection: false) is not { } focused) return;
-            originRow = focused.Control;
+            if (origin is not (TreeDataGridCell { IsEditing: false } or TreeDataGridRow)) return;
+            originRow = provider ? FindProviderRowTarget(grid, origin, fromKeyboard: true)?.Anchor as TreeDataGridRow :
+                FindResultActionRow(grid, origin, allowGridSelection: false)?.Control;
+            if (originRow is null) return;
             start = originRow.RowIndex;
             if (origin is TreeDataGridCell cell) column = cell.ColumnIndex;
         }
@@ -61,12 +64,11 @@ public partial class RunspaceWorkspaceView
         }
 
         e.Handled = true;
-        var reveal = ++_resultsPagingRevealRevision;
+        var reveal = ++_treePagingRevealRevision;
         while ((uint)destination < (uint)rows.Count && !IsSelectable(rows[destination])) destination += step;
         if ((uint)destination >= (uint)rows.Count || destination == start ||
             rows[destination] is not IModelIndexableRow { Model: { } model, ModelIndexPath: var path } target) return;
 
-        var history = runspace.ResultHistory;
         var selectionChanged = false;
         void ObserveSelection(object? _, EventArgs __) => selectionChanged = true;
         selection.SelectionChanged += ObserveSelection;
@@ -90,9 +92,8 @@ public partial class RunspaceWorkspaceView
                     // Correct only the vertical reveal, and only while the landing still owns focus and scroll.
                     Dispatcher.UIThread.Post(() =>
                     {
-                        if (reveal != _resultsPagingRevealRevision || scroll.Offset != offset ||
-                            !ReferenceEquals(focus.GetFocusedElement(), landing) || !ReferenceEquals(runspace.ResultHistory, history) ||
-                            history.IsCancellationRequested || !IsCurrentResultActionGrid(grid, runspace) ||
+                        if (reveal != _treePagingRevealRevision || scroll.Offset != offset ||
+                            !ReferenceEquals(focus.GetFocusedElement(), landing) || !OwnsGrid() ||
                             !ReferenceEquals(grid.Scroll, scroll) || !ReferenceEquals(grid.Source, source) ||
                             !ReferenceEquals(grid.Rows, rows) || !ReferenceEquals(grid.RowSelection, selection) ||
                             selection.SelectedIndex != path || !ReferenceEquals(selection.SelectedItem, model) ||
@@ -107,8 +108,15 @@ public partial class RunspaceWorkspaceView
         }
         finally { selection.SelectionChanged -= ObserveSelection; }
 
-        bool IsCurrent() => !selectionChanged && ReferenceEquals(runspace.ResultHistory, history) && !history.IsCancellationRequested &&
-            IsCurrentResultActionGrid(grid, runspace) && ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
+        bool OwnsGrid() => provider
+            ? ReferenceEquals(_trackedRunspace, runspace) && ReferenceEquals(_viewModel?.SelectedRunspace, runspace) &&
+                runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ProviderExplorer && grid.IsEffectivelyVisible &&
+                _trackedProviderSource is { } providerSource && ReferenceEquals(runspace.ProviderTreeSource, providerSource) &&
+                ReferenceEquals(grid.Source, providerSource)
+            : ReferenceEquals(runspace.ResultHistory, history) && history is { IsCancellationRequested: false } &&
+                IsCurrentResultActionGrid(grid, runspace);
+
+        bool IsCurrent() => !selectionChanged && OwnsGrid() && ReferenceEquals(grid.Source, source) && ReferenceEquals(grid.Rows, rows) &&
             ReferenceEquals(grid.RowsPresenter, presenter) && ReferenceEquals(grid.RowSelection, selection) &&
             selection.SelectedIndex == previous && ReferenceEquals(selection.SelectedItem, previousModel) &&
             destination < rows.Count && ReferenceEquals(rows[destination], target);
@@ -116,7 +124,8 @@ public partial class RunspaceWorkspaceView
         bool IsLanding(TreeDataGridRow row) => row.IsEffectivelyVisible && row.RowIndex == destination &&
             ReferenceEquals(row.Rows, rows) && ReferenceEquals(row.Model, model);
 
-        static bool IsSelectable(IRow row) => row.Model is not (null or HierarchicalResultNodeViewModel { IsPlaceholder: true });
+        static bool IsSelectable(IRow row) => row.Model is not (null or HierarchicalResultNodeViewModel { IsPlaceholder: true }
+            or ProviderItemViewModel { IsPlaceholder: true });
         static bool CanFocus(Control? control) => control is { Focusable: true, IsEffectivelyEnabled: true, IsEffectivelyVisible: true };
     }
 }

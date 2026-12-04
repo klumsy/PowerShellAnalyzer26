@@ -14,7 +14,7 @@ namespace PowerShellAnalyzer.DesktopSmoke;
 internal sealed partial class SmokeRun
 {
     private async Task VerifyLargeResultsPagingAsync(MainWindow window, MainWindowViewModel owner,
-        RunspaceTabViewModel runspace, Func<string, int, Task> submit, X11ResultsInput? x11 = null)
+        RunspaceTabViewModel runspace, Func<string, int, Task> submit, X11WorkbenchInput? x11 = null)
     {
         Stage("Page through thousands of captured rows without losing the Properties target");
         owner.SelectedRunspace = runspace;
@@ -114,7 +114,7 @@ internal sealed partial class SmokeRun
     }
 
     private async Task VerifyShortHierarchyResultsAsync(MainWindow window, RunspaceTabViewModel runspace,
-        Func<string, int, Task> submit, X11ResultsInput? x11 = null)
+        Func<string, int, Task> submit, X11WorkbenchInput? x11 = null)
     {
         Stage("Reveal the final hierarchy row in the short, horizontally overflowing viewport");
         window.Height = window.MinHeight;

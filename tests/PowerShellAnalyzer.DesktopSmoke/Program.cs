@@ -139,7 +139,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--compact-workbench" => "Compact Explorer, Results and Properties workbench",
                 "--html-native" => "Native HTML preview",
                 "--html-fallback" => "Structured HTML preview without a web view",
-                "--large-results-x11" => "X11 grouped Results keyboard and Properties handoff",
+                "--large-results-x11" => "X11 Results and Provider tree keyboard navigation",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");

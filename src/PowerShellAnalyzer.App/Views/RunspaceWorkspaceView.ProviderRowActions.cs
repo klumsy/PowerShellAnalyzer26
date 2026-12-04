@@ -55,6 +55,14 @@ public partial class RunspaceWorkspaceView
 
     private async void OnProviderRowActionKeyDown(object? sender, KeyEventArgs e)
     {
+        if (ReferenceEquals(sender, ProviderTreeGrid) && e is { Key: Key.Enter, KeyModifiers: KeyModifiers.None, Source: Control origin } &&
+            TryActivateProviderTreeRow(origin, fromKeyboard: true) is { } activation)
+        {
+            e.Handled = true;
+            await activation;
+            return;
+        }
+
         var menu = e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift ||
                    e.Key == Key.Apps && e.KeyModifiers == KeyModifiers.None;
         var copy = e.Key == Key.C && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
@@ -73,6 +81,45 @@ public partial class RunspaceWorkspaceView
         {
             await CopyCapturedRowTextAsync(text);
         }
+    }
+
+    private async void OnProviderTreeDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        // The expander owns clicks on the chevron.
+        if (e.Source is Control origin && origin.FindAncestorOfType<Button>(includeSelf: true) is null &&
+            TryActivateProviderTreeRow(origin, fromKeyboard: false) is { } activation)
+        {
+            e.Handled = true;
+            await activation;
+        }
+    }
+
+    private Task? TryActivateProviderTreeRow(Control origin, bool fromKeyboard)
+    {
+        if (_viewModel is not { } owner ||
+            FindProviderRowTarget(ProviderTreeGrid, origin, fromKeyboard) is not { TreePath: { } path } target ||
+            !IsCurrentProviderRow(target) || target.Source.RowSelection is not { } selection ||
+            !target.Item.IsContainer && !target.Item.CanOpenInEditor) return null;
+
+        if (!ReferenceEquals(target.Item, selection.SelectedItem))
+        {
+            if (ProviderTreeGrid.QueryCancelSelection() || !IsCurrentProviderRow(target)) return null;
+            selection.SelectedIndex = path;
+        }
+        if (!IsCurrentProviderRow(target) || !ReferenceEquals(target.Runspace.SelectedProvider, target.Item)) return null;
+
+        if (target.Item.IsContainer)
+        {
+            if (target.Item.HasChildren)
+            {
+                if (target.Item.IsExpanded) target.Source.Collapse(path);
+                else target.Source.Expand(path);
+            }
+            return Task.CompletedTask;
+        }
+
+        return target.Runspace.SelectedProviderChild is null && owner.OpenSelectedProviderItemCommand.CanExecute(null)
+            ? owner.OpenSelectedProviderItemCommand.ExecuteAsync(null) : null;
     }
 
     private ProviderRowTarget? FindProviderRowTarget(Control grid, Control? origin, bool fromKeyboard)

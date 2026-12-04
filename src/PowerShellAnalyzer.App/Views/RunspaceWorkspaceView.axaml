@@ -1412,7 +1412,7 @@
             <TreeDataGrid Grid.Row="1" x:Name="ProviderTreeGrid"
                           Classes="compact-grid explorer-grid"
                           AutomationProperties.Name="Provider tree"
-                          AutomationProperties.HelpText="Right-click or press Shift+F10 to copy a path or set a container as the runspace location."
+                          AutomationProperties.HelpText="Page Up and Page Down move by a page. Ctrl/Cmd+Home and End jump to the first and last visible items. Enter expands a folder or opens a file. Shift+F10 opens row actions."
                           Source="{Binding SelectedRunspace.ProviderTreeSource}"
                           ScrollViewer.BringIntoViewOnFocusChange="False"
                           CanUserSortColumns="False"
