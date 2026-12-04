@@ -607,7 +607,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         }
 
         if (e.Key == Key.F3 && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
-            (RunspaceWorkspace.TryNavigateConsoleFind(e.KeyModifiers == KeyModifiers.None) ||
+            (RunspaceWorkspace.TryNavigateHelpFind(e.KeyModifiers == KeyModifiers.None) ||
+             RunspaceWorkspace.TryNavigateConsoleFind(e.KeyModifiers == KeyModifiers.None) ||
              DocumentArea.NavigateFindInActiveEditor(e.KeyModifiers == KeyModifiers.None)))
         {
             e.Handled = true;
@@ -621,7 +622,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         if (e.Key == Key.F && (InspectorPropertiesView.TryHandleFilterShortcut() ||
             InspectorDebuggerView.TryFocusDebuggerLocalFilter() || InspectorDebuggerView.TryFocusWatchFilter() ||
             RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind() ||
-            RunspaceWorkspace.TryFocusProviderChildFilter() || RunspaceWorkspace.TryFocusConsoleFind()))
+            RunspaceWorkspace.TryFocusProviderChildFilter() || RunspaceWorkspace.TryFocusHelpFind() ||
+            RunspaceWorkspace.TryFocusConsoleFind()))
         {
             e.Handled = true;
             return;
@@ -654,13 +656,17 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         e.Handled = true;
     }
 
-    private void OnFindNextInEditorClick(object? sender, RoutedEventArgs e) =>
-        DocumentArea.NavigateFindInActiveEditor(forward: true);
+    private void OnFindNextInEditorClick(object? sender, RoutedEventArgs e)
+    {
+        if (!RunspaceWorkspace.TryNavigateHelpFind(forward: true)) DocumentArea.NavigateFindInActiveEditor(forward: true);
+    }
 
     private void OnFindConsoleOutputClick(object? sender, RoutedEventArgs e) => RunspaceWorkspace.OpenConsoleFind();
 
-    private void OnFindPreviousInEditorClick(object? sender, RoutedEventArgs e) =>
-        DocumentArea.NavigateFindInActiveEditor(forward: false);
+    private void OnFindPreviousInEditorClick(object? sender, RoutedEventArgs e)
+    {
+        if (!RunspaceWorkspace.TryNavigateHelpFind(forward: false)) DocumentArea.NavigateFindInActiveEditor(forward: false);
+    }
 
     private bool HandleTranscriptShortcut(MainWindowViewModel viewModel, Key key, bool shiftPressed)
     {
@@ -944,7 +950,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnFindMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        DocumentArea.ShowFindInActiveEditor();
+        if (!RunspaceWorkspace.TryFocusHelpFind()) DocumentArea.ShowFindInActiveEditor();
     }
 
     private void OnReplaceMenuItemClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

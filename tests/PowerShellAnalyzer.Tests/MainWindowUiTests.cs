@@ -493,8 +493,7 @@ public sealed class MainWindowUiTests
             string.Equals(box.PlaceholderText?.ToString(), "Command or topic, e.g. Get-Process or about_Profiles", StringComparison.Ordinal)));
         Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
             string.Equals(button.Content?.ToString(), "Load Help", StringComparison.Ordinal)));
-        Assert.NotNull(runspaceWorkspace.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
-            string.Equals(button.Content?.ToString(), "Open Web Help", StringComparison.Ordinal)));
+        Assert.NotNull(runspaceWorkspace.FindControl<Button>("HelpOnlineButton"));
 
         var textBlocks = runspaceWorkspace.GetVisualDescendants().OfType<TextBlock>().Select(static block => block.Text).ToArray();
         Assert.DoesNotContain("App Help", textBlocks);

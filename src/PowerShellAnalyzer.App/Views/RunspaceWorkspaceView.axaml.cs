@@ -276,7 +276,10 @@ public partial class RunspaceWorkspaceView : UserControl
             if (_trackedRunspace?.SelectedWorkspaceTab == RunspaceWorkspaceTab.Help)
                 ResetHelpArticleScroll(force: true);
             else
+            {
                 HelpSectionsButton.Flyout?.Hide();
+                CloseHelpFind(restoreFocus: false);
+            }
         }
         UpdateResultsFindContext(e.PropertyName);
         if (e.PropertyName is nameof(RunspaceTabViewModel.SelectedWorkspaceTab) or nameof(RunspaceTabViewModel.ShowHierarchicalResults)

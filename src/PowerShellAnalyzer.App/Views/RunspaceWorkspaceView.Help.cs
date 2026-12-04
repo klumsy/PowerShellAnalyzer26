@@ -14,6 +14,7 @@ public partial class RunspaceWorkspaceView
 {
     private void ConfigureHelpKeyboard()
     {
+        ConfigureHelpFind();
         HelpQueryBox.AddHandler(KeyDownEvent, OnHelpQueryKeyDown, RoutingStrategies.Tunnel);
         HelpTopicsFilterBox.AddHandler(KeyDownEvent, OnHelpTopicsKeyDown, RoutingStrategies.Tunnel);
         HelpTopicsList.AddHandler(KeyDownEvent, OnHelpTopicsKeyDown, RoutingStrategies.Tunnel);
@@ -21,8 +22,9 @@ public partial class RunspaceWorkspaceView
         HelpArticleScrollViewer.ScrollChanged += OnHelpArticleScrolled;
         HelpArticleScrollViewer.PropertyChanged += (_, e) =>
         {
-            if (e.Property == IsVisibleProperty && HelpArticleScrollViewer.IsVisible)
-                ResetHelpArticleScroll(force: true);
+            if (e.Property != IsVisibleProperty) return;
+            if (HelpArticleScrollViewer.IsVisible) ResetHelpArticleScroll(force: true);
+            else CloseHelpFind(restoreFocus: false);
         };
     }
 
@@ -35,6 +37,8 @@ public partial class RunspaceWorkspaceView
         HelpToolbar.RowSpacing = compact ? 4 : 0;
         HelpSectionsLabel.IsVisible = !compact;
         HelpSectionsIcon.IsVisible = compact;
+        HelpOnlineLabel.IsVisible = HelpRefreshLabel.IsVisible = !compact;
+        HelpOnlineIcon.IsVisible = HelpRefreshIcon.IsVisible = compact;
         foreach (var box in new[] { HelpQueryBox, HelpTopicsFilterBox })
         {
             Grid.SetColumn(box, compact ? 0 : 4);
@@ -108,6 +112,7 @@ public partial class RunspaceWorkspaceView
         var runspace = _trackedRunspace;
         var article = runspace?.HelpContent;
         if (!force && ReferenceEquals(_renderedHelpArticle, article)) return;
+        CloseHelpFind(restoreFocus: false);
         _renderedHelpArticle = article;
         var revision = ++_helpScrollRevision;
         _restoringHelpScroll = true;
@@ -137,6 +142,7 @@ public partial class RunspaceWorkspaceView
 
     private void OnHelpArticleScrolled(object? sender, ScrollChangedEventArgs e)
     {
+        UpdateHelpFindViewport(resized: e.ViewportDelta != default);
         if (!_restoringHelpScroll && e.OffsetDelta.Y != 0 && e.ExtentDelta == default && e.ViewportDelta == default &&
             GetDisplayedHelpArticle() is { } displayed && ReferenceEquals(_renderedHelpArticle, displayed.Article))
             displayed.Runspace.HelpBrowser.RememberArticleOffset(displayed.Article, HelpArticleScrollViewer.Offset.Y);

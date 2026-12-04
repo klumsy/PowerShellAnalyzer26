@@ -1609,8 +1609,8 @@
           </Grid>
         </TabItem>
 
-        <TabItem Header="Help">
-          <DockPanel Margin="6">
+        <TabItem x:Name="HelpTab" Header="Help">
+          <DockPanel x:Name="HelpSurface" Margin="6">
             <Grid x:Name="HelpToolbar" DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
                   RowDefinitions="Auto,Auto" ColumnSpacing="4" Margin="0,0,0,6">
               <Button x:Name="HelpBackButton" Classes="workbench compact" Command="{Binding HelpBackCommand}"
@@ -1626,16 +1626,25 @@
               <Button x:Name="HelpTopicsButton" Grid.Column="2" Classes="workbench compact" Content="Topics"
                       Command="{Binding ToggleHelpTopicsCommand}" CommandParameter="toggle"
                       ToolTip.Tip="Browse or close the PowerShell topic list" Click="OnHelpTopicsClick"/>
-              <Button x:Name="HelpSectionsButton" Grid.Column="3" Classes="workbench compact"
-                      IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"
-                      IsEnabled="{Binding SelectedRunspace.HasHelpTopic}"
-                      ToolTip.Tip="Jump to a section of this article" AutomationProperties.Name="Jump to help section">
-                <Grid>
-                  <TextBlock x:Name="HelpSectionsLabel" Text="Sections"/>
-                  <PathIcon x:Name="HelpSectionsIcon" IsVisible="False" Width="13" Height="12"
-                            Data="M0,0 L12,0 L12,2 L0,2 Z M0,5 L12,5 L12,7 L0,7 Z M0,10 L9,10 L9,12 L0,12 Z"/>
-                </Grid>
-              </Button>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4"
+                          IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}">
+                <Button x:Name="HelpSectionsButton" Classes="workbench compact"
+                        IsEnabled="{Binding SelectedRunspace.HasHelpTopic}"
+                        ToolTip.Tip="Jump to a section of this article" AutomationProperties.Name="Jump to help section">
+                  <Grid>
+                    <TextBlock x:Name="HelpSectionsLabel" Text="Sections"/>
+                    <PathIcon x:Name="HelpSectionsIcon" IsVisible="False" Width="13" Height="12"
+                              Data="M0,0 L12,0 L12,2 L0,2 Z M0,5 L12,5 L12,7 L0,7 Z M0,10 L9,10 L9,12 L0,12 Z"/>
+                  </Grid>
+                </Button>
+                <Button x:Name="HelpFindButton" Classes="workbench compact" Click="OnHelpFindClick"
+                        IsEnabled="{Binding SelectedRunspace.HasHelpTopic}"
+                        ToolTip.Tip="Find in this help article (Ctrl/Cmd+F)"
+                        AutomationProperties.Name="Find in help article">
+                  <PathIcon Width="13" Height="13"
+                            Data="M5,0 A5,5 0 1 0 5,10 A5,5 0 1 0 5,0 Z M5,2 A3,3 0 1 1 5,8 A3,3 0 1 1 5,2 Z M8,9 L9,8 L13,12 L12,13 Z"/>
+                </Button>
+              </StackPanel>
               <TextBox x:Name="HelpQueryBox" Grid.Column="4" Classes="workbench-input"
                        IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"
                        Text="{Binding SelectedRunspace.HelpQuery}"
@@ -1645,15 +1654,55 @@
                        Text="{Binding SelectedRunspace.HelpBrowser.Filter}" PlaceholderText="Filter by name, kind, or module"/>
               <Button x:Name="HelpLoadButton" Grid.Column="5" Classes="workbench compact" Content="Load Help" Command="{Binding LoadHelpCommand}"
                       IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"/>
-              <Button Grid.Column="6" Classes="workbench compact" Content="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"
-                      IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"/>
+              <Button x:Name="HelpOnlineButton" Grid.Column="6" Classes="workbench compact" Command="{Binding OpenHelpOnlineCommand}"
+                      IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}"
+                      ToolTip.Tip="Open Web Help" AutomationProperties.Name="Open Web Help">
+                <Grid>
+                  <TextBlock x:Name="HelpOnlineLabel" Text="Open Web Help"/>
+                  <PathIcon x:Name="HelpOnlineIcon" IsVisible="False" Width="13" Height="13"
+                            Data="M1,3 H5 V5 H3 V11 H9 V9 H11 V13 H1 Z M7,1 H13 V7 H11 V4.4 L6.4,9 L5,7.6 L9.6,3 H7 Z"/>
+                </Grid>
+              </Button>
               <Button x:Name="HelpOpenTopicButton" Grid.Column="5" Classes="workbench compact" Content="Open Topic" Command="{Binding OpenHelpTopicCommand}"
                       CommandParameter="{Binding SelectedRunspace.HelpBrowser.SelectedTopic}"
                       IsEnabled="{Binding !!SelectedRunspace.HelpBrowser.SelectedTopic}"
                       IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"/>
-              <Button Grid.Column="6" Classes="workbench compact" Content="Refresh" Command="{Binding RefreshHelpTopicsCommand}"
-                      IsEnabled="{Binding !SelectedRunspace.HelpBrowser.IsLoading}" IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"/>
+              <Button Grid.Column="6" Classes="workbench compact" Command="{Binding RefreshHelpTopicsCommand}"
+                      IsEnabled="{Binding !SelectedRunspace.HelpBrowser.IsLoading}" IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"
+                      ToolTip.Tip="Refresh topics" AutomationProperties.Name="Refresh help topics">
+                <Grid>
+                  <TextBlock x:Name="HelpRefreshLabel" Text="Refresh"/>
+                  <PathIcon x:Name="HelpRefreshIcon" IsVisible="False" Width="13" Height="13"
+                            Data="M10,3 L12,1 V6 H7 L8.6,4.4 A3.5,3.5 0 1 0 10,7 H12 A5.5,5.5 0 1 1 10,3 Z"/>
+                </Grid>
+              </Button>
             </Grid>
+
+            <Border x:Name="HelpFindBar" DockPanel.Dock="Top" IsVisible="False" CornerRadius="4"
+                    Padding="4,3" Margin="0,0,0,5" Background="#182331"
+                    BorderBrush="{DynamicResource ThemeBorderMidBrush}" BorderThickness="1"
+                    AutomationProperties.Name="Find in PowerShell help">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+                <TextBox x:Name="HelpFindInput" Classes="workbench-input" MaxLength="256" PlaceholderText="Find in article"
+                         AutomationProperties.Name="Find literal text in this help article"/>
+                <TextBlock x:Name="HelpFindStatus" Grid.Column="1" FontSize="11" VerticalAlignment="Center"
+                           MaxWidth="84" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+                <Button x:Name="HelpFindPrevious" Grid.Column="2" Classes="workbench icon" Width="24" Height="24"
+                        Padding="0" IsEnabled="False" Click="OnHelpFindPreviousClick"
+                        AutomationProperties.Name="Previous help match" ToolTip.Tip="Previous match (Shift+Enter)">
+                  <PathIcon Width="9" Height="9" Data="M1,6 L5,2 L9,6 L8,7 L5,4 L2,7 Z"/>
+                </Button>
+                <Button x:Name="HelpFindNext" Grid.Column="3" Classes="workbench icon" Width="24" Height="24"
+                        Padding="0" IsEnabled="False" Click="OnHelpFindNextClick"
+                        AutomationProperties.Name="Next help match" ToolTip.Tip="Next match (Enter)">
+                  <PathIcon Width="9" Height="9" Data="M1,4 L2,3 L5,6 L8,3 L9,4 L5,8 Z"/>
+                </Button>
+                <Button Grid.Column="4" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                        Click="OnHelpFindCloseClick" AutomationProperties.Name="Close Help Find" ToolTip.Tip="Close Find (Esc)">
+                  <PathIcon Width="9" Height="9" Data="M1,2 L2,1 L5,4 L8,1 L9,2 L6,5 L9,8 L8,9 L5,6 L2,9 L1,8 L4,5 Z"/>
+                </Button>
+              </Grid>
+            </Border>
 
             <Grid>
             <Grid x:Name="HelpTopicBrowser" IsVisible="{Binding SelectedRunspace.HelpBrowser.IsOpen}"
@@ -1687,7 +1736,8 @@
                          Margin="8,5,8,0" Opacity="0.78"/>
             </Grid>
 
-            <ScrollViewer x:Name="HelpArticleScrollViewer" IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}">
+            <ScrollViewer x:Name="HelpArticleScrollViewer" Focusable="True"
+                          IsVisible="{Binding SelectedRunspace.HelpBrowser.ShowArticle}">
               <StackPanel x:Name="HelpArticleBody" Spacing="10">
                 <TextBlock IsVisible="{Binding SelectedRunspace.ShowHelpPlaceholder}"
                            Text="{Binding SelectedRunspace.HelpStatusText}"
@@ -1970,6 +2020,7 @@
                 </Border>
               </StackPanel>
             </ScrollViewer>
+            <views:HelpArticleMatchOverlay x:Name="HelpFindHighlight" IsHitTestVisible="False" ClipToBounds="True"/>
             </Grid>
           </DockPanel>
         </TabItem>
