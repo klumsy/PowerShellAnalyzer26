@@ -59,7 +59,10 @@ public sealed class WorkspaceModuleLiteralExportListsTests
             files.Request(Import + "$result = @(Network\\gpsa^Route -Station 'North Lab')"), Token));
         Assert.Equal(helper, jump.Target.SourcePath);
         Assert.Equal(Helper.IndexOf("Get-PsaRouteStatus {", StringComparison.Ordinal), jump.NameOffset);
-        Assert.Null(jump.RenameScope);
+        var scope = Assert.IsType<WorkspaceModuleRenameScope>(jump.RenameScope);
+        Assert.Contains(scope.FunctionLists.SelectMany(list => list.Literals), literal =>
+            literal.Path == helper && literal.Value == "Get-PsaRouteStatus" &&
+            literal.Offset == Helper.IndexOf("'Get-PsaRouteStatus'", StringComparison.Ordinal));
         var caller = new WorkspaceSource(files.CallerPath, "Caller.ps1", call.Caller.Text, null);
         var definition = new WorkspaceSource(helper, "Readings.ps1", Helper, null);
         var use = caller.Text.IndexOf("Network\\gpsaRoute", StringComparison.Ordinal);

@@ -1,3 +1,4 @@
 . (Join-Path $PSScriptRoot 'Public/RelayHealth.ps1')
+. "$PSScriptRoot/PublicExports.ps1"
 Set-Alias RelayHealth 'Get-PSARelayHealth'
-Export-ModuleMember -Function 'Get-PSARelayHealth' -Alias 'RelayHealth'
+$script:PublicFunctions | Export-ModuleMember -Alias 'RelayHealth'

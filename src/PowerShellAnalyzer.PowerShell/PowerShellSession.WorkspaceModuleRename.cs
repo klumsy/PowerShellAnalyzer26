@@ -20,17 +20,23 @@ public sealed partial class PowerShellSession
                 ReferencePathsEqual(source.Path, snapshot.SourcePath) && source.Text == snapshot.Text)))
             return Failure("The module's source catalog is incomplete or changed. Nothing was renamed.");
         var modulePath = moduleScope.RootScriptPath;
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var moduleFiles = moduleScope.Sources.Select(source => source.SourcePath).ToHashSet(pathComparer);
+        var listOffsets = new Dictionary<string, HashSet<int>>(pathComparer);
+        if (WorkspaceModuleExports.PlanLiteralFunctionListRename(moduleScope, previous, proposed, listOffsets, token) is { } listConflict)
+            return Failure(listConflict);
         if (!ReferencePathsEqual(modulePath, declarationPath) &&
-            WorkspaceModuleExports.FindOtherRenameConsumer(request, declarationPath, modulePath, token) is { } other)
+            WorkspaceModuleExports.FindOtherRenameConsumer(request, [declarationPath], modulePath, token) is { } other)
             return Failure($"The declaration also belongs to a possible module loader in {other}. Nothing was renamed.");
+        if (listOffsets.Count > 0 && WorkspaceModuleExports.FindOtherRenameConsumer(request, listOffsets.Keys,
+                modulePath, token, moduleFiles) is { } consumer)
+            return Failure($"The module export list is shared with a possible loader in {consumer}. Nothing was renamed.");
         if (await CheckRenameAvailabilityAsync(proposed, token).ConfigureAwait(false) is { } conflict)
             return Failure(conflict);
 
         var edits = new List<WorkspaceReference> { declaration };
         var existing = new HashSet<(WorkspaceSource, int)>();
         var proposedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { proposed };
-        var moduleFiles = moduleScope.Sources.Select(source => source.SourcePath)
-            .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var site in references.Entries.Skip(1))
         {
             existing.Add((site.Source, site.Offset));
@@ -56,8 +62,9 @@ public sealed partial class PowerShellSession
             token.ThrowIfCancellationRequested();
             var literals = new List<StringConstantExpressionAst>();
             var inModuleScope = source.Path is { } moduleFile && moduleFiles.Contains(moduleFile);
+            var computed = source.Path is { } literalPath && listOffsets.TryGetValue(literalPath, out var offsets) ? offsets : [];
             if (source.Path is { } path && !WorkspaceModuleExports.ReadLiteralRenameMetadata(root, modulePath, path,
-                    source.Text, inModuleScope, previous, proposed, literals))
+                    source.Text, inModuleScope, previous, proposed, computed, literals))
                 return Failure($"Cannot safely rename a generated, indirect, or changing module export in {source.DisplayPath}.");
 
             var metadataOffsets = literals.Select(literal => literal.Extent.StartOffset).ToHashSet();
@@ -71,6 +78,7 @@ public sealed partial class PowerShellSession
                 var entry = ReferenceRow(source, literal.Extent, false, null, previous.Length);
                 var role = literal.Parent is CommandAst alias && alias.GetCommandName() is { } command &&
                     (SameName(command, "Set-Alias") || SameName(command, "New-Alias")) ? "Alias target"
+                    : computed.Contains(literal.Extent.StartOffset) ? "Module export list"
                     : inModuleScope ? "Module export" : "Manifest export";
                 edits.Add(entry with { Offset = start, Column = entry.Column + quote, RenameRole = role });
             }

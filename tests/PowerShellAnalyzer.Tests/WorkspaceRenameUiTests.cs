@@ -3,9 +3,11 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -220,6 +222,75 @@ public sealed class WorkspaceRenameUiTests
         Assert.Equal(manifest.Text, manifestTab.Text);
         Assert.False(manifestTab.IsDirty);
         Assert.Single(vm.Documents, tab => tab.SourcePath == declaration.Path && !tab.IsDirty && tab.Text == declaration.Text);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShippedModuleDemoReviewsAndUndoesTheExportListOrRejectsAStaleHelper(bool changedOnDisk)
+    {
+        using var files = WorkspaceModuleRenameTests.Files.Create();
+        var token = TestContext.Current.CancellationToken;
+        var demo = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "ModuleRenameDemo");
+        Directory.CreateDirectory(Path.Combine(files.Root, "Public"));
+        foreach (var name in new[] { "RelayHealth.psm1", "RelayHealth.psd1", "Public/RelayHealth.ps1" })
+            await CopyAsync(name);
+        var exports = await CopyAsync("PublicExports.ps1");
+        var report = await CopyAsync("Report.ps1");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(files.Root, token);
+        await vm.OpenDocumentFromPathAsync(report.Path!, token);
+        var reportTab = vm.SelectedDocument!;
+        const string qualifier = "RelayHealth\\";
+        var dialog = await ReviewAsync(shell.Window, "Read-PSARelayHealth",
+            report.Text.IndexOf(qualifier + "Get-FieldPSARelayHealth", StringComparison.Ordinal) + qualifier.Length + 4);
+        var model = Assert.IsType<WorkspaceReplaceViewModel>(dialog.DataContext);
+        await UiTestHost.WaitForAsync(() => !model.IsBusy);
+        Assert.True(model.CanApply, model.Status);
+        Assert.Equal(5, model.Files.Count);
+        Assert.All(model.Files, file => Assert.False(file.CanExclude));
+        var list = Assert.Single(model.Files, file => file.RelativePath == "PublicExports.ps1");
+        Assert.Contains(list.Lines, line => line.After == "$script:PublicFunctions = @('Read-PSARelayHealth')");
+        Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == exports.Path);
+
+        if (changedOnDisk) await File.AppendAllTextAsync(exports.Path!, "# Changed after preview\n", token);
+        else
+        {
+            dialog.FindControl<ListBox>("WorkspaceReplaceFiles")!.SelectedItem = list;
+            var preview = dialog.FindControl<ListBox>("WorkspaceReplacePreview")!;
+            await UiTestHost.WaitForAsync(() => preview.GetVisualDescendants().OfType<ListBoxItem>().Any(item =>
+                item.IsEffectivelyVisible && item.Bounds.Height > 0 && Equals(item.DataContext, list.Lines[0])));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "workspace-literal-export-rename.png", shell.ContentRoot)));
+        }
+        Click(dialog, "ApplyWorkspaceReplaceButton");
+        if (changedOnDisk)
+        {
+            await UiTestHost.WaitForAsync(() => model.Status.Contains("sources changed", StringComparison.Ordinal));
+            Assert.False(vm.HasWorkspaceReplacementUndo);
+            Assert.Equal(report.Text, reportTab.Text);
+            Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == exports.Path);
+            dialog.Close();
+            return;
+        }
+
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.HasWorkspaceReplacementUndo);
+        var exportsTab = Assert.Single(vm.Documents, tab => tab.SourcePath == exports.Path);
+        Assert.True(exportsTab.IsDirty);
+        Assert.Equal(exports.Text.Replace("Get-PSARelayHealth", "Read-PSARelayHealth", StringComparison.Ordinal), exportsTab.Text);
+        Assert.Contains("RelayHealth\\Read-FieldPSARelayHealth", reportTab.Text, StringComparison.Ordinal);
+        Assert.Contains("FieldRelayHealth -Station", reportTab.Text, StringComparison.Ordinal);
+        Assert.Equal(exports.Text, await File.ReadAllTextAsync(exports.Path!, token));
+        Assert.Equal(report.Text, await File.ReadAllTextAsync(report.Path!, token));
+        Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+
+        shell.Window.FindControl<MenuItem>("UndoWorkspaceReplaceMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(exports.Text, exportsTab.Text);
+        Assert.Equal(report.Text, reportTab.Text);
+        Assert.False(exportsTab.IsDirty);
+
+        async Task<WorkspaceSource> CopyAsync(string name) =>
+            await files.WriteAsync(name, await File.ReadAllTextAsync(Path.Combine(demo, name), token));
     }
 
     private static async Task<WorkspaceReplaceWindow> ReviewAsync(Window owner, string replacement = New, int? caret = null,

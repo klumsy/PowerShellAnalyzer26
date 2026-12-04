@@ -165,12 +165,81 @@ public sealed class WorkspaceModuleRenameTests
     }
 
     [Fact]
+    public async Task RenamesOnlyTheSourceOfReusedLiteralFunctionListsAndVerifiesTheNativeImports()
+    {
+        using var files = Files.Create();
+        const string prefix = Import + " -Prefix Flight\n";
+        var setup = await files.WriteAsync("Setup.ps1", "$script:Exports = @('Get-PsaSignal')\n$example = 'Get-PsaSignal'\n");
+        var module = await files.WriteAsync("Relay.psm1", """
+            . "$PSScriptRoot/Setup.ps1"
+            function Get-PsaSignal { 'ready' }
+            Set-Alias Signal Get-PsaSignal
+            $public = $script:Exports + $script:Exports
+            Export-ModuleMember -Function @($public; '*-PsaSignal') -Alias Signal
+            $public | Export-ModuleMember
+            """);
+        var manifest = await files.WriteAsync("Relay.psd1", Manifest);
+        var caller = await files.WriteAsync("Flight.ps1", prefix + "Relay\\Get-FlightPsaSignal\nFlightSignal\n'Get-PsaSignal'\n");
+        await using var session = new PowerShellSession("rename-literal-function-lists");
+        var originalCall = files.Request(caller, "Get-FlightPsaSignal");
+        var result = await session.AnalyzeWorkspaceRenameAsync(originalCall, New, Token);
+        Assert.True(result.References is not null, result.Message);
+        var plan = result.References!;
+        Assert.Equal(5, plan.Entries.Count);
+        var listEdit = Assert.Single(plan.Entries, entry => entry.Kind == "Module export list");
+        Assert.Equal(setup, listEdit.Source);
+        Assert.Equal(setup.Text.IndexOf(Old, StringComparison.Ordinal), listEdit.Offset);
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(New, CommandTypes.Function, false));
+
+        foreach (var source in new[] { setup, module, manifest, caller })
+        {
+            Assert.Equal(source.Text, await File.ReadAllTextAsync(source.Path!, Token));
+            var updated = Assert.IsType<WorkspaceReplacement.Change>(WorkspaceReplacement.ComposeRename(source,
+                plan.Entries.Where(entry => entry.Source == source).ToArray(), Old, New, Token));
+            if (source == setup) Assert.Equal("$script:Exports = @('Read-PsaSignal')\n$example = 'Get-PsaSignal'\n", updated.Updated);
+            if (source == module) Assert.Contains("@($public; '*-PsaSignal') -Alias Signal", updated.Updated, StringComparison.Ordinal);
+            await File.WriteAllTextAsync(source.Path!, updated.Updated, Token);
+        }
+        using var native = System.Management.Automation.PowerShell.Create(RunspaceMode.NewRunspace);
+        native.AddCommand(caller.Path!);
+        Assert.Equal(["ready", "ready", Old], native.Invoke().Select(item => item.BaseObject));
+        Assert.False(native.HadErrors);
+    }
+
+    [Theory]
+    [InlineData("$script:Exports", "", "also be used")]
+    [InlineData("Get-Variable Exports -ValueOnly", "", "also be used")]
+    [InlineData("'nothing'", " -Alias $script:Exports", "also be used")]
+    [InlineData("'nothing'", "", "shared")]
+    [InlineData("'nothing'", "", "changing module export pattern")]
+    public async Task RefusesComputedListEditsThatWouldRetargetOtherUses(string body, string flags, string message)
+    {
+        using var files = Files.Create();
+        var setup = await files.WriteAsync("Setup.ps1", "$script:Exports = @('Get-PsaSignal')\n");
+        var export = message == "changing module export pattern"
+            ? "Export-ModuleMember -Function ($script:Exports + 'Get-*')"
+            : "Export-ModuleMember -Function $script:Exports" + flags;
+        var module = await files.WriteAsync("Relay.psm1", $". \"$PSScriptRoot/Setup.ps1\"\nfunction {Old} {{ {body} }}\n{export}\n");
+        if (message == "shared")
+            await files.WriteAsync("SharedReport.ps1", ". \"$PSScriptRoot/Setup.ps1\"\nWrite-Output $script:Exports\n");
+        var caller = await files.WriteAsync("Report.ps1", "Import-Module \"$PSScriptRoot/Relay.psm1\"\nRelay\\Get-PsaSignal\n");
+        await using var session = new PowerShellSession("literal-function-list-refusal");
+        var request = files.Request(caller, Old);
+        Assert.True((await session.FindWorkspaceReferencesAsync(request, Token))?.IsModuleExport);
+        var result = await session.AnalyzeWorkspaceRenameAsync(request, New, Token);
+        Assert.Null(result.References);
+        Assert.Contains(message, result.Message, StringComparison.Ordinal);
+        Assert.Equal(module.Text, await File.ReadAllTextAsync(module.Path!, Token));
+        Assert.Equal(setup.Text, await File.ReadAllTextAsync(setup.Path!, Token));
+    }
+
+    [Fact]
     public async Task PackagedExampleKeepsItsModuleQualifierAndPrefixFromTheCallSite()
     {
         var demo = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "ModuleRenameDemo");
         using var files = Files.Create();
         Directory.CreateDirectory(Path.Combine(files.Root, "Public"));
-        foreach (var name in new[] { "RelayHealth.psm1", "RelayHealth.psd1", "Public/RelayHealth.ps1" })
+        foreach (var name in new[] { "RelayHealth.psm1", "RelayHealth.psd1", "PublicExports.ps1", "Public/RelayHealth.ps1" })
             await files.WriteAsync(name, await File.ReadAllTextAsync(Path.Combine(demo, name), Token));
         var caller = await files.WriteAsync("Report.ps1", await File.ReadAllTextAsync(Path.Combine(demo, "Report.ps1"), Token));
         var request = files.Request(caller, "RelayHealth\\Get-FieldPSARelayHealth");
@@ -178,6 +247,7 @@ public sealed class WorkspaceModuleRenameTests
         var result = await session.AnalyzeWorkspaceRenameAsync(request, "Read-PSARelayHealth", Token);
         Assert.True(result.References is not null, result.Message);
         Assert.EndsWith(Path.Combine("Public", "RelayHealth.ps1"), result.References!.Entries[0].Source.Path, StringComparison.Ordinal);
+        Assert.Equal("PublicExports.ps1", Assert.Single(result.References.Entries, site => site.Kind == "Module export list").Source.DisplayPath);
         var edit = Assert.Single(result.References!.Entries, site => site.Source == caller);
         var updated = Assert.IsType<WorkspaceReplacement.Change>(WorkspaceReplacement.ComposeRename(caller, [edit],
             "Get-PSARelayHealth", "Read-PSARelayHealth", Token)).Updated;

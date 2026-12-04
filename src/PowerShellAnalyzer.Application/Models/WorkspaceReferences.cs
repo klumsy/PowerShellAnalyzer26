@@ -36,7 +36,16 @@ public sealed record WorkspaceReference(WorkspaceSource Source, int Offset, int 
 
 public sealed record WorkspaceRenameSpelling(string Before, string After);
 
-public sealed record WorkspaceModuleRenameScope(string RootScriptPath, IReadOnlyList<WorkspaceScriptSnapshot> Sources);
+public sealed record WorkspaceModuleRenameScope(string RootScriptPath, IReadOnlyList<WorkspaceScriptSnapshot> Sources)
+{
+    public IReadOnlyList<WorkspaceModuleExportList> FunctionLists { get; init; } = [];
+}
+
+public sealed record WorkspaceModuleExportList(IReadOnlyList<WorkspaceModuleExportLiteral> Literals,
+    IReadOnlyList<WorkspaceModuleExportVariable> Variables);
+
+public readonly record struct WorkspaceModuleExportLiteral(string Path, int Offset, string Value);
+public readonly record struct WorkspaceModuleExportVariable(string Path, int Offset, string Name);
 
 public sealed record WorkspaceReferences(string Name, IReadOnlyList<WorkspaceReference> Entries,
     int SkippedSources, bool LimitReached, IDefinitionDiskWitness? AnchorWitness)

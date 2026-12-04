@@ -1,0 +1,1 @@
+$script:PublicFunctions = @('Get-PSARelayHealth')

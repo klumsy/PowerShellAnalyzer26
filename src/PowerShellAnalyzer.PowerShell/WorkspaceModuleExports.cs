@@ -188,6 +188,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var nested = new List<Module>();
         var rootTypes = new List<UsingTypeDeclaration>();
         var renameSources = new List<WorkspaceScriptSnapshot>();
+        var functionLists = new List<WorkspaceModuleExportList>();
         var scriptPath = path;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
@@ -230,12 +231,12 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             if (manifest.Root is { Length: > 0 } rootName)
             {
                 if (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
-                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases, rootTypes, renameSources))
+                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases, rootTypes, renameSources, functionLists))
                     return null;
                 scriptPath = root;
             }
         }
-        else if (!ReadScriptModule(workspace, path, definitions, aliases, rootTypes, renameSources)) return null;
+        else if (!ReadScriptModule(workspace, path, definitions, aliases, rootTypes, renameSources, functionLists)) return null;
 
         if (manifest?.Functions is { } functionPatterns) KeepMatching(definitions, functionPatterns);
         if (manifest?.Aliases is { } aliasPatterns) KeepMatching(aliases, aliasPatterns);
@@ -243,7 +244,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var result = new List<Export>();
         var renameScope = scriptPath.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) &&
             manifest?.Nested.Length is not > 0 && renameSources.Count > 0
-            ? new WorkspaceModuleRenameScope(scriptPath, renameSources.ToArray()) : null;
+            ? new WorkspaceModuleRenameScope(scriptPath, renameSources.ToArray()) { FunctionLists = functionLists.ToArray() } : null;
         var directPaths = renameSources.Select(source => source.SourcePath).ToHashSet(Paths);
         foreach (var (name, definition) in definitions)
         {
@@ -275,7 +276,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
 
     private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions,
         Dictionary<string, string> aliases, List<UsingTypeDeclaration>? rootTypes = null,
-        List<WorkspaceScriptSnapshot>? renameSources = null)
+        List<WorkspaceScriptSnapshot>? renameSources = null, List<WorkspaceModuleExportList>? functionLists = null)
     {
         var sources = new HashSet<string>(Paths);
         var inheritedAliases = aliases.Keys.ToHashSet(Names);
@@ -287,9 +288,9 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var literalLists = new LiteralExportLists(token);
         var explicitExports = false;
         var literalValues = true;
-        var generatedExports = false;
+        var fileNameExports = false;
         if (!ReadScope(path, depth: 0)) return false;
-        if (generatedExports) renameSources?.Clear();
+        if (fileNameExports) renameSources?.Clear();
 
         if (!literalValues)
             foreach (var name in localFunctions) definitions[name] = definitions[name] with { LiteralValues = false };
@@ -326,7 +327,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                     definitions[definition.Name] = new(definition, nameToken.Extent.StartOffset, source.Snapshot, source.FromDraft, true);
                     continue;
                 }
-                if (literalLists.TryRemember(statement, fromFolder) || IsLiteralInitializer(statement))
+                if (literalLists.TryRemember(statement, file, fromFolder) || IsLiteralInitializer(statement))
                 {
                     var target = (VariableExpressionAst)((AssignmentStatementAst)statement).Left;
                     if (fileLists.ContainsKey(target.VariablePath.UserPath.Split(':')[^1])) return false;
@@ -376,7 +377,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 {
                     var exportName = listExporter.GetCommandName()!;
                     // No input is not evidence that the exporter processed a function name.
-                    if (IsShadowed(exportName) || ReadLiteralExports(listInput) is not { Length: > 0 } entries ||
+                    if (IsShadowed(exportName) || ReadLiteralExports(listInput, functions: true) is not { Length: > 0 } entries ||
                         !ReadExportCommand(listExporter, functionExports, aliasExports, ReadComputedExports, pipedFunctions: true))
                         return false;
                     functionExports.AddRange(entries);
@@ -442,15 +443,16 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             {
                 if (functions && WorkspaceModuleFolderLoad.ReadBaseNames(expression) is { } projection)
                     return ResolveFileBaseNames(projection);
-                return ReadLiteralExports(expression);
+                return ReadLiteralExports(expression, functions);
             }
 
-            string[]? ReadLiteralExports(ExpressionAst expression)
+            string[]? ReadLiteralExports(ExpressionAst expression, bool functions)
             {
-                if (literalLists.Read(expression) is not { } list) return null;
-                UsesLiteralExportExpressions = generatedExports = true;
+                if (literalLists.Read(expression, file) is not { } list) return null;
+                UsesLiteralExportExpressions = true;
                 ExportListVariables.UnionWith(list.Variables);
-                return list.Patterns;
+                if (functions) functionLists?.Add(new(list.Literals, list.Sites));
+                return list.Literals.Select(literal => literal.Value).ToArray();
             }
 
             string[]? ResolveFileBaseNames(WorkspaceModuleFolderLoad.BaseNameProjection projection)
@@ -471,7 +473,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 if (names.Count == 0) return null;
                 if (projection.Command is { } used) LoaderCommands.Add(used);
                 UsesFileBaseNames = true;
-                generatedExports = true;
+                fileNameExports = true;
                 return names.ToArray();
             }
         }

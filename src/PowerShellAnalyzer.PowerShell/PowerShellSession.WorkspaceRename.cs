@@ -37,7 +37,7 @@ public sealed partial class PowerShellSession
             return await AnalyzeModuleRenameAsync(request, references, newName, cancellationToken).ConfigureAwait(false);
         if (extension?.Equals(".ps1", StringComparison.OrdinalIgnoreCase) != true)
             return Failure("Rename supports script functions and verified literal module exports.");
-        if (WorkspaceModuleExports.FindOtherRenameConsumer(request, references.Entries[0].Source.Path!, knownRoot: null,
+        if (WorkspaceModuleExports.FindOtherRenameConsumer(request, [references.Entries[0].Source.Path!], knownRoot: null,
                 cancellationToken) is { } owner)
             return Failure($"This declaration may belong to {owner}. Start from a verified call to rename a module export.");
 
