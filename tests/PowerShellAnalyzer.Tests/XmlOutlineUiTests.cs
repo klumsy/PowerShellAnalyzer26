@@ -11,7 +11,7 @@ using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Tests;
 
-public sealed class XmlOutlineUiTests
+public sealed partial class XmlOutlineUiTests
 {
     [AvaloniaFact]
     public async Task XPathQueriesCapturedXmlAndJumpsToTheExactRepeatedNode()

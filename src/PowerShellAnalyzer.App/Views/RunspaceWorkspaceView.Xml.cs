@@ -45,6 +45,7 @@ public partial class RunspaceWorkspaceView
                 _xmlFolds.AllFoldings.Where(fold => fold.IsFolded).Select(fold => fold.StartOffset).ToHashSet()));
 
         XmlOutlineButton.Flyout?.Hide();
+        XmlExportButton.Flyout?.Hide();
         _shownXmlOwner = owner;
         _shownXml = preview;
         _xmlFolds.Clear();
@@ -62,6 +63,8 @@ public partial class RunspaceWorkspaceView
                 fold.IsFolded = saved?.Collapsed.Contains(fold.StartOffset) == true;
         }
         XmlOutlineButton.IsEnabled = preview?.Elements.Count > 0;
+        XmlExportButton.IsEnabled = preview?.Text.Length > 0;
+        XmlSaveDocument.IsEnabled = preview?.IsWellFormed == true;
         XmlCollapseAll.IsEnabled = XmlExpandAll.IsEnabled = _xmlFolds.AllFoldings.Any();
         if (saved is not null)
         {
@@ -131,6 +134,7 @@ public partial class RunspaceWorkspaceView
         XmlXPathNamespaces.Text = string.Empty;
         XmlXPathNamespaces.IsVisible = false;
         XmlGo.IsEnabled = false;
+        SyncElementTransferActions();
     }
 
     private async void OnXmlXPathRunClick(object? sender, RoutedEventArgs e) => await RunXmlXPathAsync();

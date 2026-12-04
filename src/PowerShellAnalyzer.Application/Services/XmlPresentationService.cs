@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.Application.Services;
 
 public sealed class XmlPresentationService : IXmlPresentationService
 {
-    private const int MaxInputCharacters = 8 * 1024 * 1024;
+    internal const int MaxInputCharacters = 8 * 1024 * 1024;
 
     public XmlPresentationResult Format(XmlDocument document)
     {

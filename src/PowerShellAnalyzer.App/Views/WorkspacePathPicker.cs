@@ -23,6 +23,7 @@ public interface IWorkspacePathPicker
     Task<string?> PickSourceExportPathAsync(Window owner, string suggestedName, bool rtf) => Task.FromResult<string?>(null);
     Task<string?> PickChartImageSavePathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickConsoleTranscriptPathAsync(Window owner) => Task.FromResult<string?>(null);
+    Task<string?> PickXmlExportPathAsync(Window owner, bool element) => Task.FromResult<string?>(null);
     Task<string?> PickSnippetExchangePathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
 }
 
@@ -90,6 +91,18 @@ internal sealed class WorkspacePathPicker : IWorkspacePathPicker
             Title = "Save Console Transcript", SuggestedFileName = "console-transcript.txt",
             DefaultExtension = "txt", ShowOverwritePrompt = false,
             FileTypeChoices = [new("Text transcript") { Patterns = ["*.txt"], MimeTypes = ["text/plain"] }]
+        });
+        return GetLocalPath(item);
+    }
+
+    public async Task<string?> PickXmlExportPathAsync(Window owner, bool element)
+    {
+        using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = element ? "Save XML Element" : "Save Captured XML",
+            SuggestedFileName = element ? "xml-element.xml" : "xml-output.xml",
+            DefaultExtension = "xml", ShowOverwritePrompt = false,
+            FileTypeChoices = [new("XML document") { Patterns = ["*.xml"], MimeTypes = ["application/xml"] }]
         });
         return GetLocalPath(item);
     }

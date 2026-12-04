@@ -811,6 +811,7 @@
                           </Grid>
                           <ListBox x:Name="XmlOutlineList" Grid.Row="2" Background="#101721" TabIndex="3"
                                    AutomationProperties.Name="Indexed XML elements" DoubleTapped="OnXmlOutlineDoubleTapped"
+                                   SelectionChanged="OnXmlOutlineSelectionChanged"
                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.ItemTemplate>
                               <DataTemplate x:DataType="models:XmlElementSpan">
@@ -832,8 +833,16 @@
                           <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBlock x:Name="XmlOutlineStatus" FontSize="11" Opacity="0.8" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}" AutomationProperties.LiveSetting="Polite"/>
-                            <Button x:Name="XmlGo" Grid.Column="1" Classes="workbench toolbar" Content="Go to Element" TabIndex="4"
-                                    Click="OnXmlGoClick"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
+                              <Button x:Name="XmlGo" Classes="workbench toolbar" Content="Go to Element" TabIndex="4"
+                                      Click="OnXmlGoClick"/>
+                              <Button x:Name="XmlCopyElement" Classes="workbench toolbar" Content="Copy" TabIndex="5"
+                                      AutomationProperties.Name="Copy XML element" ToolTip.Tip="Copy this element as standalone XML"
+                                      IsEnabled="False" Click="OnXmlCopyElementClick"/>
+                              <Button x:Name="XmlSaveElement" Classes="workbench toolbar" Content="Save..." TabIndex="6"
+                                      AutomationProperties.Name="Save XML element" ToolTip.Tip="Save this element as standalone XML"
+                                      IsEnabled="False" Click="OnXmlSaveElementClick"/>
+                            </StackPanel>
                           </Grid>
                         </Grid>
                       </Flyout>
@@ -845,6 +854,16 @@
                   <Button x:Name="XmlExpandAll" Classes="workbench icon" Width="24" Height="24" Padding="0" Content="+"
                           IsEnabled="False" Click="OnXmlExpandAllClick" AutomationProperties.Name="Expand XML elements"
                           ToolTip.Tip="Expand all XML elements"/>
+                  <Button x:Name="XmlExportButton" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                          IsEnabled="False" AutomationProperties.Name="Export captured XML" ToolTip.Tip="Copy or save captured XML">
+                    <PathIcon Width="13" Height="13" Data="M7,1 H9 V7 H12 L8,11 L4,7 H7 Z M2,10 H4 V13 H12 V10 H14 V15 H2 Z"/>
+                    <Button.Flyout>
+                      <MenuFlyout Placement="BottomEdgeAlignedRight">
+                        <MenuItem Header="Copy Source" Click="OnXmlCopySourceClick"/>
+                        <MenuItem x:Name="XmlSaveDocument" Header="Save XML..." IsEnabled="False" Click="OnXmlSaveDocumentClick"/>
+                      </MenuFlyout>
+                    </Button.Flyout>
+                  </Button>
                 </StackPanel>
               </Grid>
               <edit:TextEditor x:Name="XmlEditor"

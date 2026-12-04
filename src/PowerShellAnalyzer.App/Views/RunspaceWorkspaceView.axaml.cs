@@ -242,7 +242,10 @@ public partial class RunspaceWorkspaceView : UserControl
             CloseQuickCommandHistory(restoreFocus: false);
         if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
             _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Xml)
+        {
             XmlOutlineButton.Flyout?.Hide();
+            XmlExportButton.Flyout?.Hide();
+        }
         if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
             _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Console)
         {
