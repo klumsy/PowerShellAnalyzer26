@@ -127,7 +127,7 @@ internal static partial class SourceRecordOutput
         {
             if (block is null) continue;
             if (block.Traps is { Count: > 0 } || ReadStatements(block.Statements, 0) is not { } flow) return null;
-            maxRecords += Math.Max(flow.Continuing, flow.Returned);
+            maxRecords = Flow.Add(maxRecords, Math.Max(flow.Continuing, flow.Returned));
         }
         return fields is null ? null : new Output(fields, maxRecords) { ExactRows = ReadExactEmissions() };
 
@@ -148,7 +148,7 @@ internal static partial class SourceRecordOutput
             return result;
         }
 
-        Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth)
+        Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth, bool inSwitch = false)
         {
             if (depth >= 8) return null;
             var flow = Flow.Empty;
@@ -159,8 +159,19 @@ internal static partial class SourceRecordOutput
                 if (--remaining < 0) return null;
                 if (statement is IfStatementAst conditional)
                 {
-                    if (ReadIf(conditional, depth + 1) is not { } branch) return null;
+                    if (ReadIf(conditional, depth + 1, inSwitch) is not { } branch) return null;
                     flow = flow.Then(branch);
+                    continue;
+                }
+                if (statement is SwitchStatementAst selection)
+                {
+                    if (ReadSwitch(selection, depth + 1) is not { } branch) return null;
+                    flow = flow.Then(branch);
+                    continue;
+                }
+                if (inSwitch && statement is BreakStatementAst { Label: null } or ContinueStatementAst { Label: null })
+                {
+                    flow = flow.Then(statement is BreakStatementAst ? new(-1, -1, Broken: 0) : new(-1, -1, NextItem: 0));
                     continue;
                 }
                 if (statement is AssignmentStatementAst
@@ -187,23 +198,67 @@ internal static partial class SourceRecordOutput
             return flow;
         }
 
-        Flow? ReadIf(IfStatementAst conditional, int depth)
+        Flow? ReadIf(IfStatementAst conditional, int depth, bool inSwitch)
         {
             // An if without an else has an additional path that emits nothing and continues.
-            var result = conditional.ElseClause is { } otherwise ? ReadBranch(otherwise, depth) : Flow.Empty;
+            var result = conditional.ElseClause is { } otherwise ? ReadBranch(otherwise, depth, inSwitch) : Flow.Empty;
             if (result is null) return null;
             foreach (var (condition, block) in conditional.Clauses)
             {
                 if (Expression(condition) is not { } predicate || !IsPredicate(predicate, 0) ||
-                    ReadBranch(block, depth) is not { } branch)
+                    ReadBranch(block, depth, inSwitch) is not { } branch)
                     return null;
                 result = result.Value.Or(branch);
             }
             return result;
         }
 
-        Flow? ReadBranch(StatementBlockAst branch, int depth) => branch.Traps is { Count: > 0 }
-            ? null : ReadStatements(branch.Statements, depth);
+        Flow? ReadSwitch(SwitchStatementAst selection, int depth)
+        {
+            const SwitchFlags supported = SwitchFlags.Exact | SwitchFlags.Wildcard | SwitchFlags.Regex | SwitchFlags.CaseSensitive;
+            if (!string.IsNullOrEmpty(selection.Label) || (selection.Flags & ~supported) != 0 || selection.Clauses.Count > 32 ||
+                Expression(selection.Condition) is not { } input || ReadSwitchInputCount(input, 0) is not { } iterations)
+                return null;
+            if (iterations == 0) return Flow.Empty;
+
+            var fallback = selection.Default is { } otherwise ? ReadBranch(otherwise, depth, inSwitch: true) : Flow.Empty;
+            if (fallback is null) return null;
+            var matched = new Flow(-1, -1);
+            foreach (var (key, block) in selection.Clauses)
+            {
+                if (!IsSwitchClause(key) || ReadBranch(block, depth, inSwitch: true) is not { } branch)
+                    return null;
+                // More than one clause can match. Default runs only if none have matched.
+                matched = matched.Or(matched.Then(branch)).Or(branch);
+            }
+            return matched.Or(fallback.Value).CompleteSwitch(iterations);
+        }
+
+        int? ReadSwitchInputCount(ExpressionAst input, int depth)
+        {
+            if (!reader.TrySpend(depth)) return null;
+            return input switch
+            {
+                ConstantExpressionAst => 1,
+                VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } => int.MaxValue,
+                ParenExpressionAst paren when Expression(paren.Pipeline) is { } inner => ReadSwitchInputCount(inner, depth + 1),
+                ArrayLiteralAst { Elements.Count: <= 32 } array when array.Elements.All(element => element is ConstantExpressionAst) =>
+                    array.Elements.Count,
+                ArrayExpressionAst { SubExpression: { Traps: null or { Count: 0 }, Statements.Count: 0 } } => 0,
+                ArrayExpressionAst { SubExpression: { Traps: null or { Count: 0 }, Statements: [var item] } }
+                    when Expression(item) is { } element => ReadSwitchInputCount(element, depth + 1),
+                _ => null
+            };
+        }
+
+        bool IsSwitchClause(ExpressionAst expression) => expression is ConstantExpressionAst ||
+            expression is ScriptBlockExpressionAst { ScriptBlock: { UsingStatements.Count: 0, Attributes.Count: 0, ParamBlock: null,
+                BeginBlock: null, ProcessBlock: null, DynamicParamBlock: null, CleanBlock: null,
+                EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var predicate] } } } &&
+            Expression(predicate) is { } condition && IsPredicate(condition, 0);
+
+        Flow? ReadBranch(StatementBlockAst branch, int depth, bool inSwitch) => branch.Traps is { Count: > 0 }
+            ? null : ReadStatements(branch.Statements, depth, inSwitch);
 
         bool IsPredicate(ExpressionAst expression, int depth)
         {
@@ -351,14 +406,30 @@ internal static partial class SourceRecordOutput
     };
 
     // Each number is an upper bound for that kind of exit; -1 means no such path.
-    private readonly record struct Flow(int Continuing, int Returned)
+    private readonly record struct Flow(int Continuing, int Returned, int Broken = -1, int NextItem = -1)
     {
         internal static Flow Empty => new(0, -1);
 
         internal Flow Then(Flow next) => new(
-            next.Continuing < 0 ? -1 : Continuing + next.Continuing,
-            next.Returned < 0 ? Returned : Math.Max(Returned, Continuing + next.Returned));
+            Add(Continuing, next.Continuing),
+            Math.Max(Returned, Add(Continuing, next.Returned)),
+            Math.Max(Broken, Add(Continuing, next.Broken)),
+            Math.Max(NextItem, Add(Continuing, next.NextItem)));
 
-        internal Flow Or(Flow other) => new(Math.Max(Continuing, other.Continuing), Math.Max(Returned, other.Returned));
+        internal Flow Or(Flow other) => new(Math.Max(Continuing, other.Continuing), Math.Max(Returned, other.Returned),
+            Math.Max(Broken, other.Broken), Math.Max(NextItem, other.NextItem));
+
+        internal Flow CompleteSwitch(int iterations)
+        {
+            var nextItem = Math.Max(Continuing, NextItem);
+            // A break exits the switch; a return bypasses statements after it. Either can follow earlier items.
+            var prefix = Multiply(Math.Max(nextItem, 0), iterations - 1);
+            var result = new Flow(Math.Max(Multiply(nextItem, iterations), Add(prefix, Broken)), Add(prefix, Returned));
+            return iterations == int.MaxValue ? result.Or(Empty) : result;
+        }
+
+        internal static int Add(int first, int second) => first < 0 || second < 0 ? -1 : (int)Math.Min((long)first + second, int.MaxValue);
+
+        private static int Multiply(int count, int iterations) => count < 0 ? -1 : (int)Math.Min((long)count * iterations, int.MaxValue);
     }
 }

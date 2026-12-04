@@ -47,14 +47,16 @@ internal static partial class SourceOutputCompletion
         var text = preamble?.Text ?? original;
         token.ThrowIfCancellationRequested();
         var script = ParseOutputSource(text, mightBeJson || mightBeCsv || mightBeStringData, out var tokens, out var errors);
-        var inserted = errors is [{ ErrorId: "MissingPropertyName", Extent: { } missing }] &&
-            missing.StartOffset == caret && missing.EndOffset == caret;
+        var inserted = text[caret - 1] == '.' && errors.Any(error =>
+            error.ErrorId == "MissingPropertyName" && error.Extent.StartOffset == caret && error.Extent.EndOffset == caret);
         if (inserted)
         {
-            // The binding proof needs a complete AST. The placeholder is strictly after the producer.
+            // An empty member before an operator can also cause secondary parse errors.
+            // Only use the placeholder AST if repairing this one slot clears them all.
             text = text.Insert(caret, EmptyMember);
             original = original.Insert(caret, EmptyMember);
             script = ParseOutputSource(text, mightBeJson || mightBeCsv || mightBeStringData, out tokens, out errors);
+            if (errors.Length != 0) return null;
         }
         if (script is null ||
             ((errors.Length == 0 ? FindMember(script, text, caret, inserted, hasLiveVariable) : null) ??

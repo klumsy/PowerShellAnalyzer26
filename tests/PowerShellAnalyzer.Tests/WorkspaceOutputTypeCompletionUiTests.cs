@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -14,11 +15,17 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
     [InlineData("nested")]
     [InlineData("conditional")]
     [InlineData("foreach")]
+    [InlineData("switch")]
     public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting(string scenario)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var token = TestContext.Current.CancellationToken;
-        var producer = scenario == "conditional" ? SourceRecordOutputCompletionTests.ConditionalProducer : SourceRecordOutputCompletionTests.NestedProducer;
+        var producer = scenario switch
+        {
+            "conditional" => SourceRecordOutputCompletionTests.ConditionalProducer,
+            "switch" => SourceRecordOutputCompletionTests.SwitchProducer,
+            _ => SourceRecordOutputCompletionTests.NestedProducer
+        };
         await File.WriteAllTextAsync(files.ModulePath, producer, token);
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
@@ -41,12 +48,22 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
             foreach ($reading in $readings) {
                 if ($reading.Survey.Readings[0].
             """,
+            "switch" => """
+            Import-Module -Name "$PSScriptRoot/Route.psm1"
+            Get-PsaSwitchReading -Band Ignore,Harbor,Ridge |
+                Where-Object { $_.Survey.Metrics[0].
+            """,
             _ => """
             Import-Module -Name "$PSScriptRoot/Route.psm1"
             $report = Get-PsaRelaySurvey | Sort-Object -Property Zone
             """ + "\n\n$report[0].Survey.Readings[1]."
         };
-        var suffix = scenario == "foreach" ? " -ge 30) { $reading.Zone } # keep the filter\n}" : " # preserve this comment";
+        var suffix = scenario switch
+        {
+            "foreach" => " -ge 30) { $reading.Zone } # keep the filter\n}",
+            "switch" => " -ge 30 } # keep the filter",
+            _ => " # preserve this comment"
+        };
         var draft = prefix + "SigTypo" + suffix;
         SetDraft();
         await CompleteAsync("SignalDb");
@@ -90,6 +107,31 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
             window.KeyPress(key, modifiers, physical, null);
             window.KeyRelease(key, modifiers, physical, null);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task MultilineReplCompletesTheDraftSwitchOutputWithoutDefiningOrCallingItsFunction()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
+        var runspace = owner.SelectedRunspace!;
+        var prefix = SourceRecordOutputCompletionTests.SwitchProducer + "\n\n" +
+            "Get-PsaSwitchReading -Band Harbor | Where-Object { $_.Survey.Metrics[0].";
+        const string suffix = " -ge 30 } # keep this";
+        command.Text = prefix + suffix;
+        command.CaretIndex = prefix.Length;
+        Assert.True(command.Focus());
+        window.KeyPress(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        window.KeyRelease(Key.Space, RawInputModifiers.Control, PhysicalKey.Space, null);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Any(row =>
+            row.Item.CompletionText == "SignalDb" && SourceRecordOutputCompletionTests.IsRecord(row.Item)));
+        window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        await UiTestHost.WaitForAsync(() => !popup.IsOpen && command.Text == prefix + "SignalDb" + suffix);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
     }
 
     [AvaloniaFact]

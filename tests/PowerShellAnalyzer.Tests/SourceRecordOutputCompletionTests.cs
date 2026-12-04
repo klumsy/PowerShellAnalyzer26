@@ -64,6 +64,27 @@ public sealed class SourceRecordOutputCompletionTests
             }
         }
         """;
+    internal const string SwitchProducer = """
+        function Get-PsaSwitchReading {
+            param([string[]]$Band)
+            switch -Wildcard ($Band) {
+                'Ignore*' { continue }
+                'Ridge*' {
+                    [pscustomobject]@{
+                        Band = 'Ridge'
+                        Survey = @{ Metrics = @([pscustomobject]@{ SignalDb = 42; TemperatureC = 8 }) }
+                    }
+                    break
+                }
+                default {
+                    [pscustomobject]@{
+                        Band = 'Harbor'
+                        Survey = @{ Metrics = @([pscustomobject]@{ SignalDb = 19; HumidityPercent = 72 }) }
+                    }
+                }
+            }
+        }
+        """;
     private const string Import = "Import-Module -Name \"$PSScriptRoot/Route.psm1\"\n";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -295,6 +316,39 @@ public sealed class SourceRecordOutputCompletionTests
         Assert.DoesNotContain(await completion.CompleteEditorAsync(request, Token), IsRecord);
         var root = files.Request(Import + "Get-PsaBranchReading -Band Ridge | Select-Object -Property ^");
         Assert.Equal(["Band", "Survey"], (await completion.CompleteEditorAsync(root, Token)).Where(IsRecord).Select(item => item.ListItemText));
+    }
+
+    [Fact]
+    public async Task SwitchModuleCompletionsAgreeWithNativeOutputWithoutRunningOrImportingDuringCompletion()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await File.WriteAllTextAsync(files.ModulePath, SwitchProducer, Token);
+        await using var completion = new PowerShellSession("switch-source-completion");
+        var request = files.Request(Import + "Get-PsaSwitchReading -Band Harbor | Where-Object { $_.Survey.Metrics[0].^ -eq 20 }");
+        var member = Assert.Single(await completion.CompleteEditorAsync(request, Token), IsRecord);
+        Assert.Equal("SignalDb", member.CompletionText);
+        Assert.Equal(0, member.ReplacementLength);
+        Assert.Equal(request.CaretOffset, member.ReplacementIndex);
+        Assert.Empty(completion.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands("Get-PsaSwitchReading", CommandTypes.Function, false));
+
+        await using var native = new PowerShellSession("native-switch-output");
+        var path = files.ModulePath.Replace("'", "''", StringComparison.Ordinal);
+        var records = await ReadOutputAsync(native, $"Import-Module -Name '{path}'; " +
+            "Get-PsaSwitchReading -Band Ignore,Harbor,Ridge,Ignore,Harbor | ForEach-Object { $_.Survey.Metrics[0].SignalDb }");
+        Assert.Equal(new object?[] { 19, 42 }, records);
+
+        await File.WriteAllTextAsync(files.ModulePath,
+            SwitchProducer.Replace("SignalDb = 19", "SignalStrength = 19", StringComparison.Ordinal), Token);
+        Assert.False(await member.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await completion.CompleteEditorAsync(request, Token), IsRecord);
+    }
+
+    [Fact]
+    public async Task ARepairedEmptyMemberMustNotHideOtherParseErrors()
+    {
+        var (text, caret) = RemoveMarker(SwitchProducer + "\nGet-PsaSwitchReading | Where-Object { $_.Survey.Metrics[0].^ -ge 30 }\nif (");
+        await using var session = new PowerShellSession("invalid-switch-caller");
+        Assert.DoesNotContain(await session.CompleteEditorAsync(text, caret, Token), IsRecord);
     }
 
     [Fact]
