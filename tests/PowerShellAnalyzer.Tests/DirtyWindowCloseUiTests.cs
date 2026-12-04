@@ -251,7 +251,7 @@ public sealed partial class DirtyDocumentUiTests
     }
 
     [AvaloniaFact]
-    public async Task QuitHonorsAnOsShutdownVetoWithoutPromptsAndRetriesAnOrdinaryQuit()
+    public async Task FileExitHonorsDirtyDraftReviewAndRetriesAnOrdinaryQuit()
     {
         using var desktop = new ClassicDesktopStyleApplicationLifetime();
         await using var shell = await UiTestHost.LaunchMainWindowAsync(desktopLifetime: desktop);
@@ -271,14 +271,14 @@ public sealed partial class DirtyDocumentUiTests
         Assert.Empty(shell.Window.OwnedWindows);
         Assert.Empty(quitVetoes);
 
-        Assert.False(desktop.TryShutdown());
+        await ClickFileMenuItemAsync(shell.Window, "ExitApplicationMenuItem");
         var prompt = await GetDialogAsync(shell.Window);
         Click(prompt, prompt.CancelChangesButton);
         await DrainCloseReviewAsync(shell.ViewModel);
         Assert.True(Assert.Single(quitVetoes));
         Assert.True(shell.Window.IsVisible);
 
-        Assert.False(desktop.TryShutdown());
+        await ClickFileMenuItemAsync(shell.Window, "ExitApplicationMenuItem");
         prompt = await GetDialogAsync(shell.Window);
         Click(prompt, prompt.DiscardChangesButton);
         await UiTestHost.WaitForAsync(() => !shell.Window.IsVisible);

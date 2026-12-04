@@ -196,7 +196,7 @@
                 <MenuItem x:Name="ToggleSidebarMenuItem" Header="Toggle Sidebar" Command="{Binding ToggleFileExplorerCommand}"/>
                 <MenuItem x:Name="ToggleInspectorMenuItem" Header="Toggle Inspector" Command="{Binding TogglePropertyPaneCommand}"/>
                 <MenuItem Header="Reset Layout" Click="OnResetLayoutMenuItemClick"/>
-                <MenuItem Header="Exit"/>
+                <MenuItem x:Name="ExitApplicationMenuItem" Header="Exit" Click="OnExitApplicationClick"/>
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem x:Name="CommandPaletteMenuItem" Header="Command Palette..." Click="OnCommandPaletteClick"

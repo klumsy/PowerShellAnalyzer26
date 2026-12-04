@@ -116,6 +116,16 @@ The replay drives the real X11 Open Folder, Save As and Open File dialogs. It ch
 
 To check external save conflicts and draft recovery separately, run the native smoke harness with `--workspace-files` in an isolated Linux X11 session using the matching packaged `Modules` directory. It checks exact UTF-16/CRLF merge output and that switching folders leaves an unsaved draft intact. That scenario uses Avalonia-routed input and does not exercise system pickers.
 
+### Check The Wayland Desktop Portal
+
+For a separate picker test, use an unprivileged Linux account and install Weston, Xwayland, the GTK desktop portal, and the input tools. On Debian 13, the test packages are `weston xwayland xdg-desktop-portal xdg-desktop-portal-gtk libglib2.0-bin dbus-x11 xvfb xdotool x11-utils xclip scrot`, in addition to the app's usual runtime dependencies.
+
+```sh
+bash eng/linux/test-wayland-portal.sh /path/to/extracted/launch-psa.sh TestResults/linux-wayland-portal
+```
+
+The replay creates a private Weston compositor with XWayland, a private D-Bus session, and a disposable clipboard and app profile. It checks four portal requests against the app's XWayland window, including Save As dismissal, and verifies exact UTF-8 bytes and the reopened buffer. The new report directory contains the portal log and screenshots. This verifies the XWayland workbench and GTK portal, not Avalonia's opt-in native Wayland backend, other portal implementations, or physical keyboard input.
+
 ## Check Linux HTML Rendering
 
 Use an isolated Linux desktop or Xvfb session with an unprivileged user. Install the [Avalonia WebKit prerequisites](https://docs.avaloniaui.net/docs/app-development/embedding-web-content#platform-prerequisites) for the native run. For a separate fallback run, use a clean image with no WebKit runtime; do not remove libraries from your regular desktop.

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 
@@ -12,6 +13,14 @@ public partial class MainWindow
     private Func<bool>? _reviewedClose;
 
     internal IClassicDesktopStyleApplicationLifetime? DesktopLifetime { get; init; }
+
+    private void OnExitApplicationClick(object? sender, RoutedEventArgs e)
+    {
+        if (DesktopLifetime is { } desktop)
+            desktop.TryShutdown();
+        else
+            Close();
+    }
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
