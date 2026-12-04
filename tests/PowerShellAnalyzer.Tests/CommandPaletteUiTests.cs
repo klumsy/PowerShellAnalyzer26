@@ -14,6 +14,32 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class CommandPaletteUiTests
 {
+    [AvaloniaFact]
+    public async Task GoToLastEditFromThePaletteUsesTheRecordedBufferNotTheFocusedTab()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        owner.AutoParse = false;
+        var edited = owner.SelectedDocument!;
+        edited.Text = "# Survey";
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        Assert.True(view.FocusEditor());
+        view.FindControl<TextEditor>("Editor")!.CaretOffset = edited.Text.Length;
+        window.KeyTextInput(" report");
+        await UiTestHost.WaitForAsync(() => edited.Text == "# Survey report");
+        owner.NewDocumentCommand.Execute(null);
+        var other = owner.SelectedDocument!;
+        Assert.NotSame(edited, other);
+        var palette = await OpenAsync(window, RawInputModifiers.Control);
+        palette.KeyTextInput("last edit");
+        Assert.Equal("Go to Last Edit", Assert.IsType<CommandPaletteViewModel>(palette.DataContext).Selected!.Title);
+        Press(palette, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !palette.IsVisible && ReferenceEquals(owner.SelectedDocument, edited) &&
+            edited.CaretOffset == edited.Text.Length);
+        Assert.True(owner.NavigateSourceBackCommand.CanExecute(null));
+        Assert.DoesNotContain(owner.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
     [AvaloniaTheory]
     [InlineData(RawInputModifiers.Control)]
     [InlineData(RawInputModifiers.Meta)]

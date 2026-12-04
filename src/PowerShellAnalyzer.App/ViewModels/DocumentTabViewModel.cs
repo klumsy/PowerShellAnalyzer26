@@ -143,7 +143,8 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         set => SetProperty(ref _replacementDraft, value);
     }
 
-    internal event Action<string, string, IReadOnlyList<SourceTextEdit>?>? SourceTextEdited;
+    internal event Action<string, string, IReadOnlyList<SourceTextEdit>?, EditorEditContext?>? SourceTextEdited;
+    internal readonly record struct EditorEditContext(int CaretOffset, bool SecondaryPane);
     internal (LineBookmarkEdit Edit, bool Undo)? PendingLineBookmarkEdit { get; set; }
     internal long TextRevision { get; private set; }
     // Disk baseline, not the current buffer: an asynchronous save may commit an older revision.
@@ -158,7 +159,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         set => SetEditorText(value, null);
     }
 
-    internal void SetEditorText(string value, IReadOnlyList<SourceTextEdit>? edits)
+    internal void SetEditorText(string value, IReadOnlyList<SourceTextEdit>? edits, EditorEditContext? editor = null)
     {
         if (!string.Equals(_text, value, StringComparison.Ordinal))
         {
@@ -167,7 +168,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
             TextRevision++;
             if (!string.Equals(value, LastSavedText, StringComparison.Ordinal)) IsDirty = true;
 
-            SourceTextEdited?.Invoke(previous, value, edits);
+            SourceTextEdited?.Invoke(previous, value, edits, editor);
             if (string.Equals(_text, LastSavedText, StringComparison.Ordinal)) IsDirty = false;
             OnPropertyChanged(nameof(Text));
             OnPropertyChanged(nameof(DisplayTitle));
@@ -526,7 +527,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
         if (!string.Equals(previous, text, StringComparison.Ordinal))
         {
             TextRevision++;
-            SourceTextEdited?.Invoke(previous, text, null);
+            SourceTextEdited?.Invoke(previous, text, null, null);
         }
         OnPropertyChanged(nameof(Text));
         OnPropertyChanged(nameof(SourcePath));

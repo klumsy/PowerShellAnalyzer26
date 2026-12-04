@@ -360,7 +360,7 @@ public sealed partial class MainWindowViewModel
             }
         }
 
-        document.SourceTextEdited += (oldText, newText, edits) =>
+        document.SourceTextEdited += (oldText, newText, edits, _) =>
         {
             if (document.ShowDebuggerBanner)
             {

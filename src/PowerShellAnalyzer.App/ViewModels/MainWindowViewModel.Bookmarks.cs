@@ -13,7 +13,7 @@ public sealed partial class MainWindowViewModel
             NextBookmarkCommand.NotifyCanExecuteChanged();
             PreviousBookmarkCommand.NotifyCanExecuteChanged();
         };
-        document.SourceTextEdited += (before, after, edits) =>
+        document.SourceTextEdited += (before, after, edits, _) =>
         {
             if (document.PendingLineBookmarkEdit is { } pending)
             {

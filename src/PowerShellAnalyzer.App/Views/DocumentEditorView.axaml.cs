@@ -579,7 +579,8 @@ public partial class DocumentEditorView : UserControl
         try
         {
             if (IsActivePane) UpdateDocumentCaretFromEditor(document);
-            document.SetEditorText(Editor.Text, edits);
+            var pane = SplitHost?.ActiveEditor ?? this;
+            document.SetEditorText(Editor.Text, edits, new(pane.Editor.CaretOffset, pane.IsSecondaryPane));
         }
         finally
         {

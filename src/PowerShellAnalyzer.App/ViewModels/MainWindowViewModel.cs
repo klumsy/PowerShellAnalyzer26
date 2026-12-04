@@ -132,6 +132,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         NewDocumentCommand = new RelayCommand(CreateNewDocument);
         NavigateSourceBackCommand = new RelayCommand(() => NavigateSourceHistory(forward: false), () => _canNavigateSourceBack);
         NavigateSourceForwardCommand = new RelayCommand(() => NavigateSourceHistory(forward: true), () => _canNavigateSourceForward);
+        NavigateToLastEditCommand = new RelayCommand(NavigateToLastEdit, () => !_isDisposing && _lastEditorEdits.Count > 0);
         TrackDocumentTabOrder();
         Documents.CollectionChanged += OnSourceNavigationDocumentsChanged;
         Documents.CollectionChanged += OnOpenDiskDocumentsChanged;

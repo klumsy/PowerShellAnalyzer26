@@ -52,6 +52,8 @@ public sealed class DocumentEditorSplitView : Grid
     }
 
     internal DocumentEditorView ActiveEditor => _active;
+    internal DocumentEditorView GetNavigationPane(bool secondary) =>
+        secondary && _secondary is { IsEffectivelyVisible: true } pane ? pane : _primary;
     internal bool IsSecondaryEditorVisible => _secondary?.IsEffectivelyVisible == true;
     internal bool IsSyncingBuffer => _primary.IsSyncingBuffer;
     internal void ResetSecondaryOutline() => _secondary?.ResetOutline();

@@ -231,13 +231,14 @@ public partial class DocumentAreaView : UserControl
         }
     }
 
-    internal void RevealSourceLocation(DocumentTabViewModel document, int offset, Func<bool> isCurrent)
+    internal void RevealSourceLocation(DocumentTabViewModel document, int offset, Func<bool> isCurrent, bool? secondaryPane = null)
     {
         Dispatcher.UIThread.Post(() =>
         {
             if (!isCurrent()) return;
             RequestEditorSurface();
-            if (GetActiveEditorView() is { } editor && ReferenceEquals(editor.DataContext, document))
+            var target = secondaryPane is { } secondary ? GetEditorSplitHost()?.GetNavigationPane(secondary) : GetActiveEditorView();
+            if (target is { } editor && ReferenceEquals(editor.DataContext, document))
             {
                 editor.FocusSourceLocation(offset);
             }
