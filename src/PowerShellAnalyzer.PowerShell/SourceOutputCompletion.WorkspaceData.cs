@@ -78,7 +78,9 @@ internal static partial class SourceOutputCompletion
 
     private static bool MightReadWorkspaceConfiguration(string source) =>
         source.Contains(DataFileImporterName, StringComparison.OrdinalIgnoreCase) ||
-        source.Contains(JsonConverterName, StringComparison.OrdinalIgnoreCase) && source.Contains(GetContentName, StringComparison.OrdinalIgnoreCase);
+        (source.Contains(JsonConverterName, StringComparison.OrdinalIgnoreCase) ||
+            source.Contains(StringDataConverterName, StringComparison.OrdinalIgnoreCase)) &&
+        source.Contains(GetContentName, StringComparison.OrdinalIgnoreCase);
 
     private static bool HasExactCommandSpelling(CommandAst command, out string name)
     {
@@ -88,9 +90,10 @@ internal static partial class SourceOutputCompletion
             name == spelling.Extent.Text;
     }
 
-    private static CommandAst? WorkspaceJsonPipelineProducer(PipelineAst pipeline) =>
+    private static CommandAst? WorkspaceTextPipelineProducer(PipelineAst pipeline) =>
         pipeline.PipelineElements is [CommandAst loader, CommandAst converter, ..] &&
-        IsStockName(loader.GetCommandName(), "Management", GetContentName) && IsJsonConverterName(converter.GetCommandName())
+        IsStockName(loader.GetCommandName(), "Management", GetContentName) &&
+        (IsJsonConverterName(converter.GetCommandName()) || IsStringDataConverterName(converter.GetCommandName()))
             ? converter : null;
 
     private static Declaration? ReadWorkspaceDataDeclaration(ScriptBlockAst script, Slot slot, Token[] tokens, ParseError[] errors,
@@ -138,7 +141,7 @@ internal static partial class SourceOutputCompletion
     private static (CommandAst Loader, bool AsHashtable)? ReadJsonFileLoader(PipelineAst pipeline, CommandAst converter,
         CommandParameterAst? capture)
     {
-        var loader = ReferenceEquals(WorkspaceJsonPipelineProducer(pipeline), converter) ? pipeline.PipelineElements[0] as CommandAst : null;
+        var loader = ReferenceEquals(WorkspaceTextPipelineProducer(pipeline), converter) ? pipeline.PipelineElements[0] as CommandAst : null;
         if (loader is null && !ReferenceEquals(pipeline.PipelineElements[0], converter)) return null;
 
         var asHashtable = false;

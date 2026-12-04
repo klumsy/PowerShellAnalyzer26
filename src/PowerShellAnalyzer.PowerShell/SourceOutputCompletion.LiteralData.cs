@@ -21,7 +21,7 @@ internal static partial class SourceOutputCompletion
         pipeline.PipelineElements is [CommandExpressionAst { Redirections.Count: 0,
             Expression: StringConstantExpressionAst literal }, CommandAst converter, ..] &&
         IsQuotedDataLiteral(literal) && (IsJsonConverterName(converter.GetCommandName()) ||
-            IsCsvCommandName(converter.GetCommandName(), CsvConverterName)) ? converter : null;
+            IsCsvCommandName(converter.GetCommandName(), CsvConverterName) || IsStringDataConverterName(converter.GetCommandName())) ? converter : null;
 
     private static (ExpressionAst Literal, CommandAst FirstStage)? LiteralRecordPipelineInput(PipelineAst pipeline) =>
         pipeline.PipelineElements is [CommandExpressionAst { Redirections.Count: 0,
