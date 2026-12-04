@@ -1234,7 +1234,7 @@
               <TreeDataGrid x:Name="HierarchicalResultsTreeGrid"
                             Classes="compact-grid explorer-grid results-grid"
                             AutomationProperties.Name="Hierarchical results grid"
-                            AutomationProperties.HelpText="Ctrl/Cmd+F finds loaded rows. Space marks a top-level output. Expanded branches have headings for their own data shape. Right-click or press Shift+F10 for row actions. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
+                            AutomationProperties.HelpText="Ctrl/Cmd+F finds loaded rows. Ctrl/Cmd+Shift+G toggles the output overview. Space marks a top-level output. Right-click or press Shift+F10 for row actions. Ctrl/Cmd+Shift+C copies the focused cell. Alt+Left/Right resizes its column."
                             Source="{Binding SelectedRunspace.HierarchicalResultsTreeSource}"
                             CanUserSortColumns="False"
                             ShowColumnHeaders="True"/>

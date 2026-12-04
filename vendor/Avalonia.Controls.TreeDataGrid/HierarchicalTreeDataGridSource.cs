@@ -128,6 +128,12 @@ namespace Avalonia.Controls
         public void ExpandAll() => GetOrCreateRows().ExpandCollapseRecursive(_ => true);
 
         /// <summary>
+        /// Changes root disclosure in one update, retaining the disclosure of descendants.
+        /// Returning null leaves the root unchanged.
+        /// </summary>
+        public bool SetRootExpansion(Func<TModel, bool?> state) => GetOrCreateRows().SetRootExpansion(state);
+
+        /// <summary>
         /// Expands or collapses rows according to a condition.
         /// </summary>
         /// <param name="predicate">

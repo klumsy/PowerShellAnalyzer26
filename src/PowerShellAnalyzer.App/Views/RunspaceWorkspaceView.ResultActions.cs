@@ -77,6 +77,14 @@ public partial class RunspaceWorkspaceView
 
     private async void OnResultRowKeyDown(object? sender, KeyEventArgs e)
     {
+        if (ReferenceEquals(sender, HierarchicalResultsTreeGrid) &&
+            e is { Key: Key.G, KeyModifiers: (KeyModifiers.Control | KeyModifiers.Shift) or (KeyModifiers.Meta | KeyModifiers.Shift) } &&
+            e.Source is not (TextBox or TreeDataGridCell { IsEditing: true }) && TryToggleHierarchyOverview())
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (ReferenceEquals(sender, HierarchicalResultsTreeGrid) && e is { Key: Key.Up, KeyModifiers: KeyModifiers.Alt } &&
             TryGoToHierarchyParent(e.Source))
         {
@@ -391,6 +399,12 @@ public partial class RunspaceWorkspaceView
             {
                 menu.Items.Add(new MenuItem { Header = "Hidden by Grouped Filter", IsEnabled = false });
             }
+            menu.Items.Add(HierarchyOverviewAction(runspace, hierarchy, () =>
+            {
+                var current = IsCurrent();
+                menu.Close();
+                return current;
+            }));
         }
 
         if (TryGetMarkableOutput(runspace, target.Row, out var markIndex))

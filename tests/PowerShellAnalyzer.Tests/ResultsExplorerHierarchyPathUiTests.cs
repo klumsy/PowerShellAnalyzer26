@@ -113,6 +113,131 @@ public sealed partial class ResultsExplorerRowActionsUiTests
     }
 
     [AvaloniaFact]
+    public async Task HierarchyOverviewFoldsOnlyRootsAndRestoresExactLoadedRowsWithRealInput()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 920;
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = workspace.FindControl<TreeDataGrid>("HierarchicalResultsTreeGrid")!;
+        var pathButton = workspace.FindControl<Button>("ResultHierarchyPathButton")!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            'Harbor', 'Ridge', 'Valley' | ForEach-Object {
+                [pscustomobject]@{
+                    Station = $_
+                    Relay = [ordered]@{ State = 'Online'; Samples = @(12, 15, 17) }
+                    Notes = [ordered]@{ Owner = 'Operations'; Next = 'Review' }
+                }
+            }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 3);
+        var history = runspace.ResultHistory;
+        runspace.IsHierarchicalResultsMode = true;
+        var source = runspace.HierarchicalResultsTreeSource!;
+        var selection = source.RowSelection!;
+        var root0 = new IndexPath(0);
+        var root1 = new IndexPath(1);
+        var root2 = new IndexPath(2);
+        var first = await OpenChildAsync(root0, "Station");
+        var relay = await OpenChildAsync(root1, "Relay");
+        var state = await OpenChildAsync(relay, "State");
+        var notes = await OpenChildAsync(root1, "Notes");
+        var untouched = runspace.HierarchicalResultRoots[2];
+        Assert.True(Assert.Single(untouched.Children).IsPlaceholder);
+        Assert.True(source.TryGetModelAt(state, out var original));
+
+        var selected = await RealizeHierarchyPathRowAsync(grid, state);
+        Click(window, selected.TryGetCell(0)!);
+        Assert.Equal(state, selection.SelectedIndex);
+
+        var vetoed = false;
+        System.ComponentModel.CancelEventHandler veto = (_, args) => { vetoed = true; args.Cancel = true; };
+        grid.SelectionChanging += veto;
+        ToggleShortcut();
+        grid.SelectionChanging -= veto;
+        Assert.True(vetoed);
+        Assert.Equal(state, selection.SelectedIndex);
+        Assert.True(source.Rows.Count > 3);
+
+        await PickPathActionAsync("Show Only Output Rows");
+        await UiTestHost.WaitForAsync(() => source.Rows.Count == 3 && selection.SelectedIndex == root1);
+        Assert.True(Assert.Single(untouched.Children).IsPlaceholder);
+        Assert.True(source.TryGetModelAt(state, out var hidden));
+        Assert.Same(original, hidden);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-hierarchy-output-overview.png", shell.ContentRoot)));
+
+        var output = await RealizeHierarchyPathRowAsync(grid, root1);
+        Assert.True(output.TryGetCell(0)!.Focus());
+        ToggleShortcut();
+        await UiTestHost.WaitForAsync(() => selection.SelectedIndex == state && ReferenceEquals(selection.SelectedItem, original));
+        var restored = await RealizeHierarchyPathRowAsync(grid, state);
+        await UiTestHost.WaitForAsync(() => restored.IsKeyboardFocusWithin);
+        Assert.True(source.Rows.ModelIndexToRowIndex(first) >= 0);
+        Assert.True(source.Rows.ModelIndexToRowIndex(notes) >= 0);
+        Assert.True(source.Rows.ModelIndexToRowIndex(notes.Append(0)) < 0);
+        Assert.True(Assert.Single(untouched.Children).IsPlaceholder);
+        Assert.Same(history, runspace.ResultHistory);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-hierarchy-overview-restored.png", shell.ContentRoot)));
+
+        ToggleShortcut();
+        await UiTestHost.WaitForAsync(() => source.Rows.Count == 3);
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        Assert.NotSame(runspace, vm.SelectedRunspace);
+        Assert.Equal(3, source.Rows.Count);
+        vm.SelectedRunspace = runspace;
+        await UiTestHost.WaitForAsync(() => grid.IsEffectivelyVisible && ReferenceEquals(grid.Source, source));
+        var other = await RealizeHierarchyPathRowAsync(grid, root2);
+        Click(window, other.TryGetCell(0)!);
+        ToggleShortcut();
+        await UiTestHost.WaitForAsync(() => source.Rows.ModelIndexToRowIndex(state) >= 0);
+        Assert.Equal(root2, selection.SelectedIndex);
+        Assert.True(Assert.Single(untouched.Children).IsPlaceholder);
+
+        // A different capture can reuse the same ordinal, but must not inherit old branches.
+        other = await RealizeHierarchyPathRowAsync(grid, root2);
+        Assert.True(other.TryGetCell(0)!.Focus());
+        ToggleShortcut();
+        await UiTestHost.WaitForAsync(() => source.Rows.Count == 3);
+        runspace.CommandText = "[pscustomobject]@{ State = 'New capture' }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 1 &&
+            !ReferenceEquals(history, runspace.ResultHistory));
+        var replacement = runspace.HierarchicalResultRoots[0];
+        var replacementRow = await RealizeHierarchyPathRowAsync(grid, root0);
+        Click(window, replacementRow.TryGetCell(0)!);
+        ToggleShortcut();
+        Assert.True(Assert.Single(replacement.Children).IsPlaceholder);
+        Assert.Equal(1, source.Rows.Count);
+        Assert.Same(replacement, selection.SelectedItem);
+
+        void ToggleShortcut() => Press(window, Key.G, PhysicalKey.G, RawInputModifiers.Control | RawInputModifiers.Shift);
+
+        async Task<IndexPath> OpenChildAsync(IndexPath path, string name)
+        {
+            Assert.True(source.TryGetModelAt(path, out var node));
+            source.Expand(path);
+            await UiTestHost.WaitForAsync(() => node!.Children.Any(item => item.Name == name && !item.IsPlaceholder));
+            return path.Append(node!.Children.IndexOf(Assert.Single(node.Children, item => item.Name == name)));
+        }
+
+        async Task PickPathActionAsync(string label)
+        {
+            await UiTestHost.WaitForAsync(() => pathButton.IsEffectivelyVisible);
+            Click(window, pathButton);
+            await UiTestHost.WaitForAsync(() => pathButton.ContextMenu?.IsOpen == true);
+            var menu = pathButton.ContextMenu!;
+            var item = Assert.Single(menu.Items.OfType<MenuItem>(), option => Equals(option.Header, label));
+            await UiTestHost.WaitForAsync(() => item.IsEffectivelyVisible && item.Bounds.Height > 0);
+            Click(Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(item)), item);
+            await UiTestHost.WaitForAsync(() => !menu.IsOpen);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task HierarchyPathHonorsSelectionVetoAndRetiresActionsAcrossRunspaces()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

@@ -72,6 +72,12 @@ public partial class RunspaceWorkspaceView
             if (OwnsHierarchyPath(path)) await CopyCapturedRowTextAsync(FullHierarchyPath(path));
         };
         menu.Items.Add(copy);
+        menu.Items.Add(HierarchyOverviewAction(path.Runspace, path.Source, () =>
+        {
+            if (!ReferenceEquals(_hierarchyPathMenu, menu) || !menu.IsOpen || !OwnsHierarchyPath(path)) return false;
+            CloseHierarchyPathMenu();
+            return true;
+        }));
         ResultHierarchyPathButton.ContextMenu = menu;
         menu.Open(ResultHierarchyPathButton);
     }

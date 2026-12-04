@@ -98,6 +98,35 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             CollectionChanged?.Invoke(this, CollectionExtensions.ResetEvent);
         }
 
+        internal bool SetRootExpansion(Func<TModel, bool?> state)
+        {
+            var previous = _ignoreCollectionChanges;
+            var changed = false;
+            _ignoreCollectionChanges = true;
+            try
+            {
+                foreach (var root in _roots)
+                {
+                    if (state(root.Model) is not { } expand || root.IsExpanded == expand)
+                        continue;
+                    var wasExpanded = root.IsExpanded;
+                    root.IsExpanded = expand;
+                    changed |= wasExpanded != root.IsExpanded;
+                }
+            }
+            finally
+            {
+                _ignoreCollectionChanges = previous;
+                if (changed && !previous)
+                {
+                    _flattenedRows.Clear();
+                    InitializeRows();
+                    CollectionChanged?.Invoke(this, CollectionExtensions.ResetEvent);
+                }
+            }
+            return changed;
+        }
+
         public void Collapse(IndexPath index)
         {
             var count = index.Count;
