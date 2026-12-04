@@ -36,14 +36,16 @@ public sealed class XmlMemberCompletionTests
         }
     }
 
-    [Fact]
-    public async Task TypedAssignmentAndFileUseRealPowerShellMemberRules()
+    [Theory]
+    [InlineData("\"$PSScriptRoot/fleet [dev].xml\"")]
+    [InlineData("(Join-Path $PSScriptRoot 'fleet [dev].xml')")]
+    public async Task TypedAssignmentAndFileUseRealPowerShellMemberRules(string fileArgument)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var path = Path.Combine(files.Root, "fleet [dev].xml");
         var token = TestContext.Current.CancellationToken;
         await File.WriteAllTextAsync(path, Xml, token);
-        var input = "[xml]$inventory = (Get-Content -Raw -LiteralPath \"$PSScriptRoot/fleet [dev].xml\")\n";
+        var input = $"[xml]$inventory = (Get-Content -Raw -LiteralPath {fileArgument})\n";
         var request = files.Request(input + "$inventory.fleet.relay[1].Traffic.Pe^Old");
         await using var session = new PowerShellSession("XML file completion", objectInspection: null, preloadBundledManagement: true);
         var row = Assert.Single(await session.CompleteEditorAsync(request, token),
@@ -148,6 +150,21 @@ public sealed class XmlMemberCompletionTests
         Assert.False(await row.SourceDiskWitness!.IsCurrentAsync(token));
         Assert.DoesNotContain(await session.CompleteEditorAsync(request, token), IsXml);
         Assert.Equal(false, Assert.Single((await RunAsync(session, "[bool]$global:psaXmlRan", token)).Summary.OutputObjects));
+    }
+
+    [Theory]
+    [InlineData("$PSScriptRoot = '/tmp'; ")]
+    [InlineData("function Join-Path { throw 'never execute' }; ")]
+    [InlineData("Set-Alias Join-Path Write-Output; ")]
+    public async Task AJoinedXmlReaderDoesNotGuessPastDraftBindingChanges(string prefix)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(Path.Combine(files.Root, "fleet.xml"), Xml, token);
+        await using var session = new PowerShellSession("XML joined reader", objectInspection: null, preloadBundledManagement: true);
+        const string read = "([xml](Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet.xml'))).fl^Old";
+        Assert.Single(await session.CompleteEditorAsync(files.Request(read), token), IsXml);
+        Assert.DoesNotContain(await session.CompleteEditorAsync(files.Request(prefix + read), token), IsXml);
     }
 
     private static bool IsXml(CompletionItem row) => row.ToolTip.StartsWith("XML ", StringComparison.Ordinal);

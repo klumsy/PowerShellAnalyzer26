@@ -17,10 +17,12 @@ public sealed class WorkspaceConfigurationCompletionTests
     [InlineData(false, "(Microsoft.PowerShell.Utility\\Import-PowerShellDataFile -LiteralPath \"$PSScriptRoot/config [local].psd1\").Deployment.Targets[1].End^Old", "EndOld", "Endpoint", "harbor")]
     [InlineData(false, "$configuration = Import-PowerShellDataFile -Path './config.psd1'\n$configuration.Deployment.Rel^Old", "RelOld", "'Relay Station'", "Alder")]
     [InlineData(false, "#region @1 Deployment settings\n$config = Import-PowerShellDataFile -LiteralPath \"$PSScriptRoot/config [local].psd1\"\n$config.Deployment['Rel^Old']\n#endregion", "'RelOld'", "'Relay Station'", "Alder")]
+    [InlineData(false, "$config = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'config [local].psd1')\n$config.Deployment['Rel^Old']", "'RelOld'", "'Relay Station'", "Alder")]
     [InlineData(true, "(Get-Content -Raw ./config.json | ConvertFrom-Json).Deployment.Targets[1].End^Old", "EndOld", "Endpoint", "harbor")]
     [InlineData(true, "(ConvertFrom-Json -InputObject (Get-Content -Raw './config.json')).Deployment.Targets[1].End^Old", "EndOld", "Endpoint", "harbor")]
     [InlineData(true, "(ConvertFrom-Json (Get-Content -Raw -LiteralPath './config.json') -AsHashtable).Deployment['Rel^Old']", "'RelOld'", "'Relay Station'", "Alder")]
     [InlineData(true, "(Microsoft.PowerShell.Management\\Get-Content -LiteralPath \"$PSScriptRoot/config [local].json\" -Raw | Microsoft.PowerShell.Utility\\ConvertFrom-Json -AsHashtable).Deployment['Rel^Old']", "'RelOld'", "'Relay Station'", "Alder")]
+    [InlineData(true, "(ConvertFrom-Json (Get-Content -Raw -LiteralPath (Microsoft.PowerShell.Management\\Join-Path -ChildPath 'config [local].json' -Path ${PSScriptRoot}))).Deployment.Targets[1].End^Old", "EndOld", "Endpoint", "harbor")]
     [InlineData(true, "$configuration = Get-Content -Path './config.json' -Raw | ConvertFrom-Json\n$configuration.Deployment.Rel^Old", "RelOld", "'Relay Station'", "Alder")]
     [InlineData(true, "#region @1 Deployment settings\n$config = Get-Content -Raw -LiteralPath \"$PSScriptRoot/config [local].json\" | ConvertFrom-Json -AsHashtable\n$config.Deployment['Rel^Old']\n#endregion", "'RelOld'", "'Relay Station'", "Alder")]
     public async Task CompletionMatchesNativeReadsAndReplacesOnlyTheMember(bool json, string marked, string replaced, string inserted, string result)
@@ -82,6 +84,44 @@ public sealed class WorkspaceConfigurationCompletionTests
     }
 
     [Theory]
+    [InlineData("function Join-Path { $global:psaDataJoinRan = $true; throw 'never run' }")]
+    [InlineData("Set-Alias Join-Path Write-Output")]
+    [InlineData("$PSDefaultParameterValues['Join-Path:Resolve'] = $true")]
+    public async Task JoinedDataRechecksTheLivePathBuilderBeforeInsertion(string change)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await SeedAsync(files);
+        await using var session = Session(files);
+        var request = files.Request("(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'config.json') | ConvertFrom-Json).Dep^Old");
+        var row = Assert.Single(await session.CompleteEditorAsync(request, Token), IsConfiguration);
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+
+        await ExecuteAsync(session, change);
+        Assert.False(await row.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(request, Token), IsConfiguration);
+        Assert.Equal(false, Assert.Single(await ExecuteAsync(session, "[bool]$global:psaDataJoinRan")));
+    }
+
+    [Fact]
+    public async Task JoinedDataUsesTheSavedCallerNotTheWorkingDirectory()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        using var elsewhere = new WorkspaceModuleCompletionTests.Files();
+        var folder = Directory.CreateDirectory(Path.Combine(files.Root, "Deployment [test]")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "config.psd1"), Data, Token);
+        await using var session = Session(files);
+        var request = files.Request("(Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'Deployment [test]/config.psd1')).Dep^Old");
+        var row = Assert.Single(await session.CompleteEditorAsync(request, Token), IsConfiguration);
+        await ExecuteAsync(session, $"Set-Location -LiteralPath '{CodeGeneration.EscapeSingleQuotedStringContent(elsewhere.Root)}'");
+        Assert.True(await row.SourceDiskWitness!.IsCurrentAsync(Token));
+        Assert.Equal("Deployment", Assert.Single(await session.CompleteEditorAsync(request, Token), IsConfiguration).CompletionText);
+
+        await ExecuteAsync(session, "Set-Location Env:");
+        Assert.False(await row.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(request, Token), IsConfiguration);
+    }
+
+    [Theory]
     [InlineData("(Get-Content ./config.json | ConvertFrom-Json).Dep^Old")]
     [InlineData("(Get-Content -Raw ./config.json | ConvertFrom-Json -InputObject '{}').Dep^Old")]
     [InlineData("(ConvertFrom-Json -InputObject (Get-Content -Raw ./config.json | Select-Object -First 1)).Dep^Old")]
@@ -94,6 +134,12 @@ public sealed class WorkspaceConfigurationCompletionTests
     [InlineData("(Import-PowerShellDataFile ./config.psd1)[0].Dep^Old")]
     [InlineData("(Import-PowerShellDataFile './config.psd1','./other.psd1').Dep^Old")]
     [InlineData("function Get-Content { throw 'never execute' }; (Get-Content -Raw ./config.json | ConvertFrom-Json).Dep^Old")]
+    [InlineData("function Join-Path { throw 'never execute' }; (Import-PowerShellDataFile (Join-Path $PSScriptRoot 'config.psd1')).Dep^Old")]
+    [InlineData("(Import-PowerShellDataFile (Join-Path $PSScriptRoot 'config.psd1' -Resolve)).Dep^Old")]
+    [InlineData("(Import-PowerShellDataFile (Join-Path $PSScriptRoot ('config' + '.psd1'))).Dep^Old")]
+    [InlineData("(Import-PowerShellDataFile (Join-Path $PSScriptRoot '../config.psd1')).Dep^Old")]
+    [InlineData("(Get-Content -Raw -Path (Join-Path $PSScriptRoot 'config [local].json') | ConvertFrom-Json).Dep^Old")]
+    [InlineData("(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '*.json') | ConvertFrom-Json).Dep^Old")]
     public async Task UnsupportedPipelineOrAccessAddsNoSourceCandidate(string marked)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -151,6 +197,7 @@ public sealed class WorkspaceConfigurationCompletionTests
     {
         await File.WriteAllTextAsync(Path.Combine(files.Root, "config.psd1"), Data, Token);
         await File.WriteAllTextAsync(Path.Combine(files.Root, "config.json"), Json, Token);
+        await File.WriteAllTextAsync(Path.Combine(files.Root, "config [local].json"), Json, Token);
     }
 
     private static PowerShellSession Session(WorkspaceModuleCompletionTests.Files files)

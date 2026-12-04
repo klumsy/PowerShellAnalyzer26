@@ -2,7 +2,7 @@
 # or after 'sta' within 'station-id', and press Ctrl+Space.
 
 #region @1 Explore a saved fleet manifest
-[xml]$fleet = (Get-Content -Raw -LiteralPath "$PSScriptRoot/XmlCompletion/Fleet.xml")
+[xml]$fleet = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'XmlCompletion/Fleet.xml'))
 $fleet.inventory.relay[1].Traffic.PeakMbps
 #endregion
 

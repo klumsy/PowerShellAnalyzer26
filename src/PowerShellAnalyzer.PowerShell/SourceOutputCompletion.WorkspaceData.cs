@@ -12,7 +12,7 @@ internal static partial class SourceOutputCompletion
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    internal sealed record WorkspaceDataPath(string FullPath, string? RequiredDirectory, string? ScriptAnchor);
+    internal sealed record WorkspaceDataPath(string FullPath, string? RequiredDirectory, string? ScriptAnchor, StockOutputBinding? Join);
     internal sealed record DataWorkspaceContext(Func<string?> ReadDirectory, Func<WorkspaceDataPath, bool> CanUsePath);
     internal sealed record StockOutputBinding(string Name, Type ImplementingType);
     internal delegate IDefinitionDiskWitness StockProducerWitness(IReadOnlyList<StockOutputBinding> commands, IReadOnlyList<VariablePath> receivers,
@@ -34,12 +34,46 @@ internal static partial class SourceOutputCompletion
             !HasExactCommandSpelling(loader, out var name) || !IsStockName(name, "Management", GetContentName) ||
             findCommand(name, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo cmdlet ||
             cmdlet.ImplementingType != typeof(GetContentCommand) || ReadPathArgument(loader, requireRaw: true) is not { } input ||
-            ReadWorkspaceDataPath(workspace, input.Path, context, token, input.Literal, ".xml") is not { } data ||
+            input.Path is ParenExpressionAst && !HasLeadingXmlRead(script, source) ||
+            ReadWorkspaceDataPath(script, workspace, input.Path, findCommand, context, token, input.Literal, ".xml") is not { } data ||
             DiskSiblingSource.Read(data.FullPath, token, allowBomUnicode: true) is not { } file)
             return null;
 
         return (file.Text, Path.GetRelativePath(workspace.WorkspaceRoot, data.FullPath),
-            new DataFileWitness(data, file.Version, watchBinding([new(name, typeof(GetContentCommand))], receivers, data)));
+            WatchDataRead(data, file.Version, watchBinding, receivers, [new(name, typeof(GetContentCommand))]));
+    }
+
+    private static bool HasLeadingXmlRead(ScriptBlockAst script, ExpressionAst input)
+    {
+        if (script.ParamBlock is not null || script.Attributes.Count != 0) return false;
+        Ast current = input;
+        // Walk only the cast/member/assignment wrappers of the source expression, not sibling code.
+        for (var depth = 0; depth < 16; depth++)
+        {
+            switch (current.Parent)
+            {
+                case NamedBlockAst { Unnamed: true, Traps: null or { Count: 0 } } block
+                    when ReferenceEquals(block, script.EndBlock) && current is StatementAst statement:
+                    var index = block.Statements.IndexOf(statement);
+                    return index >= 0 && block.Statements.Take(index).All(initializer =>
+                        WorkspaceModuleExports.IsLiteralInitializer(initializer) || initializer is FunctionDefinitionAst { IsWorkflow: false });
+                case ConvertExpressionAst cast when ReferenceEquals(cast.Child, current):
+                case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst } member
+                    when member is not InvokeMemberExpressionAst && ReferenceEquals(member.Expression, current):
+                case IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 } } indexer
+                    when ReferenceEquals(indexer.Target, current):
+                case ParenExpressionAst:
+                case CommandExpressionAst { Redirections.Count: 0 }:
+                case PipelineAst { Background: false, PipelineElements: [var only] } when ReferenceEquals(only, current):
+                case AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst or
+                    ConvertExpressionAst { Child: VariableExpressionAst } } assignment when ReferenceEquals(assignment.Right, current):
+                    current = current.Parent;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return false;
     }
 
     private static bool MightReadWorkspaceConfiguration(string source) =>
@@ -89,16 +123,16 @@ internal static partial class SourceOutputCompletion
         else if (!ReferenceEquals(pipeline.PipelineElements[0], loader)) return null;
 
         if (ReadPathArgument(loader, requireRaw: json, capture: json ? null : capture) is not { } input ||
-            ReadWorkspaceDataPath(workspace, input.Path, context, token, input.Literal, json ? ".json" : ".psd1") is not { } data ||
+            ReadWorkspaceDataPath(script, workspace, input.Path, findCommand, context, token, input.Literal,
+                json ? ".json" : ".psd1") is not { } data ||
             DiskSiblingSource.Read(data.FullPath, token, allowBomUnicode: true) is not { } file ||
             (json ? SourceRecordOutput.ReadJson(file.Text, asHashtable, token) : SourceRecordOutput.ReadPowerShellDataFile(file.Text, token)) is not { } output)
             return null;
 
-        var binding = watchBinding(json ? [new(loaderName, typeof(GetContentCommand)), new(producerName, producerType)] :
-            [new(producerName, producerType)], slot.Variables, data);
         var label = $"{(json ? "JSON" : "PowerShell data")} {Path.GetRelativePath(workspace.WorkspaceRoot, data.FullPath)}";
         return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows }, label, new HashSet<string>(Names),
-            new DataFileWitness(data, file.Version, binding));
+            WatchDataRead(data, file.Version, watchBinding, slot.Variables,
+                json ? [new(loaderName, typeof(GetContentCommand)), new(producerName, producerType)] : [new(producerName, producerType)]));
     }
 
     private static (CommandAst Loader, bool AsHashtable)? ReadJsonFileLoader(PipelineAst pipeline, CommandAst converter,
@@ -165,7 +199,8 @@ internal static partial class SourceOutputCompletion
         return path is not null && raw == requireRaw ? (path, literal) : null;
     }
 
-    private static WorkspaceDataPath? ReadWorkspaceDataPath(WorkspaceCompletionRequest workspace, CommandElementAst value,
+    private static WorkspaceDataPath? ReadWorkspaceDataPath(ScriptBlockAst script, WorkspaceCompletionRequest workspace, CommandElementAst value,
+        Func<string, Func<string, bool>, CommandInfo?> findCommand,
         DataWorkspaceContext context, CancellationToken token, bool literalPath, params string[] extensions)
     {
         if (DiskSiblingSource.NormalizeLocalPath(workspace.WorkspaceRoot) is not { } root ||
@@ -174,7 +209,19 @@ internal static partial class SourceOutputCompletion
         string? target = null;
         string? scriptAnchor = null;
         string? requiredDirectory = null;
-        if (value is ExpandableStringExpressionAst expandable && ReadDataScriptRootSuffix(expandable, literalPath) is { } suffix)
+        StockOutputBinding? joinBinding = null;
+        var suffix = value is ExpandableStringExpressionAst expandable ? ReadDataScriptRootSuffix(expandable, literalPath) : null;
+        if (value is ParenExpressionAst joinExpression &&
+            WorkspaceModuleFolderLoad.ReadLiteralScriptRootJoin(joinExpression) is { } joined)
+        {
+            var relative = OperatingSystem.IsWindows() ? joined.Relative.Replace('\\', '/') : joined.Relative;
+            if (!IsDescendantDataPath(relative, literalPath) ||
+                findCommand(joined.Command, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo { ImplementingType: var type } ||
+                type != typeof(JoinPathCommand)) return null;
+            suffix = relative;
+            joinBinding = new(joined.Command, typeof(JoinPathCommand));
+        }
+        if (suffix is not null)
         {
             if (DiskSiblingSource.NormalizeLocalPath(workspace.Caller.SourcePath) is not { } caller ||
                 !Path.GetExtension(caller).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
@@ -204,9 +251,13 @@ internal static partial class SourceOutputCompletion
             !extensions.Contains(Path.GetExtension(fullPath), Names))
             return null;
 
-        var result = new WorkspaceDataPath(fullPath, requiredDirectory, scriptAnchor);
+        var result = new WorkspaceDataPath(fullPath, requiredDirectory, scriptAnchor, joinBinding);
         return context.CanUsePath(result) ? result : null;
     }
+
+    private static IDefinitionDiskWitness WatchDataRead(WorkspaceDataPath data, DiskSiblingSource.Stamp version,
+        StockProducerWitness watchBinding, IReadOnlyList<VariablePath> receivers, StockOutputBinding[] commands) =>
+        new DataFileWitness(data, version, watchBinding(data.Join is { } join ? [.. commands, join] : commands, receivers, data));
 
     private static bool IsOrdinaryDataSpelling(string path, bool literalPath) =>
         path.Length is > 0 and <= 4096 && !path.StartsWith('~') && path.AsSpan().IndexOfAny(literalPath ? "*?`" : "*?[]`") < 0 &&

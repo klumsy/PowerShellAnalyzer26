@@ -38,18 +38,21 @@ public sealed class CsvFieldCompletionTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     public async Task WorkspaceDataUsesTheSavedFileAndMatchesNativePowerShell(int pathForm)
     {
         using var files = new WorkspaceModuleCompletionTests.Files(pathForm == 2 ? " [local data]" : "");
-        var path = Path.Combine(files.Root, "Relay Readings.csv");
+        var fileName = pathForm == 4 ? "Relay [local].csv" : "Relay Readings.csv";
+        var path = Path.Combine(files.Root, fileName);
         await File.WriteAllTextAsync(path, Data, pathForm == 2 ? Encoding.Unicode : new UTF8Encoding(false), Token);
-        await using var session = new PowerShellSession("csv-file");
+        await using var session = new PowerShellSession("csv-file", objectInspection: null, preloadBundledManagement: pathForm == 4);
         if (pathForm is 0 or 1) session.NativeRunspace.SessionStateProxy.Path.SetLocation(files.Root);
         var argument = pathForm switch
         {
             0 => "'./Relay Readings.csv'",
             1 => "'Relay Readings.csv'",
             2 => "\"$PSScriptRoot/Relay Readings.csv\"",
+            4 => "(Join-Path $PSScriptRoot 'Relay [local].csv')",
             _ => $"'{CodeGeneration.EscapeSingleQuotedStringContent(path)}'"
         };
         var request = files.Request($"Import-Csv -LiteralPath {argument} | Select-Object -Property Zone,Rel^Typo");

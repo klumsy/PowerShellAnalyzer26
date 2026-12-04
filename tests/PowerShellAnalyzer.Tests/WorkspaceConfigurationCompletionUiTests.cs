@@ -10,9 +10,10 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceConfigurationCompletionUiTests
 {
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task EditorShowsTheDataSourceAndRejectsStaleFileCandidates(bool json)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task EditorShowsTheDataSourceAndRejectsStaleFileCandidates(bool json, bool joined)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var filename = json ? "fleet [dev].json" : "fleet [dev].psd1";
@@ -29,7 +30,8 @@ public sealed class WorkspaceConfigurationCompletionUiTests
         await vm.OpenDocumentFromPathAsync(files.CallerPath, token);
         var doc = vm.SelectedDocument!;
         var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
-        var dataPath = json ? "\"$PSScriptRoot/" + filename + "\"" : "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'";
+        var dataPath = joined ? $"(Join-Path $PSScriptRoot '{filename}')" :
+            json ? "\"$PSScriptRoot/" + filename + "\"" : "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'";
         var read = json ? $"Get-Content -Raw -LiteralPath {dataPath} |\n    ConvertFrom-Json -AsHashtable"
             : $"Import-PowerShellDataFile -LiteralPath {dataPath}";
         var prefix = $"#region @1 Deployment settings\n$config = {read}\n$config.Deployment[";
@@ -45,7 +47,8 @@ public sealed class WorkspaceConfigurationCompletionUiTests
         var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
         Assert.Contains(filename, details.FindControl<TextBlock>("CandidateDetails")!.Text);
         if (json)
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "workspace-json-configuration-intellisense.png", shell.ContentRoot)));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, joined
+                ? "workspace-joined-data-intellisense.png" : "workspace-json-configuration-intellisense.png", shell.ContentRoot)));
 
         await File.WriteAllTextAsync(path, data.Replace("Relay Station", "Relay Cluster", StringComparison.Ordinal), token);
         Press(Key.Tab, PhysicalKey.Tab);

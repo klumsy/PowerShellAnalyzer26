@@ -277,7 +277,16 @@ internal static class WorkspaceModuleFolderLoad
 
     internal static JoinedPath? ReadJoinedPath(ExpressionAst? expression)
     {
-        if (expression is not ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandAst command] } } ||
+        if (ReadLiteralScriptRootJoin(expression) is not { } literal) return null;
+        var relative = literal.Relative.Replace('\\', '/');
+        var suffix = relative == "*.ps1" ? string.Empty : relative.EndsWith("/*.ps1", StringComparison.Ordinal) ? relative[..^6] : relative;
+        return Folder.IsMatch(suffix.Length == 0 ? string.Empty : "/" + suffix) && !relative.StartsWith('/')
+            ? literal with { Relative = relative } : null;
+    }
+
+    internal static JoinedPath? ReadLiteralScriptRootJoin(ExpressionAst? expression)
+    {
+        if (expression is not ParenExpressionAst { Pipeline: PipelineAst { Background: false, PipelineElements: [CommandAst command] } } ||
             !IsCommand(command, JoinPath, "Microsoft.PowerShell.Management")) return null;
 
         // Only the two-argument join is a proof, never -Resolve, an array, or a computed child.
@@ -306,10 +315,7 @@ internal static class WorkspaceModuleFolderLoad
         if (root is not VariableExpressionAst variable || !IsScriptRoot(variable) ||
             child is not StringConstantExpressionAst literal || literal.Value.Length is 0 or > 4096) return null;
 
-        var relative = literal.Value.Replace('\\', '/');
-        var suffix = relative == "*.ps1" ? string.Empty : relative.EndsWith("/*.ps1", StringComparison.Ordinal) ? relative[..^6] : relative;
-        return Folder.IsMatch(suffix.Length == 0 ? string.Empty : "/" + suffix) && !relative.StartsWith('/')
-            ? new(relative, command.GetCommandName()!) : null;
+        return new(literal.Value, command.GetCommandName()!);
     }
 
     private static bool IsScriptRoot(VariableExpressionAst root) => !root.Splatted && root.VariablePath.IsUnqualified &&

@@ -35,7 +35,7 @@ internal static partial class SourceOutputCompletion
         string label;
         if (import)
         {
-            if (ReadWorkspaceDataPath(workspace!, input.Value, context, token, input.LiteralPath, ".csv", ".tsv") is not { } path ||
+            if (ReadWorkspaceDataPath(script, workspace!, input.Value, findCommand, context, token, input.LiteralPath, ".csv", ".tsv") is not { } path ||
                 DiskSiblingSource.Read(path.FullPath, token, allowBomUnicode: true) is not { } snapshot)
                 return null;
             dataPath = path;
@@ -51,8 +51,9 @@ internal static partial class SourceOutputCompletion
         }
 
         if (SourceRecordOutput.ReadCsv(text, input.Delimiter, input.Header, token) is not { } output) return null;
-        var binding = watchBinding([new(name.Value, expected)], slot.Variables, dataPath);
-        var witness = dataPath is not null && disk is not null ? new DataFileWitness(dataPath, disk.Version, binding) : binding;
+        var witness = dataPath is not null && disk is not null
+            ? WatchDataRead(dataPath, disk.Version, watchBinding, slot.Variables, [new(name.Value, expected)])
+            : watchBinding([new(name.Value, expected)], slot.Variables, null);
         return new(new Shape.Record(output.Record, output.MaxRecords), label, new HashSet<string>(Names), witness);
     }
 
