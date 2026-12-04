@@ -9,7 +9,7 @@ public sealed record ResultSnapshotSearchHit(ResultSnapshotNode Node, int[] Inde
 public static class ResultSnapshotSearch
 {
     public static IReadOnlyList<ResultSnapshotSearchHit> Find(ResultSnapshot snapshot, string query,
-        ResultSnapshotSearchField field, CancellationToken token)
+        ResultSnapshotSearchField field, CancellationToken token, Func<ResultSnapshotNode, string?>? capturedPath = null)
     {
         query = query.Trim();
         if (query.Length == 0) return [];
@@ -26,13 +26,14 @@ public static class ResultSnapshotSearch
             {
                 token.ThrowIfCancellationRequested();
                 var node = nodes[index];
-                var suffix = Segment(parent, node, index, dictionaryKeys);
+                var suffix = capturedPath is null ? Segment(parent, node, index, dictionaryKeys) : string.Empty;
                 var length = prefixLength + suffix.Length;
                 if (path.Length < length) Array.Resize(ref path, Math.Max(length, path.Length * 2));
                 suffix.AsSpan().CopyTo(path.AsSpan(prefixLength));
                 indexes.Add(index);
                 if (((field is ResultSnapshotSearchField.All or ResultSnapshotSearchField.Path) &&
-                        (path.AsSpan(0, length).Contains(query, StringComparison.OrdinalIgnoreCase) || Matches(node.Name))) ||
+                        ((capturedPath is null ? path.AsSpan(0, length) : capturedPath(node).AsSpan())
+                            .Contains(query, StringComparison.OrdinalIgnoreCase) || Matches(node.Name))) ||
                     ((field is ResultSnapshotSearchField.All or ResultSnapshotSearchField.Value) &&
                         node.Kind is (ResultSnapshotKind.Scalar or ResultSnapshotKind.Null) && Matches(node.Text)) ||
                     ((field is ResultSnapshotSearchField.All or ResultSnapshotSearchField.Type) &&

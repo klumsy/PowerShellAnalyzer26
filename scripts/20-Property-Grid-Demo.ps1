@@ -20,6 +20,8 @@ $proc = Get-Process | Sort-Object CPU -Descending | Select-Object -First 1
 
 #region @2 Baseline station readings
 # Pin Reading from its Properties row menu. It stays at the top after Ctrl+3.
+# Or choose Keep Capture Open from the Properties header menu, move that
+# window aside, and run Ctrl+3. The capture still shows this original reading.
 [pscustomobject]@{
     Name     = "Harbor baseline"
     State    = "Stable"

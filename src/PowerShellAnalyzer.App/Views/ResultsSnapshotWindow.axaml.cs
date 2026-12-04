@@ -53,6 +53,21 @@ public partial class ResultsSnapshotWindow : Window
         Opened += (_, _) => OpenSnapshotSearch(query);
     }
 
+    internal ResultsSnapshotWindow(string label, string runspaceName, InspectorPropertiesCapture capture) : this()
+    {
+        Title = "Properties Capture";
+        Width = 680;
+        SnapshotTitle.Text = label;
+        ToolTip.SetTip(SnapshotTitle, label);
+        SnapshotSummary.Text = $"{runspaceName}  |  Read-only capture  |  {capture.Snapshot.CapturedAt.ToLocalTime():g}";
+        SnapshotNotice.Text = "Only values already captured in Properties are shown. Some items were unread, redacted, or outside the capture limits.";
+        AutomationProperties.SetName(SnapshotGrid, "Captured Properties hierarchy");
+        AutomationProperties.SetName(SnapshotFind, "Find in captured Properties");
+        AutomationProperties.SetName(SnapshotCopyPath, "Copy captured property path");
+        _snapshotPathOverride = node => capture.Paths.GetValueOrDefault(node);
+        BindSnapshot(capture.Snapshot);
+    }
+
     private static string DescribeSnapshot(ResultSnapshot snapshot) =>
         $"Read-only  |  {snapshot.Roots.Count:N0} of {snapshot.OutputCount:N0} outputs  |  {snapshot.CapturedAt.ToLocalTime():g}";
 
@@ -104,7 +119,8 @@ public partial class ResultsSnapshotWindow : Window
         selection.SelectionChanged += (_, _) =>
         {
             var row = selection.SelectedItem;
-            _snapshotSelectedPath = row is null || !searchable ? null : ResultSnapshotSearch.GetPath(snapshot, selection.SelectedIndex.ToArray());
+            _snapshotSelectedPath = row is null || !searchable ? null : _snapshotPathOverride is { } path
+                ? path(row) : ResultSnapshotSearch.GetPath(snapshot, selection.SelectedIndex.ToArray());
             SnapshotCopyPath.IsEnabled = _snapshotSelectedPath is not null;
             SnapshotSelection.Text = row is null ? "Selected value" : $"{_snapshotSelectedPath ?? row.Name}  |  {row.TypeName}  |  {row.Kind}" +
                 (row.KeyTypeName is { Length: > 0 } keyType ? $"  |  {keyType} key" : "");

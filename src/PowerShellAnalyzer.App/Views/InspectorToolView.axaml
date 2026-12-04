@@ -321,8 +321,8 @@
                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                     GettingFocus="OnInspectorControlGettingFocus"
                     AutomationProperties.Name="Property layout"
-                    AutomationProperties.HelpText="Choose a layout, manage pins, compare captures, or share visible properties."
-                    ToolTip.Tip="Property layout, pins, comparison and sharing">
+                    AutomationProperties.HelpText="Choose a layout, manage pins, open or compare captures, or share visible properties."
+                    ToolTip.Tip="Property layout, pins, captures and sharing">
               <PathIcon Width="9" Height="9" Foreground="#9CBDE4" Data="M0,3 L9,3 4.5,8 Z"/>
               <Button.Flyout>
                 <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnInspectorPropertyLayoutOpening"
@@ -352,6 +352,15 @@
                   <MenuItem Header="Clear Comparison Baseline"
                             IsEnabled="{Binding !!SelectedRunspace.InspectorBaseline}" Click="OnClearInspectorBaselineClick"/>
                   <Separator/>
+                  <MenuItem x:Name="OpenInspectorCaptureMenuItem" Header="Keep Capture Open"
+                            Click="OnOpenInspectorCaptureClick">
+                    <MenuItem.IsEnabled>
+                      <MultiBinding Converter="{x:Static converters:BoolConverters.And}">
+                        <Binding Path="!!SelectedRunspace.CurrentInspectorSnapshot"/>
+                        <Binding Path="!SelectedRunspace.IsDebuggerStopped"/>
+                      </MultiBinding>
+                    </MenuItem.IsEnabled>
+                  </MenuItem>
                   <MenuItem x:Name="FindInspectorObjectMenuItem" Header="Find Object..." InputGesture="Ctrl+Space"
                             IsEnabled="{Binding !!SelectedRunspace.InspectorTargets.Count}" Click="OnFindInspectorObjectClick"/>
                   <MenuItem Header="Go to Captured Path..." InputGesture="Ctrl+G"

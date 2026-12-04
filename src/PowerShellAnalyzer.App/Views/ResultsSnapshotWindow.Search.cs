@@ -12,6 +12,7 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class ResultsSnapshotWindow
 {
     private ResultSnapshot? _searchableSnapshot;
+    private Func<ResultSnapshotNode, string?>? _snapshotPathOverride;
     private string? _snapshotSelectedPath;
     private CancellationTokenSource? _snapshotSearchRequest;
     private IReadOnlyList<ResultSnapshotSearchHit> _snapshotSearchHits = [];
@@ -70,7 +71,7 @@ public partial class ResultsSnapshotWindow
                 try
                 {
                     await Task.Delay(100, request.Token);
-                    var hits = await Task.Run(() => ResultSnapshotSearch.Find(snapshot, query, field, request.Token), request.Token);
+                    var hits = await Task.Run(() => ResultSnapshotSearch.Find(snapshot, query, field, request.Token, _snapshotPathOverride), request.Token);
                     if (!ReferenceEquals(_snapshotSearchRequest, request) || !SnapshotSearchBar.IsVisible || !IsVisible) return;
                     _snapshotSearchHits = hits;
                     UpdateSnapshotSearchStatus(hits.Count switch { 0 => "No matches", 1 => "1 match", _ => $"{hits.Count:N0} matches" });
