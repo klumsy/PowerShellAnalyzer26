@@ -46,7 +46,12 @@ public sealed class NumberedSnippetTemplateTests
     [InlineData("${1|on,off|} ${1:unknown}", "conflicting defaults")]
     [InlineData("${1|on,off|} ${1|off,on|}", "conflicting")]
     [InlineData("${1|line\nbreak,off|}", "single-line")]
-    [InlineData("${TM_FILENAME/(.*)/$1/}", "transforms")]
+    [InlineData("${TM_FILENAME/(.*/$1/}", "invalid regex")]
+    [InlineData("${TM_FILENAME/(?=a)/x/}", "unsupported syntax")]
+    [InlineData("${TM_FILENAME/(.*)/${1:+x}/}", "Conditional replacements")]
+    [InlineData("${TM_FILENAME/a/x/gg}", "options")]
+    [InlineData("${TM_FILENAME/a/x}/}", "replacement")]
+    [InlineData("Word: ${1/(.*)/${1:/upcase}/}", "separate editable occurrence")]
     [InlineData("${TM_SELECTED_TEXT:$1}", "Nested fields")]
     [InlineData("${1:prefix $2}", "Nested fields")]
     public void RefusesTemplatesThatCannotBeInsertedWithTheirOriginalSemantics(string template, string reason)
@@ -96,6 +101,43 @@ public sealed class NumberedSnippetTemplateTests
         Assert.True(NumberedSnippetTemplate.TryParse(template, context with { SelectedText = "", FilePath = null }, out var empty, out error), error);
         Assert.Contains("    Write-Output 'empty'", empty!.Text);
         Assert.DoesNotContain(folder, empty.Text);
+    }
+
+    [Fact]
+    public void SeparatesEditableFieldsFromTransformedMirrorsAndUsesActualEditorContext()
+    {
+        const string template = """${2/(.*)/${1:/upcase}/} - ${2:${TM_FILENAME_BASE/[ _]+/-/g}} - ${2/(.*)/${1:/capitalize}/}$0!""";
+        var context = new NumberedSnippetContext("", "", "north dock.ps1", null);
+        Assert.True(NumberedSnippetTemplate.TryParse(template, context, out var layout, out var error), error);
+        Assert.Equal("NORTH-DOCK - north-dock - North-dock!", layout!.Text);
+        Assert.Equal(["NORTH-DOCK", "north-dock", "North-dock"], layout.Fields.Select(field => field.Text));
+        Assert.Equal(13, Assert.Single(layout.Fields, field => field.Transform is null).Offset);
+        Assert.Equal(layout.Text.Length - 1, layout.FinalOffset);
+    }
+
+    [Theory]
+    [InlineData("${TM_SELECTED_TEXT/(north)/${1:/downcase}/gi}", "NORTH / North / east", "north / north / east")]
+    [InlineData("${TM_SELECTED_TEXT/(north)/${1:/downcase}/i}", "NORTH / North", "north / North")]
+    [InlineData("${TM_SELECTED_TEXT/zz/no/}", "station", "station")]
+    [InlineData("${TM_SELECTED_TEXT/(a)?(b)/${1}-$2-$0/}", "b", "-b-b")]
+    [InlineData("${TM_SELECTED_TEXT/^b/X/m}", "a\nb", "a\nX")]
+    [InlineData("${TM_SELECTED_TEXT/a.b/X/s}", "a\nb", "X")]
+    [InlineData("${TM_SELECTED_TEXT//X/g}", "ab", "XaXbX")]
+    [InlineData("""${TM_SELECTED_TEXT/a\/b/\/$0-\$-\}-\\/}""", "a/b", "/a/b-$-}-\\")]
+    public void AppliesDocumentedRegexSubset(string template, string input, string expected)
+    {
+        var context = new NumberedSnippetContext(input, "", "Draft.ps1", null);
+        Assert.True(NumberedSnippetTemplate.TryParse(template, context, out var layout, out var error), error);
+        Assert.Equal(expected, layout!.Text);
+    }
+
+    [Fact]
+    public void StopsTransformExpansionBeforeRepeatingLargeCaptures()
+    {
+        var context = new NumberedSnippetContext(new string('x', 10_000), "", "Draft.ps1", null);
+        Assert.False(NumberedSnippetTemplate.TryParse("${TM_SELECTED_TEXT/(.+)/$1$1/}", context, out var layout, out var error));
+        Assert.Null(layout);
+        Assert.Contains("snippet transform exceeded", error);
     }
 
     [Fact]

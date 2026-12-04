@@ -188,6 +188,87 @@ public sealed class SnippetExchangeUiTests
     }
 
     [AvaloniaFact]
+    public async Task ImportsFilenameAndLiveFieldTransformsWithoutRunningTheDraft()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("psa-transform-snippet-ui-");
+        try
+        {
+            var importPath = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "Station-Monitor.code-snippets");
+            var exportPath = Path.Combine(temp.FullName, "saved.code-snippets");
+            var file = Path.Combine(temp.FullName, "Dock Report.ps1");
+            await File.WriteAllTextAsync(file, "", token);
+            var paths = new ExchangePicker(importPath, exportPath);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(Path.Combine(temp.FullName, "Profile"), workspacePicker: paths);
+            var window = shell.Window;
+            window.Width = 1150;
+            window.Height = 820;
+            await shell.ViewModel.OpenDocumentFromPathAsync(file, token);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+            await UiTestHost.WaitForAsync(() => editor.Text.Length == 0);
+            Assert.True(editor.TextArea.Focus());
+
+            var library = await OpenLibraryAsync(window);
+            var libraryModel = Assert.IsType<SnippetLibraryViewModel>(library.DataContext);
+            Raise(library, "ImportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => library.OwnedWindows.OfType<SnippetImportReviewWindow>().Any());
+            var review = Assert.Single(library.OwnedWindows.OfType<SnippetImportReviewWindow>());
+            var model = Assert.IsType<SnippetImportReview>(review.DataContext);
+            Assert.True(Assert.Single(model.Rows).CanImport);
+            Assert.Contains("# <FILENAME BASE> | STATIONSTATUS", review.FindControl<TextEditor>("SnippetImportPreview")!.Text);
+            Assert.Empty(editor.Text);
+            Raise(review, "ConfirmSnippetImport");
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && libraryModel.CanInsert && libraryModel.CanExport);
+            Raise(library, "ExportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => libraryModel.Status.StartsWith("Exported", StringComparison.Ordinal));
+            var exchange = new VsCodeSnippetExchange();
+            var exported = Assert.Single(await exchange.ReadAsync(exportPath, token));
+            Assert.Equal(2, exported.FieldCount);
+            Assert.Equal(Assert.Single(await exchange.ReadAsync(importPath, token)).Definition!.ScriptText, exported.Definition!.ScriptText);
+
+            Raise(library, "InsertLibrarySnippetButton");
+            await UiTestHost.WaitForAsync(() => !library.IsVisible && editor.TextArea.IsFocused && editor.SelectedText == "StationStatus");
+            Assert.StartsWith("# DOCK REPORT | STATIONSTATUS", editor.Text);
+            window.KeyTextInput("RelayHealth");
+            Assert.StartsWith("# DOCK REPORT | RELAYHEALTH", editor.Text);
+            Assert.Contains("Monitor = 'relayhealth'", editor.Text);
+            Assert.EndsWith("Get-RelayHealth", editor.Text);
+            PressTab(window);
+            Assert.Equal("North Dock", editor.SelectedText);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "snippet-station-monitor-transforms.png", shell.ContentRoot)));
+            PressTab(window);
+            Assert.Equal(editor.Text.LastIndexOf("Get-RelayHealth", StringComparison.Ordinal), editor.CaretOffset);
+            Assert.Empty(editor.SelectedText);
+            Assert.Empty(await File.ReadAllTextAsync(file, token));
+            Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task TransformMirrorCanShrinkToEmptyAndGrowAgainBeforeItsSource()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var editorView = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = editorView.FindControl<TextEditor>("Editor")!;
+        shell.ViewModel.SelectedDocument!.Text = "";
+        await UiTestHost.WaitForAsync(() => editor.Text == "");
+        Assert.True(editor.TextArea.Focus());
+        editorView.InsertSnippet(new("Transform", "", "[${1/^(x*)y?$/$1/}]: ${1:y}$0!", UsesTabStops: true));
+        Assert.Equal("[]: y!", editor.Text);
+        shell.Window.KeyTextInput("x");
+        Assert.Equal("[x]: x!", editor.Text);
+        editor.Select(editor.Text.LastIndexOf('x'), 1);
+        shell.Window.KeyTextInput("y");
+        Assert.Equal("[]: y!", editor.Text);
+        editor.Select(editor.Text.LastIndexOf('y'), 1);
+        shell.Window.KeyTextInput("xx");
+        Assert.Equal("[xx]: xx!", editor.Text);
+        PressTab(shell.Window);
+        Assert.Equal(editor.Text.Length - 1, editor.CaretOffset);
+    }
+
+    [AvaloniaFact]
     public async Task ClickSelectsAChoiceWithoutStealingEditorFocusOrEndingTheFieldSession()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

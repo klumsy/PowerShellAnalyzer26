@@ -4,13 +4,14 @@ using System.Text;
 namespace PowerShellAnalyzer.Application.Models;
 
 public sealed record NumberedSnippetLayout(string Text, IReadOnlyList<NumberedSnippetField> Fields, int FinalOffset, int FieldsBeforeFinal);
-public readonly record struct NumberedSnippetField(int Number, int Offset, string Text, IReadOnlyList<string>? Choices = null);
+public readonly record struct NumberedSnippetField(int Number, int Offset, string Text, IReadOnlyList<string>? Choices = null,
+    NumberedSnippetTransform? Transform = null);
 public sealed record NumberedSnippetContext(string SelectedText, string SelectionIndent, string DocumentName, string? FilePath);
 
 public static class NumberedSnippetTemplate
 {
     public const int MaximumTemplateLength = 65536;
-    private const int MaximumExpansion = 16384;
+    private const int MaximumExpansion = NumberedSnippetTransform.MaximumExpansion;
     private const string ExpansionError = "The expanded template exceeds 16,384 characters.";
 
     public static bool TryParse(string template, out NumberedSnippetLayout? layout, out string? error)
@@ -26,7 +27,8 @@ public static class NumberedSnippetTemplate
             return false;
         }
 
-        var tokens = new List<(string Text, int? Number)>();
+        var tokens = new List<(string Text, int? Number, NumberedSnippetTransform? Transform)>();
+        var editableNumbers = new HashSet<int>();
         var defaults = new Dictionary<int, string>();
         var choiceLists = new Dictionary<int, string[]>();
         var literal = new StringBuilder();
@@ -64,6 +66,7 @@ public static class NumberedSnippetTemplate
                 error = "Use tab-stop numbers from 0 to 999.";
                 return false;
             }
+            NumberedSnippetTransform? transform = null;
             if (hasBraces)
             {
                 if (number != 0 && i < template.Length && template[i] == ':')
@@ -92,25 +95,30 @@ public static class NumberedSnippetTemplate
                     }
                     choiceLists[number] = choices;
                 }
+                else if (number != 0 && i < template.Length && template[i] == '/')
+                {
+                    if (!NumberedSnippetTransform.TryRead(template, ref i, out transform, out error)) return false;
+                }
                 if (i == template.Length || template[i++] != '}')
                 {
-                    error = "Use a numbered field, default, choice list, or $0. Transforms are not supported.";
+                    error = "Use a numbered field, default, choice list, transform, or $0.";
                     return false;
                 }
             }
             if (literal.Length > 0)
             {
-                tokens.Add((literal.ToString(), null));
+                tokens.Add((literal.ToString(), null, null));
                 literal.Clear();
             }
-            tokens.Add(("", number));
+            tokens.Add(("", number, transform));
+            if (transform is null && number != 0) editableNumbers.Add(number);
             if (tokens.Count > 130)
             {
                 error = "Use at most 64 field occurrences and one final cursor stop.";
                 return false;
             }
         }
-        if (literal.Length > 0) tokens.Add((literal.ToString(), null));
+        if (literal.Length > 0) tokens.Add((literal.ToString(), null, null));
 
         var expanded = new StringBuilder();
         var fields = new List<NumberedSnippetField>();
@@ -142,9 +150,19 @@ public static class NumberedSnippetTemplate
                     error = "Separate adjacent editable fields with literal text.";
                     return false;
                 }
+                if (!editableNumbers.Contains(number))
+                {
+                    error = $"A transform of tab stop {number} needs a separate editable occurrence.";
+                    return false;
+                }
                 var choices = choiceLists.GetValueOrDefault(number);
                 var value = choices is not null ? choices[0] : defaults.GetValueOrDefault(number, "");
-                fields.Add(new(number, expanded.Length, value, choices));
+                if (token.Transform is { } transform && !transform.TryApply(value, out value))
+                {
+                    error = NumberedSnippetTransform.ExpansionError;
+                    return false;
+                }
+                fields.Add(new(number, expanded.Length, value, token.Transform is null ? choices : null, token.Transform));
                 expanded.Append(value);
             }
             if (expanded.Length > MaximumExpansion)
@@ -199,9 +217,18 @@ public static class NumberedSnippetTemplate
                 if (!TryReadDefault(template, ref index, context, indentOffset, allowVariables: false, out var fallback, out error)) return false;
                 if (value.Length == 0) value = fallback;
             }
+            else if (index < template.Length && template[index] == '/')
+            {
+                if (!NumberedSnippetTransform.TryRead(template, ref index, out var transform, out error)) return false;
+                if (!transform!.TryApply(value, out value))
+                {
+                    error = NumberedSnippetTransform.ExpansionError;
+                    return false;
+                }
+            }
             if (index == template.Length || template[index++] != '}')
             {
-                error = "Use a closing brace or a literal variable fallback. Variable transforms are not supported.";
+                error = "Use a closing brace, a literal variable fallback, or a transform.";
                 return false;
             }
         }

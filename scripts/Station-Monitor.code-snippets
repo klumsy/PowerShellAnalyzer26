@@ -1,0 +1,18 @@
+{
+  "Station monitor": {
+    "scope": "powershell",
+    "prefix": "station-monitor",
+    "description": "Create a site monitor with a filename-derived banner and a linked command name.",
+    "body": [
+      "# ${TM_FILENAME_BASE/(.*)/${1:/upcase}/} | ${1/(.*)/${1:/upcase}/}",
+      "function Get-${1:StationStatus} {",
+      "    param([string] \\$Site = '${2:North Dock}')",
+      "    [pscustomobject]@{",
+      "        Site    = \\$Site",
+      "        Monitor = '${1/(.*)/${1:/downcase}/}'",
+      "    }",
+      "}",
+      "$0Get-$1"
+    ]
+  }
+}

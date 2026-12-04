@@ -95,21 +95,27 @@ public partial class DocumentEditorView
         var snippet = new Snippet();
         var fields = new SortedDictionary<int, SnippetReplaceableTextElement>();
         var choices = new Dictionary<SnippetReplaceableTextElement, IReadOnlyList<string>>();
+        foreach (var occurrence in layout.Fields)
+        {
+            if (occurrence.Transform is not null || fields.ContainsKey(occurrence.Number)) continue;
+            var field = new SnippetReplaceableTextElement { Text = occurrence.Text };
+            fields.Add(occurrence.Number, field);
+            if (occurrence.Choices is { Count: > 0 } items) choices.Add(field, items);
+        }
+        var insertedFields = new HashSet<int>();
         var offset = 0;
         for (var i = 0; i < layout.Fields.Count; i++)
         {
             var occurrence = layout.Fields[i];
             if (i == layout.FieldsBeforeFinal) AddFinal(i);
             AddLiteral(occurrence.Offset);
-            if (fields.TryGetValue(occurrence.Number, out var field))
-                snippet.Elements.Add(new SnippetBoundElement { TargetElement = field });
-            else
-            {
-                field = new SnippetReplaceableTextElement { Text = occurrence.Text };
-                fields.Add(occurrence.Number, field);
-                if (occurrence.Choices is { Count: > 0 } items) choices.Add(field, items);
+            var field = fields[occurrence.Number];
+            if (occurrence.Transform is { } transform)
+                snippet.Elements.Add(new TransformedSnippetMirror(transform, occurrence.Text) { TargetElement = field });
+            else if (insertedFields.Add(occurrence.Number))
                 snippet.Elements.Add(field);
-            }
+            else
+                snippet.Elements.Add(new SnippetBoundElement { TargetElement = field });
             offset = occurrence.Offset + occurrence.Text.Length;
         }
         if (layout.FieldsBeforeFinal == layout.Fields.Count) AddFinal(layout.Fields.Count);
@@ -128,6 +134,17 @@ public partial class DocumentEditorView
         {
             if (end > offset) snippet.Elements.Add(new SnippetTextElement { Text = layout.Text[offset..end] });
             offset = end;
+        }
+    }
+
+    private sealed class TransformedSnippetMirror(NumberedSnippetTransform transform, string initialText) : SnippetBoundElement
+    {
+        private string _lastValidText = initialText;
+
+        public override string ConvertText(string input)
+        {
+            if (transform.TryApply(input, out var text)) _lastValidText = text;
+            return _lastValidText;
         }
     }
 

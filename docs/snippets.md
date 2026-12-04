@@ -10,7 +10,7 @@ See [the ReadingFunction definition](../snippets/function-reading.json) or [a pl
 
 Open **Edit > Snippet Library > Import** and choose a VS Code PowerShell snippet file (JSON or JSON with comments), or a global `.code-snippets` file. The review shows the first option in each choice list and placeholders such as `<selection>` for editor variables. Uncheck any templates you don't want. Confirming adds personal snippets without replacing any name already in the library. Nothing executes or changes the current draft.
 
-Choose **Export Personal** to write all personal snippets to a new `.code-snippets` file. It will not overwrite an existing file. Put the export in VS Code's user snippets directory or a project's `.vscode` directory. The export preserves names, descriptions, search prefixes, linked fields, choices, and variable expressions. It never exports the text that filled an editor variable. Exact-text fields from older snippets are converted to numbered fields.
+Choose **Export Personal** to write all personal snippets to a new `.code-snippets` file. It will not overwrite an existing file. Put the export in VS Code's user snippets directory or a project's `.vscode` directory. The export preserves names, descriptions, search prefixes, linked fields, choices, variable expressions, and transforms. It never exports the text that filled an editor variable. Exact-text fields from older snippets are converted to numbered fields.
 
 ## Numbered Fields
 
@@ -31,4 +31,10 @@ Tab visits field 1 before field 2, regardless of source order. Every use of `$2`
 
 `$TM_SELECTED_TEXT` (or `$SELECTION`) inserts the highlighted code. A selection placed on its own indented line is reindented to fit the template; review here-strings and other whitespace-sensitive text before running. `$TM_FILENAME`, `$TM_FILENAME_BASE`, `$TM_DIRECTORY`, and `$TM_FILEPATH` read the destination document context. For unsaved documents, the filename uses the tab title and the file path and directory are empty. Use `${TM_SELECTED_TEXT:Write-Output 'Ready'}` to provide literal text when there is no selection. Variables expand only at insertion, not at import or export. Try [Survey.code-snippets](../scripts/Survey.code-snippets): select two lines of PowerShell, insert **Survey region**, and choose the hotkey and label.
 
-Separate adjacent editable fields with literal text. Nested tab stops, transforms, other editor variables (including clipboard), and whole-file replacement templates are not supported. See [VS Code snippet syntax](https://code.visualstudio.com/docs/editing/userdefinedsnippets#_snippet-syntax) for the full grammar.
+## Transforms
+
+`${TM_FILENAME_BASE/[ _]+/-/g}` replaces spaces and underscores in the filename base with dashes. `${1/(.*)/${1:/upcase}/}` renders an uppercase copy of field 1 without changing the editable field. The copy updates as you type and can appear before or after the field. Try [Station-Monitor.code-snippets](../scripts/Station-Monitor.code-snippets) in a new or empty document, then rename `StationStatus` to update the function, report banner, and call together.
+
+The portable subset supports `$0` for the whole match inside a replacement, `$1` or `${1}` for a capture, and `/upcase`, `/downcase`, and `/capitalize` for case conversion. Use `g` for all matches instead of the first; `i`, `m`, and `s` enable case-insensitive, multiline, and dot-matches-newline modes. A nonmatching input is unchanged. PSA uses a bounded .NET regex engine, not JavaScript: lookarounds, backreferences in the pattern, conditional replacements, and complex case conversions are not supported. If a live update exceeds the transform limit, the copy keeps its last valid value.
+
+Separate adjacent fields and mirrors with literal text. Nested tab stops, other editor variables (including clipboard), and whole-file replacement templates are not supported. See [VS Code snippet syntax](https://code.visualstudio.com/docs/editing/userdefinedsnippets#_snippet-syntax) for the full grammar.

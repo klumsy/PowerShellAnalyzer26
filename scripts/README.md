@@ -9,6 +9,8 @@ These scripts are meant to show off the main PowerShell Analyzer surfaces from t
 
 Import [Survey.code-snippets](Survey.code-snippets) through **Edit > Snippet Library**. Select PowerShell lines, then insert **Survey region** to wrap them in a named hotkey section. Choose a number and label with **Up/Down**, **Enter**, or **Tab**. The template uses the current document name and never runs the selection.
 
+Import [Station-Monitor.code-snippets](Station-Monitor.code-snippets) the same way. Insert **Station monitor** in a new or empty document and type `RelayHealth`. The banner takes its first label from the filename; the second label, monitor name, and invocation follow the editable function name.
+
 - `00-RegionHotkeys-Demo.ps1`: one file with `#region @n` blocks for hotkey execution.
 - `10-Results-Explorer-Demo.ps1`: wide object output for the results grid.
 - `12-Pipeline-Progress-Demo.ps1`: run **Ctrl+1** and open the progress control in the runspace header. Watch a determinate deployment, its indeterminate verification child, and a separate release-notes activity. Try **Ctrl+2** in a peer runspace to see independent activity IDs.
