@@ -2,8 +2,49 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    internal ExplorerMoveTarget? CaptureExplorerDragMove(IReadOnlyList<FileExplorerItemViewModel> items,
+        Func<bool> selectionIsCurrent, Func<bool> mayReveal)
+    {
+        if (CaptureExplorerTransferSelection(items, cut: true, verb: "Move") is not { } transfer) return null;
+        var listing = _explorerRefreshRevision;
+        var reveal = _fileExplorerRevealRevision;
+        var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
+        return new(transfer.Root, IsCurrent, CanMoveTo, ApplyAsync);
+
+        bool IsCurrent() => IsSelectionCurrent() && reveal == _fileExplorerRevealRevision;
+
+        bool IsSelectionCurrent() => selectionIsCurrent() && listing == _explorerRefreshRevision &&
+            transfer.Sources.All(source => source.IsCurrent());
+
+        bool CanMoveTo(string folder) => IsCurrent() && GetMoveSegments(transfer.Root, folder) is { } parent &&
+            transfer.Sources.All(source => !source.SourceParts[..^1].SequenceEqual(parent, ExplorerPathComparer) &&
+                (!source.Item.IsDirectory || GetMoveSegments(source.Item.FullPath, folder) is null));
+
+        async Task<string?> ApplyAsync(string folder)
+        {
+            if (_documentFileOperationInProgress || !CanMoveTo(folder) || GetMoveSegments(transfer.Root, folder) is not { } parent)
+                return "The Explorer selection or destination changed. Nothing was moved.";
+
+            Func<bool>? destinationIsCurrent = null;
+            if (parent.Length != 0)
+            {
+                var destination = EnumerateFileExplorerItems(FileExplorerItems).FirstOrDefault(item =>
+                    item.IsDirectory && ExplorerPathComparer.Equals(item.FullPath, folder));
+                if (destination is null || CaptureExplorerRow(destination) is not { } row)
+                    return "The Explorer destination changed. Nothing was moved.";
+                destinationIsCurrent = row.IsCurrent;
+            }
+
+            // Relocating a selected draft changes the reveal revision itself. The drop is
+            // already confirmed; retain the source selection, listing and destination proofs.
+            var error = await MoveExplorerBatchAsync(transfer, folder, parent, () => IsSelectionCurrent() &&
+                destinationIsCurrent?.Invoke() != false, mayReveal, directDrop: true);
+            return workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) ? error : null;
+        }
+    }
+
     private async Task<string?> MoveExplorerBatchAsync(ExplorerTransfer transfer, string folder, string[] destinationParent,
-        Func<bool> destinationIsCurrent, Func<bool>? mayReveal)
+        Func<bool> isAuthorized, Func<bool>? mayReveal, bool directDrop = false)
     {
         var outputNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var selection = _fileExplorerSelectionRevision;
@@ -28,9 +69,10 @@ public sealed partial class MainWindowViewModel
         string? issue = null;
         using var cancellation = new CancellationTokenSource();
         _explorerTransferCancellation = cancellation;
+        _movingExplorerDrop = directDrop;
         try
         {
-            StatusText = $"Checking {plan.Count} staged items and their destination...";
+            StatusText = $"Checking {plan.Count} items and their destination...";
             await RunDocumentFileOperationAsync(async () =>
             {
                 try
@@ -39,7 +81,7 @@ public sealed partial class MainWindowViewModel
                     cancellation.Token.ThrowIfCancellationRequested();
                     if (!CanContinue() || plan.Any(entry => !entry.Source.IsCurrent()))
                     {
-                        issue = "The staged selection or destination changed. Nothing was moved.";
+                        issue = "The selection or destination changed. Nothing was moved.";
                         return;
                     }
                     if (entries.FirstOrDefault(entry => outputNames.Contains(entry.Name)) is { } conflict)
@@ -53,7 +95,7 @@ public sealed partial class MainWindowViewModel
                         cancellation.Token.ThrowIfCancellationRequested();
                         if (!CanContinue() || parent.Any(entry => !entry.Source.IsCurrent()))
                         {
-                            issue = "The staged selection or destination changed. Nothing was moved.";
+                            issue = "The selection or destination changed. Nothing was moved.";
                             return;
                         }
                         var present = siblings.ToLookup(entry => entry.FullPath, ExplorerPathComparer);
@@ -77,7 +119,7 @@ public sealed partial class MainWindowViewModel
                         cancellation.Token.ThrowIfCancellationRequested();
                         if (!CanContinue() || !source.IsCurrent())
                         {
-                            issue = "The staged selection or destination changed.";
+                            issue = "The selection or destination changed.";
                             break;
                         }
                         if (BlockingMove([relocation]) is { } blockedEntry)
@@ -115,7 +157,7 @@ public sealed partial class MainWindowViewModel
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
                 catch (Exception error) when (IsWorkspaceFileError(error))
                 {
-                    issue = $"Could not inspect the staged move: {error.Message}";
+                    issue = $"Could not inspect the move: {error.Message}";
                 }
 
                 if (!WorkspaceIsCurrent()) return;
@@ -136,14 +178,17 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            if (ReferenceEquals(_explorerTransferCancellation, cancellation)) _explorerTransferCancellation = null;
+            if (ReferenceEquals(_explorerTransferCancellation, cancellation))
+            {
+                _explorerTransferCancellation = null;
+                _movingExplorerDrop = false;
+            }
         }
         return moved.Count == 0 && !cancellation.IsCancellationRequested ? issue : null;
 
         bool WorkspaceIsCurrent() => !_isDisposing && WorkspaceFolderPath == transfer.Root &&
             workspaceRequest == Volatile.Read(ref _workspaceOpenRequest);
-        bool CanContinue() => !cancellation.IsCancellationRequested && WorkspaceIsCurrent() &&
-            ReferenceEquals(_explorerTransfer, transfer) && destinationIsCurrent();
+        bool CanContinue() => !cancellation.IsCancellationRequested && WorkspaceIsCurrent() && isAuthorized();
     }
 
     private string? BlockingMove(IEnumerable<ExplorerRelocation> moves)

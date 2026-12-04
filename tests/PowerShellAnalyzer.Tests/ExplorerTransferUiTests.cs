@@ -576,7 +576,7 @@ public sealed class ExplorerTransferUiTests
         Assert.Empty(Directory.EnumerateFileSystemEntries(files.Archive));
     }
 
-    private sealed class GatedEntryMove(string gatedName) : IWorkspaceFileService
+    internal sealed class GatedEntryMove(string gatedName) : IWorkspaceFileService
     {
         private readonly WorkspaceFileService _inner = new();
         internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

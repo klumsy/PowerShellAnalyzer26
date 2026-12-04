@@ -15,7 +15,6 @@ public partial class WorkbenchSidebarView
     private const int ExplorerPathGroupLimit = 512;
     private long _explorerSelectionVersion;
     private bool _explorerSelectionUpdatePending;
-    private bool _explorerMultipleAtPress;
 
     private void ConfigureExplorerSelection()
     {
@@ -25,8 +24,6 @@ public partial class WorkbenchSidebarView
                 ExplorerSelectionChanged();
         };
         SidebarExplorerTree.AddHandler(TreeViewItem.CollapsedEvent, (_, _) => ExplorerSelectionChanged());
-        SidebarExplorerTree.AddHandler(PointerPressedEvent, (_, _) =>
-            _explorerMultipleAtPress = SidebarExplorerTree.SelectedItems.Count > 1, RoutingStrategies.Tunnel);
     }
 
     private void ExplorerSelectionChanged()
@@ -77,7 +74,7 @@ public partial class WorkbenchSidebarView
         }
         if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && owner.IsExplorerTransferRunning)
         {
-            owner.ClearExplorerTransfer();
+            owner.CancelExplorerTransferFromKeyboard();
             return e.Handled = true;
         }
         if (command && e.Key == Key.A)

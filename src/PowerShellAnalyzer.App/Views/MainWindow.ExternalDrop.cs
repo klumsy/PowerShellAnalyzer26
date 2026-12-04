@@ -14,7 +14,7 @@ public partial class MainWindow
 {
     private CancellationTokenSource? _externalDrop;
     private bool _editorExternalDropActive;
-    private string? _editorExplorerDropName;
+    private string? _editorExplorerDropLabel;
 
     static MainWindow()
     {
@@ -122,9 +122,9 @@ public partial class MainWindow
         SetExternalEditorDropHint(false);
     }
 
-    internal void SetExplorerEditorDropHint(string? fileName)
+    internal void SetExplorerEditorDropHint(string? label)
     {
-        _editorExplorerDropName = fileName;
+        _editorExplorerDropLabel = label;
         UpdateEditorDropHint();
     }
 
@@ -136,8 +136,8 @@ public partial class MainWindow
 
     private void UpdateEditorDropHint()
     {
-        EditorDropDetail.Text = _editorExplorerDropName ?? "Files or one workspace folder";
-        EditorExternalDropHint.IsVisible = _editorExplorerDropName is not null || _editorExternalDropActive;
+        EditorDropDetail.Text = _editorExplorerDropLabel ?? "Files or one workspace folder";
+        EditorExternalDropHint.IsVisible = _editorExplorerDropLabel is not null || _editorExternalDropActive;
     }
 
     private void CancelExternalWorkspaceDrop()

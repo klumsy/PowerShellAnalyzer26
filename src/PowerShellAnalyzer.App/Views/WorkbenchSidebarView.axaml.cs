@@ -202,10 +202,10 @@ public partial class WorkbenchSidebarView : UserControl
         TrackExplorerTypeNavigationKey(e);
         if (DataContext is MainWindowViewModel selectionOwner && await HandleExplorerSelectionKeyAsync(e, selectionOwner)) return;
         if (e is { Key: Key.Escape, KeyModifiers: KeyModifiers.None } && _explorerRowMenu?.IsOpen != true &&
-            DataContext is MainWindowViewModel { HasExplorerTransfer: true } stagedOwner)
+            DataContext is MainWindowViewModel transferOwner && (transferOwner.HasExplorerTransfer || transferOwner.IsExplorerTransferRunning))
         {
             e.Handled = true;
-            stagedOwner.ClearExplorerTransfer();
+            transferOwner.CancelExplorerTransferFromKeyboard();
             return;
         }
         if (e.Key is Key.Up or Key.Down && e.KeyModifiers == KeyModifiers.None &&

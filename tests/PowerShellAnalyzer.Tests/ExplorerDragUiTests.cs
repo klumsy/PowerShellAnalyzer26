@@ -14,6 +14,182 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class ExplorerDragUiTests
 {
     [AvaloniaFact]
+    public async Task DragMovesAMixedSelectionTogetherWithoutReplacingTheStagedCopy()
+    {
+        using var root = new DragWorkspace();
+        var archive = root.Folder("Archive");
+        var intake = root.Folder("Intake");
+        var surveys = root.Folder("Surveys");
+        var survey = await root.WriteAsync("Surveys/North.ps1", "# north on disk\n");
+        var notes = await root.WriteAsync("West Notes.ps1", "# west on disk\n");
+        var clipboard = await root.WriteAsync("Template.ps1", "# already staged\n");
+        var conflict = await root.WriteAsync("Archive/West Notes.ps1", "# leave me alone\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.SetSidebarPaneWidth(180);
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(root.Path, token);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        var plans = vm.FileExplorerItems.Single(item => item.FullPath == surveys);
+        plans.IsExpanded = true;
+        await vm.OpenDocumentFromPathAsync(survey, token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "# unsaved north draft\n";
+        vm.FollowActiveFileInExplorer = true;
+        await UiTestHost.WaitForAsync(() => vm.SelectedFileExplorerItem?.FullPath == survey);
+        Assert.True(vm.StageExplorerTransfer(vm.FileExplorerItems.Single(item => item.FullPath == clipboard), cut: false));
+        var area = UiTestHost.FindRequiredDescendant<DocumentAreaView>(window, "DocumentArea");
+        var hint = UiTestHost.FindRequiredDescendant<Border>(window, "EditorExternalDropHint");
+        var heading = UiTestHost.FindRequiredDescendant<TextBlock>(window, "ExplorerHeading");
+        var sourceRow = await RowAsync(window, surveys);
+        var archiveRow = await RowAsync(window, archive);
+        await SelectAsync();
+
+        var origin = Position(window, sourceRow);
+        window.MouseMove(origin);
+        Assert.Contains(sourceRow, ((Visual)window.InputHitTest(origin)!).GetSelfAndVisualAncestors());
+        Assert.Equal(3, tree.SelectedItems.Count);
+        window.MouseDown(origin, MouseButton.Left);
+        Assert.Equal(3, tree.SelectedItems.Count);
+        window.MouseMove(Position(window, area), RawInputModifiers.LeftMouseButton);
+        Assert.True(sourceRow.Classes.Contains("explorer-drag-source"));
+        Assert.False(hint.IsVisible);
+        EndDrag(window, area);
+        Assert.Equal(3, tree.SelectedItems.Count);
+
+        BeginDrag(window, sourceRow, archiveRow);
+        Assert.True(archiveRow.Classes.Contains("explorer-drop-target"));
+        EndDrag(window, archiveRow);
+        await UiTestHost.WaitForAsync(() => vm.StatusText.Contains("Nothing was moved", StringComparison.Ordinal));
+        Assert.True(File.Exists(survey) && File.Exists(notes));
+        Assert.Equal("# leave me alone\n", await File.ReadAllTextAsync(conflict, token));
+
+        var intakeRow = await RowAsync(window, intake);
+        await SelectAsync();
+        BeginDrag(window, sourceRow, intakeRow);
+        Assert.True(intakeRow.Classes.Contains("explorer-drop-target"));
+        tree.SelectedItems.Remove(sourceRow.DataContext!);
+        tree.SelectedItems.Add(sourceRow.DataContext!);
+        EndDrag(window, intakeRow);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(intake));
+
+        await SelectAsync();
+        BeginDrag(window, sourceRow, intakeRow);
+        Assert.True(intakeRow.Classes.Contains("explorer-drop-target"));
+        EndDrag(window, intakeRow);
+        var moved = System.IO.Path.Combine(intake, "Surveys", "North.ps1");
+        await UiTestHost.WaitForAsync(() => !vm.IsExplorerTransferRunning && !intakeRow.Classes.Contains("explorer-drop-target"));
+        Assert.StartsWith("Moved 2 items to Intake.", vm.StatusText);
+        Assert.Equal(moved, draft.SourcePath);
+        Assert.False(File.Exists(survey) || File.Exists(notes));
+        Assert.Equal("# north on disk\n", await File.ReadAllTextAsync(moved, token));
+        Assert.Equal("# west on disk\n", await File.ReadAllTextAsync(System.IO.Path.Combine(intake, "West Notes.ps1"), token));
+        Assert.Equal("# leave me alone\n", await File.ReadAllTextAsync(conflict, token));
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.True(draft.IsDirty);
+        Assert.Equal("# unsaved north draft\n", draft.Text);
+        Assert.Equal("Template.ps1", vm.ExplorerTransferName);
+        Assert.False(vm.HasExplorerCut);
+        await UiTestHost.CaptureAsync(window, "explorer-drag-selection-moved.png", shell.ContentRoot);
+
+        async Task SelectAsync()
+        {
+            tree.SelectedItems.Clear();
+            tree.SelectedItems.Add(sourceRow.DataContext!);
+            tree.SelectedItems.Add((await RowAsync(window, survey)).DataContext!);
+            tree.SelectedItems.Add((await RowAsync(window, notes)).DataContext!);
+            await UiTestHost.WaitForAsync(() => heading.Text == "3 selected" && tree.SelectedItems.Count == 3);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CancelingAnInFlightDropKeepsCompletedMovesAndAnIndependentCut()
+    {
+        using var root = new DragWorkspace();
+        var archive = root.Folder("Archive");
+        var first = await root.WriteAsync("A.ps1", "# first\n");
+        var second = await root.WriteAsync("B.ps1", "# second\n");
+        var staged = await root.WriteAsync("Staged.ps1", "# staged\n");
+        var service = new ExplorerTransferUiTests.GatedEntryMove("B.ps1");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceFileService>(service));
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        await vm.OpenFolderAsync(root.Path, TestContext.Current.CancellationToken);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        var origin = await RowAsync(window, first);
+        var other = await RowAsync(window, second);
+        var target = await RowAsync(window, archive);
+        Assert.True(vm.StageExplorerTransfer(vm.FileExplorerItems.Single(item => item.FullPath == staged), cut: true));
+        Assert.True(origin.FindAncestorOfType<TreeViewItem>()!.Focus());
+        tree.SelectedItems.Clear();
+        tree.SelectedItems.Add(origin.DataContext!);
+        tree.SelectedItems.Add(other.DataContext!);
+        var heading = UiTestHost.FindRequiredDescendant<TextBlock>(window, "ExplorerHeading");
+        await UiTestHost.WaitForAsync(() => heading.Text == "2 selected");
+        BeginDrag(window, origin, target);
+        Assert.True(target.Classes.Contains("explorer-drop-target"));
+        EndDrag(window, target);
+        try
+        {
+            await UiTestHost.WaitForAsync(() => service.Started.Task.IsCompletedSuccessfully);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => service.Canceled.Task.IsCompletedSuccessfully && !vm.IsExplorerTransferRunning);
+        }
+        finally { service.Finish.TrySetResult(); }
+        Assert.False(File.Exists(first));
+        Assert.Equal("# first\n", await File.ReadAllTextAsync(System.IO.Path.Combine(archive, "A.ps1"), TestContext.Current.CancellationToken));
+        Assert.True(File.Exists(second) && File.Exists(staged));
+        Assert.StartsWith("Moved 1 of 2 items.", vm.StatusText);
+        Assert.Contains("Move canceled", vm.StatusText);
+        Assert.True(vm.HasExplorerCut);
+        Assert.Equal("Staged.ps1", vm.ExplorerTransferName);
+    }
+
+    [AvaloniaFact]
+    public async Task DraggingTwoFilesOpensBothAndATapStillOpensOnlyOne()
+    {
+        using var root = new DragWorkspace();
+        var east = await root.WriteAsync("East.ps1", "# east\n");
+        var west = await root.WriteAsync("West.ps1", "# west\n");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(root.Path, token);
+        var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
+        var first = await RowAsync(window, east);
+        var second = await RowAsync(window, west);
+        var area = UiTestHost.FindRequiredDescendant<DocumentAreaView>(window, "DocumentArea");
+        var hint = UiTestHost.FindRequiredDescendant<Border>(window, "EditorExternalDropHint");
+        SelectBoth();
+        var click = Position(window, first);
+        window.MouseDown(click, MouseButton.Left);
+        window.MouseUp(click, MouseButton.Left);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == east);
+        Assert.Single(tree.SelectedItems);
+        Assert.DoesNotContain(vm.Documents, tab => tab.SourcePath == west);
+        var dirty = vm.SelectedDocument!;
+        dirty.Text = "# dirty east\n";
+        SelectBoth();
+        BeginDrag(window, second, area);
+        Assert.True(hint.IsVisible);
+        Assert.Equal("2 selected files", UiTestHost.FindRequiredDescendant<TextBlock>(hint, "EditorDropDetail").Text);
+        await UiTestHost.CaptureAsync(window, "explorer-drag-open-selection.png", shell.ContentRoot);
+        EndDrag(window, area);
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == west && area.ActiveEditorHasFocus());
+        Assert.Same(dirty, Assert.Single(vm.Documents, tab => tab.SourcePath == east));
+        Assert.Equal("# dirty east\n", dirty.Text);
+        Assert.Equal("# east\n", await File.ReadAllTextAsync(east, token));
+        Assert.Equal("# west\n", await File.ReadAllTextAsync(west, token));
+
+        void SelectBoth()
+        {
+            tree.SelectedItems.Clear();
+            tree.SelectedItems.Add(first.DataContext!);
+            tree.SelectedItems.Add(second.DataContext!);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task DragToEditorOpensATabWithoutMovingTheFileOrReplacingADirtyDraft()
     {
         var root = Directory.CreateTempSubdirectory("psa-drag-open-");
@@ -310,4 +486,20 @@ public sealed class ExplorerDragUiTests
 
     private static Point Position(Window window, Control control) =>
         control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+
+    private sealed class DragWorkspace : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("psa-explorer-batch-drag-");
+        internal string Path => _root.FullName;
+        internal string Folder(string name) => _root.CreateSubdirectory(name).FullName;
+
+        internal async Task<string> WriteAsync(string relative, string content)
+        {
+            var path = System.IO.Path.Combine(Path, relative);
+            await File.WriteAllTextAsync(path, content, TestContext.Current.CancellationToken);
+            return path;
+        }
+
+        public void Dispose() => _root.Delete(recursive: true);
+    }
 }

@@ -7,6 +7,7 @@ public sealed partial class MainWindowViewModel
     internal const int ExplorerTransferLimit = 24;
     private ExplorerTransfer? _explorerTransfer;
     private CancellationTokenSource? _explorerTransferCancellation;
+    private bool _movingExplorerDrop;
 
     public bool HasExplorerTransfer => _explorerTransfer is not null;
     public bool HasExplorerCut => _explorerTransfer?.IsCut == true;
@@ -33,26 +34,32 @@ public sealed partial class MainWindowViewModel
 
     internal bool StageExplorerTransferSelection(IReadOnlyList<FileExplorerItemViewModel> selected, bool cut = false)
     {
-        if (_documentFileOperationInProgress || selected.Count == 0) return false;
+        if (CaptureExplorerTransferSelection(selected, cut, cut ? "Cut" : "Copy") is not { } transfer) return false;
+        SetExplorerTransfer(transfer);
+        var count = $"{transfer.Sources.Length} {(transfer.Sources.Length == 1 ? "item" : "items")}";
+        StatusText = cut ? $"Cut {count}. Paste into a workspace folder to move {(transfer.Sources.Length == 1 ? "it" : "them")}."
+            : $"Copied {count} for pasting saved bytes inside this workspace.";
+        return true;
+    }
+
+    private ExplorerTransfer? CaptureExplorerTransferSelection(IReadOnlyList<FileExplorerItemViewModel> selected, bool cut, string verb)
+    {
+        if (_documentFileOperationInProgress || selected.Count == 0) return null;
         var items = selected.DistinctBy(item => item.FullPath, ExplorerPathComparer).ToArray();
         var directories = items.Where(item => item.IsDirectory).Select(item => item.FullPath).ToHashSet(ExplorerPathComparer);
         var sources = new List<ExplorerTransferSource>();
         foreach (var item in items)
         {
-            if (CaptureExplorerTransferSource(item) is not { } source) return false;
+            if (CaptureExplorerTransferSource(item) is not { } source) return null;
             if (HasSelectedExplorerAncestor(WorkspaceFolderPath, item.FullPath, directories)) continue;
             if (sources.Count == ExplorerTransferLimit)
             {
-                StatusText = $"{(cut ? "Cut" : "Copy")} up to {ExplorerTransferLimit} top-level Explorer items at a time.";
-                return false;
+                StatusText = $"{verb} up to {ExplorerTransferLimit} top-level Explorer items at a time.";
+                return null;
             }
             sources.Add(source);
         }
-        SetExplorerTransfer(new(WorkspaceFolderPath, sources.ToArray(), cut));
-        var count = $"{sources.Count} {(sources.Count == 1 ? "item" : "items")}";
-        StatusText = cut ? $"Cut {count}. Paste into a workspace folder to move {(sources.Count == 1 ? "it" : "them")}."
-            : $"Copied {count} for pasting saved bytes inside this workspace.";
-        return true;
+        return new(WorkspaceFolderPath, sources.ToArray(), cut);
     }
 
     private static bool HasSelectedExplorerAncestor(string root, string path, IReadOnlySet<string> directories)
@@ -71,12 +78,23 @@ public sealed partial class MainWindowViewModel
 
     internal void ClearExplorerTransfer()
     {
+        RequestExplorerTransferCancellation();
+        SetExplorerTransfer(null);
+    }
+
+    internal void CancelExplorerTransferFromKeyboard()
+    {
+        if (_movingExplorerDrop) RequestExplorerTransferCancellation();
+        else ClearExplorerTransfer();
+    }
+
+    private void RequestExplorerTransferCancellation()
+    {
         if (_explorerTransferCancellation is { IsCancellationRequested: false } pending)
         {
             pending.Cancel();
-            if (!_isDisposing) StatusText = HasExplorerCut ? "Move cancellation requested." : "Copy cancellation requested.";
+            if (!_isDisposing) StatusText = _movingExplorerDrop || HasExplorerCut ? "Move cancellation requested." : "Copy cancellation requested.";
         }
-        SetExplorerTransfer(null);
     }
 
     private void SetExplorerTransfer(ExplorerTransfer? transfer)
@@ -124,7 +142,8 @@ public sealed partial class MainWindowViewModel
             }
 
             var error = transfer.SingleMove is { } move ? await move(folder)
-                : transfer.IsCut ? await MoveExplorerBatchAsync(transfer, folder, parent, DestinationIsCurrent, mayRevealCopy)
+                : transfer.IsCut ? await MoveExplorerBatchAsync(transfer, folder, parent,
+                    () => ReferenceEquals(_explorerTransfer, transfer) && DestinationIsCurrent(), mayRevealCopy)
                 : transfer.Sources is [var source]
                 ? await CopyExplorerEntryAsync(transfer, source, parent, mayRevealCopy)
                 : await CopyExplorerBatchAsync(transfer, folder, parent, DestinationIsCurrent, mayRevealCopy);
