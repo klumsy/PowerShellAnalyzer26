@@ -11,6 +11,9 @@ public sealed partial class PowerShellSession
     public Task<WorkspaceRenameAnalysis> AnalyzeWorkspaceRenameAsync(WorkspaceReferenceRequest request, string newName,
         CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
+        if (await TryAnalyzeParameterRenameAsync(request, newName, cancellationToken).ConfigureAwait(false) is { } parameterRename)
+            return parameterRename;
+
         if (newName.Length > 128 || !CommandSignatureContext.IsBareName(newName) ||
             ParseReferenceSource($"function {newName} {{}}\n{newName}") is not { Errors.Length: 0 } syntax ||
             syntax.Script.EndBlock is not { Statements: [FunctionDefinitionAst, PipelineAst { PipelineElements: [CommandAst command] }] } ||
@@ -20,7 +23,7 @@ public sealed partial class PowerShellSession
         if (request.Root is not { } root)
             return Failure("Open the workspace folder to check for callers and name collisions.");
         if (await FindWorkspaceReferencesAsync(request, cancellationToken).ConfigureAwait(false) is not { } references)
-            return Failure("Place the caret on a function or filter declaration or a verified call.");
+            return Failure("Place the caret on a function, filter or parameter declaration, or a verified call.");
         if (references.Name.Equals(newName, StringComparison.OrdinalIgnoreCase))
             return Failure("Choose a different name. PowerShell command names are case-insensitive.");
         if (references.LimitReached || references.SkippedSources != 0)

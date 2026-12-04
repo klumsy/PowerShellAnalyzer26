@@ -191,5 +191,27 @@ internal static partial class SourceVariableNavigationResolver
     private static bool IsReserved(string name) => ReservedLocalNames.Contains(name) ||
         name.StartsWith("PS", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Preference", StringComparison.OrdinalIgnoreCase);
 
+    internal static bool CanRenameParameterVariable(string name) => IsPlainName(name) && !IsReserved(name);
+
+    internal static bool IsIndirectRenameAccess(Ast node) => UsesIndirectScope(node) ||
+        node is HashtableAst table && table.KeyValuePairs.Any(pair =>
+            pair.Item1 is StringConstantExpressionAst key && IsVariableParameter(key.Value));
+
+    internal static bool MayReadCallerParameter(VariableExpressionAst variable, ScriptBlockAst root, string oldName, string newName)
+    {
+        if (ParseName(variable) is not { ExplicitLocal: false, Name: var name } ||
+            !Names.Equals(name, oldName) && !Names.Equals(name, newName) ||
+            ReferenceEquals(FindOwner(variable, root), root)) return false;
+        if (Classify(variable, false) is { Access: Access.Parameter or Access.Write }) return false;
+        if (FindOwner(variable, root) is not { } owner || IsParameterDefault(variable)) return true;
+        var parameters = owner.ParamBlock?.Parameters ?? (owner.Parent as FunctionDefinitionAst)?.Parameters;
+        if (parameters?.Any(parameter => Names.Equals(parameter.Name.VariablePath.UserPath, name)) == true) return false;
+        var read = Classify(variable, false)!;
+        return !owner.FindAll(node => node is VariableExpressionAst, searchNestedScriptBlocks: false).Cast<VariableExpressionAst>()
+            .Any(candidate => ReferenceEquals(FindOwner(candidate, root), owner) && ParseName(candidate) is { Name: var local } &&
+                Names.Equals(local, name) && Classify(candidate, false) is { Initializer: not null } initializer &&
+                Precedes(initializer, read));
+    }
+
     private static WorkspaceRenameAnalysis Reject(string message) => new(null, message);
 }

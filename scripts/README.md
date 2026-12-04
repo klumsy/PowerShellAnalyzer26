@@ -3,6 +3,7 @@
 These scripts are meant to show off the main PowerShell Analyzer surfaces from the file explorer.
 
 - Open `FileReferencesDemo` as the workspace folder. Right-click `RelaySurvey/RelaySurvey.psm1` and choose **Find File References** to find its `using module` declaration, `Import-Module` call, and manifest entry. **Enter** jumps to the exact path without loading the module. `RunSurvey.ps1` can be run separately to inspect a relay reading.
+- Open [ParameterRenameDemo](ParameterRenameDemo) as the workspace folder. In `Report.ps1`, right-click `-Timeout` and choose **Rename Parameter**. Review `WindowSeconds` to see the declaration, an interpolated variable, a bound-parameter key, and `Night.ps1`'s quoted splat key change together. The `-Delay` alias is unchanged. Apply edits to drafts, then use **Search > Undo Rename Symbol** to restore the originals.
 
 - `87-Search-Stored-Results-Demo.ps1`: run **Ctrl+1**, open **Results Explorer > Hierarchy**, and type `relay-west-042` into **Ctrl+F**. With the branch unopened, use **Search Stored Results** beside the Find arrows. In the capture, press **Enter** and **Copy Path** to get `Output[0].Survey['O''Brien'][42].State`.
 

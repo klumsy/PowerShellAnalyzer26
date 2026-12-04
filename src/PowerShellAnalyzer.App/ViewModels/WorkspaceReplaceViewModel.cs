@@ -60,7 +60,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
         _isCurrent = isCurrent;
         Mode = mode;
         if (IsLocalRename) _status = "Enter the new name without the dollar sign.";
-        else if (IsRename) _status = "Enter a different name for the function or filter at the caret.";
+        else if (IsRename) _status = "Enter a different name for the function, filter, or parameter at the caret.";
     }
 
     public string Root { get; }
@@ -75,7 +75,7 @@ public sealed class WorkspaceReplaceViewModel : ViewModelBase, IDisposable
         WorkspaceEditMode.RenameSymbol => "Review the declaration and verified callers together. Changes stay in editor drafts until you save.",
         _ => "Review replacements before editing. No files are saved until you choose Save or Save All."
     };
-    public string NamePlaceholder => IsLocalRename ? "New local variable name" : "New function or filter name";
+    public string NamePlaceholder => IsLocalRename ? "New local variable name" : "New symbol name";
     public string ApplyLabel => IsLocalRename ? "Apply to Draft" : "Apply to Drafts";
     public int PreviewColumn => IsLocalRename ? 0 : 1;
     public int PreviewColumnSpan => IsLocalRename ? 2 : 1;

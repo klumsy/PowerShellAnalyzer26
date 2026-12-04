@@ -34,6 +34,17 @@ internal static partial class SplatKeyCompletion
         statement is AssignmentStatementAst { Right: CommandExpressionAst { Expression: HashtableAst table } } &&
         ReadSourceSplat(table) is { } target && ReferenceEquals(command, target.Command);
 
+    internal static IEnumerable<(CommandAst Command, VariableExpressionAst Splat, StringConstantExpressionAst[] Keys)>
+        ReadSourceParameterSplats(ScriptBlockAst script, CancellationToken token)
+    {
+        foreach (var table in script.FindAll(static node => node is HashtableAst, true).Cast<HashtableAst>())
+        {
+            token.ThrowIfCancellationRequested();
+            if (ReadSourceSplat(table) is { } target)
+                yield return (target.Command, target.Splat, table.KeyValuePairs.Select(pair => (StringConstantExpressionAst)pair.Item1).ToArray());
+        }
+    }
+
     private static SplatTarget? ReadSourceSplat(HashtableAst table)
     {
         if (table.Parent?.Parent is not AssignmentStatementAst { Left: VariableExpressionAst variable } ||

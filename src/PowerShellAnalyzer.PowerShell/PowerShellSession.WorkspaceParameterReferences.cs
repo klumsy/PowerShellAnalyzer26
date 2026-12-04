@@ -9,32 +9,8 @@ public sealed partial class PowerShellSession
         CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
         var token = cancellationToken;
-        if (ParseReferenceSource(request.Origin.Text) is not { Errors.Length: 0 } origin)
-            return null;
-        var start = SourceParameterDefinition.ReadUses(origin.Script, origin.Errors, token, caret: request.Caret).FirstOrDefault();
-        ReferenceTarget? anchor;
-        string spelling;
-        int? expectedParameterOffset = null;
-        if (start is not null)
-        {
-            spelling = start.Spelling;
-            anchor = await ResolveAsync(request.Origin, start.Command.CommandElements[0], token).ConfigureAwait(false);
-        }
-        else if (SourceParameterDefinition.ReadDeclarationAt(origin.Script, origin.Tokens, request.Caret) is { } declaration &&
-            (!declaration.IsScriptEntry || request.Origin.Path is { } path && Path.GetExtension(path).Equals(".ps1", StringComparison.OrdinalIgnoreCase)))
-        {
-            spelling = declaration.Spelling;
-            anchor = new(request.Origin, declaration.CommandName, declaration.BindingOffset, null, declaration.IsScriptEntry);
-            expectedParameterOffset = declaration.ParameterOffset;
-        }
-        else
-        {
-            return null;
-        }
-
-        if (anchor is null || SourceParameterDefinition.ReadParameters(anchor.Source.Text, anchor.Offset, anchor.IsScriptEntry, token) is not { } parameters ||
-            !parameters.TryGetValue(spelling, out var parameter) ||
-            expectedParameterOffset is { } offset && parameter.Name.Extent.StartOffset != offset)
+        if (await ReadParameterAnchorAsync(request, token).ConfigureAwait(false) is not
+            { Origin: var origin, Start: var start, Target: var anchor, Parameter: var parameter, Spellings: var parameters })
             return null;
 
         var acceptedNames = parameters.Where(pair => ReferenceEquals(pair.Value, parameter))
@@ -102,6 +78,31 @@ public sealed partial class PowerShellSession
             new ParameterReferenceWitness(async ct => (proof.Witness is null || await proof.Witness.IsCurrentAsync(ct).ConfigureAwait(false)) &&
                 Matches(proof, await ResolveAsync(source, word, ct).ConfigureAwait(false)));
     }, cancellationToken);
+
+    private async Task<ParameterAnchor?> ReadParameterAnchorAsync(WorkspaceReferenceRequest request, CancellationToken token)
+    {
+        if (ParseReferenceSource(request.Origin.Text) is not { Errors.Length: 0 } origin) return null;
+        var start = SourceParameterDefinition.ReadUses(origin.Script, origin.Errors, token, caret: request.Caret).FirstOrDefault();
+        var declaration = start is null ? SourceParameterDefinition.ReadDeclarationAt(origin.Script, origin.Tokens, request.Caret) : null;
+        ReferenceTarget? target = null;
+        if (start is not null)
+            target = await ResolveReferenceCallAsync(request.Origin, start.Command.CommandElements[0], request, token, parameter: true)
+                .ConfigureAwait(false);
+        else if (declaration is not null && (!declaration.IsScriptEntry || Path.GetExtension(request.Origin.Path)
+            ?.Equals(".ps1", StringComparison.OrdinalIgnoreCase) == true))
+            target = new(request.Origin, declaration.CommandName, declaration.BindingOffset, null, declaration.IsScriptEntry);
+
+        var spelling = start?.Spelling ?? declaration?.Spelling;
+        if (target is null || spelling is null ||
+            SourceParameterDefinition.ReadParameters(target.Source.Text, target.Offset, target.IsScriptEntry, token) is not { } spellings ||
+            !spellings.TryGetValue(spelling, out var parameter) ||
+            declaration is not null && parameter.Name.Extent.StartOffset != declaration.ParameterOffset)
+            return null;
+        return new(origin, start, target, parameter, spellings);
+    }
+
+    private sealed record ParameterAnchor(ParsedReferenceSource Origin, SourceParameterDefinition.UseSite? Start,
+        ReferenceTarget Target, ParameterAst Parameter, IReadOnlyDictionary<string, ParameterAst> Spellings);
 
     private static bool Matches(ReferenceTarget expected, ReferenceTarget? actual) =>
         actual is not null && ReferenceEquals(expected.Source, actual.Source) &&

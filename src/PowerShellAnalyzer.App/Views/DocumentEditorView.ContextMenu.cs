@@ -222,6 +222,16 @@ public partial class DocumentEditorView
                 }, DispatcherPriority.Input);
                 menu.Items.Add(callSites);
             }
+            if ((atParameterDeclaration || parameter is not null) && owner.CanOpenWorkspaceQuickOpen &&
+                runspace is { IsBusy: false, IsDebuggerStopped: false })
+            {
+                var renameParameter = new MenuItem { Header = "Rename Parameter..." };
+                renameParameter.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (CanUseTarget()) _ = window.ShowWorkspaceSymbolRenameAsync(offset);
+                }, DispatcherPriority.Input);
+                menu.Items.Add(renameParameter);
+            }
             if (hasVariableActions)
             {
                 var rename = new MenuItem { Header = "Rename Local Variable..." };

@@ -17,6 +17,9 @@ public partial class MainWindow
     internal Task ShowLocalVariableRenameAsync(int caret) =>
         ShowWorkspaceReplacementAsync(WorkspaceEditMode.RenameLocalVariable, caret);
 
+    internal Task ShowWorkspaceSymbolRenameAsync(int caret) =>
+        ShowWorkspaceReplacementAsync(WorkspaceEditMode.RenameSymbol, caret);
+
     private async Task ShowWorkspaceReplacementAsync(WorkspaceEditMode mode = WorkspaceEditMode.ReplaceInFiles,
         int? targetCaret = null, WorkspaceReplaceSeed? seed = null)
     {
