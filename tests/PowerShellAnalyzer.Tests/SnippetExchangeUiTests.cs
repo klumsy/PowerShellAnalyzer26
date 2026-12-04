@@ -269,6 +269,109 @@ public sealed class SnippetExchangeUiTests
     }
 
     [AvaloniaFact]
+    public async Task ImportsAdjacentEditableAndMirroredFieldsWithoutChangingNeighborText()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("psa-adjacent-snippet-");
+        try
+        {
+            var import = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "Relay-Command.code-snippets");
+            var export = Path.Combine(temp.FullName, "export.code-snippets");
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(Path.Combine(temp.FullName, "Profile"),
+                workspacePicker: new ExchangePicker(import, export));
+            var window = shell.Window;
+            window.Width = 1100;
+            window.Height = 800;
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+            shell.ViewModel.SelectedDocument!.Text = "";
+            await UiTestHost.WaitForAsync(() => editor.Text == "");
+            var library = await OpenLibraryAsync(window);
+            Raise(library, "ImportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => library.OwnedWindows.OfType<SnippetImportReviewWindow>().Any());
+            var review = Assert.Single(library.OwnedWindows.OfType<SnippetImportReviewWindow>());
+            Assert.True(Assert.Single(Assert.IsType<SnippetImportReview>(review.DataContext).Rows).CanImport);
+            Raise(review, "ConfirmSnippetImport");
+            var model = Assert.IsType<SnippetLibraryViewModel>(library.DataContext);
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && model.CanInsert && model.CanExport);
+            Raise(library, "ExportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => model.Status.StartsWith("Exported", StringComparison.Ordinal));
+            var exchange = new VsCodeSnippetExchange();
+            Assert.Equal(Assert.Single(await exchange.ReadAsync(import, token)).Definition!.ScriptText,
+                Assert.Single(await exchange.ReadAsync(export, token)).Definition!.ScriptText);
+
+            Raise(library, "InsertLibrarySnippetButton");
+            await UiTestHost.WaitForAsync(() => !library.IsVisible && editor.TextArea.IsFocused && editor.SelectedText == "Get");
+            window.KeyTextInput("W");
+            window.KeyTextInput("atch");
+            Assert.StartsWith("# Command: WATCH-relayhealth\nfunction Watch-RelayHealth", editor.Text);
+            PressTab(window);
+            Assert.Equal("-RelayHealth", editor.SelectedText);
+            window.KeyTextInput("-Signal");
+            Assert.StartsWith("# Command: WATCH-signal\nfunction Watch-Signal", editor.Text);
+            Assert.Contains("Command = 'Watch-Signal'", editor.Text);
+            Assert.EndsWith("Watch-Signal", editor.Text);
+            await UiTestHost.CaptureAsync(window, "snippet-adjacent-relay-command.png", shell.ContentRoot);
+            Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+            Assert.StartsWith("# Command: WATCH-relayhealth\nfunction Watch-RelayHealth", editor.Text);
+            Assert.EndsWith("Watch-RelayHealth", editor.Text);
+            Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task EmptyAdjacentFieldsRetainIndependentCaretPositionsThroughEdits()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = view.FindControl<TextEditor>("Editor")!;
+        shell.ViewModel.SelectedDocument!.Text = "";
+        await UiTestHost.WaitForAsync(() => editor.Text.Length == 0);
+        view.InsertSnippet(new("Adjacent", "", "${1:A}$0$2$1$2", UsesTabStops: true));
+        Assert.Equal("A", editor.SelectedText);
+        Press(shell.Window, Key.Back, PhysicalKey.Backspace);
+        Assert.Empty(editor.Text);
+        PressTab(shell.Window);
+        shell.Window.KeyTextInput("B");
+        shell.Window.KeyTextInput("c");
+        Assert.Equal("BcBc", editor.Text);
+        Press(shell.Window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Assert.Equal(0, editor.CaretOffset);
+        shell.Window.KeyTextInput("X");
+        Assert.Equal("XBcXBc", editor.Text);
+        PressTab(shell.Window);
+        Assert.Equal("Bc", editor.SelectedText);
+        PressTab(shell.Window);
+        Assert.Equal(1, editor.CaretOffset);
+        Assert.Empty(editor.SelectedText);
+        Assert.False(UiTestHost.FindRequiredDescendant<TextBlock>(view, "SnippetModeStatus").IsEffectivelyVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task AcceptsAnAdjacentChoiceAndStopsLinkingWhenAnEditCrossesTwoFields()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = view.FindControl<TextEditor>("Editor")!;
+        var popup = view.FindControl<Popup>("SnippetChoicePopup")!;
+        shell.ViewModel.SelectedDocument!.Text = "";
+        await UiTestHost.WaitForAsync(() => editor.Text.Length == 0);
+        view.InsertSnippet(new("Adjacent choice", "", "${1|Get,Read|}${2:-Relay} # $1$2$0", UsesTabStops: true));
+        await UiTestHost.WaitForAsync(() => popup.IsOpen);
+        Press(shell.Window, Key.Down, PhysicalKey.ArrowDown);
+        Press(shell.Window, Key.Enter, PhysicalKey.Enter);
+        Assert.Equal("Read-Relay # Read-Relay", editor.Text);
+        Assert.Equal("Read", editor.SelectedText);
+        PressTab(shell.Window);
+        Assert.Equal("-Relay", editor.SelectedText);
+        editor.Select(0, "Read-Relay".Length);
+        shell.Window.KeyTextInput("Get-Signal");
+        Assert.Equal("Get-Signal # Read-Relay", editor.Text);
+        Assert.False(popup.IsOpen);
+        Assert.False(UiTestHost.FindRequiredDescendant<TextBlock>(view, "SnippetModeStatus").IsEffectivelyVisible);
+    }
+
+    [AvaloniaFact]
     public async Task ClickSelectsAChoiceWithoutStealingEditorFocusOrEndingTheFieldSession()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

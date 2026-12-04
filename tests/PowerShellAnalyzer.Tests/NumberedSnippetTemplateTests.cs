@@ -39,7 +39,6 @@ public sealed class NumberedSnippetTemplateTests
 
     [Theory]
     [InlineData("$CLIPBOARD", "Editor variables")]
-    [InlineData("$1$2", "adjacent")]
     [InlineData("$0 $0", "one $0")]
     [InlineData("$2048", "0 to 999")]
     [InlineData("${1|on,off}", "close the list")]
@@ -59,6 +58,16 @@ public sealed class NumberedSnippetTemplateTests
         Assert.False(NumberedSnippetTemplate.TryParse(template, out var layout, out var error));
         Assert.Null(layout);
         Assert.Contains(reason, error);
+    }
+
+    [Fact]
+    public void PreservesTheSourceOrderOfAdjacentEmptyFieldsAndTheirMirrors()
+    {
+        Assert.True(NumberedSnippetTemplate.TryParse("$2$0$1$2$1", out var layout, out var error), error);
+        Assert.Equal("", layout!.Text);
+        Assert.Equal([2, 1, 2, 1], layout.Fields.Select(field => field.Number));
+        Assert.All(layout.Fields, field => Assert.Equal(0, field.Offset));
+        Assert.Equal((0, 1), (layout.FinalOffset, layout.FieldsBeforeFinal));
     }
 
     [Fact]

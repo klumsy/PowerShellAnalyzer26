@@ -2,6 +2,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Snippets;
+using PowerShellAnalyzer.App.Editor;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 
@@ -12,8 +13,10 @@ internal sealed record SnippetEditorTarget(DocumentTabViewModel Document, long R
 public partial class DocumentEditorView
 {
     private InsertionContext? _activeSnippet;
+    private AdjacentSnippetSession? _adjacentSnippet;
     private TextAnchor? _snippetEnd;
     private IReadOnlyList<IActiveElement>? _orderedSnippetFields;
+    private bool HasEditorSnippet => _activeSnippet is not null || _adjacentSnippet is not null;
 
     internal SnippetEditorTarget? GetSnippetEditorTarget() => DataContext is DocumentTabViewModel document
         ? new(document, document.TextRevision, document.SourcePathRevision, Editor.SelectionStart, Editor.SelectedText) : null;
@@ -92,6 +95,11 @@ public partial class DocumentEditorView
 
     private void InsertNumberedSnippet(NumberedSnippetLayout layout)
     {
+        if (layout.Fields.Zip(layout.Fields.Skip(1)).Any(pair => pair.First.Offset + pair.First.Text.Length == pair.Second.Offset))
+        {
+            InsertAdjacentSnippet(layout);
+            return;
+        }
         var snippet = new Snippet();
         var fields = new SortedDictionary<int, SnippetReplaceableTextElement>();
         var choices = new Dictionary<SnippetReplaceableTextElement, IReadOnlyList<string>>();
@@ -135,6 +143,26 @@ public partial class DocumentEditorView
             if (end > offset) snippet.Elements.Add(new SnippetTextElement { Text = layout.Text[offset..end] });
             offset = end;
         }
+    }
+
+    private void InsertAdjacentSnippet(NumberedSnippetLayout layout)
+    {
+        IActiveElement first;
+        using (Editor.Document.RunUpdate())
+        {
+            var start = Editor.SelectionStart;
+            Editor.SelectedText = string.Empty;
+            Editor.CaretOffset = start;
+            var session = _adjacentSnippet = new AdjacentSnippetSession(layout, Editor.TextArea, start);
+            session.Ended += OnAdjacentSnippetEnded;
+            _orderedSnippetFields = session.Fields;
+            _snippetChoices = session.Choices;
+            first = _orderedSnippetFields[0];
+            SelectSnippetField(first);
+            ShowSnippetStatus();
+        }
+        FocusEditor();
+        ShowSnippetChoices(first);
     }
 
     private sealed class TransformedSnippetMirror(NumberedSnippetTransform transform, string initialText) : SnippetBoundElement
@@ -192,15 +220,10 @@ public partial class DocumentEditorView
                     _orderedSnippetFields = numbered.Select(active.GetActiveElement).ToArray();
                     if (choices is { Count: > 0 })
                         _snippetChoices = choices.ToDictionary(choice => active.GetActiveElement(choice.Key), choice => choice.Value);
-                    if (_orderedSnippetFields[0].Segment is { } first)
-                    {
-                        Editor.Select(first.Offset, first.Length);
-                        Editor.CaretOffset = first.EndOffset;
-                    }
+                    SelectSnippetField(_orderedSnippetFields[0]);
                 }
                 active.Deactivated += OnSnippetDeactivated;
-                SnippetModeStatus.Text = _snippetChoices is { Count: > 0 } ? "Snippet: Tab fields | Alt+Down choices" : "Snippet: Tab fields";
-                SnippetModeStatus.IsVisible = true;
+                ShowSnippetStatus();
             }
         }
         FocusEditor();
@@ -209,15 +232,16 @@ public partial class DocumentEditorView
 
     private bool TryHandleSnippetKey(KeyEventArgs e)
     {
-        if (_activeSnippet is not { } snippet)
+        if (!HasEditorSnippet)
         {
             return false;
         }
 
-        var fields = (_orderedSnippetFields ?? snippet.ActiveElements.Where(element => element.IsEditable))
+        var fields = (_orderedSnippetFields ?? _activeSnippet!.ActiveElements.Where(element => element.IsEditable))
             .Where(element => element.Segment is not null).ToArray();
         var caret = Editor.CaretOffset;
-        var active = Array.FindIndex(fields, field => field.Segment is { } span && caret >= span.Offset && caret <= span.EndOffset);
+        var active = _adjacentSnippet is { } session ? Array.IndexOf(fields, session.Resolve(caret)) :
+            Array.FindIndex(fields, field => field.Segment is { } span && caret >= span.Offset && caret <= span.EndOffset);
         if (active < 0 || (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
         {
             EndEditorSnippet();
@@ -233,10 +257,9 @@ public partial class DocumentEditorView
             {
                 FinishEditorSnippet(DeactivateReason.ReturnPressed);
             }
-            else if (next >= 0 && fields[next].Segment is { } nextField)
+            else if (next >= 0)
             {
-                Editor.Select(nextField.Offset, nextField.Length);
-                Editor.CaretOffset = nextField.EndOffset;
+                SelectSnippetField(fields[next]);
                 ShowSnippetChoices(fields[next]);
             }
             e.Handled = true;
@@ -249,11 +272,30 @@ public partial class DocumentEditorView
         return e.Handled;
     }
 
-    private void EndEditorSnippet() => _activeSnippet?.Deactivate(new SnippetEventArgs(DeactivateReason.Unknown));
+    private void SelectSnippetField(IActiveElement field)
+    {
+        if (field.Segment is not { } span) return;
+        _adjacentSnippet?.Select(field);
+        Editor.Select(span.Offset, span.Length);
+        Editor.CaretOffset = span.EndOffset;
+    }
+
+    private void ShowSnippetStatus()
+    {
+        SnippetModeStatus.Text = _snippetChoices is { Count: > 0 } ? "Snippet: Tab fields | Alt+Down choices" : "Snippet: Tab fields";
+        SnippetModeStatus.IsVisible = true;
+    }
+
+    private void EndEditorSnippet()
+    {
+        _adjacentSnippet?.End(moveToFinal: false);
+        _activeSnippet?.Deactivate(new SnippetEventArgs(DeactivateReason.Unknown));
+    }
 
     private void FinishEditorSnippet(DeactivateReason reason)
     {
         var caret = reason == DeactivateReason.ReturnPressed ? _snippetEnd?.Offset : null;
+        _adjacentSnippet?.End(moveToFinal: reason == DeactivateReason.ReturnPressed);
         _activeSnippet?.Deactivate(new SnippetEventArgs(reason));
         if (caret is { } offset)
         {
@@ -271,11 +313,25 @@ public partial class DocumentEditorView
         if (ReferenceEquals(_activeSnippet, sender))
         {
             _activeSnippet = null;
-            _snippetEnd = null;
-            _orderedSnippetFields = null;
-            _snippetChoices = null;
-            CloseSnippetChoices();
-            SnippetModeStatus.IsVisible = false;
+            ClearSnippetUi();
         }
+    }
+
+    private void OnAdjacentSnippetEnded(object? sender, EventArgs args)
+    {
+        if (sender is not AdjacentSnippetSession session) return;
+        session.Ended -= OnAdjacentSnippetEnded;
+        if (!ReferenceEquals(_adjacentSnippet, session)) return;
+        _adjacentSnippet = null;
+        ClearSnippetUi();
+    }
+
+    private void ClearSnippetUi()
+    {
+        _snippetEnd = null;
+        _orderedSnippetFields = null;
+        _snippetChoices = null;
+        CloseSnippetChoices();
+        SnippetModeStatus.IsVisible = false;
     }
 }

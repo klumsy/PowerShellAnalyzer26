@@ -124,7 +124,7 @@ public partial class DocumentEditorView
         var field = _snippetChoiceField;
         if (SnippetChoiceList.ItemsSource is not SnippetChoiceRow[] rows || !rows.Any(item => ReferenceEquals(item, row))) return;
         CloseSnippetChoices();
-        if (_activeSnippet is null || field?.Segment is not { } span || !field.IsEditable ||
+        if (!HasEditorSnippet || field?.Segment is not { } span || !field.IsEditable ||
             Editor.CaretOffset < span.Offset || Editor.CaretOffset > span.EndOffset) return;
         if (Editor.Document.GetText(span.Offset, span.Length) != row.Value)
         {

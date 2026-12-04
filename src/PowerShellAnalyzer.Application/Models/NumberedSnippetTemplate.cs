@@ -145,11 +145,6 @@ public static class NumberedSnippetTemplate
                     error = "Use at most 12 distinct fields and 64 occurrences.";
                     return false;
                 }
-                if (fields.LastOrDefault() is { Number: > 0 } previous && previous.Offset + previous.Text.Length == expanded.Length)
-                {
-                    error = "Separate adjacent editable fields with literal text.";
-                    return false;
-                }
                 if (!editableNumbers.Contains(number))
                 {
                     error = $"A transform of tab stop {number} needs a separate editable occurrence.";

@@ -1,0 +1,15 @@
+{
+  "Relay command": {
+    "scope": "powershell",
+    "prefix": "relay-command",
+    "description": "Build a relay command name from adjacent fields and reuse it in the report.",
+    "body": [
+      "# Command: ${1/(.*)/${1:/upcase}/}${2/(.*)/${1:/downcase}/}",
+      "function ${1:Get}${2:-RelayHealth} {",
+      "    param([string]\\$Site = '${3|North Dock,South Landing|}')",
+      "    [pscustomobject]@{ Command = '$1$2'; Site = \\$Site }",
+      "}",
+      "$1$2$0"
+    ]
+  }
+}

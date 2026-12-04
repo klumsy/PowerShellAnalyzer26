@@ -25,6 +25,8 @@ $0# Continue here
 
 Tab visits field 1 before field 2, regardless of source order. Every use of `$2` follows the same value; fields with the same default text but different numbers are independent. `$0` places the final caret. In a numbered template, write `\$` for a literal PowerShell dollar sign. In a JSON file the backslash itself must be JSON-escaped.
 
+Numbered fields may touch, including empty fields such as `$1$2`. Tab and Shift+Tab choose which field owns a shared boundary. For example, [Relay-Command.code-snippets](../scripts/Relay-Command.code-snippets) builds `Get-RelayHealth` from `${1:Get}${2:-RelayHealth}` and updates the composed name in the function, report, and call. An edit across two fields ends linking without rewriting the rest of the snippet.
+
 ## Choices and Editor Context
 
 `${1|Survey,Audit,Report|}` starts with `Survey` and opens the list when you enter field 1. Use Up/Down and Enter to choose, click a row, or press Tab to choose and advance. Esc closes the picker without changing the field; you can type your own value or use Alt+Down to reopen it. Later `$1` occurrences stay linked. Inside a choice, escape commas and pipes with a backslash.
@@ -37,4 +39,4 @@ Tab visits field 1 before field 2, regardless of source order. Every use of `$2`
 
 The portable subset supports `$0` for the whole match inside a replacement, `$1` or `${1}` for a capture, and `/upcase`, `/downcase`, and `/capitalize` for case conversion. Use `g` for all matches instead of the first; `i`, `m`, and `s` enable case-insensitive, multiline, and dot-matches-newline modes. A nonmatching input is unchanged. PSA uses a bounded .NET regex engine, not JavaScript: lookarounds, backreferences in the pattern, conditional replacements, and complex case conversions are not supported. If a live update exceeds the transform limit, the copy keeps its last valid value.
 
-Separate adjacent fields and mirrors with literal text. Nested tab stops, other editor variables (including clipboard), and whole-file replacement templates are not supported. See [VS Code snippet syntax](https://code.visualstudio.com/docs/editing/userdefinedsnippets#_snippet-syntax) for the full grammar.
+Nested tab stops, other editor variables (including clipboard), and whole-file replacement templates are not supported. See [VS Code snippet syntax](https://code.visualstudio.com/docs/editing/userdefinedsnippets#_snippet-syntax) for the full grammar.

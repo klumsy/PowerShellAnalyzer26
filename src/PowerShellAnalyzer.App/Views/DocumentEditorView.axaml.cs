@@ -621,12 +621,12 @@ public partial class DocumentEditorView : UserControl
     {
         var aliasInput = _aliasSpaceInput;
         _aliasSpaceInput = null;
-        if (_activeSnippet is null && e.Text == "(")
+        if (!HasEditorSnippet && e.Text == "(")
         {
             await TryOpenMethodSignatureAsync();
             return;
         }
-        if (_activeSnippet is not null || e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
+        if (HasEditorSnippet || e.Text is not { Length: 1 } || !EditorCompletionTrigger.IsCandidate(e.Text[0]))
         {
             return;
         }
