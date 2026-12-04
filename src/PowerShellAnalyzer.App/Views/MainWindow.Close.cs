@@ -109,10 +109,18 @@ public partial class MainWindow
                 return;
 
             using var prepared = viewModel is null ? null : await viewModel.PrepareWorkspaceCloseAsync(review);
-            _reviewedClose = () => ReferenceEquals(viewModel, DataContext) && !_isWorkspacePickerOpen &&
-                viewModel is not { IsDocumentFileOperationInProgress: true } &&
-                viewModel is not { IsProfileWritePending: true } && _retiredOwnedDebuggerCleanup.IsCompleted &&
-                review.IsCurrent() && PublishCheckpoint();
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext)) return;
+
+            // Preparing the checkpoint yields to the dispatcher. A newly queued profile write
+            // must finish before the synchronous Closing callback can publish that checkpoint.
+            if (viewModel is { IsProfileWritePending: true })
+            {
+                viewModel.StatusText = "Finishing workspace profile writes...";
+                await viewModel.FlushProfileWritesAsync();
+            }
+            if (!IsVisible || !ReferenceEquals(viewModel, DataContext) || !review.IsCurrent()) return;
+
+            _reviewedClose = ConfirmReviewedClose;
             if (_resumeApplicationQuit && DesktopLifetime is { } desktop)
             {
                 desktop.TryShutdown();
@@ -120,6 +128,18 @@ public partial class MainWindow
             else
             {
                 Close();
+            }
+
+            bool ConfirmReviewedClose()
+            {
+                if (!ReferenceEquals(viewModel, DataContext)) return false;
+                if (_isWorkspacePickerOpen || viewModel is { IsDocumentFileOperationInProgress: true } or { IsProfileWritePending: true } ||
+                    !_retiredOwnedDebuggerCleanup.IsCompleted)
+                {
+                    if (viewModel is not null) viewModel.StatusText = "Workspace work is still in progress. Try closing again when it finishes.";
+                    return false;
+                }
+                return review.IsCurrent() && PublishCheckpoint();
             }
 
             bool PublishCheckpoint()
