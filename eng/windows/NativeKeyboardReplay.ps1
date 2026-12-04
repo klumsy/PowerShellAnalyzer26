@@ -23,6 +23,18 @@ function New-NativeKeyboardScenario([string] $Directory) {
     $newline = [Environment]::NewLine
     $completed = $source.Clone()
     $completed[-1] = "('abc').Substring(1) | Out-String # preserve this suffix"
+    $replLines = @(
+        '$replReport = @''',
+        'North relay ready',
+        'South relay staged',
+        "'@",
+        'Write-Out $replReport',
+        '[IO.File]::AppendAllText([IO.Path]::Combine((Get-Location).ProviderPath,''multiline-report.txt''), $replReport)'
+    )
+    $reviewedLines = $replLines.Clone()
+    $reviewedLines[1] += ' (reviewed)'
+    $replCompleted = $reviewedLines.Clone()
+    $replCompleted[4] = 'Write-Output $replReport'
     @{
         FileName = $name
         SourcePath = $path
@@ -31,10 +43,16 @@ function New-NativeKeyboardScenario([string] $Directory) {
         CompletionTail = $tail
         Selection = $selection
         Command = Write-Witness 'command-focus.txt' 'command bar'
+        ReplLines = $replLines
+        ReplReviewedText = $reviewedLines -join $newline
+        ReplCompletedText = $replCompleted -join $newline
+        ReplReport = $replCompleted[1..2] -join $newline
+        ReplHistoryQuery = '[IO.File]::WriteAllText([IO.Path]::Combine((Get-Location).ProviderPath,''multiline-history.txt''), (Get-History -Count 1).CommandLine)'
         Directory = $Directory
         StopLine = 7
         StepLine = 8
-        ProofNames = @('execution.txt', 'command-focus.txt', 'debug-entered.txt', 'debug-stepped.txt', 'debug-finished.txt')
+        ProofNames = @('execution.txt', 'command-focus.txt', 'multiline-report.txt', 'multiline-history.txt',
+            'debug-entered.txt', 'debug-stepped.txt', 'debug-finished.txt')
     }
 }
 
@@ -96,7 +114,8 @@ function Copy-NativeKeyboardEvidence($Scenario, [string] $ReportDirectory) {
     }
 }
 
-function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int] $ProcessId, $Report, [string] $ReportDirectory) {
+function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int] $ProcessId, $Report, [string] $ReportDirectory,
+    [switch] $SkipDebuggerStages) {
     $Report.Stage = 'Prepare native keyboard replay'
     # Set-1 scan codes. E0-prefixed arrows and navigation keys preserve the extended flag.
     $ctrl = 0x1d
@@ -136,6 +155,76 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
         $element = Find-Element $Window $Id
         if ($element) { return $element.Current.Name }
         return ''
+    }
+    function Test-ReplDraft([string] $Expected) {
+        $box = Find-Element $Window 'PsaConsoleInput'
+        if (-not $box) { return $false }
+        $pattern = $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        return [string]::Equals($pattern.Current.Value, $Expected, [StringComparison]::Ordinal)
+    }
+    function Replay-MultilineReplDraft {
+        $reportFile = Join-Path $Scenario.Directory 'multiline-report.txt'
+        $historyFile = Join-Path $Scenario.Directory 'multiline-history.txt'
+        $box = Find-Element $Window 'PsaConsoleInput'
+        $compactHeight = $box.Current.BoundingRectangle.Height
+        if ($compactHeight -le 0 -or -not (Test-ReplDraft '')) { throw 'The compact REPL was not ready.' }
+
+        $Report.Stage = 'Compose multiline REPL input by native keyboard'
+        for ($i = 0; $i -lt $Scenario.ReplLines.Count; $i++) {
+            if ($i -gt 0) { Send-Keyboard @($shift, $enter) }
+            [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::TypeText($Handle, $ProcessId, $Scenario.ReplLines[$i])
+            $prefix = $Scenario.ReplLines[0..$i] -join [Environment]::NewLine
+            $null = Wait-ForDesktop "Observe unsubmitted REPL line $($i + 1)" { Test-ReplDraft $prefix }
+            if ([IO.File]::Exists($reportFile)) { throw 'Multiline composition submitted the draft.' }
+        }
+        $expandedHeight = (Find-Element $Window 'PsaConsoleInput').Current.BoundingRectangle.Height
+        if ($expandedHeight -lt 2 * $compactHeight -or $expandedHeight -gt 5 * $compactHeight) {
+            throw "Unexpected command input height: $compactHeight -> $expandedHeight."
+        }
+        $Report['CommandHeightBefore'] = $compactHeight
+        $Report['CommandHeightExpanded'] = $expandedHeight
+
+        Send-Keyboard @(0x01)
+        Send-Keyboard @($ctrl, $homeKey)
+        Send-Keyboard @($down)
+        Send-Keyboard @($end)
+        [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::TypeText($Handle, $ProcessId, ' (reviewed)')
+        $null = Wait-ForDesktop 'Down and End target the intended interior line' { Test-ReplDraft $Scenario.ReplReviewedText }
+
+        Send-Keyboard @(0x01)
+        Send-Keyboard @($ctrl, $homeKey)
+        Send-Keyboard @($down) 4
+        Send-Keyboard @($right) ('Write-Out'.Length)
+        Send-Keyboard @(0x01) # Escape retires any previous suggestion.
+        Send-Keyboard @($ctrl, 0x39)
+        $null = Wait-ForDesktop 'Observe the interior REPL completion card' {
+            $details = Find-Element $Window 'PsaCompletionDetails'
+            $details -and -not $details.Current.IsOffscreen
+        }
+        Save-NativeKeyboardFrame $Window $Handle $ProcessId (Join-Path $ReportDirectory 'native-multiline-completion.png')
+        Send-Keyboard @(0x0f)
+        $null = Wait-ForDesktop 'Tab updates only the selected token in the multiline draft' { Test-ReplDraft $Scenario.ReplCompletedText }
+        if ([IO.File]::Exists($reportFile)) { throw 'Completion submitted the draft.' }
+
+        Send-Keyboard @($enter)
+        $null = Wait-ForDesktop 'Enter executes exactly one complete here-string draft' { Test-NativeKeyboardFile $reportFile $Scenario.ReplReport }
+        Wait-KeyboardIdle
+        $null = Wait-ForDesktop 'The command input returns to its compact height' {
+            (Test-ReplDraft '') -and [Math]::Abs((Find-Element $Window 'PsaConsoleInput').Current.BoundingRectangle.Height - $compactHeight) -le 2
+        }
+        Send-Keyboard @($up)
+        $null = Wait-ForDesktop 'Up recalls the exact multiline draft' { Test-ReplDraft $Scenario.ReplCompletedText }
+        Send-Keyboard @($down)
+        $null = Wait-ForDesktop 'Down returns to the empty command input' { Test-ReplDraft '' }
+
+        [PowerShellAnalyzer.ReleaseVerification.NativeWindowsKeyboard]::TypeText($Handle, $ProcessId, $Scenario.ReplHistoryQuery)
+        $null = Wait-ForDesktop 'Observe the unsubmitted engine history probe' { Test-ReplDraft $Scenario.ReplHistoryQuery }
+        Send-Keyboard @($enter)
+        $null = Wait-ForDesktop 'PowerShell recorded one verbatim multiline history entry' {
+            (Test-NativeKeyboardFile $historyFile $Scenario.ReplCompletedText) -and (Test-NativeKeyboardFile $reportFile $Scenario.ReplReport)
+        }
+        Wait-KeyboardIdle
+        Add-KeyboardPass 'Shift+Enter, vertical editing, Ctrl+Space/Tab, submission and history passed in the multiline REPL.'
     }
 
     $null = Wait-ForDesktop 'Find the restored native keyboard fixture' {
@@ -202,6 +291,7 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
         Test-NativeKeyboardFile $commandProof 'command bar'
     }
     Wait-KeyboardIdle
+    Replay-MultilineReplDraft
     Send-Keyboard @($ctrl, $editor)
     Send-Keyboard @($ctrl, $end)
     Send-Keyboard @($up) 2
@@ -213,6 +303,7 @@ function Invoke-NativeKeyboardReplay($Scenario, $Window, [IntPtr] $Handle, [int]
     }
     Wait-KeyboardIdle
     Add-KeyboardPass 'Ctrl+P and Ctrl+E transferred focus; Ctrl+Enter ran only the selected expression.'
+    if ($SkipDebuggerStages) { return }
 
     Send-Keyboard @($ctrl, $homeKey)
     Send-Keyboard @($down) ($Scenario.StopLine - 1)

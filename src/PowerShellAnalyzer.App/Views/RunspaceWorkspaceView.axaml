@@ -71,6 +71,12 @@
       <Setter Property="VerticalAlignment" Value="Bottom"/>
       <Setter Property="Height" Value="{ReflectionBinding SelectedRunspace.ConsoleInputHeight, FallbackValue=24}"/>
     </Style>
+    <Style Selector="TextBox#CommandBox">
+      <Setter Property="ToolTip.Tip" Value="REPL: Shift+Enter adds a line, Ctrl+Space completes, Ctrl+R searches history."/>
+    </Style>
+    <Style Selector="TextBox#CommandBox:focus">
+      <Setter Property="ToolTip.Tip" Value="{x:Null}"/>
+    </Style>
     <Style Selector="Button#CommandDebugButton.paused-command">
       <Setter Property="MinWidth" Value="66"/>
     </Style>
@@ -2226,7 +2232,6 @@
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Shift+Enter adds a line in the REPL. Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Ctrl+R quick history when idle. Cmd/Ctrl+Alt+R full history."
                  Text="{Binding SelectedRunspace.CommandText}">
           <TextBox.Template>
             <ControlTemplate TargetType="TextBox">

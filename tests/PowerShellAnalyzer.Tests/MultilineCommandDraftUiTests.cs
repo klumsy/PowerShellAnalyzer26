@@ -19,7 +19,9 @@ public sealed class MultilineCommandDraftUiTests
         var window = shell.Window;
         var runspace = shell.ViewModel.SelectedRunspace!;
         var (box, _) = Controls(window);
+        Assert.Contains("Shift+Enter", Assert.IsType<string>(ToolTip.GetTip(box)));
         Assert.True(box.Focus());
+        Assert.Null(ToolTip.GetTip(box));
         var compactHeight = box.Bounds.Height;
         var execution = runspace.LatestExecutionRequestId;
         string[] lines = ["$signalReport = @'", "North relay ready", "South relay staged", "'@", "$signalReport"];

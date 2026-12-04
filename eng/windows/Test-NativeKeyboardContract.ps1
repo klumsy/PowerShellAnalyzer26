@@ -99,6 +99,19 @@ try {
     finally { $process.Dispose() }
     Write-Host 'PASS fixture parsing, nine regions, step locations, and exact sandbox outputs in PowerShell.'
 
+    Push-Location -LiteralPath $temp
+    try {
+        $replOutput = & ([scriptblock]::Create($scenario.ReplCompletedText))
+        if ($replOutput -cne $scenario.ReplReport -or
+            -not (Test-NativeKeyboardFile (Join-Path $temp 'multiline-report.txt') $scenario.ReplReport) -or
+            [IO.File]::Exists((Join-Path $temp 'multiline-history.txt'))) {
+            throw 'The completed multiline fixture did not produce exactly its report.'
+        }
+        $null = [scriptblock]::Create($scenario.ReplHistoryQuery)
+    }
+    finally { Pop-Location }
+    Write-Host 'PASS multiline REPL fixture and exact line-ending witness.'
+
     $pickerRoot = [IO.Directory]::CreateDirectory((Join-Path $temp 'Pickers')).FullName
     $pickerProfile = Join-Path $pickerRoot 'Profile'
     $picker = New-NativeWorkspacePickerScenario $pickerRoot $pickerProfile

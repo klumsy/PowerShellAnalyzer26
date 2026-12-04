@@ -59,7 +59,9 @@ function Invoke-NativeWorkspacePickerReplay($Scenario, $Window, [IntPtr] $Handle
 
     function Test-ExplorerFolder([string] $Path) {
         $item = Find-Element $Window 'ExplorerWorkspacePath'
-        $item -and $item.Current.Name -ceq $Path
+        if (-not $item) { return $false }
+        $Report['LastExplorerFolder'] = $item.Current.HelpText
+        return [string]::Equals($item.Current.HelpText, $Path, [StringComparison]::Ordinal)
     }
 
     function Wait-ForPickerOwner {

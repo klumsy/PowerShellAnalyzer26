@@ -9,8 +9,8 @@ The [Windows release check](../.github/workflows/windows-release-check.yml) exer
 - Run a non-debugger workbench replay with the packaged module directory. It checks native editor, result filtering, property navigation, Explorer, provider, and WebView workflows without OS-level key injection.
 - Run the compact workbench replay at its minimum window size. It verifies control alignment and hit targets, then searches a virtualized 2,048-object capture and confirms the exact target and property value in Properties.
 - Run a separate native workspace-file replay for concurrent background disk probes and saves, external sharing violations, save conflicts, draft-only merge, encoding-preserving saves, and switching folders without losing a dirty tab.
-- Replay Windows keyboard input in the published executable. [Win32 SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) sends scan codes through Windows; UI Automation only observes the owning window, focus and status. The replay checks Ctrl+Space/Tab and Save against exact file contents, then checks F6/F7, all nine regions, command/editor focus, exact selection, and the F9/F5/F10/Continue sequence with separate execution witnesses.
-- Replay the Windows Shell Open Folder, Save As, and Open File dialogs in the published executable. It checks app-owned dialog windows, tests cancellation, and verifies the selected paths and exact saved bytes without changing the source file.
+- Replay Windows keyboard input in the published executable. [Win32 SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) sends scan codes through Windows; UI Automation only observes the owning window, focus and status. The replay checks Ctrl+Space/Tab and Save against exact file contents, then checks F6/F7, all nine regions, command/editor focus, exact selection, and the F9/F5/F10/Continue sequence with separate execution witnesses. The multiline REPL stage verifies Shift+Enter, interior-line editing and completion, one submission, exact PowerShell history, and compact sizing after execution.
+- Replay the Windows Shell Open Folder, Save As, and Open File dialogs in the published executable. It checks app-owned dialogs, verifies the exact workspace path through accessibility metadata, tests cancellation, and checks the selected paths and saved bytes without changing the source file.
 
 The workflow runs on pull requests and pushes to `main` or a `codex/v*` release branch.
 
@@ -37,6 +37,8 @@ On a Windows 11 ARM64 development VM, the same command with `-AllowArm64Host` ch
 The probe opens one workbench using a temporary working directory and an absolute `PSA_PROFILE_ROOT`. It does not load the operator's saved workspace or use installed PowerShell modules in place of the packaged modules. The separate test profile is removed when the run finishes.
 
 Use `-ReplayKeyboard` or `-ReplayWorkspacePickers` only on an idle, unlocked test desktop, with a US keyboard layout and an empty report directory. Each replay starts a fresh workbench and does not use the clipboard. It aborts if Windows cannot activate the test window, focus moves to an unrelated window before input, or an external modifier is held. The picker checks navigate to a generated fixture folder before selecting or writing any file. On macOS or Linux, `pwsh -NoProfile -File eng/windows/Test-NativeKeyboardContract.ps1` checks the input structure and fixtures without claiming Windows keyboard delivery.
+
+Add `-SkipDebuggerStages` to `-ReplayKeyboard` to verify the editor, regions, and REPL without setting or stepping through a breakpoint.
 
 For release packaging, RID-specific self-contained `dotnet publish` stages the SDK's platform-specific module manifests in `Modules`. The release ZIP script uses that same publish output.
 

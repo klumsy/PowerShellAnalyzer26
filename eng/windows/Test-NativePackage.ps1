@@ -6,6 +6,7 @@ param(
     [ValidateRange(5, 120)] [int] $TimeoutSeconds = 45,
     [switch] $AllowArm64Host,
     [switch] $ReplayKeyboard,
+    [switch] $SkipDebuggerStages,
     [switch] $ReplayWorkspacePickers
 )
 
@@ -20,6 +21,7 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::UserInteract
     throw 'Run this check with Windows PowerShell (powershell.exe) in an interactive desktop session.'
 }
 if ($ReplayKeyboard -and $ReplayWorkspacePickers) { throw 'Select one native replay per process.' }
+if ($SkipDebuggerStages -and -not $ReplayKeyboard) { throw 'Use -SkipDebuggerStages with -ReplayKeyboard.' }
 
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).ProviderPath
 $results = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportDirectory)).FullName
@@ -34,6 +36,7 @@ $report = [ordered]@{
     Architecture = $osArchitecture
     ExecutionMode = if ($osArchitecture -eq 'Arm64') { 'Windows x64 emulation' } else { 'Windows x64' }
     Probe = if ($ReplayWorkspacePickers) { 'Native workspace picker replay' } elseif ($ReplayKeyboard) { 'Native keyboard replay' } else { 'UI Automation console smoke' }
+    IncludesDebugger = $ReplayKeyboard.IsPresent -and -not $SkipDebuggerStages.IsPresent
     StartedUtc = [DateTime]::UtcNow.ToString('o')
 }
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('psa-win-smoke-' + [Guid]::NewGuid().ToString('N'))
@@ -159,7 +162,7 @@ try {
         Invoke-NativeWorkspacePickerReplay $scenario $window $app.MainWindowHandle $app.Id $report $results
     }
     elseif ($ReplayKeyboard) {
-        Invoke-NativeKeyboardReplay $scenario $window $app.MainWindowHandle $app.Id $report $results
+        Invoke-NativeKeyboardReplay $scenario $window $app.MainWindowHandle $app.Id $report $results -SkipDebuggerStages:$SkipDebuggerStages
     }
     else {
         $inputBox = Wait-ForDesktop 'Find the runspace command box' {

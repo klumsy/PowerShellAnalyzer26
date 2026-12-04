@@ -181,6 +181,8 @@
                        FontSize="11"
                        Text="{Binding WorkspaceFolderPath, Converter={x:Static views:WorkbenchSidebarView.WorkspaceFolderName}}"
                        TextTrimming="CharacterEllipsis"
+                       AutomationProperties.AutomationId="ExplorerWorkspacePath"
+                       AutomationProperties.HelpText="{Binding WorkspaceFolderPath}"
                        ToolTip.Tip="{Binding WorkspaceFolderPath}"
                        ToolTip.ShowDelay="550"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">

@@ -199,6 +199,8 @@ public sealed class ExplorerLayoutUiTests
             await shell.ViewModel.OpenFolderAsync(workspace.FullName);
             await UiTestHost.WaitForAsync(() => pathLabel.IsEffectivelyVisible && emptyState.IsEffectivelyVisible &&
                 emptyState.Children.OfType<TextBlock>().Any(block => block.Text == "This folder is empty"));
+            Assert.Equal(workspace.Name, pathLabel.Text);
+            Assert.Equal(workspace.FullName, Avalonia.Automation.AutomationProperties.GetHelpText(pathLabel));
 
             var folder = workspace.CreateSubdirectory("scripts");
             var fileName = new string('W', 27) + ".ps1";
