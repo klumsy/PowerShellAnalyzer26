@@ -104,6 +104,18 @@ The report directory must be new. The replay starts its own X11 display and wind
 
 Run the same replay against the extracted Linux release ZIP to check the packaged app. Logs, proof files, and screenshots stay under the report directory. Record whether the executable ran natively or under translation. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
 
+### Check Linux Workspace Files
+
+For the native picker replay, also install `xprop` (from `x11-utils` on Debian) and the GTK 3 runtime (`libgtk-3-0t64` on Debian 13). Run as an unprivileged user and pass the launcher from an extracted archive:
+
+```sh
+bash eng/linux/test-native-keyboard.sh /path/to/extracted/launch-psa.sh TestResults/linux-pickers --workspace-pickers-only
+```
+
+The replay drives the real X11 Open Folder, Save As and Open File dialogs. It checks the selected workspace, Save As cancellation, exact file bytes, and the reopened buffer. This tests the GTK picker path, not a desktop portal.
+
+To check external save conflicts and draft recovery separately, run the native smoke harness with `--workspace-files` in an isolated Linux X11 session using the matching packaged `Modules` directory. It checks exact UTF-16/CRLF merge output and that switching folders leaves an unsaved draft intact. That scenario uses Avalonia-routed input and does not exercise system pickers.
+
 ## Check Linux HTML Rendering
 
 Use an isolated Linux desktop or Xvfb session with an unprivileged user. Install the [Avalonia WebKit prerequisites](https://docs.avaloniaui.net/docs/app-development/embedding-web-content#platform-prerequisites) for the native run. For a separate fallback run, use a clean image with no WebKit runtime; do not remove libraries from your regular desktop.

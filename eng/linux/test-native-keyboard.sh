@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only) ]]; then
-    printf 'Usage on Linux: bash %s <app executable or DLL> <new report directory> [--workbench-only]\n' "$0" >&2
+if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only && $3 != --workspace-pickers-only) ]]; then
+    printf 'Usage on Linux: bash %s <app executable, launcher or DLL> <new report directory> [--workbench-only | --workspace-pickers-only]\n' "$0" >&2
     exit 2
 fi
+mode=${3:-}
 
 app_path=$(realpath "$1")
 test -f "$app_path"
@@ -80,6 +81,90 @@ assert_clipboard() {
 }
 assert_editor() { assert_clipboard "$1" 'Editor text'; }
 assert_input() { assert_clipboard "$1" 'Command input'; }
+
+if [[ $mode == --workspace-pickers-only ]]; then
+    command -v xprop >/dev/null
+    workspace="$HOME/Workspace [north]"
+    target="$workspace/Field notes/Relay [7].ps1"
+    mkdir -p -- "${target%/*}"
+    source=$'# Relay survey\n$Station = "North pier"\n$Reading = 42'
+    printf '%s' "$source" > "$report/expected.ps1"
+
+    open_picker() {
+        local shortcut=$2
+        picker_title=$1
+        key "$shortcut"
+        picker=$(timeout 15 xdotool search --sync --onlyvisible --limit 1 --name "^$picker_title$")
+        wait_for "$picker_title acquired focus" active_window "$picker"
+        xprop -id "$picker" WM_NAME WM_CLASS WM_TRANSIENT_FOR
+    }
+    active_window() { [[ $(xdotool getactivewindow) == "$1" ]]; }
+    # GTK may withdraw the picker without destroying its X11 window.
+    picker_closed() { ! xdotool search --onlyvisible --limit 1 --name "^$picker_title$" 2>/dev/null | grep -Fxq -- "$picker"; }
+    workbench_exited() { ! kill -0 "$app_pid" 2>/dev/null; }
+    focus_editor() {
+        local width height
+        read -r width height < <(xdotool getwindowgeometry "$window" | awk '/Geometry:/ {split($2,size,"x"); print size[1],size[2]}')
+        xdotool mousemove --window "$window" "$((width / 2))" "$((height * 3 / 4))" click 1
+    }
+    return_to_editor() {
+        wait_for 'picker closed' picker_closed
+        wait_for 'workbench regained focus' active_window "$window"
+        focus_editor
+    }
+    submit_path() {
+        xdotool type --clearmodifiers --delay 12 -- "$1"
+        sleep .7
+        key Return
+    }
+    compare_saved() { cmp -s "$report/expected.ps1" "$target"; }
+    recent_folder() { grep -Fq -- "\"path\":\"$workspace\",\"isFolder\":true" "$PSA_PROFILE_ROOT/recent-workspace.json" 2>/dev/null; }
+
+    printf 'Open the fixture through the system folder picker\n'
+    open_picker 'Open Folder' ctrl+shift+o
+    key alt+Home
+    sleep .5
+    shot native-folder-picker
+    key ctrl+l
+    submit_path "$workspace"
+    return_to_editor
+    wait_for 'workspace root recorded as a folder' recent_folder
+
+    printf 'Cancel Save As, then save the full draft through the system picker\n'
+    key ctrl+n
+    focus_editor
+    paste "$source"
+    open_picker 'Save Script As' ctrl+shift+s
+    key Escape
+    return_to_editor
+    printf 'no editor copy yet' | xclip -selection clipboard -in
+    assert_editor "$source"
+    is_absent "$target"
+    open_picker 'Save Script As' ctrl+shift+s
+    key ctrl+a
+    shot native-save-as-picker
+    submit_path "$target"
+    return_to_editor
+    wait_for 'Save As wrote the exact UTF-8 bytes' compare_saved
+    key ctrl+w
+
+    printf 'Reopen the saved file through the system file picker\n'
+    open_picker 'Open File' ctrl+o
+    key ctrl+l
+    shot native-open-file-picker
+    submit_path "$target"
+    return_to_editor
+    printf 'no reopened editor copy yet' | xclip -selection clipboard -in
+    assert_editor "$source"
+    compare_saved
+    shot native-reopened-editor
+    sha256sum "$target"
+    key alt+F4
+    wait_for 'workbench exited normally' workbench_exited
+    wait "$app_pid"
+    printf 'PASS X11 folder, Save As cancel/save, and Open File with exact bytes.\n'
+    exit 0
+fi
 
 printf 'Native runspace readiness\n'
 ready_command="[IO.File]::WriteAllText($(ps_path "$report/ready.txt"), 'ready')"
@@ -187,7 +272,7 @@ key End Return
 wait_for 'a fresh Enter executed the exact recalled command' is_text "$history_proof" ABA
 printf 'PASS Ctrl+R, Up, Escape and Enter preserved the draft and recalled without executing.\n'
 
-if [[ ${3:-} == --workbench-only ]]; then
+if [[ $mode == --workbench-only ]]; then
     kill -0 "$app_pid"
     printf 'PASS native Linux workbench keyboard replay (no debugger).\n'
     exit 0
