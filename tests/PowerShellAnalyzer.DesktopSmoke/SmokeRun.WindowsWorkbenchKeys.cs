@@ -59,6 +59,7 @@ internal sealed partial class SmokeRun
             Key.Space => 0x39,
             Key.Tab => 0x0f,
             Key.F3 => 0x3d,
+            Key.F4 => 0x3e,
             Key.F5 => 0x3f,
             Key.F12 => 0x58,
             Key.S => 0x1f,

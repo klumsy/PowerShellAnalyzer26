@@ -24,6 +24,7 @@ internal sealed partial class SmokeRun
         await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
         await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
         await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
+        await VerifyNativeWorkspaceRestartAsync("x11");
 
         async Task SubmitAsync(string script, int expectedRows)
         {
@@ -58,6 +59,7 @@ internal sealed partial class SmokeRun
                 (Key.Tab, KeyModifiers.None) => "Tab",
                 (Key.Tab, KeyModifiers.Control) => "ctrl+Tab",
                 (Key.F12, KeyModifiers.Alt) => "alt+F12",
+                (Key.F4, KeyModifiers.Alt) => "alt+F4",
                 (Key.G, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+g",
                 _ => throw new ArgumentOutOfRangeException(nameof(key))
             };

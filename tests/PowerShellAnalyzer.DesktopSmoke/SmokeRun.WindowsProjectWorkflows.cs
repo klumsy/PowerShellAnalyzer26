@@ -31,6 +31,7 @@ internal sealed partial class SmokeRun
                 SendWindowsKey(window, key, modifiers);
                 return Task.CompletedTask;
             }, "win32");
+        await VerifyNativeWorkspaceRestartAsync("win32");
     }
 
     private async Task VerifyWindowsSignalSurveyAsync(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace)

@@ -172,7 +172,7 @@ jobs:
         if: always() && !cancelled()
         run: ./eng/windows/Test-NativeKeyboardContract.ps1
 
-      - name: Replay project authoring, captured comparisons, and hierarchy with Win32 keys
+      - name: Replay project authoring, Results, and workspace restart with Win32 keys
         if: always() && !cancelled() && steps.workbench.outcome == 'success'
         timeout-minutes: 4
         env:
