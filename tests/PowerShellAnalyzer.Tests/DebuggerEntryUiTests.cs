@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.Views;
 
@@ -43,6 +44,7 @@ public sealed class DebuggerEntryUiTests
         Assert.False(toolbarDebug.IsEffectivelyEnabled);
         Assert.False(commandDebug.IsEffectivelyEnabled);
         Assert.Equal(("Debug", "Debug"), (toolbarLabel.Text, commandDebug.Content as string));
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
         var debugWidth = commandDebug.Bounds.Width;
         await CheckDebugMenuAsync(false);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debug-readiness-pending-input.png", shell.ContentRoot)));
@@ -78,13 +80,17 @@ public sealed class DebuggerEntryUiTests
         Assert.False(vm.DebugDocumentCommand.CanExecute(null));
         Assert.True(vm.ContinueDebugCommand.CanExecute(null));
         Assert.Equal(("Continue", "Continue"), (toolbarLabel.Text, commandDebug.Content as string));
-        Assert.InRange(commandDebug.Bounds.Width - debugWidth, -0.5, 0.5);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+        // Continue is wider by design. Idle actions should give that space back to input.
+        Assert.True(commandDebug.Bounds.Width > debugWidth);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "debug-readiness-native-breakpoint.png", shell.ContentRoot)));
         F5();
         await UiTestHost.WaitForAsync(() => !first.IsBusy && first.ResultRows.Contains("debug launch completed"));
         Assert.Null(first.CurrentDebuggerStop);
         Assert.True(DebugControlsAre(true));
         Assert.Equal(("Debug", "Debug"), (toolbarLabel.Text, commandDebug.Content as string));
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+        Assert.InRange(commandDebug.Bounds.Width - debugWidth, -0.5, 0.5);
         Assert.DoesNotContain(peer.TranscriptBlocks, block => block.HasCommandText);
 
         void F5()

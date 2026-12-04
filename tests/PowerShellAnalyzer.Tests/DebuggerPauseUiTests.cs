@@ -61,7 +61,8 @@ public sealed class DebuggerPauseUiTests
             try
             {
                 await gate.Entered.WaitAsync(TimeSpan.FromSeconds(6), token);
-                await UiTestHost.WaitForAsync(() => pause.IsEffectivelyVisible && pause.IsEffectivelyEnabled);
+                await UiTestHost.WaitForAsync(() => pause.IsEffectivelyVisible && pause.IsEffectivelyEnabled &&
+                    pause.Bounds is { Width: > 0, Height: > 0 } && pause.TranslatePoint(default, shell.Window) is not null);
                 var pauseHint = Assert.IsType<string>(ToolTip.GetTip(pause));
                 Assert.Contains("may skip a line breakpoint's hit count or action", pauseHint, StringComparison.Ordinal);
                 Assert.Equal(pauseHint, ToolTip.GetTip(menu));

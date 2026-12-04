@@ -576,13 +576,12 @@ public sealed class QuickWatchUiTests
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         var runspace = Assert.Single(vm.Runspaces);
+        var debugger = await OpenIdleWatchPaneAsync(shell.Window, runspace);
         var first = new DebuggerWatchEntryViewModel("$first");
         var second = new DebuggerWatchEntryViewModel("$second");
         runspace.WatchEntries.Add(first);
         runspace.WatchEntries.Add(second);
         vm.TogglePinWatchEntryCommand.Execute(first);
-        Click(shell.Window, shell.Window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
-        var debugger = shell.Window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
         var watchInput = debugger.FindControl<TextBox>("WatchExpressionInputBox")!;
         var grid = debugger.FindControl<DataGrid>("WatchList")!;
         await UiTestHost.WaitForAsync(() => WatchButtons().Count() == 2);
@@ -632,15 +631,14 @@ public sealed class QuickWatchUiTests
         var window = shell.Window;
         window.SetInspectorPaneWidth(220);
         var runspace = Assert.Single(shell.ViewModel.Runspaces);
+        var debugger = await OpenIdleWatchPaneAsync(window, runspace);
         const string original = "$reading";
         const string draft = "$reading + 42";
         var entry = new DebuggerWatchEntryViewModel(original);
         runspace.WatchEntries.Add(entry);
         shell.ViewModel.TogglePinWatchEntryCommand.Execute(entry);
 
-        Click(window, window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!);
         var pane = window.FindControl<Border>("InspectorPane")!;
-        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
         var input = debugger.FindControl<TextBox>("WatchExpressionInputBox")!;
         var details = debugger.FindControl<ScrollViewer>("DebuggerDetailsScrollViewer")!;
         var grid = debugger.FindControl<DataGrid>("WatchList")!;
@@ -676,6 +674,18 @@ public sealed class QuickWatchUiTests
 
         Button? FindActions(Control list, string name) => list.GetVisualDescendants().OfType<Button>()
             .SingleOrDefault(button => button.Name == name && ReferenceEquals(button.DataContext, entry) && button.Bounds.Width > 0);
+    }
+
+    private static async Task<DebuggerToolView> OpenIdleWatchPaneAsync(MainWindow window, RunspaceTabViewModel runspace)
+    {
+        var mode = window.FindControl<ToggleButton>("InspectorDebuggerModeButton")!;
+        var debugger = window.FindControl<DebuggerToolView>("InspectorDebuggerView")!;
+        await UiTestHost.WaitForAsync(() => !runspace.IsStartingProfile && !runspace.IsBusy &&
+            mode.IsEffectivelyEnabled && mode.IsEffectivelyVisible && mode.Bounds is { Width: > 0, Height: > 0 } &&
+            mode.TranslatePoint(default, window) is not null);
+        Click(window, mode);
+        await UiTestHost.WaitForAsync(() => debugger.IsEffectivelyVisible && debugger.TranslatePoint(default, window) is not null);
+        return debugger;
     }
 
     private static async Task ClickEditWatchAsync(MainWindow window, Button actions, ScrollViewer details)

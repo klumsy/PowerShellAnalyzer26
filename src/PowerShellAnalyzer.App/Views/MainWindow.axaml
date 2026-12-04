@@ -698,7 +698,6 @@
                             <ToggleButton x:Name="InspectorDebuggerModeButton"
                                           Classes="workbench toolbar"
                                           Content="Debugger"
-                                          IsEnabled="{Binding !!SelectedRunspace, FallbackValue=False}"
                                           Click="OnInspectorDebuggerModeButtonClick"/>
                             <Button x:Name="HideDockedDebuggerPaneButton" Classes="workbench toolbar"
                                     Content="Hide" AutomationProperties.Name="Hide debugger pane"

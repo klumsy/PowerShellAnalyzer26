@@ -80,6 +80,7 @@ public partial class MainWindow
     {
         var sidebarDebugger = InspectorSelection.ShowsSidebarDebugger;
         var showDebugger = _propertiesInOutput ? IsOutputDockDebuggerVisible : sidebarDebugger;
+        InspectorDebuggerModeButton.IsEnabled = _propertiesDockRunspace is not null;
         if (!_propertiesInOutput && sidebarDebugger && InspectorPropertiesView.IsVisible)
             InspectorPropertiesView.CancelActiveEdit();
         InspectorPropertiesModeButton.IsChecked = !sidebarDebugger;
