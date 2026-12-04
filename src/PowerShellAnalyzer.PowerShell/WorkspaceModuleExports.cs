@@ -36,6 +36,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
     {
         internal bool IsAlias { get; init; }
         internal bool IsPrefixed { get; init; }
+        internal WorkspaceModuleRenameScope? RenameScope { get; init; }
         internal bool CanQualify => !IsPrefixed || !IsAlias;
     }
 
@@ -186,6 +187,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var required = new List<Module>();
         var nested = new List<Module>();
         var rootTypes = new List<UsingTypeDeclaration>();
+        var renameSources = new List<WorkspaceScriptSnapshot>();
         var scriptPath = path;
         if (path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase))
         {
@@ -228,17 +230,21 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
             if (manifest.Root is { Length: > 0 } rootName)
             {
                 if (ResolvePath(workspace, directory, rootName, scriptModuleOnly: true) is not { } root ||
-                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases, rootTypes))
+                    !modulePaths.Add(root) || !ReadScriptModule(workspace, root, definitions, aliases, rootTypes, renameSources))
                     return null;
                 scriptPath = root;
             }
         }
-        else if (!ReadScriptModule(workspace, path, definitions, aliases, rootTypes)) return null;
+        else if (!ReadScriptModule(workspace, path, definitions, aliases, rootTypes, renameSources)) return null;
 
         if (manifest?.Functions is { } functionPatterns) KeepMatching(definitions, functionPatterns);
         if (manifest?.Aliases is { } aliasPatterns) KeepMatching(aliases, aliasPatterns);
 
         var result = new List<Export>();
+        var renameScope = scriptPath.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) &&
+            manifest?.Nested.Length is not > 0 && renameSources.Count > 0
+            ? new WorkspaceModuleRenameScope(scriptPath, renameSources.ToArray()) : null;
+        var directPaths = renameSources.Select(source => source.SourcePath).ToHashSet(Paths);
         foreach (var (name, definition) in definitions)
         {
             if (!aliases.ContainsKey(name)) result.Add(Project(name, definition));
@@ -261,13 +267,15 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
 
         Export Project(string name, Definition definition) =>
             new(name, module, Path.GetRelativePath(workspace, definition.Source.SourcePath).Replace(Path.DirectorySeparatorChar, '/'),
-                definition.Function, definition.LiteralValues, definition.Source, definition.FromDraft, definition.Offset);
+                definition.Function, definition.LiteralValues, definition.Source, definition.FromDraft, definition.Offset)
+            { RenameScope = directPaths.Contains(definition.Source.SourcePath) ? renameScope : null };
     }
 
     internal static bool ShadowsLoader(Export export) => IsLoaderBinding(export.Name) || Names.Equals(export.Name, "Import-Module");
 
     private bool ReadScriptModule(string workspace, string path, Dictionary<string, Definition> definitions,
-        Dictionary<string, string> aliases, List<UsingTypeDeclaration>? rootTypes = null)
+        Dictionary<string, string> aliases, List<UsingTypeDeclaration>? rootTypes = null,
+        List<WorkspaceScriptSnapshot>? renameSources = null)
     {
         var sources = new HashSet<string>(Paths);
         var inheritedAliases = aliases.Keys.ToHashSet(Names);
@@ -278,7 +286,9 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
         var fileLists = new Dictionary<string, (WorkspaceModuleFolderLoad.Snapshot Folder, bool IsArray)>(Names);
         var explicitExports = false;
         var literalValues = true;
+        var generatedExports = false;
         if (!ReadScope(path, depth: 0)) return false;
+        if (generatedExports) renameSources?.Clear();
 
         if (!literalValues)
             foreach (var name in localFunctions) definitions[name] = definitions[name] with { LiteralValues = false };
@@ -301,6 +311,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not { EndBlock.Statements.Count: <= 512 } script)
                 return false;
 
+            renameSources?.Add(source.Snapshot);
             literalValues &= !DraftFunctionSignature.ShadowsLiteralChoices(script);
             foreach (var statement in script.EndBlock!.Statements)
             {
@@ -429,6 +440,7 @@ internal sealed partial class WorkspaceModuleExports(WorkspaceCompletionRequest 
                 if (names.Count == 0) return null;
                 if (projection.Command is { } used) LoaderCommands.Add(used);
                 UsesFileBaseNames = true;
+                generatedExports = true;
                 return names.ToArray();
             }
         }

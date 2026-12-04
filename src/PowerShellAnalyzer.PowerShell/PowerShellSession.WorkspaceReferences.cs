@@ -33,6 +33,8 @@ public sealed partial class PowerShellSession
         var limited = request.Sources.LimitReached;
         var candidates = 0;
         var unresolvedCalls = 0;
+        WorkspaceModuleRenameScope? renameScope = null;
+        var ambiguousRenameScope = false;
         var imported = new List<(WorkspaceSource Source, StringConstantExpressionAst Word)>();
         var canSearchImports = request.Root is { } root && anchor.Source.Path is { } targetPath &&
             WorkspaceModuleExports.IsInside(root, targetPath);
@@ -96,13 +98,19 @@ public sealed partial class PowerShellSession
             skipped, limited, anchor.Witness)
         {
             UnresolvedCalls = unresolvedCalls,
-            IsModuleExport = anchor.ModuleImport is not null || entries.Any(entry => entry.ModuleImport is not null)
+            IsModuleExport = anchor.ModuleImport is not null || entries.Any(entry => entry.ModuleImport is not null),
+            ModuleRenameScope = ambiguousRenameScope ? null : renameScope
         };
 
         void AddSite(WorkspaceSource source, StringConstantExpressionAst word, ReferenceTarget binding)
         {
-            if (ReferenceEquals(binding.Source, anchor.Source) && binding.Offset == anchor.Offset)
-                entries.Add(ReferenceRow(source, word.Extent, false, binding.Witness) with { ModuleImport = binding.ModuleImport });
+            if (!ReferenceEquals(binding.Source, anchor.Source) || binding.Offset != anchor.Offset) return;
+            entries.Add(ReferenceRow(source, word.Extent, false, binding.Witness) with { ModuleImport = binding.ModuleImport });
+            if (binding.ModuleImport is null) return;
+            if (binding.RenameScope is not { } scope || renameScope is not null && !SameRenameScope(renameScope, scope))
+                ambiguousRenameScope = true;
+            else
+                renameScope ??= scope;
         }
     }, cancellationToken);
 
@@ -144,13 +152,20 @@ public sealed partial class PowerShellSession
         var workspace = new WorkspaceCompletionRequest(root, new(path, source.Text, 0), offset,
             request.OpenScripts.Where(open => !ReferencePathsEqual(path, open.SourcePath)).ToArray());
         return await FindWorkspaceModuleDefinitionAsync(workspace, token, allowCapturedPipeline: true).ConfigureAwait(false) is { IsLoaded: false } module
-            ? FindReferenceTarget(request, module.Target, module.Name, module.NameOffset, module.DiskWitness, moduleImport: module.ImportKind) : null;
+            ? FindReferenceTarget(request, module.Target, module.Name, module.NameOffset, module.DiskWitness,
+                moduleImport: module.ImportKind, renameScope: module.RenameScope) : null;
     }
 
     private static ReferenceTarget? FindReferenceTarget(WorkspaceReferenceRequest request, WorkspaceScriptSnapshot target,
-        string name, int offset, IDefinitionDiskWitness? witness, bool isScriptEntry = false, WorkspaceModuleImportKind? moduleImport = null) =>
+        string name, int offset, IDefinitionDiskWitness? witness, bool isScriptEntry = false, WorkspaceModuleImportKind? moduleImport = null,
+        WorkspaceModuleRenameScope? renameScope = null) =>
         request.Sources.Entries.FirstOrDefault(entry => ReferencePathsEqual(entry.Path, target.SourcePath) && entry.Text == target.Text)
-            is { } matching ? new(matching, name, offset, witness, isScriptEntry, moduleImport) : null;
+            is { } matching ? new(matching, name, offset, witness, isScriptEntry, moduleImport, renameScope) : null;
+
+    private static bool SameRenameScope(WorkspaceModuleRenameScope left, WorkspaceModuleRenameScope right) =>
+        ReferencePathsEqual(left.RootScriptPath, right.RootScriptPath) && left.Sources.Count == right.Sources.Count &&
+        left.Sources.All(source => right.Sources.Any(other => ReferencePathsEqual(source.SourcePath, other.SourcePath) &&
+            source.Text == other.Text));
 
     private static bool HasModuleImportSyntax(string text) => text.Contains("Import-Module", StringComparison.OrdinalIgnoreCase) ||
         (text.Contains("using", StringComparison.OrdinalIgnoreCase) && text.Contains("module", StringComparison.OrdinalIgnoreCase) ||
@@ -203,5 +218,5 @@ public sealed partial class PowerShellSession
 
     private sealed record ParsedReferenceSource(ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
     private sealed record ReferenceTarget(WorkspaceSource Source, string Name, int Offset, IDefinitionDiskWitness? Witness,
-        bool IsScriptEntry = false, WorkspaceModuleImportKind? ModuleImport = null);
+        bool IsScriptEntry = false, WorkspaceModuleImportKind? ModuleImport = null, WorkspaceModuleRenameScope? RenameScope = null);
 }

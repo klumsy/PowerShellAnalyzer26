@@ -26,6 +26,7 @@ public sealed record WorkspaceModuleDefinitionLocation(WorkspaceScriptSnapshot T
     string? ModuleName, bool FromOpenDraft, bool IsLoaded, IDefinitionDiskWitness DiskWitness)
 {
     public WorkspaceModuleImportKind ImportKind { get; init; }
+    public WorkspaceModuleRenameScope? RenameScope { get; init; }
 }
 
 public sealed record WorkspaceScriptDefinitionLocation(WorkspaceScriptSnapshot Target, int Offset,

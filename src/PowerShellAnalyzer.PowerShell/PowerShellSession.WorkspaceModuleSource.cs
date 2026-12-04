@@ -212,6 +212,7 @@ public sealed partial class PowerShellSession
         return new(export.Export.Source, export.Export.Function.Name, export.Export.NameOffset,
             export.Export.Module, export.Export.FromDraft, false, export.Witness)
         {
+            RenameScope = export.Export.RenameScope,
             ImportKind = (export.Export.IsPrefixed, export.Export.IsAlias) switch
             {
                 (true, true) => WorkspaceModuleImportKind.PrefixedAlias,

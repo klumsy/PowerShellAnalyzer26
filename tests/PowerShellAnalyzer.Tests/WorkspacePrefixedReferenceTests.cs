@@ -74,7 +74,7 @@ public sealed class WorkspacePrefixedReferenceTests
     }
 
     [Fact]
-    public async Task SourceRenameDoesNotRewriteAPrefixedExportDefinedInADotSourcedScript()
+    public async Task SourceRenameRefusesAPrefixedHelperExportWhenItsModuleRootIsOutsideTheCatalog()
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var declaration = await WriteAsync(files, "Definition.ps1", $"function {Function} {{ 'ready' }}");
@@ -90,7 +90,7 @@ public sealed class WorkspacePrefixedReferenceTests
             Assert.Equal([declaration, caller], references.Entries.Select(entry => entry.Source));
             var rename = await session.AnalyzeWorkspaceRenameAsync(request, "Get-PsaNewRouteStatus", Token);
             Assert.Null(rename.References);
-            Assert.Contains("not helper-backed module exports", rename.Message, StringComparison.Ordinal);
+            Assert.Contains("source catalog is incomplete", rename.Message, StringComparison.Ordinal);
         }
         Assert.Equal(declaration.Text, await File.ReadAllTextAsync(declaration.Path!, Token));
         Assert.Equal(caller.Text, await File.ReadAllTextAsync(caller.Path!, Token));

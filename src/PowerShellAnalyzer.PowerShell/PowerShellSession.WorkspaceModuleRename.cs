@@ -12,14 +12,25 @@ public sealed partial class PowerShellSession
     {
         var declaration = references.Entries[0];
         var previous = references.Name;
-        if (!references.IsModuleExport || declaration.Source.Path is not { } modulePath || request.Root is not { } root)
+        if (!references.IsModuleExport || declaration.Source.Path is not { } declarationPath || request.Root is not { } root)
             return Failure("Rename requires a verified workspace import of this module export.");
+        if (references.ModuleRenameScope is not { } moduleScope)
+            return Failure("Cannot safely rename a generated, shared, or changing module export.");
+        if (!moduleScope.Sources.All(snapshot => request.Sources.Entries.Any(source =>
+                ReferencePathsEqual(source.Path, snapshot.SourcePath) && source.Text == snapshot.Text)))
+            return Failure("The module's source catalog is incomplete or changed. Nothing was renamed.");
+        var modulePath = moduleScope.RootScriptPath;
+        if (!ReferencePathsEqual(modulePath, declarationPath) &&
+            WorkspaceModuleExports.FindOtherRenameConsumer(request, declarationPath, modulePath, token) is { } other)
+            return Failure($"The declaration also belongs to a possible module loader in {other}. Nothing was renamed.");
         if (await CheckRenameAvailabilityAsync(proposed, token).ConfigureAwait(false) is { } conflict)
             return Failure(conflict);
 
         var edits = new List<WorkspaceReference> { declaration };
         var existing = new HashSet<(WorkspaceSource, int)>();
         var proposedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { proposed };
+        var moduleFiles = moduleScope.Sources.Select(source => source.SourcePath)
+            .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var site in references.Entries.Skip(1))
         {
             existing.Add((site.Source, site.Offset));
@@ -44,8 +55,9 @@ public sealed partial class PowerShellSession
         {
             token.ThrowIfCancellationRequested();
             var literals = new List<StringConstantExpressionAst>();
+            var inModuleScope = source.Path is { } moduleFile && moduleFiles.Contains(moduleFile);
             if (source.Path is { } path && !WorkspaceModuleExports.ReadLiteralRenameMetadata(root, modulePath, path,
-                    source.Text, previous, proposed, literals))
+                    source.Text, inModuleScope, previous, proposed, literals))
                 return Failure($"Cannot safely rename a generated, indirect, or changing module export in {source.DisplayPath}.");
 
             var metadataOffsets = literals.Select(literal => literal.Extent.StartOffset).ToHashSet();
@@ -57,12 +69,15 @@ public sealed partial class PowerShellSession
                     !source.Text.AsSpan(start, previous.Length).Equals(previous, StringComparison.OrdinalIgnoreCase))
                     return Indirect(source);
                 var entry = ReferenceRow(source, literal.Extent, false, null, previous.Length);
-                edits.Add(entry with { Offset = start, Column = entry.Column + quote });
+                var role = literal.Parent is CommandAst alias && alias.GetCommandName() is { } command &&
+                    (SameName(command, "Set-Alias") || SameName(command, "New-Alias")) ? "Alias target"
+                    : inModuleScope ? "Module export" : "Manifest export";
+                edits.Add(entry with { Offset = start, Column = entry.Column + quote, RenameRole = role });
             }
 
             if (ParseReferenceSource(source.Text) is not { Errors.Length: 0 } parsed)
                 return Failure($"Could not check possible module references in {source.DisplayPath}.");
-            var mayDynamicallyUseModule = ReferenceEquals(source, declaration.Source) ||
+            var mayDynamicallyUseModule = inModuleScope ||
                 references.Entries.Any(site => ReferenceEquals(site.Source, source)) ||
                 source.Text.Contains(previous, StringComparison.OrdinalIgnoreCase);
             foreach (var node in parsed.Script.FindAll(node => node is CommandAst or FunctionDefinitionAst or VariableExpressionAst, true))
@@ -111,7 +126,11 @@ public sealed partial class PowerShellSession
         var recheck = request with { Origin = projected[declaration.Source], Caret = Translate(declaration), OpenScripts = scripts,
             Sources = request.Sources with { Entries = request.Sources.Entries.Select(source => projected[source]).ToArray() } };
         if (await FindWorkspaceReferencesAsync(recheck, token).ConfigureAwait(false) is not
-                { IsModuleExport: true, SkippedSources: 0, LimitReached: false, UnresolvedCalls: 0 } verified ||
+                { IsModuleExport: true, ModuleRenameScope: { } updatedScope, SkippedSources: 0, LimitReached: false, UnresolvedCalls: 0 } verified ||
+            !ReferencePathsEqual(modulePath, updatedScope.RootScriptPath) ||
+            moduleFiles.Count != updatedScope.Sources.Count || !moduleFiles.SetEquals(updatedScope.Sources.Select(source => source.SourcePath)) ||
+            !updatedScope.Sources.All(snapshot => recheck.Sources.Entries.Any(source =>
+                ReferencePathsEqual(source.Path, snapshot.SourcePath) && source.Text == snapshot.Text)) ||
             !verified.Entries.Select(site => (site.Source, site.Offset, site.ModuleImport)).ToHashSet().SetEquals(
                 references.Entries.Select(site => (projected[site.Source], Translate(site), site.ModuleImport))))
             return Failure("The proposed name would change a verified import or alias binding. Nothing was renamed.");
@@ -120,7 +139,7 @@ public sealed partial class PowerShellSession
         return new(references with { Entries = edits.ToArray(), AnchorWitness = new ModuleRenameWitness(
                 references.Entries.Select(site => site.Witness).Prepend(references.AnchorWitness).OfType<IDefinitionDiskWitness>()
                     .Distinct<IDefinitionDiskWitness>(ReferenceEqualityComparer.Instance).ToArray()) },
-            $"Rename {previous} to {proposed}. Review the export, alias targets, and callers. Alias names stay unchanged.");
+            $"Rename {previous} to {proposed}. Review the declaration, exports, alias targets, and callers. Alias names stay unchanged.");
 
         bool IsProposed(string word) => proposedNames.Contains(word[(word.LastIndexOf('\\') + 1)..]);
         bool CouldCallOld(string word) => SameName(word, previous) || TryGetRenamePrefix(word[(word.LastIndexOf('\\') + 1)..], previous, out _);

@@ -30,10 +30,13 @@ public sealed partial class PowerShellSession
         if (references.UnresolvedCalls != 0)
             return Failure("Some calls with this name could not be resolved. Nothing can be renamed safely.");
         var extension = Path.GetExtension(references.Entries[0].Source.Path);
-        if (extension?.Equals(".psm1", StringComparison.OrdinalIgnoreCase) == true)
+        if (references.IsModuleExport || extension?.Equals(".psm1", StringComparison.OrdinalIgnoreCase) == true)
             return await AnalyzeModuleRenameAsync(request, references, newName, cancellationToken).ConfigureAwait(false);
-        if (references.IsModuleExport || extension?.Equals(".ps1", StringComparison.OrdinalIgnoreCase) != true)
-            return Failure("Rename supports script functions and verified module-root exports, not helper-backed module exports.");
+        if (extension?.Equals(".ps1", StringComparison.OrdinalIgnoreCase) != true)
+            return Failure("Rename supports script functions and verified literal module exports.");
+        if (WorkspaceModuleExports.FindOtherRenameConsumer(request, references.Entries[0].Source.Path!, knownRoot: null,
+                cancellationToken) is { } owner)
+            return Failure($"This declaration may belong to {owner}. Start from a verified call to rename a module export.");
 
         foreach (var source in request.Sources.Entries)
         {
