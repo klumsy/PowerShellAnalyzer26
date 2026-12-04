@@ -4,7 +4,8 @@ public sealed partial class PowerShellSession
 {
     private bool CanUseWorkspaceDataPath(SourceOutputCompletion.WorkspaceDataPath path)
     {
-        if (ReadRequirementDirectory() is not { } current ||
+        if (path.PathVariable is { } variable && HasLiveDraftVariable(variable) ||
+            ReadRequirementDirectory() is not { } current ||
             path.RequiredDirectory is { } required && !string.Equals(current, required,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             return false;

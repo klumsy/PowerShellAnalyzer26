@@ -17,17 +17,19 @@ internal static partial class SourceOutputCompletion
         Token[] tokens, ParseError[] errors, WorkspaceCompletionRequest? workspace, Func<string, Func<string, bool>, CommandInfo?> findCommand,
         StockProducerWitness watchBinding, DataWorkspaceContext context, CancellationToken token)
     {
-        if (slot.Producer is not { } producer ||
+        if (slot.Producer is not { Parent: PipelineAst pipeline } producer ||
             commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text)
             return null;
         var import = IsCsvCommandName(name.Value, CsvImporterName);
         if (import ? workspace is null : !IsCsvCommandName(name.Value, CsvConverterName)) return null;
         var expected = import ? typeof(ImportCsvCommand) : typeof(ConvertFromCsvCommand);
-        if (VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, expected) is not { } pipeline ||
-            ReadCsvInput(producer, pipeline, import,
+        if (ReadCsvInput(producer, pipeline, import,
                 slot.Capture is { StoredList: true } ? slot.CaptureOptionFor(producer) : null) is not { } input)
             return null;
+        var operand = import ? ReadDataPathOperand(script, input.Value) : null;
+        if (import && operand is null ||
+            VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, expected, operand?.Assignment) is null) return null;
 
         WorkspaceDataPath? dataPath = null;
         DiskSiblingSource.Snapshot? disk = null;
@@ -35,7 +37,7 @@ internal static partial class SourceOutputCompletion
         string label;
         if (import)
         {
-            if (ReadWorkspaceDataPath(script, workspace!, input.Value, findCommand, context, token, input.LiteralPath, ".csv", ".tsv") is not { } path ||
+            if (ReadWorkspaceDataPath(script, workspace!, operand!, findCommand, context, token, input.LiteralPath, ".csv", ".tsv") is not { } path ||
                 DiskSiblingSource.Read(path.FullPath, token, allowBomUnicode: true) is not { } snapshot)
                 return null;
             dataPath = path;

@@ -284,10 +284,13 @@ internal static class WorkspaceModuleFolderLoad
             ? literal with { Relative = relative } : null;
     }
 
-    internal static JoinedPath? ReadLiteralScriptRootJoin(ExpressionAst? expression)
+    internal static JoinedPath? ReadLiteralScriptRootJoin(ExpressionAst? expression) =>
+        expression is ParenExpressionAst { Pipeline: PipelineAst { Background: false, PipelineElements: [CommandAst command] } }
+            ? ReadLiteralScriptRootJoinCommand(command) : null;
+
+    internal static JoinedPath? ReadLiteralScriptRootJoinCommand(CommandAst command)
     {
-        if (expression is not ParenExpressionAst { Pipeline: PipelineAst { Background: false, PipelineElements: [CommandAst command] } } ||
-            !IsCommand(command, JoinPath, "Microsoft.PowerShell.Management")) return null;
+        if (!IsCommand(command, JoinPath, "Microsoft.PowerShell.Management")) return null;
 
         // Only the two-argument join is a proof, never -Resolve, an array, or a computed child.
         ExpressionAst? root = null;

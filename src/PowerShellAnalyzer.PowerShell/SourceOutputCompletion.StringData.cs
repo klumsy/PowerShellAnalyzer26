@@ -15,9 +15,8 @@ internal static partial class SourceOutputCompletion
         WorkspaceCompletionRequest? workspace, Func<string, Func<string, bool>, CommandInfo?> findCommand,
         StockProducerWitness watchBinding, DataWorkspaceContext context, CancellationToken token)
     {
-        if (slot.Producer is not { } converter ||
-            !HasExactCommandSpelling(converter, out var name) || !IsStringDataConverterName(name) ||
-            VerifiedStockPipeline(script, slot, name, tokens, errors, findCommand, typeof(ConvertFromStringDataCommand)) is not { } pipeline)
+        if (slot.Producer is not { Parent: PipelineAst pipeline } converter ||
+            !HasExactCommandSpelling(converter, out var name) || !IsStringDataConverterName(name))
             return null;
 
         var literalPipe = ReferenceEquals(LiteralDataPipelineProducer(pipeline), converter);
@@ -33,6 +32,7 @@ internal static partial class SourceOutputCompletion
         IDefinitionDiskWitness witness;
         if (value is StringConstantExpressionAst literal && IsQuotedDataLiteral(literal))
         {
+            if (VerifiedStockPipeline(script, slot, name, tokens, errors, findCommand, converterBinding.ImplementingType) is null) return null;
             input = literal.Value;
             origin = "StringData literal";
             witness = watchBinding([converterBinding], slot.Variables, null);
@@ -47,7 +47,9 @@ internal static partial class SourceOutputCompletion
                 findCommand(loaderName, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo content ||
                 content.ImplementingType != typeof(GetContentCommand) ||
                 ReadPathArgument(loader, requireRaw: true) is not { } pathArgument ||
-                ReadWorkspaceDataPath(script, workspace, pathArgument.Path, findCommand, context, token, pathArgument.Literal,
+                ReadDataPathOperand(script, pathArgument.Path) is not { } operand ||
+                VerifiedStockPipeline(script, slot, name, tokens, errors, findCommand, converterBinding.ImplementingType, operand.Assignment) is null ||
+                ReadWorkspaceDataPath(script, workspace, operand, findCommand, context, token, pathArgument.Literal,
                     ".txt", ".strings", ".properties") is not { } path ||
                 DiskSiblingSource.Read(path.FullPath, token, allowBomUnicode: true) is not { } file)
                 return null;

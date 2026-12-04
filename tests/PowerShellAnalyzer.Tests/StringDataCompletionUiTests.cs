@@ -11,8 +11,10 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class StringDataCompletionUiTests
 {
-    [AvaloniaFact]
-    public async Task EditorCompletesAResourceKeyAndRefusesToInsertItAfterTheFileChanges()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditorCompletesAResourceKeyAndRefusesToInsertItAfterTheFileChanges(bool variables)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         const string filename = "fleet [north].strings";
@@ -29,13 +31,18 @@ public sealed class StringDataCompletionUiTests
         var doc = model.SelectedDocument!;
         var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
         var textEditor = UiTestHost.FindRequiredDescendant<TextEditor>(editor);
-        const string prefix = """
+        const string inline = """
             #region @1 Fleet labels
             # Complete the stored key before running this region.
             $labels = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet [north].strings') |
                 ConvertFrom-StringData
             $labels[
             """;
+        var prefix = variables
+            ? inline.Replace("$labels = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fleet [north].strings')",
+                "$labelPath = Join-Path $PSScriptRoot 'fleet [north].strings'\n$labels = Get-Content -Raw -LiteralPath $labelPath",
+                StringComparison.Ordinal)
+            : inline;
         const string stale = "'HarOld'";
         const string suffix = "] # Preserve the remainder of the line.\n#endregion";
         var draft = prefix + stale + suffix;
@@ -46,7 +53,8 @@ public sealed class StringDataCompletionUiTests
         await OpenAsync("'Harbor''s relay'");
         var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
         Assert.Contains(filename, details.FindControl<TextBlock>("CandidateDetails")!.Text);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "string-data-resource-intellisense.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window,
+            variables ? "workspace-data-path-variable-intellisense.png" : "string-data-resource-intellisense.png", shell.ContentRoot)));
 
         await File.WriteAllTextAsync(resource, StringDataCompletionTests.Data.Replace("Harbor's relay", "Harbor's spare", StringComparison.Ordinal), token);
         Press(window, Key.Tab, PhysicalKey.Tab);

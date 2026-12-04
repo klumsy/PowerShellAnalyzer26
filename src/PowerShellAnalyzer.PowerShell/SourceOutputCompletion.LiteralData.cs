@@ -59,7 +59,8 @@ internal static partial class SourceOutputCompletion
             Names.Equals(CommandSignatureContext.UnqualifiedName(function), Unqualified(name)), true) is not null;
 
     private static PipelineAst? VerifiedStockPipeline(ScriptBlockAst script, Slot slot, string name,
-        Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand, Type expected)
+        Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand, Type expected,
+        AssignmentStatementAst? pathInitializer = null)
     {
         if (slot.Producer is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst pipeline } producer ||
             script.UsingStatements.Count != 0 || script.ParamBlock is not null || script.Attributes.Count != 0 ||
@@ -67,10 +68,13 @@ internal static partial class SourceOutputCompletion
             !ReferenceEquals(body.Scope, script) || body.Block.Traps is { Count: > 0 } ||
             FindProducerStatement(pipeline, body.Block, allowLiteralDataInput: true) is not { } use ||
             !body.Block.Statements.TakeWhile(statement => !ReferenceEquals(statement, use)).All(statement =>
-                WorkspaceModuleExports.IsLiteralInitializer(statement) || statement is FunctionDefinitionAst { IsWorkflow: false }) ||
+                ReferenceEquals(statement, pathInitializer) || IsInertDataInitializer(statement)) ||
             findCommand(name, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo { ImplementingType: var actual } ||
             actual != expected)
             return null;
         return pipeline;
     }
+
+    private static bool IsInertDataInitializer(StatementAst statement) =>
+        WorkspaceModuleExports.IsLiteralInitializer(statement) || statement is FunctionDefinitionAst { IsWorkflow: false };
 }
