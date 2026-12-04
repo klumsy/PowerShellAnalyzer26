@@ -160,7 +160,7 @@ public sealed class InspectorPathNavigationUiTests
     }
 
     [AvaloniaFact]
-    public async Task TreeOnlyPathRevealsTheCapturedNodeWithoutLoadingAnotherPage()
+    public async Task RootCollectionPathRevealsTheSheetRowWithoutLoadingAnotherPage()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
@@ -187,8 +187,9 @@ public sealed class InspectorPathNavigationUiTests
         await TypePathAsync(dialog, found);
         Assert.Equal("Go to Path", accept.Content);
         Press(dialog, Key.Enter, PhysicalKey.Enter);
-        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
-        await UiTestHost.WaitForAsync(() => tree.IsKeyboardFocusWithin && runspace.SelectedPropertyPath == found);
+        var sheet = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        await UiTestHost.WaitForAsync(() => sheet.IsKeyboardFocusWithin && runspace.SelectedPropertyPath == found);
+        Assert.False(inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!.IsChecked);
         Assert.Equal("Ready", runspace.SelectedPropertyValue);
         Assert.Equal("Ready", runspace.InspectorSearchText);
         Assert.Same(snapshot, runspace.CurrentInspectorSnapshot);

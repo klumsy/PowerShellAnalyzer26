@@ -70,7 +70,8 @@ public partial class InspectorToolView
             }
         }
 
-        if (e.Key == Key.Left && item is InspectorInlineRowViewModel inline && FindInlineSheetItem(runspace, inline.ParentPath) is { } parent)
+        if (e.Key == Key.Left && item is InspectorInlineRowViewModel { IsRootCollectionHeader: false } inline &&
+            FindInlineSheetItem(runspace, inline.ParentPath) is { } parent)
         {
             e.Handled = true;
             SelectInlineSheetRow(runspace, parent);

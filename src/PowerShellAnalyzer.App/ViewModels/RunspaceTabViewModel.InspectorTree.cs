@@ -99,6 +99,7 @@ public sealed partial class RunspaceTabViewModel
             })
             {
                 CapturedValue = node.CapturedValue,
+                HasCapturedCollectionItems = node.HasCapturedCollectionItems,
                 CanEditNestedNote = node.CanEditNestedNote,
                 CanEditNestedCollection = node.CanEditNestedCollection,
                 TreeEditKind = editableRootCollections is null || path is null ? InspectorTreeEditKind.None :

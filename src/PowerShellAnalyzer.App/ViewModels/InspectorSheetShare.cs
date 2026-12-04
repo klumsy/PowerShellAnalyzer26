@@ -19,7 +19,7 @@ internal sealed record InspectorSheetShare(string Source, IReadOnlyList<Inspecto
             var row = item switch
             {
                 PropertyEntryViewModel entry => new Row(entry.CapturedPath, entry.DisplayValue, entry.TypeName),
-                InspectorInlineRowViewModel { Node: { CapturedPath: { } path, IsCollectionPage: false } node } =>
+                InspectorInlineRowViewModel { IsRootCollectionHeader: false, Node: { CapturedPath: { } path, IsCollectionPage: false } node } =>
                     new Row(path, node.DisplayValue, node.TypeName),
                 _ => null
             };

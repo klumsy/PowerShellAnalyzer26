@@ -8,6 +8,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -31,7 +32,7 @@ public sealed class InspectorPathUiTests
         var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
         var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
         var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
-        var goToMatch = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
+        var sheet = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
         var noMatches = inspector.FindControl<TextBlock>("InspectorTreeNoMatches")!;
         var path = inspector.FindControl<TextBlock>("InspectorSelectedPath")!;
 
@@ -59,9 +60,9 @@ public sealed class InspectorPathUiTests
         Assert.True(filter.Focus());
         window.KeyTextInput("edge-north");
         const string address = "$['Network'].Gateway.Address";
-        await UiTestHost.WaitForAsync(() => goToMatch.IsEffectivelyVisible && goToMatch.Bounds.Width > 0);
+        await UiTestHost.WaitForAsync(() => runspace.FindInlineSheetRow(address) is not null);
         Assert.Null(runspace.SelectedPropertyPath);
-        Click(window, goToMatch);
+        await RevealMatchInDetailsAsync();
         await UiTestHost.WaitForAsync(() => Row(address) is { Bounds.Height: > 0, IsFocused: true } &&
             Row("$['Storage']") is null && path.Text == address);
         Assert.True(Row("$")!.IsExpanded && Row("$['Network']")!.IsExpanded && Row("$['Network'].Gateway")!.IsExpanded);
@@ -75,7 +76,7 @@ public sealed class InspectorPathUiTests
         Assert.True(root.Focus());
         window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
         await UiTestHost.WaitForAsync(() => !root.IsExpanded);
-        Click(window, goToMatch);
+        await RevealMatchInDetailsAsync();
         await UiTestHost.WaitForAsync(() => root.IsExpanded && Row(address) is { IsFocused: true });
         Assert.True(root.Focus());
         window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
@@ -99,6 +100,19 @@ public sealed class InspectorPathUiTests
         await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { } replacement &&
             !ReferenceEquals(snapshot, replacement) && Row("$") is { Bounds.Height: > 0, IsExpanded: false });
         Assert.Null(Row("$['Storage']"));
+
+        async Task RevealMatchInDetailsAsync()
+        {
+            Assert.True(filter.Focus());
+            window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
+            var entry = runspace.FindInlineSheetRow(address)!;
+            await UiTestHost.WaitForAsync(() => sheet.ContainerFromItem(entry) is { IsFocused: true });
+            window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+            var row = Assert.IsType<ListBoxItem>(sheet.ContainerFromItem(entry));
+            await UiTestHost.WaitForAsync(() => row.ContextMenu?.IsOpen == true);
+            var reveal = Assert.Single(row.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Reveal in Details Tree"));
+            reveal.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
 
         TreeViewItem? Row(string capturedPath) => tree.GetVisualDescendants().OfType<TreeViewItem>()
             .SingleOrDefault(row => row.IsEffectivelyVisible && row.DataContext is PropertyNodeViewModel node && node.CapturedPath == capturedPath);

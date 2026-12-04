@@ -30,8 +30,7 @@ public sealed class InspectorRowActionsUiTests
         var vm = shell.ViewModel;
         var runspace = Assert.Single(vm.Runspaces);
         var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
-        var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
-        var goTo = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
         runspace.CommandText = """
             $value = 'keep this'
             $plan = [pscustomobject]@{ Station = 'North relay'; Retries = 3 }
@@ -44,14 +43,10 @@ public sealed class InspectorRowActionsUiTests
         runspace.CommandText = "$unfinished |";
         var transcript = runspace.TranscriptBlocks.ToArray();
         runspace.InspectorSearchText = "Retry plan";
-        await UiTestHost.WaitForAsync(() => goTo.IsEffectivelyVisible && goTo.Bounds.Width > 0);
-        Click(goTo);
-        var row = await FindNestedRowAsync(tree, "Retry plan");
-        var header = row.GetVisualDescendants().OfType<Control>().Single(control =>
-            control.Name == "PART_Header" && ReferenceEquals(control.TemplatedParent, row));
+        var row = await FindInlineRowAsync(list, "Retry plan");
         Assert.True(row.Focus());
         Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
-        var action = await MenuOptionAsync(header, StoreValueAction);
+        var action = await MenuOptionAsync(row, StoreValueAction);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-store-value-menu.png", shell.ContentRoot)));
         Click(action);
         var dialog = Assert.Single(window.OwnedWindows.OfType<ResultVariableWindow>());
@@ -206,14 +201,15 @@ public sealed class InspectorRowActionsUiTests
         var runspace = Assert.Single(vm.Runspaces);
         var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
         var tree = inspector.FindControl<TreeView>("InspectorDetailsTree")!;
-        var goTo = inspector.FindControl<Button>("InspectorGoToTreeMatch")!;
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
         var clipboard = window.Clipboard!;
         runspace.CommandText = "[ordered]@{ Plan = [pscustomobject]@{ 'Retry status' = '" + Report + "' } }";
         await vm.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.PropertyTree.Count == 1);
         runspace.InspectorSearchText = "Retry status";
-        await UiTestHost.WaitForAsync(() => goTo.IsEffectivelyVisible && goTo.Bounds.Width > 0);
-        Click(goTo);
+        var inline = await FindInlineRowAsync(list, "Retry status");
+        Click(inline, MouseButton.Right);
+        Click(await MenuOptionAsync(inline, "Reveal in Details Tree"));
         var row = await FindNestedRowAsync(tree, "Retry status");
         var node = Assert.IsType<PropertyNodeViewModel>(row.DataContext);
         var header = row.GetVisualDescendants().OfType<Control>().Single(control =>
@@ -283,6 +279,14 @@ public sealed class InspectorRowActionsUiTests
 
     private static ListBoxItem? FindSheetRow(ListBox list, string name) => list.GetVisualDescendants().OfType<ListBoxItem>()
         .FirstOrDefault(row => row.IsEffectivelyVisible && row.DataContext is PropertyEntryViewModel entry && entry.Name == name);
+
+    private static async Task<ListBoxItem> FindInlineRowAsync(ListBox list, string name)
+    {
+        ListBoxItem? row = null;
+        await UiTestHost.WaitForAsync(() => (row = list.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(item =>
+            item.IsEffectivelyVisible && item.DataContext is InspectorInlineRowViewModel entry && entry.Name == name)) is { Bounds.Height: > 0 });
+        return row!;
+    }
 
     private static async Task<TreeViewItem> FindNestedRowAsync(TreeView tree, string name)
     {

@@ -126,7 +126,7 @@ public partial class InspectorToolView
             return false;
 
         // A categorized sheet may hide the root property even though its captured children still exist.
-        if (!runspace.InspectorEntries.Any(entry => entry.CapturedPath == trail[1].CapturedPath) &&
+        if (!RunspaceTabViewModel.IsInlineRootCollection(trail[0]) && !runspace.InspectorEntries.Any(entry => entry.CapturedPath == trail[1].CapturedPath) &&
             runspace.CapturedInspectorEntries.FirstOrDefault(entry => entry.CapturedPath == trail[1].CapturedPath) is { IsPinned: false } root &&
             runspace.InspectorSheetItems.OfType<InspectorCategoryHeader>().FirstOrDefault(header => !header.IsExpanded &&
                 header.Name.Equals(root.Category ?? "Misc", StringComparison.OrdinalIgnoreCase)) is { } collapsed)

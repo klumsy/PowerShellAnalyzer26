@@ -19,6 +19,7 @@ public partial class InspectorToolView
         {
             PropertyEntryViewModel entry => entry.CapturedValue,
             PropertyNodeViewModel node => node.CapturedValue,
+            InspectorInlineRowViewModel { IsRootCollectionHeader: false } row => row.Node.CapturedValue,
             _ => null
         }
         : null;

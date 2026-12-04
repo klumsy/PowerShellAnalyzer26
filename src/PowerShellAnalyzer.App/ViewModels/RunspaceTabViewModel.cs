@@ -1450,7 +1450,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         {
             var filter = InspectorSearchText.Trim();
             if (filter.Length == 0 || CurrentInspectorSnapshot is null) return string.Empty;
-            var nested = InspectorSheetItems.OfType<InspectorInlineRowViewModel>().Count(row => row.Node.MatchesInspectorFilter);
+            var nested = InspectorSheetItems.OfType<InspectorInlineRowViewModel>().Count(row => row.IsFilterMatch);
             if (nested == 0) return $"{InspectorEntries.Count}/{CapturedInspectorEntries.Count}";
             var count = nested + InspectorEntries.Count(entry => MatchesInspectorFilter(filter, entry.Name, entry.TypeName, entry.DisplayValue));
             return count == 1 ? "1 match" : $"{count} matches";
@@ -1458,7 +1458,8 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     }
 
     public bool HasNoMatchingInspectorEntries =>
-        CurrentInspectorSnapshot is not null && !string.IsNullOrWhiteSpace(InspectorSearchText) && InspectorEntries.Count == 0;
+        CurrentInspectorSnapshot is not null && !string.IsNullOrWhiteSpace(InspectorSearchText) && InspectorEntries.Count == 0 &&
+        !InspectorSheetItems.OfType<InspectorInlineRowViewModel>().Any(row => row.IsFilterMatch);
 
     internal void NotifyInspectorFilterProjection()
     {

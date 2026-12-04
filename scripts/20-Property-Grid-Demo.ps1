@@ -64,3 +64,13 @@ foreach ($sample in 1..2048) {
     }
 }
 #endregion
+
+#region @6 Inspect collections directly in Properties
+# Result 1 has dictionary keys. Filter for 'dock-north' or go to
+# $['North''s uplink'].Address. Result 2 has 58 indexed items; use Load more.
+[ordered]@{
+    "North's uplink" = [pscustomobject]@{ Address = 'dock-north'; Channel = 7 }
+    'South spare' = 'dock-south'
+}
+,([int[]](1..58))
+#endregion
