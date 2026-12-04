@@ -5,15 +5,11 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
-    private bool _savingResultsHtml;
+    private async void OnSaveHtmlClick(object? sender, RoutedEventArgs e) => await TransferHtmlAsync(save: true);
+    private async void OnCopyHtmlSourceClick(object? sender, RoutedEventArgs e) => await TransferHtmlAsync(save: false);
 
-    private async void OnSaveResultsHtmlClick(object? sender, RoutedEventArgs e)
-    {
-        if (_savingResultsHtml || this.FindAncestorOfType<MainWindow>() is not { } window) return;
-        _savingResultsHtml = true;
-        try { await window.SaveActiveResultsHtmlAsync(); }
-        finally { _savingResultsHtml = false; }
-    }
+    private Task TransferHtmlAsync(bool save) =>
+        this.FindAncestorOfType<MainWindow>()?.TransferActiveHtmlAsync(save) ?? Task.CompletedTask;
 
     private void OnCloseResultsHtmlClick(object? sender, RoutedEventArgs e) => _viewModel?.SelectedRunspace?.CloseResultsHtml();
 }

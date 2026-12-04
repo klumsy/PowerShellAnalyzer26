@@ -146,7 +146,8 @@ public sealed partial class MainWindowViewModel
     private static void PublishHtmlPreviewError(RunspaceTabViewModel runspace, Exception error)
     {
         var message = $"HTML preview unavailable: {error.Message}";
-        runspace.PublishHtmlPreview($"<html><body><p>{WebUtility.HtmlEncode(message)}</p></body></html>", [new HtmlParagraphBlockViewModel(message)]);
+        runspace.PublishHtmlPreview($"<html><body><p>{WebUtility.HtmlEncode(message)}</p></body></html>",
+            [new HtmlParagraphBlockViewModel(message)], isCapture: false);
     }
 
     private static void ApplyXmlPreview(RunspaceTabViewModel runspace, XmlPresentationResult result)

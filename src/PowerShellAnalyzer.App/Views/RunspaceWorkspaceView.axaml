@@ -1976,14 +1976,25 @@
 
         <TabItem Header="HTML">
           <DockPanel Margin="6">
-            <Grid x:Name="ResultsHtmlBar" DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="0,0,0,4"
-                  IsVisible="{Binding SelectedRunspace.HasResultsHtml}">
-              <TextBlock Text="{Binding SelectedRunspace.ResultsHtmlCaption}" FontSize="11" FontWeight="SemiBold"
-                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-              <Button x:Name="SaveResultsHtmlButton" Grid.Column="1" Classes="workbench toolbar" Content="Save HTML..."
-                      Click="OnSaveResultsHtmlClick"/>
-              <Button x:Name="CloseResultsHtmlButton" Grid.Column="2" Classes="workbench toolbar" Content="Close Report"
-                      ToolTip.Tip="Return to pipeline HTML output" Click="OnCloseResultsHtmlClick"/>
+            <Grid x:Name="HtmlOutputBar" DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4" Margin="0,0,0,4"
+                  IsVisible="{Binding SelectedRunspace.HasHtmlCapture}">
+              <TextBlock Text="{Binding SelectedRunspace.HtmlCaptureCaption}" FontSize="11" FontWeight="SemiBold"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+              <Button x:Name="CopyHtmlSourceButton" Grid.Column="1" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                      AutomationProperties.Name="Copy HTML source" ToolTip.Tip="Copy HTML source" Click="OnCopyHtmlSourceClick">
+                <PathIcon Width="13" Height="13"
+                          Data="M2,1 H11 V4 H9.5 V2.5 H3.5 V10 H5 V11.5 H2 Z M6,5 H14 V15 H6 Z M7.5,6.5 V13.5 H12.5 V6.5 Z"/>
+              </Button>
+              <Button x:Name="SaveHtmlButton" Grid.Column="2" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                      AutomationProperties.Name="Save HTML" ToolTip.Tip="Save HTML..." Click="OnSaveHtmlClick">
+                <PathIcon Width="13" Height="13"
+                          Data="M2,1 H11 L14,4 V15 H2 Z M3.5,2.5 V13.5 H4.5 V8 H11.5 V13.5 H12.5 V4.6 L11,3.1 V6 H5 V2.5 Z M6.5,2.5 V4.5 H9.5 V2.5 Z M6,9.5 V13.5 H10 V9.5 Z"/>
+              </Button>
+              <Button x:Name="CloseResultsHtmlButton" Grid.Column="3" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                      IsVisible="{Binding SelectedRunspace.HasResultsHtml}"
+                      AutomationProperties.Name="Close Results report" ToolTip.Tip="Return to pipeline HTML output" Click="OnCloseResultsHtmlClick">
+                <PathIcon Width="10" Height="10" Data="M0,1 L1,0 L4.5,3.5 L8,0 L9,1 L5.5,4.5 L9,8 L8,9 L4.5,5.5 L1,9 L0,8 L3.5,4.5 Z"/>
+              </Button>
             </Grid>
             <Grid>
             <Border IsVisible="{Binding SelectedRunspace.ShowEmbeddedHtml}"

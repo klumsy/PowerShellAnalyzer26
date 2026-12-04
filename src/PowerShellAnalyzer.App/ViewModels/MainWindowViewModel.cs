@@ -1992,7 +1992,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.NotifyInspectorFilterProjection();
                 runspace.SelectedOutput = null;
                 RetireDocumentPreviews(runspace);
-                runspace.PublishHtmlPreview(RunspaceTabViewModel.EmptyHtmlDocument, []);
+                runspace.PublishHtmlPreview(RunspaceTabViewModel.EmptyHtmlDocument, [], isCapture: false);
                 runspace.CloseResultsHtml();
                 break;
 

@@ -897,8 +897,10 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     internal const string EmptyHtmlDocument = "<html><body><p>HTML output will appear here.</p></body></html>";
     private string _htmlDocumentContent = EmptyHtmlDocument;
+    private bool _hasPipelineHtmlCapture;
 
     public string HtmlDocumentContent => ActiveResultsHtml?.Document ?? _htmlDocumentContent;
+    public bool HasHtmlCapture => HasResultsHtml || _hasPipelineHtmlCapture;
 
     private int _htmlSurfaceVersion;
 
@@ -908,10 +910,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
         set => SetProperty(ref _htmlSurfaceVersion, value);
     }
 
-    internal void PublishHtmlPreview(string document, IReadOnlyList<HtmlBlockViewModel> blocks)
+    internal void PublishHtmlPreview(string document, IReadOnlyList<HtmlBlockViewModel> blocks, bool isCapture = true)
     {
         _htmlDocumentContent = document;
         _htmlBlocks = blocks;
+        _hasPipelineHtmlCapture = isCapture;
         if (!HasResultsHtml) NotifyHtmlDocument();
     }
 
@@ -919,6 +922,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(HtmlDocumentContent));
         OnPropertyChanged(nameof(HtmlBlocks));
+        OnPropertyChanged(nameof(HasHtmlCapture));
         HtmlSurfaceVersion++;
     }
 

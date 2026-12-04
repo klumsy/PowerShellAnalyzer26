@@ -15,7 +15,7 @@ public interface IWorkspacePathPicker
         PickSavePathAsync(owner, suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickInspectorSheetPathAsync(Window owner) => Task.FromResult<string?>(null);
-    Task<string?> PickResultsHtmlPathAsync(Window owner) => Task.FromResult<string?>(null);
+    Task<string?> PickHtmlExportPathAsync(Window owner, bool resultsReport) => Task.FromResult<string?>(null);
     Task<string?> PickResultsSnapshotPathAsync(Window owner, string? suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickResultsLayoutPathAsync(Window owner, bool save) => Task.FromResult<string?>(null);
     Task<string?> PickDebuggerWatchSetPathAsync(Window owner, bool export) => Task.FromResult<string?>(null);
@@ -32,11 +32,13 @@ internal sealed class WorkspacePathPicker : IWorkspacePathPicker
     public Task<string?> PickInspectorSheetPathAsync(Window owner) =>
         PickCsvPathAsync(owner, "Export Captured Properties as CSV", "properties.csv");
 
-    public async Task<string?> PickResultsHtmlPathAsync(Window owner)
+    public async Task<string?> PickHtmlExportPathAsync(Window owner, bool resultsReport)
     {
         using var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Save Results Report", SuggestedFileName = "results-report.html", DefaultExtension = "html", ShowOverwritePrompt = false,
+            Title = resultsReport ? "Save Results Report" : "Save Pipeline HTML",
+            SuggestedFileName = resultsReport ? "results-report.html" : "pipeline-output.html",
+            DefaultExtension = "html", ShowOverwritePrompt = false,
             FileTypeChoices = [new("HTML document") { Patterns = ["*.html"], MimeTypes = ["text/html"] }]
         });
         return GetLocalPath(item);

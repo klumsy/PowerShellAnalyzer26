@@ -96,4 +96,22 @@ public sealed class SourcePublicationTests
         Assert.False(File.Exists(path));
         Assert.False(Directory.Exists(Path.GetDirectoryName(path)));
     }
+
+    [Fact]
+    public async Task RetiredHtmlWriteDoesNotLeaveANewFileAfterFlushing()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-canceled-export-");
+        var path = Path.Combine(folder.FullName, "retired.html");
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SourcePublicationFiles.WriteNewAsync(path, async (writer, token) =>
+            {
+                await writer.WriteAsync("<p>captured HTML</p>".AsMemory(), token);
+                lifetime.Cancel();
+            }, lifetime.Token, emitUtf8Bom: true));
+            Assert.False(File.Exists(path));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
 }

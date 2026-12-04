@@ -8,7 +8,7 @@ public sealed partial class RunspaceTabViewModel
 
     internal ResultsHtmlReport? ActiveResultsHtml { get; private set; }
     public bool HasResultsHtml => ActiveResultsHtml is not null;
-    public string ResultsHtmlCaption => ActiveResultsHtml is { } report ? $"Results report  /  {report.Coverage}" : "";
+    public string HtmlCaptureCaption => ActiveResultsHtml is { } report ? $"Results report  /  {report.Coverage}" : "Pipeline HTML";
 
     internal void ShowResultsHtml(ResultsHtmlReport report, IReadOnlyList<HtmlBlockViewModel> blocks)
     {
@@ -28,7 +28,7 @@ public sealed partial class RunspaceTabViewModel
     private void NotifyReport()
     {
         OnPropertyChanged(nameof(HasResultsHtml));
-        OnPropertyChanged(nameof(ResultsHtmlCaption));
+        OnPropertyChanged(nameof(HtmlCaptureCaption));
         NotifyHtmlDocument();
     }
 }

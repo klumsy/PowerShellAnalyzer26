@@ -50,23 +50,11 @@ public sealed partial class MainWindowViewModel
         finally { _buildingResultsHtml = false; }
     }
 
-    internal async Task SaveResultsHtmlAsync(RunspaceTabViewModel runspace, ResultsHtmlReport report, string path)
+    internal Task WriteHtmlCaptureAsync(string path, string document, CancellationToken token)
     {
-        if (_isDisposing || !ReferenceEquals(SelectedRunspace, runspace) || !ReferenceEquals(runspace.ActiveResultsHtml, report)) return;
-        var token = runspace.ResultHistory.Token;
-        try
-        {
-            if (!Path.IsPathFullyQualified(path)) throw new IOException("Choose a local file name.");
-            await Task.Run(() => SourcePublicationFiles.WriteNewAsync(path, report.Document, token), token);
-            if (!_isDisposing && !runspace.IsRetired && !token.IsCancellationRequested)
-                await ReportArtifactStatusAsync(runspace, $"Saved results report to {path}");
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (IsWorkspaceFileError(error))
-        {
-            if (!_isDisposing && !runspace.IsRetired && !token.IsCancellationRequested)
-                await ReportArtifactStatusAsync(runspace, $"Could not save the results report. Choose a new file name. {error.Message}");
-        }
+        if (!Path.IsPathFullyQualified(path)) throw new IOException("Choose a local file name.");
+        // A full page may declare another charset; the UTF-8 BOM preserves the displayed Unicode.
+        return Task.Run(() => SourcePublicationFiles.WriteNewAsync(path, document, token, emitUtf8Bom: true), token);
     }
 
     private static IEnumerable<(int SectionId, string? Section, ResultTableRow Row)> ReadRows(

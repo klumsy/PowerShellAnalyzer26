@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
@@ -14,6 +15,133 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsHtmlReportUiTests
 {
+    [AvaloniaFact]
+    public async Task PipelineHtmlCopiesAndSavesTheDisplayedDocumentAtMinimumSize()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-pipeline-html-");
+        var picker = new Picker();
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            window.Width = window.MinWidth;
+            window.Height = window.MinHeight;
+            var runspace = vm.SelectedRunspace!;
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Html;
+            var toolbar = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!.FindControl<Grid>("HtmlOutputBar")!;
+            Assert.False(toolbar.IsEffectivelyVisible);
+            await window.TransferActiveHtmlAsync(save: true);
+            Assert.Null(picker.LastResultsReport);
+            const string page = "<html><head><meta charset=\"windows-1252\"></head><body>" +
+                "<h1>Relay survey</h1><p>Ridge \u2014 42 dB</p></body></html>";
+            await PublishAsync(vm, runspace, page, pipe: true);
+            Assert.Contains("Ridge \u2014 42 dB", runspace.HtmlDocumentContent, StringComparison.Ordinal);
+            var document = runspace.HtmlDocumentContent;
+            var console = runspace.ConsoleTranscript;
+            var revision = runspace.LatestExecutionRequestId;
+            runspace.CommandText = "'pending repl draft'";
+
+            var save = UiTestHost.FindRequiredDescendant<Button>(window, "SaveHtmlButton");
+            await UiTestHost.WaitForAsync(() => toolbar.IsEffectivelyVisible && save.IsEffectivelyVisible);
+            var copy = UiTestHost.FindRequiredDescendant<Button>(window, "CopyHtmlSourceButton");
+            Assert.False(window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!.FindControl<Button>("CloseResultsHtmlButton")!.IsEffectivelyVisible);
+            AssertInside(copy);
+            AssertInside(save);
+            Assert.True(copy.Focus());
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await UiTestHost.WaitForAsync(() => vm.StatusText == "Copied HTML source.");
+            Assert.Equal(document, await window.Clipboard!.TryGetTextAsync());
+
+            var path = Path.Combine(folder.FullName, "survey.html");
+            picker.Next = Task.FromResult<string?>(path);
+            Click(window, save);
+            await UiTestHost.WaitForAsync(() => vm.StatusText == "Saved survey.html.");
+            Assert.False(picker.LastResultsReport);
+            var bytes = await File.ReadAllBytesAsync(path, token);
+            Assert.True(bytes.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble));
+            Assert.Equal(document, await File.ReadAllTextAsync(path, token));
+            Assert.Equal(console, runspace.ConsoleTranscript);
+            Assert.Equal(revision, runspace.LatestExecutionRequestId);
+            Assert.Equal("'pending repl draft'", runspace.CommandText);
+            Assert.Equal(RunspaceWorkspaceTab.Html, runspace.SelectedWorkspaceTab);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "html-pipeline-export-minimum.png", shell.ContentRoot)));
+
+            runspace.CommandText = "Clear-Host";
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            await UiTestHost.WaitForAsync(() => !runspace.IsBusy && !runspace.HasHtmlCapture && !toolbar.IsEffectivelyVisible);
+
+            void AssertInside(Control control)
+            {
+                var bounds = new Rect(control.TranslatePoint(default, toolbar)!.Value, control.Bounds.Size);
+                Assert.True(control.IsEffectivelyVisible && bounds.Width >= 22 && bounds.Height >= 22 &&
+                    new Rect(toolbar.Bounds.Size).Inflate(0.5).Contains(bounds));
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("replacement")]
+    [InlineData("new capture with identical source")]
+    [InlineData("tab round trip")]
+    [InlineData("runspace round trip")]
+    public async Task AStalePipelineHtmlSaveCannotCreateAFile(string change)
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-stale-html-");
+        var picker = new Picker();
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            var runspace = vm.SelectedRunspace!;
+            const string page = "<html><body><p>Original survey</p></body></html>";
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Html;
+            await PublishAsync(vm, runspace, page);
+            var version = runspace.HtmlSurfaceVersion;
+            var path = Path.Combine(folder.FullName, "stale-output.html");
+            var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            picker.Next = late.Task;
+            var pending = window.TransferActiveHtmlAsync(save: true);
+            try
+            {
+                Assert.False(picker.LastResultsReport);
+                Assert.False(pending.IsCompleted);
+                if (change is "replacement" or "new capture with identical source")
+                {
+                    var next = change == "replacement" ? page.Replace("Original", "Replacement", StringComparison.Ordinal) : page;
+                    await PublishAsync(vm, runspace, next);
+                    await UiTestHost.WaitForAsync(() => runspace.HtmlSurfaceVersion != version);
+                }
+                else if (change == "tab round trip")
+                {
+                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Xml;
+                    runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Html;
+                }
+                else
+                {
+                    await vm.NewRunspaceCommand.ExecuteAsync(null);
+                    Assert.NotSame(runspace, vm.SelectedRunspace);
+                    vm.SelectedRunspace = runspace;
+                }
+                await UiTestHost.WaitForAsync(() => runspace.HasHtmlCapture && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Html);
+                late.SetResult(path);
+                await pending;
+                Assert.False(File.Exists(path));
+            }
+            finally { late.TrySetResult(null); }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private static async Task PublishAsync(MainWindowViewModel vm, RunspaceTabViewModel runspace, string page, bool pipe = false)
+    {
+        runspace.CommandText = $"'{page.Replace("'", "''", StringComparison.Ordinal)}'" + (pipe ? " | Out-PSAhtml" : "");
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HtmlDocumentContent.Contains(page, StringComparison.Ordinal));
+    }
+
     [AvaloniaFact]
     public async Task PreviewAndSaveUseCapturedGridOrderAndRestoreThePipelinePage()
     {
@@ -61,19 +189,20 @@ public sealed class ResultsHtmlReportUiTests
             Assert.Equal(delivery, runspace.LatestExecutionRequestId);
             Assert.Equal("'unsubmitted draft'", runspace.CommandText);
 
-            var bar = UiTestHost.FindRequiredDescendant<Grid>(window, "ResultsHtmlBar");
-            var save = UiTestHost.FindRequiredDescendant<Button>(window, "SaveResultsHtmlButton");
+            var bar = UiTestHost.FindRequiredDescendant<Grid>(window, "HtmlOutputBar");
+            var save = UiTestHost.FindRequiredDescendant<Button>(window, "SaveHtmlButton");
             var close = UiTestHost.FindRequiredDescendant<Button>(window, "CloseResultsHtmlButton");
             await UiTestHost.WaitForAsync(() => bar.IsEffectivelyVisible && save.Bounds.Width > 0 && close.Bounds.Width > 0);
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "captured-results-html-report.png", shell.ContentRoot)));
             var path = Path.Combine(folder.FullName, "report.html");
             picker.Next = Task.FromResult<string?>(path);
             Click(window, save);
-            await UiTestHost.WaitForAsync(() => vm.StatusText.Contains("Saved results report", StringComparison.Ordinal));
+            await UiTestHost.WaitForAsync(() => vm.StatusText == "Saved report.html.");
+            Assert.True(picker.LastResultsReport);
             Assert.Equal(report, await File.ReadAllTextAsync(path, token));
             File.Copy(path, Path.Combine(shell.ContentRoot, "Agentworking", "UiSnapshots", "captured-results-html-report.html"), overwrite: true);
             await File.WriteAllTextAsync(path, "existing file", token);
-            await window.SaveActiveResultsHtmlAsync();
+            await window.TransferActiveHtmlAsync(save: true);
             Assert.Equal("existing file", await File.ReadAllTextAsync(path, token));
             Assert.Contains("Choose a new file name", vm.StatusText, StringComparison.Ordinal);
 
@@ -115,7 +244,7 @@ public sealed class ResultsHtmlReportUiTests
 
             var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             picker.Next = late.Task;
-            var pending = window.SaveActiveResultsHtmlAsync();
+            var pending = window.TransferActiveHtmlAsync(save: true);
             await vm.NewRunspaceCommand.ExecuteAsync(null);
             Assert.False(vm.SelectedRunspace!.HasResultsHtml);
             vm.SelectedRunspace = runspace;
@@ -158,9 +287,14 @@ public sealed class ResultsHtmlReportUiTests
     private sealed class Picker : IWorkspacePathPicker
     {
         public Task<string?> Next { get; set; } = Task.FromResult<string?>(null);
+        public bool? LastResultsReport { get; private set; }
         public Task<string?> PickFolderAsync(Window owner) => Task.FromResult<string?>(null);
         public Task<string?> PickFileAsync(Window owner) => Task.FromResult<string?>(null);
         public Task<string?> PickSavePathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
-        public Task<string?> PickResultsHtmlPathAsync(Window owner) => Next;
+        public Task<string?> PickHtmlExportPathAsync(Window owner, bool resultsReport)
+        {
+            LastResultsReport = resultsReport;
+            return Next;
+        }
     }
 }
