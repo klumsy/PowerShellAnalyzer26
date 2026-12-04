@@ -717,7 +717,7 @@
                             Background="#141414">
                       <StackPanel Spacing="0">
                         <Border Background="{Binding HeaderBackground}" Padding="6,0,2,0">
-                          <Grid ColumnDefinitions="*,Auto,Auto">
+                          <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                             <TextBlock Name="TranscriptHeaderText"
                                        Text="{Binding HeaderPreview}"
                                        Foreground="{Binding HeaderForeground}"
@@ -731,7 +731,14 @@
                                     Content="{Binding RuntimeErrorsLabel}" IsVisible="{Binding HasRuntimeErrors}"
                                     Foreground="#FFCBA5" ToolTip.Tip="Inspect captured PowerShell errors from this execution"
                                     Click="OnTranscriptRuntimeErrorsClick"/>
-                            <Button Grid.Column="2" Margin="4,0,0,0"
+                            <Button Grid.Column="2" Name="TranscriptCapturedOutputButton" Classes="workbench icon"
+                                    Width="22" Height="22" Padding="0" Margin="4,0,0,0"
+                                    IsVisible="{Binding HasCapturedOutput}"
+                                    AutomationProperties.Name="Show captured output"
+                                    ToolTip.Tip="Show captured output in Output History" Click="OnTranscriptCapturedOutputClick">
+                              <PathIcon Width="12" Height="12" Data="F0 M1,2 H15 V14 H1 Z M2.5,3.5 H13.5 V6 H2.5 Z M2.5,7.5 H6 V9.25 H2.5 Z M7.5,7.5 H13.5 V9.25 H7.5 Z M2.5,10.75 H6 V12.5 H2.5 Z M7.5,10.75 H13.5 V12.5 H7.5 Z"/>
+                            </Button>
+                            <Button Grid.Column="3" Margin="4,0,0,0"
                                     Name="TranscriptDisclosureButton"
                                     Classes="workbench icon"
                                     Width="22"

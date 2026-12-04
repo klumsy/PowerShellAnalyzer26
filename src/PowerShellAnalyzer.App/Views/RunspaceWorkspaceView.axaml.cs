@@ -942,7 +942,7 @@ public partial class RunspaceWorkspaceView : UserControl
     private void OnTranscriptHistoryKeyDown(object? sender, KeyEventArgs e)
     {
         if (DataContext is not MainWindowViewModel viewModel ||
-            e.Source is Button { Name: "TranscriptRuntimeErrorsButton" })
+            e.Source is Button { Name: "TranscriptRuntimeErrorsButton" or "TranscriptCapturedOutputButton" })
         {
             return;
         }

@@ -382,6 +382,19 @@ public partial class RunspaceWorkspaceView
             menu.Items.Add(drill);
         }
 
+        if (model is ResultTreeNodeViewModel or HierarchicalResultNodeViewModel { IsPlaceholder: false, IsContinuation: false } &&
+            runspace.FindConsoleCommand(runspace.ResultsConsoleExecutionId) is { } command)
+        {
+            var showCommand = new MenuItem { Header = "Show Command in Console", StaysOpenOnClick = true };
+            showCommand.Click += (_, _) =>
+            {
+                var isCurrent = IsCurrent() && runspace.ResultsConsoleExecutionId == command.ConsoleExecutionId;
+                menu.Close();
+                if (isCurrent) RevealProducingCommand(runspace, command);
+            };
+            menu.Items.Add(showCommand);
+        }
+
         if (ReferenceEquals(grid, ResultsTreeGrid) && source is HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> grouped &&
             target.Row is HierarchicalRow<ResultTreeNodeViewModel> branch && branch.Model.Children.Any(child => child.IsGroup))
         {

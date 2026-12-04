@@ -14,6 +14,14 @@ public sealed partial class ConsoleTranscriptBlockViewModel : ViewModelBase
     }
 
     public ObservableCollection<OutputEntryViewModel> Entries { get; } = [];
+    internal long? ConsoleExecutionId { get; init; }
+    private bool _hasCapturedOutput;
+    public bool HasCapturedOutput
+    {
+        get => _hasCapturedOutput;
+        internal set => SetProperty(ref _hasCapturedOutput, value);
+    }
+
     private int _runtimeErrorCount;
     public bool HasRuntimeErrors => _runtimeErrorCount > 0;
     public string RuntimeErrorsLabel => $"Errors {_runtimeErrorCount}";

@@ -1710,7 +1710,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             runspace.RestartableDebugDelivery = restartableDelivery;
             runspace.PendingHostPrompt = null;
             runspace.ResetInspectorDebuggerReveal();
-            BeginTranscriptCommandBlock(runspace, startupProfile ? "Runspace startup profile" : request.ScriptText);
+            BeginTranscriptCommandBlock(runspace, startupProfile ? "Runspace startup profile" : request.ScriptText,
+                reviewableRun is not null ? deliveryId : null);
             if (savedHistoryPolicy is { } policy) SaveSubmittedCommand(runspace, request.ScriptText, policy);
             runspace.IsBusy = true;
             OnPropertyChanged(nameof(CanReviewStopAllRunspaces));
@@ -1830,6 +1831,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 return;
             }
 
+            // A late batch may still drain into Results. A mixed generation has no single producing command.
+            if (runspace.ResultsConsoleExecutionId != deliveryId) runspace.ResultsConsoleExecutionId = null;
             foreach (var output in pendingOutputs)
             {
                 var origin = output.Value is { } value ? new InspectorResultSource(runspace.ResultHistory, runspace.ResultRows.Count, value) : null;
@@ -1971,6 +1974,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.StatusText = $"Started {started.CommandText}.";
                 runspace.ClearProgress();
                 ClearResultPresentation(runspace);
+                runspace.ResultsConsoleExecutionId = runspace.FindConsoleCommand(deliveryId)?.ConsoleExecutionId;
                 runspace.ClearTraceCaptures();
                 runspace.ClearChart();
                 CancelInspectorInspection(runspace);
@@ -2079,7 +2083,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 runspace.HasFinishedResults = !runspace.IsStartingProfile;
                 runspace.ResultsOutputIncomplete = completed.Summary.WasStopped || completed.Summary.Errors.Count != 0 ||
                     completed.Summary.DebugSourceError is not null;
-                runspace.RecordOutputHistory(completed);
+                runspace.RecordOutputHistory(completed, deliveryId);
                 FinishDocumentPreviewStream(runspace);
                 runspace.PendingHostPrompt = null;
                 runspace.FinishPendingDebuggerCommand();
@@ -2164,6 +2168,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void ClearConsoleSurface(RunspaceTabViewModel runspace)
     {
+        runspace.ResultsConsoleExecutionId = null;
         runspace.ClearOutputHistory();
         runspace.ConsoleEntries.Clear();
         runspace.ConsoleTranscript = string.Empty;
@@ -4297,14 +4302,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         });
     }
 
-    private void BeginTranscriptCommandBlock(RunspaceTabViewModel runspace, string commandText)
+    private void BeginTranscriptCommandBlock(RunspaceTabViewModel runspace, string commandText, long? consoleExecutionId = null)
     {
         var normalizedCommandText = commandText.TrimEnd();
         var promptText = string.IsNullOrWhiteSpace(runspace.CurrentPromptText)
             ? "PS> "
             : runspace.CurrentPromptText;
 
-        var block = new ConsoleTranscriptBlockViewModel(promptText, normalizedCommandText);
+        var block = new ConsoleTranscriptBlockViewModel(promptText, normalizedCommandText) { ConsoleExecutionId = consoleExecutionId };
         runspace.TranscriptBlocks.Add(block);
         if (!runspace.IsConsoleScrollPaused) runspace.SelectTranscriptBlock(block);
         _activeTranscriptBlocks[runspace] = block;

@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -73,6 +74,76 @@ public sealed class OutputHistoryUiTests
     }
 
     [AvaloniaFact]
+    public async Task FollowsTheExactCommandAndCaptureEvenWhenCommandTextRepeats()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var window = shell.Window;
+        var runspace = Assert.Single(vm.Runspaces);
+        const string command = "$n++; 1..24 | ForEach-Object { Write-Host \"Reading sensor $_\" }; [pscustomobject]@{ Site = 'North Ridge'; Sample = $n }";
+        await Submit(vm, command);
+        await Submit(vm, command);
+        var captures = runspace.CaptureOutputHistory();
+        Assert.Equal(2, captures.Length);
+        var previous = runspace.FindConsoleCommand(captures[1].ConsoleExecutionId)!;
+        var recent = runspace.FindConsoleCommand(captures[0].ConsoleExecutionId)!;
+        Assert.NotSame(previous, recent);
+        Assert.Equal(previous.CommandText, recent.CommandText);
+        Assert.Equal("1", Assert.Single(Assert.Single(captures[1].Capture.Objects).Members, member => member.Name == "Sample").Value);
+        Assert.Equal("2", Assert.Single(Assert.Single(captures[0].Capture.Objects).Members, member => member.Name == "Sample").Value);
+        previous.IsExpanded = false;
+        runspace.CommandText = "Unsaved input draft";
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        var liveRows = runspace.ResultRows.ToArray();
+        var execution = runspace.LatestExecutionRequestId;
+
+        var menu = window.FindControl<MenuItem>("OutputHistoryMenuItem")!;
+        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var dialog = await FindHistory();
+        var history = Assert.IsType<OutputHistoryViewModel>(dialog.DataContext);
+        dialog.FindControl<ListBox>("RecordedRunList")!.SelectedItem = captures[1];
+        var show = dialog.FindControl<Button>("OutputHistoryShowCommand")!;
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(history.SelectedRun, captures[1]) && show.IsEnabled);
+        show.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var console = workspace.FindControl<ListBox>("TranscriptHistoryList")!;
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && previous.IsExpanded &&
+            runspace.IsConsoleScrollPaused && ReferenceEquals(runspace.SelectedTranscriptBlock, previous) &&
+            console.ContainerFromItem(previous)?.IsKeyboardFocusWithin == true);
+        var container = console.ContainerFromItem(previous)!;
+        var header = Assert.Single(container.GetVisualDescendants().OfType<TextBlock>(), control => control.Name == "TranscriptHeaderText");
+        var point = header.TranslatePoint(default, console)!.Value;
+        Assert.InRange(point.Y, 0, console.Bounds.Height - header.Bounds.Height);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "console-producing-command.png", shell.ContentRoot)));
+
+        var captureButton = Assert.Single(container.GetVisualDescendants().OfType<Button>(), button => button.Name == "TranscriptCapturedOutputButton");
+        Assert.True(captureButton.IsEffectivelyVisible);
+        captureButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        dialog = await FindHistory();
+        history = Assert.IsType<OutputHistoryViewModel>(dialog.DataContext);
+        Assert.Same(captures[1], history.SelectedRun);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "console-linked-output-history.png", shell.ContentRoot)));
+        dialog.Close();
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Equal(liveRows, runspace.ResultRows.ToArray());
+        Assert.Equal("Unsaved input draft", runspace.CommandText);
+
+        await Submit(vm, "Clear-Host; 12");
+        var afterClear = Assert.Single(runspace.CaptureOutputHistory());
+        Assert.Null(afterClear.ConsoleExecutionId);
+        Assert.Null(runspace.FindRecordedOutput(previous));
+        Assert.False(previous.HasCapturedOutput);
+        Assert.False(runspace.CanRevealOutputCommand(afterClear));
+
+        async Task<OutputHistoryWindow> FindHistory()
+        {
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<OutputHistoryWindow>().Any());
+            return Assert.Single(window.OwnedWindows.OfType<OutputHistoryWindow>());
+        }
+    }
+
+    [AvaloniaFact]
     public async Task KeepsOnlyTheNewestRunsAndIncludesStoppedPartialOutput()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
@@ -82,6 +153,8 @@ public sealed class OutputHistoryUiTests
         var recorded = runspace.CaptureOutputHistory();
         Assert.Equal(RunspaceTabViewModel.OutputHistoryCapacity, recorded.Length);
         Assert.Equal("2", recorded[^1].Capture.Objects[0].Preview);
+        Assert.False(Assert.Single(runspace.TranscriptBlocks, block => block.CommandText == "1").HasCapturedOutput);
+        Assert.True(runspace.FindConsoleCommand(recorded[^1].ConsoleExecutionId)?.HasCapturedOutput);
         runspace.CommandText = "42; Start-Sleep -Seconds 30; 99";
         await vm.RunCommandCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => runspace.IsBusy && runspace.ResultRows.Contains(42));

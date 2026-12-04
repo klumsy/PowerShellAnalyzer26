@@ -10,15 +10,19 @@ public partial class MainWindow
 
     private async void OnOutputHistoryClick(object? sender, RoutedEventArgs e) => await ShowOutputHistoryAsync();
 
-    internal async Task ShowOutputHistoryAsync()
+    internal async Task ShowOutputHistoryAsync(RecordedPipelineOutput? selected = null)
     {
         if (!IsVisible || _outputHistory is not null || DataContext is not MainWindowViewModel owner ||
             owner.SelectedRunspace is not { HasOutputHistory: true, IsRetired: false } runspace) return;
 
         var lifetime = runspace.OutputHistoryLifetime;
+        var runs = runspace.CaptureOutputHistory();
+        if (selected is not null && !runs.Any(run => ReferenceEquals(run, selected))) return;
+        var history = new OutputHistoryViewModel(runspace.Name, runs, runspace.CanRevealOutputCommand);
+        if (selected is not null) history.SelectedRun = selected;
         var dialog = new OutputHistoryWindow
         {
-            DataContext = new OutputHistoryViewModel(runspace.Name, runspace.CaptureOutputHistory())
+            DataContext = history
         };
         _outputHistory = dialog;
         owner.PropertyChanged += Validate;
@@ -26,7 +30,10 @@ public partial class MainWindow
         DataContextChanged += ValidateContext;
         try
         {
-            await ShowKeyboardDialogAsync<object?>(dialog);
+            var run = await ShowKeyboardDialogAsync<RecordedPipelineOutput?>(dialog);
+            if (run is not null && IsCurrent() && runspace.CanRevealOutputCommand(run) &&
+                runspace.FindConsoleCommand(run.ConsoleExecutionId) is { } block)
+                RunspaceWorkspace.RevealProducingCommand(runspace, block);
         }
         finally
         {
@@ -39,8 +46,10 @@ public partial class MainWindow
         void Validate(object? sender, PropertyChangedEventArgs e) => ValidateContext(sender, e);
         void ValidateContext(object? sender, EventArgs e)
         {
-            if (dialog.IsVisible && (!ReferenceEquals(DataContext, owner) || !ReferenceEquals(owner.SelectedRunspace, runspace) ||
-                !ReferenceEquals(lifetime, runspace.OutputHistoryLifetime) || runspace.IsRetired)) dialog.Close();
+            if (dialog.IsVisible && !IsCurrent()) dialog.Close();
         }
+
+        bool IsCurrent() => IsVisible && ReferenceEquals(DataContext, owner) && ReferenceEquals(owner.SelectedRunspace, runspace) &&
+            ReferenceEquals(lifetime, runspace.OutputHistoryLifetime) && !runspace.IsRetired;
     }
 }

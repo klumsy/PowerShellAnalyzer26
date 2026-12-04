@@ -7,6 +7,9 @@
         Title="Output History" Width="880" Height="530" MinWidth="640" MinHeight="420"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
         Background="#10151D" Foreground="#E6EDF7" AutomationProperties.Name="Output history">
+  <Window.Resources>
+    <x:Double x:Key="DataGridSortIconMinWidth">12</x:Double>
+  </Window.Resources>
   <Window.Styles>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
     <Style Selector="Border.archive-panel">
@@ -107,12 +110,14 @@
                  FontFamily="Cascadia Code, Menlo, Monaco, Consolas, monospace"/>
       </Grid>
     </Grid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
       <TextBlock Text="Read-only previews for this session. Live and deferred values are not reopened."
                  Classes="archive-note" VerticalAlignment="Center"/>
       <Button Grid.Column="1" x:Name="OutputHistoryCompare" Classes="workbench toolbar" Content="Compare Runs..."
               IsEnabled="{Binding CanCompareRuns}" Click="OnCompareClick"/>
-      <Button Grid.Column="2" x:Name="OutputHistoryClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
+      <Button Grid.Column="2" x:Name="OutputHistoryShowCommand" Classes="workbench toolbar" Content="Show Command in Console"
+              IsVisible="{Binding HasCommandNavigation}" IsEnabled="{Binding CanRevealCommand}" Click="OnShowCommandClick"/>
+      <Button Grid.Column="3" x:Name="OutputHistoryClose" Classes="workbench toolbar" Content="Close" Click="OnCloseClick"/>
     </Grid>
   </Grid>
 </Window>

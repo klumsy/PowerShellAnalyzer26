@@ -7,17 +7,22 @@ public sealed class OutputHistoryViewModel : ViewModelBase
     private RecordedPipelineOutput? _selectedRun;
     private CapturedPipelineObject? _selectedObject;
     private DebugCapturedLocalMember? _selectedMember;
+    private readonly Func<RecordedPipelineOutput, bool>? _canRevealCommand;
 
-    internal OutputHistoryViewModel(string runspace, IReadOnlyList<RecordedPipelineOutput> runs)
+    internal OutputHistoryViewModel(string runspace, IReadOnlyList<RecordedPipelineOutput> runs,
+        Func<RecordedPipelineOutput, bool>? canRevealCommand = null)
     {
         Runspace = runspace;
         Runs = runs;
+        _canRevealCommand = canRevealCommand;
         SelectedRun = runs.FirstOrDefault();
     }
 
     public string Runspace { get; }
     public IReadOnlyList<RecordedPipelineOutput> Runs { get; }
     public bool CanCompareRuns => Runs.Count > 1;
+    public bool HasCommandNavigation => _canRevealCommand is not null;
+    public bool CanRevealCommand => SelectedRun is { } run && _canRevealCommand?.Invoke(run) == true;
 
     public RecordedPipelineOutput? SelectedRun
     {
@@ -27,6 +32,7 @@ public sealed class OutputHistoryViewModel : ViewModelBase
             if (SetProperty(ref _selectedRun, value))
             {
                 SelectedObject = value?.Capture.Objects.FirstOrDefault();
+                OnPropertyChanged(nameof(CanRevealCommand));
             }
         }
     }

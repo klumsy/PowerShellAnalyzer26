@@ -17,6 +17,32 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed partial class ResultsExplorerRowActionsUiTests
 {
+    [AvaloniaFact]
+    public async Task LiveResultsRowRevealsItsProducingCommandWithoutExecutingIt()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var vm = shell.ViewModel;
+        var runspace = vm.SelectedRunspace!;
+        var grid = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!
+            .FindControl<TreeDataGrid>("ResultsTreeGrid")!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = "[pscustomobject]@{ Sample = 42 }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.VisibleResultRows.Count == 1);
+        runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        var row = await FindRowAsync(grid, model => model is ResultTreeNodeViewModel { Row.OutputIndex: 0 });
+        var execution = runspace.LatestExecutionRequestId;
+        var command = runspace.FindConsoleCommand(runspace.ResultsConsoleExecutionId);
+        Assert.NotNull(command);
+        Click(shell.Window, row.TryGetCell(0)!, MouseButton.Right);
+        await ClickMenuItemAsync(row, "Show Command in Console");
+        Assert.Equal(RunspaceWorkspaceTab.Console, runspace.SelectedWorkspaceTab);
+        Assert.Same(command, runspace.SelectedTranscriptBlock);
+        Assert.True(runspace.IsConsoleScrollPaused);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Single(runspace.ResultRows);
+    }
+
     [AvaloniaTheory]
     [InlineData(700)]
     [InlineData(960)]

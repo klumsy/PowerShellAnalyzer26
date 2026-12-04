@@ -47,6 +47,11 @@ public partial class OutputHistoryWindow : Window
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
+    private void OnShowCommandClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is OutputHistoryViewModel { CanRevealCommand: true, SelectedRun: { } run }) Close(run);
+    }
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
