@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 
 namespace PowerShellAnalyzer.Application.Models;
@@ -26,6 +27,26 @@ internal readonly struct ResultNumberSortKey : IEquatable<ResultNumberSortKey>
     internal double? ChartNumber => _kind == Kind.Finite && double.IsFinite(_chartNumber) ? _chartNumber : null;
     internal bool IsFinite => _kind == Kind.Finite;
     internal (BigInteger Numerator, BigInteger Denominator, bool Floating) FiniteRatio => (_numerator, _denominator, _floating);
+
+    internal string? ToFilterIdentity()
+    {
+        if (_kind != Kind.Finite) return _kind.ToString();
+        if (_numerator.GetBitLength() > 1276 || _denominator.GetBitLength() > 1276) return null;
+        var divisor = BigInteger.GreatestCommonDivisor(_numerator, _denominator);
+        return (_numerator / divisor).ToString(CultureInfo.InvariantCulture) + "/" +
+            (_denominator / divisor).ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static ResultNumberSortKey? FromFilterIdentity(string text)
+    {
+        if (text is "NaN" or "NegativeInfinity" or "PositiveInfinity") return new(Enum.Parse<Kind>(text));
+        var slash = text.IndexOf('/');
+        if (slash is < 1 or > 385 || text.Length - slash - 1 is < 1 or > 384 ||
+            !BigInteger.TryParse(text.AsSpan(0, slash), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var numerator) ||
+            !BigInteger.TryParse(text.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var denominator) ||
+            denominator <= 0) return null;
+        return new(Kind.Finite, numerator, denominator, double.NaN);
+    }
 
     internal static ResultNumberSortKey DecimalBound(BigInteger significand, int exponent) => exponent >= 0
         ? new(Kind.Finite, significand * BigInteger.Pow(10, exponent), BigInteger.One, double.NaN)

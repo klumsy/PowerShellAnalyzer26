@@ -3,6 +3,9 @@
 # Use File > Results Layout > Save Results Layout.
 # Open a second runspace, run @2, then use Apply Results Layout.
 # Detail is unavailable, but Health stays. Try filtering for Ready first.
+# To carry a filter instead, use a West text filter in @1 and save the layout
+# with filter. In @2, check Apply saved filter to reuse West; leave it off to
+# keep the current filter. The optional saved criteria are plain text.
 
 #region @1 Initial survey
 [pscustomobject]@{ Station = 'North ridge'; Zone = 'West'; Rate = 12; Detail = 'Quick sweep' }

@@ -166,6 +166,8 @@
                           IsEnabled="{Binding CanOpenGroupedResultChart}"/>
                 <MenuItem Header="Results Layout" IsEnabled="{Binding CanUseResultsLayout}">
                     <MenuItem x:Name="SaveResultsLayoutMenuItem" Header="Save Results Layout..." Click="OnSaveResultsLayoutClick"/>
+                    <MenuItem x:Name="SaveResultsLayoutWithFilterMenuItem" Header="Save Results Layout with Filter..."
+                              Click="OnSaveResultsLayoutWithFilterClick" IsEnabled="{Binding SelectedRunspace.HasGroupedResultFilter}"/>
                     <MenuItem x:Name="ApplyResultsLayoutMenuItem" Header="Apply Results Layout..." Click="OnApplyResultsLayoutClick"/>
                 </MenuItem>
                 <MenuItem x:Name="ChartGroupedResultsMenuItem" Header="Chart Grouped Results..." Click="OnChartGroupedResultsClick"

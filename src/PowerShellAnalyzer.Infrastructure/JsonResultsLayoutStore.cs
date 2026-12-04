@@ -11,6 +11,7 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
     private const string Format = "PowerShellAnalyzer.ResultsLayout";
     private const int KeyOrderVersion = 1;
     private const int AggregateOrderVersion = 2;
+    private const int FilterVersion = 3;
     private const int ByteLimit = 128 * 1024;
     private static readonly UnicodeEncoding StrictUtf16 = new(false, false, true);
     private static readonly JsonSerializerOptions Options = new()
@@ -20,7 +21,7 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
         RespectRequiredConstructorParameters = true,
         AllowDuplicateProperties = false,
         WriteIndented = true,
-        MaxDepth = 6
+        MaxDepth = 8
     };
 
     public Task<ResultsLayout> ReadAsync(string path, CancellationToken cancellationToken) => Task.Run(async () =>
@@ -77,7 +78,8 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
     private static string LocalPath(string path) =>
         Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : throw new IOException("Choose a local layout file.");
 
-    private static int VersionOf(ResultsLayout layout) => layout.GroupOrder is null ? KeyOrderVersion : AggregateOrderVersion;
+    private static int VersionOf(ResultsLayout layout) => layout.Filter is not null ? FilterVersion :
+        layout.GroupOrder is null ? KeyOrderVersion : AggregateOrderVersion;
 
     private static void Validate(ResultsLayout layout)
     {
@@ -103,6 +105,48 @@ public sealed class JsonResultsLayoutStore : IResultsLayoutStore
         if (layout.GroupOrder is { } order && (layout.GroupBy.Count == 0 || !Enum.IsDefined(order.Kind) ||
             (order.UsesMeasure ? order.Column is null || !columns.Contains(order.Column) : order.Column is not null)))
             throw new InvalidDataException("The group order needs a valid grouping, mode, and measure column.");
+        if (layout.Filter is { } filter) ValidateFilter(filter);
+    }
+
+    internal static void ValidateFilter(ResultsLayoutFilter filter)
+    {
+        if (filter.Query is not { Length: <= ResultsLayoutFilter.QueryLimit } ||
+            filter.Rules is not { Count: <= ResultsLayout.ColumnLimit } ||
+            filter.Query.Trim().Length == 0 && filter.Rules.Count == 0)
+            throw new InvalidDataException("Invalid filter in the results layout.");
+        CheckText(filter.Query);
+        var columns = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rule in filter.Rules)
+        {
+            if (rule is null || !IsColumnKey(rule.Column) || !columns.Add(rule.Column) ||
+                rule.Keep is not null && (rule.Exclude is not null || rule.Range is not null) ||
+                rule.Keep is null && rule.Range is null && rule.Exclude is not { Count: > 0 } ||
+                rule.Range is not null && rule.Range.Decode() is null)
+                throw new InvalidDataException("The layout has an invalid or duplicate filter column rule.");
+            CheckValues(rule.Keep);
+            CheckValues(rule.Exclude);
+        }
+    }
+
+    private static void CheckValues(IReadOnlyList<ResultsLayoutFilterValue>? choices)
+    {
+        if (choices is null) return;
+        if (choices.Count > ResultsLayoutFilter.ChoiceLimit)
+            throw new InvalidDataException("The layout has too many exact filter values.");
+        var values = new HashSet<(bool Missing, ResultGroupingKey Key)>();
+        foreach (var choice in choices)
+        {
+            if (choice?.Decode() is not { } identity || !values.Add(identity))
+                throw new InvalidDataException("The layout has an invalid or duplicate exact filter value.");
+            if (choice.Data is { } data) CheckText(data);
+        }
+    }
+
+    private static void CheckText(string text)
+    {
+        if (text.Contains('\0')) throw new InvalidDataException("Filter text contains a NUL character.");
+        try { _ = StrictUtf16.GetByteCount(text); }
+        catch (EncoderFallbackException error) { throw new InvalidDataException("Filter text contains invalid UTF-16.", error); }
     }
 
     private static bool IsColumnKey(string? key)

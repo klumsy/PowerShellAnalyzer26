@@ -13,13 +13,15 @@ public sealed partial class MainWindowViewModel
 
     internal ResultsLayoutTarget? CaptureResultsLayoutTarget() =>
         CanUseResultsLayout && SelectedRunspace is { GroupedResultsTreeSource: { } source, CachedResultProjection: { } table } runspace
-            ? new(runspace, runspace.ResultHistory, source, table, runspace.CaptureResultsLayout())
+            ? new(runspace, runspace.ResultHistory, source, table, runspace.CaptureResultsLayout(),
+                runspace.GroupedFilter, runspace.KeepGroupedResultFilter)
             : null;
 
     internal bool IsCurrentResultsLayoutTarget(ResultsLayoutTarget target) => CanUseResultsLayout &&
         ReferenceEquals(SelectedRunspace, target.Runspace) && ReferenceEquals(target.Runspace.ResultHistory, target.History) &&
         ReferenceEquals(target.Runspace.GroupedResultsTreeSource, target.Source) &&
         ReferenceEquals(target.Runspace.CachedResultProjection, target.Table) &&
+        ReferenceEquals(target.Runspace.GroupedFilter, target.Filter) && target.Runspace.KeepGroupedResultFilter == target.KeepFilter &&
         target.Runspace.CaptureResultsLayout() is { } current &&
         current.Columns.SequenceEqual(target.Before.Columns) && current.GroupBy.SequenceEqual(target.Before.GroupBy) &&
         current.SortBy.SequenceEqual(target.Before.SortBy) && current.GroupOrder == target.Before.GroupOrder;
@@ -30,9 +32,10 @@ public sealed partial class MainWindowViewModel
     internal Task<ResultsLayout> ReadResultsLayoutAsync(string path, CancellationToken token) =>
         _resultsLayoutStore.ReadAsync(path, token);
 
-    internal bool TryApplyResultsLayout(ResultsLayoutTarget target, ResultsLayoutReview review)
+    internal bool TryApplyResultsLayout(ResultsLayoutTarget target, ResultsLayoutReview review, GroupedResultFilter? filter = null)
     {
-        if (!review.CanApply || !ReferenceEquals(review.Before, target.Before) || !IsCurrentResultsLayoutTarget(target)) return false;
+        if (!review.CanApply || review.IncludeFilter != (filter is not null) || !ReferenceEquals(review.Before, target.Before) ||
+            !IsCurrentResultsLayoutTarget(target)) return false;
         var runspace = target.Runspace;
         _resultPresentationSync.Add(runspace);
         try
@@ -41,14 +44,21 @@ public sealed partial class MainWindowViewModel
             runspace.SetResultGroupingKeys(review.After.GroupBy);
             runspace.SetResultSort(review.After.SortBy);
             runspace.GroupOrder = review.After.GroupOrder;
+            if (filter is not null)
+            {
+                runspace.KeepGroupedResultFilter = review.ApplicableFilter?.KeepAcrossRuns == true;
+                runspace.GroupedFilterExpansion ??= [];
+                runspace.GroupedFilter = filter;
+            }
         }
         finally { _resultPresentationSync.Remove(runspace); }
 
         RefreshVisibleResultRows(runspace);
-        runspace.StatusText = StatusText = $"Applied results layout to {runspace.Name}. {review.Summary}.";
+        runspace.StatusText = StatusText = $"Applied results layout{(filter is null ? "" : " and filter")} to {runspace.Name}. {review.Summary}.";
         return true;
     }
 }
 
 internal sealed record ResultsLayoutTarget(RunspaceTabViewModel Runspace, CancellationTokenSource History,
-    Avalonia.Controls.HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> Source, ResultTableProjection Table, ResultsLayout Before);
+    Avalonia.Controls.HierarchicalTreeDataGridSource<ResultTreeNodeViewModel> Source, ResultTableProjection Table,
+    ResultsLayout Before, GroupedResultFilter? Filter, bool KeepFilter);

@@ -11,6 +11,80 @@ public sealed class ResultsLayoutTests
         ["(Type)", "Delay"], [new("Delay", true), new("Station")]);
 
     [Fact]
+    public async Task VersionThreeRoundTripsTypedNumericIdentityAndKeepsFiltersOptionalAtReview()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-layout-filter-test-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var filter = new ResultsLayoutFilter("ready", [
+                new("Delay")
+                {
+                    Range = new(ResultRangeKind.Number, "1", "10"),
+                    Exclude = [new(ResultsFilterValueKind.Number) { Data = "5/1" }]
+                },
+                new("Station")
+                {
+                    Keep = [new(ResultsFilterValueKind.Number) { Data = "9007199254740993/1" },
+                        new(ResultsFilterValueKind.Text) { Data = "9007199254740993" }, new(ResultsFilterValueKind.Missing)]
+                }
+            ], true);
+            var store = new JsonResultsLayoutStore();
+            var path = Path.Combine(folder.FullName, "ready.psa-layout.json");
+            await store.WriteNewAsync(path, Saved with { Filter = filter }, token);
+            var json = await File.ReadAllTextAsync(path, token);
+            Assert.Contains("\"version\": 3", json);
+            Assert.DoesNotContain("System.", json, StringComparison.Ordinal);
+            var loaded = Assert.IsType<ResultsLayoutFilter>((await store.ReadAsync(path, token)).Filter);
+            Assert.Equal(filter.Query, loaded.Query);
+            Assert.Equal(filter.Rules[0].Range, loaded.Rules[0].Range);
+            Assert.Equal(filter.Rules[1].Keep, loaded.Rules[1].Keep);
+            Assert.True(loaded.KeepAcrossRuns);
+            var choices = loaded.Rules[1].Keep!.Select(value => Assert.IsType<(bool Missing, ResultGroupingKey Key)>(value.Decode())).ToArray();
+            Assert.Equal(ResultGroupingKind.Number, choices[0].Key.Kind);
+            Assert.Equal(ResultGroupingKind.Display, choices[1].Key.Kind);
+            Assert.NotEqual(choices[0], choices[1]);
+            Assert.True(choices[2].Missing);
+
+            var target = new ResultsLayout([new("Station", true, null)], [], [new("Station")]);
+            var review = new ResultsLayoutReview(Saved with { Filter = loaded }, target, "ready.psa-layout.json", "peer");
+            Assert.False(review.IncludeFilter);
+            Assert.True(review.CanApply);
+            Assert.True(review.CanIncludeFilter);
+            Assert.Contains("1 unavailable", review.FilterSummary);
+            Assert.Single(review.ApplicableFilter!.Rules, rule => rule.Column == "Station");
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task RejectsInvalidTypedChoicesAndDuplicateValuesEvenWhenTheirEncodingsDiffer()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-layout-filter-invalid-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var store = new JsonResultsLayoutStore();
+            var path = Path.Combine(folder.FullName, "invalid.psa-layout.json");
+            foreach (var values in new ResultsLayoutFilterValue[][]
+            {
+                [new(ResultsFilterValueKind.Number) { Data = "1/0" }],
+                [new(ResultsFilterValueKind.Number) { Data = "1/2" }, new(ResultsFilterValueKind.Number) { Data = "2/4" }],
+                [new(ResultsFilterValueKind.Date) { Data = "9223372036854775807" }],
+                [new(ResultsFilterValueKind.Missing) { Data = "not allowed" }],
+                [new(ResultsFilterValueKind.Text) { Data = "x", CaptionKind = (ResultsFilterCaptionKind)900 }],
+                [new(ResultsFilterValueKind.Text) { Data = new string('x', ResultsLayoutFilter.TextValueLimit + 1) }]
+            })
+            {
+                var filter = new ResultsLayoutFilter("", [new("Station") { Keep = values }], false);
+                await Assert.ThrowsAsync<InvalidDataException>(() => store.WriteNewAsync(path, Saved with { Filter = filter }, token));
+            }
+            Assert.False(File.Exists(path));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task VersionTwoRestoresGroupOrderAndSkipsAMissingMeasure()
     {
         var folder = Directory.CreateTempSubdirectory("psa-rank-layout-test-");

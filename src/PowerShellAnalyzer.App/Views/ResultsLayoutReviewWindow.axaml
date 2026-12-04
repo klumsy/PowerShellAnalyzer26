@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
         x:Class="PowerShellAnalyzer.App.Views.ResultsLayoutReviewWindow" x:DataType="vm:ResultsLayoutReview"
-        Title="Apply Results Layout" Width="620" Height="440" MinWidth="520" MinHeight="370"
+        Title="{Binding DialogTitle}" Width="620" Height="440" MinWidth="520" MinHeight="370"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
         Background="#10151D" Foreground="#E6EDF7">
   <Window.Resources>
@@ -34,10 +34,10 @@
       <Setter Property="FontSize" Value="12"/>
     </Style>
   </Window.Styles>
-  <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="9">
+  <Grid Margin="14" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="9">
     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="9">
       <StackPanel Spacing="3">
-        <TextBlock Text="Apply results layout" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding DialogTitle}" FontSize="18" FontWeight="SemiBold"/>
         <TextBlock Text="{Binding FileName}" Classes="layout-detail" ToolTip.Tip="{Binding FileName}"/>
       </StackPanel>
       <Border Grid.Column="1" Background="#1C3041" CornerRadius="4" Padding="8,5" VerticalAlignment="Center">
@@ -53,7 +53,29 @@
         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Sorting}" Classes="layout-detail" ToolTip.Tip="{Binding Sorting}"/>
       </Grid>
     </Border>
-    <Border Grid.Row="2" Background="#101924" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+    <StackPanel Grid.Row="2" Spacing="3" IsVisible="{Binding HasFilter}">
+      <CheckBox x:Name="ResultsLayoutIncludeFilter" Classes="compact" Content="{Binding IncludeFilterLabel}"
+                IsEnabled="{Binding CanIncludeFilter}" IsChecked="{Binding IncludeFilter, Mode=TwoWay}"/>
+      <Expander x:Name="ResultsLayoutFilterDetails" HorizontalAlignment="Stretch" Padding="6,2"
+                Background="#151E2A" BorderBrush="#304255" Header="{Binding FilterSummary}"
+                AutomationProperties.Name="Saved filter details">
+        <ListBox ItemsSource="{Binding FilterDetails}" MaxHeight="104" Background="#101924"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="MinHeight" Value="23"/>
+              <Setter Property="Padding" Value="6,3"/>
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Text="{Binding}" Classes="layout-detail" ToolTip.Tip="{Binding}"/>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Expander>
+    </StackPanel>
+    <Border Grid.Row="3" Background="#101924" BorderBrush="#304255" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
       <DataGrid x:Name="ResultsLayoutColumns" ItemsSource="{Binding Columns}" Classes="compact-grid"
                 IsReadOnly="True" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserSortColumns="False"
                 AutomationProperties.Name="Results layout column review">
@@ -78,12 +100,12 @@
         </DataGrid.Columns>
       </DataGrid>
     </Border>
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
       <StackPanel Spacing="3" VerticalAlignment="Center">
         <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="11"/>
         <TextBlock Text="{Binding Notice}" FontSize="11" Foreground="#A5B7D1" TextWrapping="Wrap"/>
       </StackPanel>
-      <Button Grid.Column="1" x:Name="ResultsLayoutApplyButton" Classes="workbench toolbar" Content="Apply Layout"
+      <Button Grid.Column="1" x:Name="ResultsLayoutApplyButton" Classes="workbench toolbar" Content="{Binding ActionLabel}"
               IsEnabled="{Binding CanApply}" VerticalAlignment="Bottom" Click="OnApply"/>
       <Button Grid.Column="2" Classes="workbench toolbar" Content="Cancel" IsCancel="True" VerticalAlignment="Bottom" Click="OnCancel"/>
     </Grid>

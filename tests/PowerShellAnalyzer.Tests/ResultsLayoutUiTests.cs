@@ -18,6 +18,114 @@ public sealed class ResultsLayoutUiTests
         """;
 
     [AvaloniaFact]
+    public async Task ExplicitFilterOptInReusesExactCriteriaAcrossRunspacesWithoutReplacingRows()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-layout-filter-ui-");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var path = Path.Combine(folder.FullName, "ready-relays.psa-layout.json");
+            var savePath = path;
+            var picker = new LayoutPicker { Save = () => Task.FromResult<string?>(savePath), OpenPath = path };
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+            var vm = shell.ViewModel;
+            var first = Assert.Single(vm.Runspaces);
+            await RunAsync(vm, first, """
+                [pscustomobject]@{Station='Sample'; Status='Ready'; Rate=1; Score=6; Detail='Internal'; Secret='Not a filter value'}
+                [pscustomobject]@{Station='Other'; Status='Ready'; Rate='1'; Score=5; Detail='Public'; Secret='Not a filter value'}
+                """);
+            var samples = first.CachedResultProjection!.Rows;
+            var predicates = new[]
+            {
+                ResultColumnPredicate.Keep("Rate", ResultFacetKey.Read(samples[0], "Rate")),
+                ResultColumnPredicate.Exclude("Score", ResultFacetKey.Read(samples[1], "Score"),
+                    new("Score", ResultColumnRange.Parse(ResultRangeKind.Number, "3", "8").Range!)),
+                ResultColumnPredicate.Keep("Detail", ResultFacetKey.Read(samples[0], "Detail"))
+            };
+            Assert.True(await vm.SetGroupedResultFilterAsync(first, "Ready", predicates, static () => true, token, keep: true));
+            ClickMenu(shell.Window, "SaveResultsLayoutWithFilterMenuItem");
+            var export = await ReviewAsync();
+            var include = export.FindControl<CheckBox>("ResultsLayoutIncludeFilter")!;
+            var save = export.FindControl<Button>("ResultsLayoutApplyButton")!;
+            await UiTestHost.WaitForAsync(() => include.IsVisible && !save.IsEnabled);
+            Assert.False(picker.PickingSave);
+            include.IsChecked = true;
+            await UiTestHost.WaitForAsync(() => save.IsEnabled);
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await UiTestHost.WaitForAsync(() => File.Exists(path) && vm.StatusText.Contains("Saved results layout", StringComparison.Ordinal));
+            var json = await File.ReadAllTextAsync(path, token);
+            Assert.Contains("\"version\": 3", json);
+            Assert.Contains("\"query\": \"Ready\"", json);
+            Assert.DoesNotContain("Not a filter value", json);
+            savePath = Path.Combine(folder.FullName, "layout-only.psa-layout.json");
+            ClickMenu(shell.Window, "SaveResultsLayoutMenuItem");
+            await UiTestHost.WaitForAsync(() => File.Exists(savePath) && vm.StatusText.Contains("layout-only", StringComparison.Ordinal));
+            var plainLayout = await File.ReadAllTextAsync(savePath, token);
+            Assert.Contains("\"version\": 1", plainLayout);
+            Assert.DoesNotContain("\"filter\"", plainLayout);
+            Assert.DoesNotContain("Ready", plainLayout);
+
+            await vm.NewRunspaceCommand.ExecuteAsync(null);
+            var second = vm.SelectedRunspace!;
+            const string destination = """
+                [pscustomobject]@{Station='North'; Status='Ready'; Rate=1; Score=6}
+                [pscustomobject]@{Station='East'; Status='Ready'; Rate='1'; Score=6}
+                [pscustomobject]@{Station='Hill'; Status='Ready'; Rate=1; Score=5}
+                [pscustomobject]@{Station='Bay'; Status='Ready'; Rate=1; Score=9}
+                [pscustomobject]@{Station='Ridge'; Status='Held'; Rate=1; Score=4}
+                """;
+            await RunAsync(vm, second, destination);
+            Assert.True(await vm.SetGroupedResultFilterAsync(second, "East", static () => true, token));
+            var existing = second.GroupedFilter;
+            var values = second.ResultRows.ToArray();
+            var execution = second.LatestExecutionRequestId;
+            ClickMenu(shell.Window, "ApplyResultsLayoutMenuItem");
+            var withoutFilter = await ReviewAsync();
+            Assert.NotEqual(true, withoutFilter.FindControl<CheckBox>("ResultsLayoutIncludeFilter")!.IsChecked);
+            await ApplyAsync(withoutFilter);
+            Assert.Same(existing, second.GroupedFilter);
+            Assert.Equal("East", Assert.Single(second.VisibleResultRows)["Station"]);
+
+            ClickMenu(shell.Window, "ApplyResultsLayoutMenuItem");
+            var withFilter = await ReviewAsync();
+            var view = Assert.IsType<ResultsLayoutReview>(withFilter.DataContext);
+            Assert.Contains("1 unavailable", view.FilterSummary);
+            Assert.Contains(view.FilterDetails, detail => detail.Contains("Detail", StringComparison.Ordinal) &&
+                detail.Contains("unavailable", StringComparison.Ordinal));
+            withFilter.FindControl<CheckBox>("ResultsLayoutIncludeFilter")!.IsChecked = true;
+            var details = withFilter.FindControl<Expander>("ResultsLayoutFilterDetails")!;
+            details.IsExpanded = true;
+            var apply = withFilter.FindControl<Button>("ResultsLayoutApplyButton")!;
+            await UiTestHost.WaitForAsync(() => view.IncludeFilter && details.Bounds.Height > 80 &&
+                withFilter.FindControl<DataGrid>("ResultsLayoutColumns")!.Bounds.Width > 0 && apply.Bounds.Width > 0);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(withFilter, "results-layout-with-filter-review.png", shell.ContentRoot)));
+            await ApplyAsync(withFilter);
+            await UiTestHost.WaitForAsync(() => second.VisibleResultRows.Count == 1 && second.VisibleResultRows[0]["Station"] == "North");
+            Assert.Equal(execution, second.LatestExecutionRequestId);
+            Assert.Equal(values, second.ResultRows);
+            Assert.True(second.KeepGroupedResultFilter);
+            Assert.Equal(["Rate", "Score"], second.GroupedFilter!.Columns.Select(rule => rule.Column));
+            Assert.Same(predicates[0], first.GroupedFilter!.Columns[0]);
+
+            await RunAsync(vm, second, destination.Replace("'North'", "'North rerun'", StringComparison.Ordinal));
+            Assert.Equal("North rerun", Assert.Single(second.VisibleResultRows)["Station"]);
+
+            async Task<ResultsLayoutReviewWindow> ReviewAsync()
+            {
+                await UiTestHost.WaitForAsync(() => shell.Window.OwnedWindows.OfType<ResultsLayoutReviewWindow>().Any(window => window.IsVisible));
+                return Assert.Single(shell.Window.OwnedWindows.OfType<ResultsLayoutReviewWindow>(), window => window.IsVisible);
+            }
+
+            async Task ApplyAsync(ResultsLayoutReviewWindow dialog)
+            {
+                dialog.FindControl<Button>("ResultsLayoutApplyButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.CanUseResultsLayout);
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
     public async Task SavesAndReviewsLayoutAcrossResultsWithoutRunningOrReplacingObjects()
     {
         var folder = Directory.CreateTempSubdirectory("psa-results-layout-ui-");

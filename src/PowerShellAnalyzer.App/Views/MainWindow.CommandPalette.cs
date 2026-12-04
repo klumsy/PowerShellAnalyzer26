@@ -144,6 +144,7 @@ public partial class MainWindow
         Add(ChartGroupedResultsMenuItem, "Results", "plot bubble graph heat map");
         Add(SummarizeGroupedResultsMenuItem, "Results", "summary count statistics");
         Add(SaveResultsSnapshotMenuItem, "Results", "export captured objects json");
+        Add(SaveResultsLayoutWithFilterMenuItem, "Results", "save reusable criteria and report layout");
         Add(OpenResultsSnapshotMenuItem, "Results", "import captured objects json");
         Add(CompareSavedBaselineMenuItem, "Results", "diff current live results snapshot");
         Add(ToggleSidebarMenuItem, "View", "show hide file explorer");

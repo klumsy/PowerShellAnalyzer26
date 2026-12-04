@@ -7,6 +7,8 @@ public sealed record ResultsLayout(IReadOnlyList<ResultsLayoutColumn> Columns,
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ResultGroupOrder? GroupOrder { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResultsLayoutFilter? Filter { get; init; }
 
     public const int ColumnLimit = 24;
     public const int GroupLimit = 4;

@@ -19,10 +19,10 @@ public readonly record struct ResultGroupingKey
     }
 
     public ResultGroupingKind Kind { get; }
-    private ResultNumberSortKey Number { get; }
-    private long Ticks { get; }
-    private string? Text { get; }
-    private Type? DisplayType { get; }
+    internal ResultNumberSortKey Number { get; }
+    internal long Ticks { get; }
+    internal string? Text { get; }
+    internal Type? DisplayType { get; }
 
     public string KindLabel => Kind switch
     {
