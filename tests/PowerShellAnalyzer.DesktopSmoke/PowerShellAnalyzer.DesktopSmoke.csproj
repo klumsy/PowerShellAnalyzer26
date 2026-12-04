@@ -27,5 +27,7 @@
              Link="Fixtures/ModuleRename/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/Station-Monitor.code-snippets"
              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/Relay-Probe.code-snippets;../../scripts/63-Draft-Function-Help-Demo.ps1;../../scripts/67d-Selected-Row-IntelliSense-Demo.ps1"
+             Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

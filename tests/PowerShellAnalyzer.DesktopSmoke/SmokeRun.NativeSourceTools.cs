@@ -123,8 +123,9 @@ internal sealed partial class SmokeRun
         using (var seed = owner.CreateSnippetLibrary(null))
         {
             await seed.LoadAsync();
-            await seed.ImportAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Station-Monitor.code-snippets"), reviewModel =>
-                Task.FromResult<IReadOnlyList<SnippetImportRow>?>(reviewModel.Rows.Where(row => row.IsIncluded && row.CanImport).ToArray()));
+            foreach (var name in new[] { "Station-Monitor.code-snippets", "Relay-Probe.code-snippets" })
+                await seed.ImportAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", name), reviewModel =>
+                    Task.FromResult<IReadOnlyList<SnippetImportRow>?>(reviewModel.Rows.Where(row => row.IsIncluded && row.CanImport).ToArray()));
         }
         Require(owner.Snippets.Any(snippet => snippet.Name == "Station monitor"), "The portable fixture was not seeded in the isolated library.");
         var file = Path.Combine(renameFolder, "Dock Report.ps1");
@@ -160,6 +161,41 @@ internal sealed partial class SmokeRun
             ReferenceEquals(runspace.ResultHistory, history), "A source tool executed or saved the draft.");
         _report["NativeSnippetTransforms"] = new { FilenameBanner = "DOCK REPORT", LinkedFunctionName = "RelayHealth",
             LiveCaseMirrors = true, FinalCursor = true, NoExecutionOrSave = true };
+
+        Stage("Edit a nested snippet field with native keys and follow its parent mirrors");
+        var nestedFile = Path.Combine(renameFolder, "Nested Relay.ps1");
+        await File.WriteAllTextAsync(nestedFile, "");
+        await owner.OpenDocumentFromPathAsync(nestedFile);
+        (view, editor) = await ActiveEditorAsync(owner.SelectedDocument!, "");
+        Require(view.FocusEditor(), "Could not focus the nested snippet destination.");
+        await ChoosePaletteAsync("Snippet Library", "Snippet Library...");
+        library = await GetDialogAsync<SnippetLibraryWindow>(window);
+        query = FindByName<TextBox>(library, "SnippetQuery");
+        await WaitUntilAsync(() => query.IsFocused);
+        await waitForInput(library);
+        await type(library, "Relay probe");
+        await WaitUntilAsync(() => query.Text == "Relay probe" && library.DataContext is SnippetLibraryViewModel model &&
+            model.CanInsert && model.Selected?.Name == "Relay probe");
+        Require(FindByName<Button>(library, "InsertLibrarySnippetButton").Focus(), "Could not focus Insert for the nested snippet.");
+        await send(library, Key.Enter, KeyModifiers.None);
+        await WaitUntilAsync(() => !library.IsVisible && editor.TextArea.IsFocused && editor.SelectedText == "Get-RelayHealth");
+        await waitForInput(window);
+        await send(window, Key.Tab, KeyModifiers.None);
+        await WaitUntilAsync(() => editor.SelectedText == "RelayHealth");
+        await send(window, Key.Tab, KeyModifiers.None);
+        await WaitUntilAsync(() => editor.SelectedText == "Relay");
+        await type(window, "Harbor");
+        await WaitUntilAsync(() => editor.Text.StartsWith("# GET-HARBORHEALTH", StringComparison.Ordinal) &&
+            editor.Text.Contains("Probe = 'HarborHealth'", StringComparison.Ordinal) && editor.Text.EndsWith("Get-HarborHealth", StringComparison.Ordinal));
+        await CaptureAsync(window, $"{backend}-nested-snippet-mirrors.png");
+        await send(window, Key.Tab, KeyModifiers.None);
+        await WaitUntilAsync(() => editor.SelectedText == "North Dock");
+        await send(window, Key.Tab, KeyModifiers.None);
+        await WaitUntilAsync(() => editor.SelectionLength == 0 && editor.CaretOffset == editor.Text.Length);
+        Require(await File.ReadAllTextAsync(nestedFile) == "" && runspace.LatestExecutionRequestId == execution &&
+            ReferenceEquals(runspace.ResultHistory, history), "Nested snippet typing saved or executed the draft.");
+        _report["NativeNestedSnippet"] = new { Edited = "Harbor", FullCommand = "Get-HarborHealth", ParentMirrors = true,
+            UsedAllNestedStops = true, FinalCursor = true, NoExecutionOrSave = true };
 
         string CopyFixture(string name)
         {

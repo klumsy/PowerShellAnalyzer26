@@ -21,6 +21,9 @@ internal sealed partial class SmokeRun
         var keys = new X11WorkbenchInput(window);
         await VerifyNativeSourceToolsAsync(window, owner, runspace, "x11", X11WorkbenchInput.WaitForInputAsync,
             X11WorkbenchInput.SendAsync, X11WorkbenchInput.TypeAsync);
+        await VerifyNativeRecentAuthoringAsync(window, owner, runspace, "x11", X11WorkbenchInput.WaitForInputAsync, X11WorkbenchInput.SendAsync);
+        await VerifyNativeKeptResultsFilterAsync(window, runspace, SubmitAsync, "x11", X11WorkbenchInput.WaitForInputAsync,
+            X11WorkbenchInput.SendAsync, X11WorkbenchInput.TypeAsync);
         await VerifyNativeCapturedResultsAsync(window, owner, runspace, SubmitAsync, "x11", X11WorkbenchInput.WaitForInputAsync, X11WorkbenchInput.SendAsync);
         await VerifyNativeQuickHistoryAsync(window, runspace, SubmitAsync, "x11", X11WorkbenchInput.WaitForInputAsync,
             X11WorkbenchInput.SendAsync, X11WorkbenchInput.TypeAsync, X11WorkbenchInput.HoldEnterAsync);
@@ -59,6 +62,7 @@ internal sealed partial class SmokeRun
                 (Key.Enter, KeyModifiers.None) => "Return",
                 (Key.Right, KeyModifiers.None) => "Right",
                 (Key.Right, KeyModifiers.Alt) => "alt+Right",
+                (Key.Space, KeyModifiers.None) => "space",
                 (Key.Down, KeyModifiers.None) => "Down",
                 (Key.Escape, KeyModifiers.None) => "Escape",
                 (Key.End, KeyModifiers.Control) => "ctrl+End",
@@ -69,6 +73,8 @@ internal sealed partial class SmokeRun
                 (Key.Space, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+space",
                 (Key.Tab, KeyModifiers.None) => "Tab",
                 (Key.Tab, KeyModifiers.Control) => "ctrl+Tab",
+                (Key.Tab, KeyModifiers.Shift) => "shift+Tab",
+                (Key.F1, KeyModifiers.None) => "F1",
                 (Key.F10, KeyModifiers.Shift) => "shift+F10",
                 (Key.F12, KeyModifiers.Alt) => "alt+F12",
                 (Key.F12, KeyModifiers.Shift) => "shift+F12",

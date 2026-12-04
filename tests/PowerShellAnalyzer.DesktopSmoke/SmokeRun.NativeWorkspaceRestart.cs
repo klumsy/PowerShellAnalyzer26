@@ -124,18 +124,29 @@ internal sealed partial class SmokeRun
 
         static async Task CloseByKeyAsync(MainWindow window)
         {
-            if (OperatingSystem.IsWindows())
+            var deliveredCloses = new List<WindowCloseReason>(2);
+            window.Closing += RecordClose;
+            try
             {
-                await ActivateWindowsTargetAsync(window);
-                SendWindowsKey(window, Key.F4, KeyModifiers.Alt);
+                if (OperatingSystem.IsWindows())
+                {
+                    await ActivateWindowsTargetAsync(window);
+                    SendWindowsKey(window, Key.F4, KeyModifiers.Alt);
+                }
+                else
+                {
+                    window.Activate();
+                    await WaitUntilAsync(() => window.IsActive);
+                    await new X11WorkbenchInput(window).SendAsync(Key.F4, KeyModifiers.Alt);
+                }
+                await WaitUntilAsync(() => !window.IsVisible, () =>
+                    $"Normal workspace close did not finish. Closing events: [{string.Join(", ", deliveredCloses)}]; " +
+                    $"window active: {window.IsActive}; file operation: {Model(window).IsDocumentFileOperationInProgress}; " +
+                    $"dirty tabs: {Model(window).Documents.Count(tab => tab.IsDirty)}; status: {Model(window).StatusText}.");
             }
-            else
-            {
-                window.Activate();
-                await WaitUntilAsync(() => window.IsActive);
-                await new X11WorkbenchInput(window).SendAsync(Key.F4, KeyModifiers.Alt);
-            }
-            await WaitUntilAsync(() => !window.IsVisible, () => $"Normal workspace close was rejected: {Model(window).StatusText}.");
+            finally { window.Closing -= RecordClose; }
+
+            void RecordClose(object? sender, WindowClosingEventArgs args) => deliveredCloses.Add(args.CloseReason);
         }
 
         async Task DisposeAsync(MainWindow window)
