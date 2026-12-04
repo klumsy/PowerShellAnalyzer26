@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
@@ -12,7 +13,10 @@ public partial class ComparedFieldValuesWindow : Window
     private readonly string? _path;
     private readonly Side _baseline;
     private readonly Side _current;
+    private readonly OutputHistoryComparisonViewModel.SnapshotInspection? _baselineLocation;
+    private readonly OutputHistoryComparisonViewModel.SnapshotInspection? _currentLocation;
     private bool _copying;
+    private bool _revealing;
 
     public ComparedFieldValuesWindow()
     {
@@ -23,10 +27,16 @@ public partial class ComparedFieldValuesWindow : Window
         UpdateCopyButtons();
     }
 
-    internal ComparedFieldValuesWindow(string identity, CapturedOutputComparison.ComparedOutputField field) : this(identity,
+    internal ComparedFieldValuesWindow(string identity, CapturedOutputComparison.ComparedOutputField field,
+        OutputHistoryComparisonViewModel.SnapshotInspection? baselineLocation = null,
+        OutputHistoryComparisonViewModel.SnapshotInspection? currentLocation = null) : this(identity,
         field.Name, field.State, Describe(field.Before, field.BeforeText, field.Difference == CapturedOutputComparison.Status.Added),
         Describe(field.After, field.AfterText, field.Difference == CapturedOutputComparison.Status.Removed))
     {
+        _baselineLocation = baselineLocation;
+        _currentLocation = currentLocation;
+        ComparedFieldRevealBaseline.IsVisible = baselineLocation is not null;
+        ComparedFieldRevealCurrent.IsVisible = currentLocation is not null;
     }
 
     internal ComparedFieldValuesWindow(string identity, CapturedPropertyComparison.Row field) : this(identity,
@@ -70,6 +80,21 @@ public partial class ComparedFieldValuesWindow : Window
     private async void OnCopyPath(object? sender, RoutedEventArgs e) => await CopyAsync(_path, "field path");
     private async void OnCopyBaseline(object? sender, RoutedEventArgs e) => await CopyAsync(_baseline.CopyText, "baseline value");
     private async void OnCopyCurrent(object? sender, RoutedEventArgs e) => await CopyAsync(_current.CopyText, "current value");
+
+    private async void OnRevealBaseline(object? sender, RoutedEventArgs e) => await RevealAsync(_baselineLocation, ComparedFieldRevealBaseline);
+    private async void OnRevealCurrent(object? sender, RoutedEventArgs e) => await RevealAsync(_currentLocation, ComparedFieldRevealCurrent);
+
+    private async Task RevealAsync(OutputHistoryComparisonViewModel.SnapshotInspection? location, Button origin)
+    {
+        if (_revealing || !IsVisible || location is null) return;
+        _revealing = true;
+        try { await KeyboardDialog.ShowAsync<object?>(this, new ResultsSnapshotWindow(location)); }
+        finally
+        {
+            _revealing = false;
+            if (IsVisible) origin.Focus();
+        }
+    }
 
     private async Task CopyAsync(string? text, string label)
     {

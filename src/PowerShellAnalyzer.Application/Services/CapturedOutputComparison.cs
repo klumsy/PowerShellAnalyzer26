@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.Application.Services;
@@ -15,6 +16,8 @@ public static class CapturedOutputComparison
 
     public sealed record ComparedOutputField(string Name, Status Difference, CapturedOutputScalar? Before, CapturedOutputScalar? After)
     {
+        public ImmutableArray<int> BeforeIndexes { get; init; }
+        public ImmutableArray<int> AfterIndexes { get; init; }
         public string State => StatusLabel(Difference);
         public string BeforeText => Before?.Text ?? (Difference == Status.Added ? "(not present)" : "(not captured)");
         public string AfterText => After?.Text ?? (Difference == Status.Removed ? "(not present)" : "(not captured)");
@@ -25,6 +28,8 @@ public static class CapturedOutputComparison
     public sealed record ComparedOutputRow(string Identity, Status Difference, string BeforeRow, string AfterRow, string Detail,
         IReadOnlyList<ComparedOutputField> Fields)
     {
+        public int? BeforeNumber { get; init; }
+        public int? AfterNumber { get; init; }
         public string State => StatusLabel(Difference);
         public bool IsAdded => Difference == Status.Added;
         public bool IsRemoved => Difference == Status.Removed;
@@ -51,7 +56,8 @@ public static class CapturedOutputComparison
         {
             token.ThrowIfCancellationRequested();
             return compare($"#{position}", left.GetValueOrDefault(position), right.GetValueOrDefault(position),
-                baselineComplete, currentComplete, token);
+                baselineComplete, currentComplete, token) with
+            { BeforeNumber = left.ContainsKey(position) ? position : null, AfterNumber = right.ContainsKey(position) ? position : null };
         }).ToArray();
     }
 
@@ -75,13 +81,16 @@ public static class CapturedOutputComparison
                 continue;
             }
             result.Add(compare(label, before.FirstOrDefault(), after.FirstOrDefault(),
-                baselineComplete && left.Unknown.Count == 0, currentComplete && right.Unknown.Count == 0, token));
+                baselineComplete && left.Unknown.Count == 0, currentComplete && right.Unknown.Count == 0, token) with
+            { BeforeNumber = before.Count == 1 ? number(before[0]) : null, AfterNumber = after.Count == 1 ? number(after[0]) : null });
         }
 
         foreach (var row in right.Unknown)
-            result.Add(new($"#{number(row)}", Status.Unavailable, "", $"#{number(row)}", $"Current row has no comparable {name} key.", []));
+            result.Add(new($"#{number(row)}", Status.Unavailable, "", $"#{number(row)}", $"Current row has no comparable {name} key.", [])
+            { AfterNumber = number(row) });
         foreach (var row in left.Unknown)
-            result.Add(new($"#{number(row)}", Status.Unavailable, $"#{number(row)}", "", $"Baseline row has no comparable {name} key.", []));
+            result.Add(new($"#{number(row)}", Status.Unavailable, $"#{number(row)}", "", $"Baseline row has no comparable {name} key.", [])
+            { BeforeNumber = number(row) });
         return result.ToArray();
     }
 

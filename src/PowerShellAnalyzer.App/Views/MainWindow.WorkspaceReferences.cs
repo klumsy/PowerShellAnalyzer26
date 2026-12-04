@@ -65,21 +65,7 @@ public partial class MainWindow
         }, DispatcherPriority.Loaded);
     }
 
-    private Task<TResult> ShowKeyboardDialogAsync<TResult>(Window dialog)
-    {
-        var result = dialog.ShowDialog<TResult>(this);
-        if (dialog.TryGetPlatformHandle() is { HandleDescriptor: "XID" })
-        {
-            // X11 can map the dialog without taking focus from the owner. Give the
-            // window manager one chance to finish mapping, then retry only in this app.
-            DispatcherTimer.RunOnce(() =>
-            {
-                if (IsVisible && IsActive && dialog.IsVisible && !dialog.IsActive && OwnedWindows.Contains(dialog))
-                    dialog.Activate();
-            }, TimeSpan.FromMilliseconds(80));
-        }
-        return result;
-    }
+    private Task<TResult> ShowKeyboardDialogAsync<TResult>(Window dialog) => KeyboardDialog.ShowAsync<TResult>(this, dialog);
 
     private void CloseWorkspaceReferences()
     {

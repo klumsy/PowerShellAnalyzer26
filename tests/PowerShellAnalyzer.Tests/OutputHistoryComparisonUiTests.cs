@@ -282,10 +282,26 @@ public sealed class OutputHistoryComparisonUiTests
         dialog.Width = dialog.MinWidth;
         await UiTestHost.WaitForAsync(() => dialog.ClientSize.Width == dialog.MinWidth);
         await UiTestHost.CaptureAsync(dialog, "output-history-keyed-comparison.png", shell.ContentRoot);
+        var currentButton = dialog.FindControl<Button>("CompareInspectCurrent")!;
+        var baselineButton = dialog.FindControl<Button>("CompareInspectBaseline")!;
+        await UiTestHost.WaitForAsync(() => baselineButton.IsEnabled && currentButton.IsEnabled);
+        Assert.True(grid.Focus());
+        Press(dialog, Key.Right, PhysicalKey.ArrowRight, RawInputModifiers.Alt);
+        await VerifyCapturedRowAsync(2, 2, "46", grid);
+        Click(dialog, baselineButton);
+        await VerifyCapturedRowAsync(1, 1, "42", baselineButton);
         Click(dialog, dialog.FindControl<Button>("CompareSwap")!);
         await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.IsRemoved && row.Identity == "Orchard  [String]"));
         Assert.Equal((2L, 1L), (view.Baseline!.Run!.Number, view.Current!.Run!.Number));
         Assert.Equal("Dunes  [String]", Assert.Single(view.Rows, row => row.IsAdded).Identity);
+        grid.SelectedItem = Assert.Single(view.Rows, row => row.IsRemoved);
+        await UiTestHost.WaitForAsync(() => baselineButton.IsEnabled && !currentButton.IsEnabled);
+        Assert.True(grid.Focus());
+        Press(dialog, Key.Right, PhysicalKey.ArrowRight, RawInputModifiers.Alt);
+        Assert.Empty(dialog.OwnedWindows);
+        grid.SelectedItem = Assert.Single(view.Rows, row => row.IsChanged);
+        Click(dialog, baselineButton);
+        await VerifyCapturedRowAsync(2, 2, "46", baselineButton);
 
         Assert.Equal(originalRows, first.ResultRows.ToArray());
         Assert.Same(originalTree, first.GroupedResultsTreeSource);
@@ -300,6 +316,21 @@ public sealed class OutputHistoryComparisonUiTests
         await vm.NewRunspaceCommand.ExecuteAsync(null);
         await UiTestHost.WaitForAsync(() => !history.IsVisible && !reopened.IsVisible);
         Assert.NotSame(first, vm.SelectedRunspace);
+
+        async Task VerifyCapturedRowAsync(long runNumber, int rowNumber, string reading, Control focus)
+        {
+            await UiTestHost.WaitForAsync(() => dialog.OwnedWindows.OfType<OutputHistoryWindow>().Any());
+            var capture = Assert.Single(dialog.OwnedWindows.OfType<OutputHistoryWindow>());
+            var captured = Assert.IsType<OutputHistoryViewModel>(capture.DataContext);
+            var objects = capture.FindControl<DataGrid>("RecordedObjects")!;
+            await UiTestHost.WaitForAsync(() => objects.IsKeyboardFocusWithin && objects.SelectedItem is CapturedPipelineObject);
+            Assert.Equal(runNumber, Assert.Single(captured.Runs).Number);
+            Assert.Equal(rowNumber, Assert.IsType<CapturedPipelineObject>(objects.SelectedItem).Number);
+            Assert.Contains(captured.SelectedObject!.ComparableShape!.Fields, field => field.Name == "Reading" && field.Scalar?.Text == reading);
+            Assert.False(capture.FindControl<Button>("OutputHistoryCompare")!.IsVisible);
+            Press(capture, Key.Escape, PhysicalKey.Escape);
+            await UiTestHost.WaitForAsync(() => !capture.IsVisible && focus.IsKeyboardFocusWithin);
+        }
     }
 
     private static async Task Submit(MainWindowViewModel vm, string command)

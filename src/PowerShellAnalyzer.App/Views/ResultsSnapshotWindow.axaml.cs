@@ -2,9 +2,11 @@ using System.Text.Json;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
@@ -51,6 +53,29 @@ public partial class ResultsSnapshotWindow : Window
         SnapshotSummary.Text = DescribeSnapshot(snapshot);
         BindSnapshot(snapshot);
         Opened += (_, _) => OpenSnapshotSearch(query);
+    }
+
+    internal ResultsSnapshotWindow(OutputHistoryComparisonViewModel.SnapshotInspection capture) : this()
+    {
+        Title = capture.Path.Length > 1 ? "Captured Results Field" : "Captured Results Row";
+        SnapshotTitle.Text = capture.Label;
+        ToolTip.SetTip(SnapshotTitle, capture.Label);
+        SnapshotSummary.Text = DescribeSnapshot(capture.Snapshot);
+        BindSnapshot(capture.Snapshot);
+        if (SnapshotGrid.Source is not HierarchicalTreeDataGridSource<ResultSnapshotNode> source || source.RowSelection is not { } selection)
+            return;
+        var target = new IndexPath(capture.Path.ToArray());
+        if (!source.TryGetModelAt(target, out var node)) return;
+        for (var depth = 1; depth <= target.Count; depth++) source.Expand(target.Slice(0, depth));
+        selection.SelectedIndex = target;
+        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsVisible || selection.SelectedIndex != target) return;
+            if (source.Rows.ModelIndexToRowIndex(target) is >= 0 and var index &&
+                SnapshotGrid.RowsPresenter?.BringIntoView(index) is TreeDataGridRow row &&
+                ReferenceEquals(row.Model, node) && ReferenceEquals(selection.SelectedItem, node))
+                row.TryGetCell(0)?.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Loaded);
     }
 
     internal ResultsSnapshotWindow(string label, string runspaceName, InspectorPropertiesCapture capture) : this()
@@ -150,7 +175,7 @@ public partial class ResultsSnapshotWindow : Window
             if (!isCurrent()) return;
 
             using var comparison = new OutputHistoryComparisonViewModel(_path, _baseline, candidate, snapshot);
-            await new OutputHistoryComparisonWindow { DataContext = comparison }.ShowDialog(this);
+            await KeyboardDialog.ShowAsync<object?>(this, new OutputHistoryComparisonWindow { DataContext = comparison });
         }, SnapshotCompare);
     }
 

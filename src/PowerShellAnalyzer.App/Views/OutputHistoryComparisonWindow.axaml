@@ -166,10 +166,16 @@
                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="Resize compared fields"/>
     <Border Grid.Row="5" Classes="compare-grid">
       <Grid RowDefinitions="Auto,*">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="8,3,5,3">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" Margin="8,3,5,3">
           <TextBlock Text="{Binding RowDetails}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center" ToolTip.Tip="{Binding RowDetails}"/>
-          <Button x:Name="CompareViewFieldValues" Grid.Column="1" Classes="workbench toolbar" Content="View Values"
+          <Button x:Name="CompareInspectBaseline" Grid.Column="1" Classes="workbench toolbar" Content="Baseline Row"
+                  IsEnabled="{Binding CanInspectBaseline}" AutomationProperties.Name="Inspect captured baseline row"
+                  ToolTip.Tip="Inspect the captured baseline row (Alt+Left in the rows grid)" Click="OnInspectBaselineClick"/>
+          <Button x:Name="CompareInspectCurrent" Grid.Column="2" Classes="workbench toolbar" Content="Current Row"
+                  IsEnabled="{Binding CanInspectCurrent}" AutomationProperties.Name="Inspect captured current row"
+                  ToolTip.Tip="Inspect the captured current row (Alt+Right in the rows grid)" Click="OnInspectCurrentClick"/>
+          <Button x:Name="CompareViewFieldValues" Grid.Column="3" Classes="workbench toolbar" Content="View Values"
                   IsEnabled="False" AutomationProperties.Name="View captured values for the selected field"
                   ToolTip.Tip="View the selected field (Enter)" Click="OnViewFieldValuesClick"/>
         </Grid>
@@ -187,7 +193,13 @@
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
-            <DataGridTextColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="State" Binding="{Binding State}" Width="108"/>
+            <DataGridTemplateColumn Header="State" Width="108">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate x:DataType="cmp:CapturedOutputComparison+ComparedOutputField">
+                  <TextBlock Text="{Binding State}" Classes="compare-state"/>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
             <DataGridTemplateColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputField" Header="Baseline value" Width="1.2*">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate x:DataType="cmp:CapturedOutputComparison+ComparedOutputField">

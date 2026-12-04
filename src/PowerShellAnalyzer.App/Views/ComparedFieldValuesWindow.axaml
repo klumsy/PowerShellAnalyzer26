@@ -42,12 +42,15 @@
     <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8">
       <Border Classes="captured-side">
         <Grid RowDefinitions="Auto,*" RowSpacing="6">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
             <StackPanel>
               <TextBlock Text="Baseline" FontWeight="SemiBold"/>
               <TextBlock x:Name="ComparedFieldBaselineType" Classes="field-caption"/>
             </StackPanel>
-            <Button x:Name="ComparedFieldCopyBaseline" Grid.Column="1" Classes="workbench toolbar" Content="Copy"
+            <Button x:Name="ComparedFieldRevealBaseline" Grid.Column="1" Classes="workbench toolbar" Content="Reveal"
+                    IsVisible="False" VerticalAlignment="Center" AutomationProperties.Name="Reveal field in baseline capture"
+                    ToolTip.Tip="Open this exact field in the baseline capture" Click="OnRevealBaseline"/>
+            <Button x:Name="ComparedFieldCopyBaseline" Grid.Column="2" Classes="workbench toolbar" Content="Copy"
                     VerticalAlignment="Center" AutomationProperties.Name="Copy baseline value" Click="OnCopyBaseline"/>
           </Grid>
           <TextBox x:Name="ComparedFieldBaselineValue" Grid.Row="1" Classes="workbench-input captured-value"
@@ -56,12 +59,15 @@
       </Border>
       <Border Grid.Column="1" Classes="captured-side">
         <Grid RowDefinitions="Auto,*" RowSpacing="6">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
             <StackPanel>
               <TextBlock Text="Current" FontWeight="SemiBold"/>
               <TextBlock x:Name="ComparedFieldCurrentType" Classes="field-caption"/>
             </StackPanel>
-            <Button x:Name="ComparedFieldCopyCurrent" Grid.Column="1" Classes="workbench toolbar" Content="Copy"
+            <Button x:Name="ComparedFieldRevealCurrent" Grid.Column="1" Classes="workbench toolbar" Content="Reveal"
+                    IsVisible="False" VerticalAlignment="Center" AutomationProperties.Name="Reveal field in current capture"
+                    ToolTip.Tip="Open this exact field in the current capture" Click="OnRevealCurrent"/>
+            <Button x:Name="ComparedFieldCopyCurrent" Grid.Column="2" Classes="workbench toolbar" Content="Copy"
                     VerticalAlignment="Center" AutomationProperties.Name="Copy current value" Click="OnCopyCurrent"/>
           </Grid>
           <TextBox x:Name="ComparedFieldCurrentValue" Grid.Row="1" Classes="workbench-input captured-value"

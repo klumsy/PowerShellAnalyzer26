@@ -51,6 +51,8 @@ public sealed class SavedResultsComparisonTests
         var detail = Assert.Single(changed.Fields, field => field.Difference != Status.SameCaptured);
         Assert.Equal("$.Map[\"4\": \"Int32\"]", detail.Name);
         Assert.Equal(("old", "changed"), (detail.BeforeText, detail.AfterText));
+        Assert.Equal([1, 0], detail.BeforeIndexes.ToArray());
+        Assert.Equal([1, 3], detail.AfterIndexes.ToArray());
     }
 
     [Fact]
@@ -68,6 +70,8 @@ public sealed class SavedResultsComparisonTests
         Assert.Contains(ridge.Fields, field => field.Name == "$.Credential" && field is { Before: null, After: null });
         var orchard = Assert.Single(rows, row => row.Identity == "Orchard  [String]");
         Assert.Equal(Status.Unavailable, orchard.Difference);
+        Assert.Null(orchard.BeforeNumber);
+        Assert.Equal(2, orchard.AfterNumber);
 
         var reordered = SavedResultsComparison.Compare(after, before, "Station", Token);
         Assert.DoesNotContain(reordered, row => row.IsRemoved);
@@ -120,6 +124,7 @@ public sealed class SavedResultsComparisonTests
         var row = Assert.Single(SavedResultsComparison.Compare(before, after, null, Token));
         var item = Assert.Single(row.Fields, field => field.Difference == Status.Unavailable);
         Assert.Equal("$ [path limit]", item.Name);
+        Assert.True(item.BeforeIndexes.IsDefault && item.AfterIndexes.IsDefault);
         Assert.True(row.IsUnavailable);
         Assert.Throws<OperationCanceledException>(() => SavedResultsComparison.Compare(before, after, "Station", new(true)));
     }

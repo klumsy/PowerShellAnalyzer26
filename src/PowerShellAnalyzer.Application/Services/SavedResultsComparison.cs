@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using PowerShellAnalyzer.Application.Models;
 using static PowerShellAnalyzer.Application.Services.CapturedOutputComparison;
@@ -59,7 +60,7 @@ public static class SavedResultsComparison
                 "The other capture is incomplete or has unavailable keys; absence is not proven.", []);
 
         CompareNode("$", before?.Node, after?.Node, before?.Partial == true, after?.Partial == true,
-            knowsBefore: true, knowsAfter: true, fields, token);
+            knowsBefore: true, knowsAfter: true, [], [], fields, token);
         var changes = fields.Count(field => field.Difference is Status.Added or Status.Removed or Status.Changed);
         var partial = fields.Any(field => field.Difference == Status.Unavailable) ||
             before is { Partial: true } old && IsBranch(old.Node) || after is { Partial: true } next && IsBranch(next.Node);
@@ -79,6 +80,7 @@ public static class SavedResultsComparison
 
     private static void CompareNode(string path, ResultSnapshotNode? before, ResultSnapshotNode? after,
         bool partialBefore, bool partialAfter, bool knowsBefore, bool knowsAfter,
+        ImmutableArray<int> beforePath, ImmutableArray<int> afterPath,
         List<ComparedOutputField> fields, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -86,7 +88,7 @@ public static class SavedResultsComparison
         var last = after is not null && IsComparable(after, partialAfter) ? Value(after) : null;
         if (before is not null && first is null || after is not null && last is null)
         {
-            fields.Add(new(path, Status.Unavailable, first, last));
+            AddField(Status.Unavailable);
             return;
         }
         if (before is null || after is null)
@@ -94,26 +96,33 @@ public static class SavedResultsComparison
             var addition = before is null;
             var state = addition ? (knowsBefore ? Status.Added : Status.Unavailable) :
                 (knowsAfter ? Status.Removed : Status.Unavailable);
-            fields.Add(new(path, state, first, last));
+            AddField(state);
             if (state != Status.Unavailable && (before ?? after) is { Children.Count: > 0 } addedOrRemoved)
-                CompareChildren(path, addedOrRemoved.Kind, before, after, partialBefore, partialAfter, fields, token);
+                CompareChildren(path, addedOrRemoved.Kind, before, after, partialBefore, partialAfter, beforePath, afterPath, fields, token);
             return;
         }
 
         if (before.Kind == after.Kind && IsBranch(before))
         {
             if (before.TypeName != after.TypeName)
-                fields.Add(new(path, Status.Changed, first, last));
+                AddField(Status.Changed);
             else if (before.Children.Count == 0 && after.Children.Count == 0)
-                fields.Add(new(path, partialBefore || partialAfter ? Status.Unavailable : Status.SameCaptured, first, last));
-            CompareChildren(path, before.Kind, before, after, partialBefore, partialAfter, fields, token);
+                AddField(partialBefore || partialAfter ? Status.Unavailable : Status.SameCaptured);
+            CompareChildren(path, before.Kind, before, after, partialBefore, partialAfter, beforePath, afterPath, fields, token);
             return;
         }
-        fields.Add(new(path, before.Kind == after.Kind && first == last ? Status.SameCaptured : Status.Changed, first, last));
+        AddField(before.Kind == after.Kind && first == last ? Status.SameCaptured : Status.Changed);
+
+        void AddField(Status state) => fields.Add(new(path, state, first, last)
+        {
+            BeforeIndexes = before is null ? default : beforePath,
+            AfterIndexes = after is null ? default : afterPath
+        });
     }
 
     private static void CompareChildren(string parent, ResultSnapshotKind kind, ResultSnapshotNode? before, ResultSnapshotNode? after,
-        bool partialBefore, bool partialAfter, List<ComparedOutputField> fields, CancellationToken token)
+        bool partialBefore, bool partialAfter, ImmutableArray<int> beforePath, ImmutableArray<int> afterPath,
+        List<ComparedOutputField> fields, CancellationToken token)
     {
         var left = Index(kind, before, partialBefore, token);
         var right = Index(kind, after, partialAfter, token);
@@ -126,22 +135,23 @@ public static class SavedResultsComparison
             var matchesAfter = right.Children.GetValueOrDefault(key);
             var old = matchesBefore?.FirstOrDefault();
             var next = matchesAfter?.FirstOrDefault();
-            var path = PathFor(parent, kind, key, next ?? old!);
+            var path = PathFor(parent, kind, key, (next ?? old)!.Node);
             if (path is null || matchesBefore?.Count > 1 || matchesAfter?.Count > 1)
             {
                 fields.Add(new(path ?? parent + " [path limit]", Status.Unavailable, null, null));
                 continue;
             }
             // Version 1 has a global omission flag, not a completeness flag per container.
-            CompareNode(path, old, next, partialBefore, partialAfter,
-                before is null || !partialBefore && !left.Unknown, after is null || !partialAfter && !right.Unknown, fields, token);
+            CompareNode(path, old?.Node, next?.Node, partialBefore, partialAfter,
+                before is null || !partialBefore && !left.Unknown, after is null || !partialAfter && !right.Unknown,
+                old is null ? beforePath : beforePath.Add(old.Index), next is null ? afterPath : afterPath.Add(next.Index), fields, token);
         }
     }
 
-    private static (Dictionary<ChildKey, List<ResultSnapshotNode>> Children, bool Unknown) Index(
+    private static (Dictionary<ChildKey, List<ChildSlot>> Children, bool Unknown) Index(
         ResultSnapshotKind kind, ResultSnapshotNode? branch, bool partial, CancellationToken token)
     {
-        var children = new Dictionary<ChildKey, List<ResultSnapshotNode>>();
+        var children = new Dictionary<ChildKey, List<ChildSlot>>();
         var unknown = false;
         if (branch is null) return (children, false);
         for (var index = 0; index < branch.Children.Count; index++)
@@ -161,7 +171,7 @@ public static class SavedResultsComparison
                 continue;
             }
             if (!children.TryGetValue(key.Value, out var matches)) children[key.Value] = matches = [];
-            matches.Add(child);
+            matches.Add(new(child, index));
         }
         return (children, unknown);
     }
@@ -199,5 +209,6 @@ public static class SavedResultsComparison
         node.Kind == ResultSnapshotKind.Null ? new("null", "<null>") : new(node.TypeName, node.Text);
 
     private sealed record SnapshotRow(int Number, ResultSnapshotNode Node, bool Partial);
+    private sealed record ChildSlot(ResultSnapshotNode Node, int Index);
     private readonly record struct ChildKey(string Name, string? Type, int Index);
 }

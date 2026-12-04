@@ -10,7 +10,7 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class OutputHistoryComparisonWindow : Window
 {
-    private bool _showingField;
+    private bool _showingDetail;
 
     public OutputHistoryComparisonWindow()
     {
@@ -25,6 +25,12 @@ public partial class OutputHistoryComparisonWindow : Window
         {
             if (CompareBaselinePicker.IsDropDownOpen || CompareCurrentPicker.IsDropDownOpen ||
                 CompareMatchPicker.IsDropDownOpen || CompareStateFilter.IsDropDownOpen || HandleComparisonFindKey(args)) return;
+            if (args is { Key: Key.Left or Key.Right, KeyModifiers: KeyModifiers.Alt } && CompareRows.IsKeyboardFocusWithin)
+            {
+                args.Handled = true;
+                await InspectRowAsync(args.Key == Key.Left, CompareRows);
+                return;
+            }
             if (args is { Key: Key.Enter, KeyModifiers: KeyModifiers.None } && CompareFields.IsKeyboardFocusWithin &&
                 CompareFields.SelectedItem is CapturedOutputComparison.ComparedOutputField field)
             {
@@ -64,15 +70,44 @@ public partial class OutputHistoryComparisonWindow : Window
 
     private async Task ShowFieldAsync(CapturedOutputComparison.ComparedOutputField field, Control returnFocus)
     {
-        if (_showingField || !IsVisible || DataContext is not OutputHistoryComparisonViewModel { SelectedRow: { } row } model ||
+        if (_showingDetail || !IsVisible || DataContext is not OutputHistoryComparisonViewModel { SelectedRow: { } row } model ||
             !model.SelectedFields.Any(candidate => ReferenceEquals(candidate, field))) return;
-        _showingField = true;
-        try { await new ComparedFieldValuesWindow(row.Identity, field).ShowDialog(this); }
+        _showingDetail = true;
+        try
+        {
+            await KeyboardDialog.ShowAsync<object?>(this, new ComparedFieldValuesWindow(row.Identity, field,
+                model.GetSnapshotFieldInspection(baseline: true, field), model.GetSnapshotFieldInspection(baseline: false, field)));
+        }
         finally
         {
-            _showingField = false;
+            _showingDetail = false;
             if (IsVisible && ReferenceEquals(DataContext, model) && ReferenceEquals(model.SelectedRow, row) &&
                 ReferenceEquals(CompareFields.SelectedItem, field))
+                returnFocus.Focus();
+        }
+    }
+
+    private async void OnInspectBaselineClick(object? sender, RoutedEventArgs e) => await InspectRowAsync(true, CompareInspectBaseline);
+    private async void OnInspectCurrentClick(object? sender, RoutedEventArgs e) => await InspectRowAsync(false, CompareInspectCurrent);
+
+    private async Task InspectRowAsync(bool baseline, Control returnFocus)
+    {
+        if (_showingDetail || !IsVisible || DataContext is not OutputHistoryComparisonViewModel { SelectedRow: { } row } model)
+            return;
+        var dialog = model.GetRowInspection(baseline) switch
+        {
+            OutputHistoryComparisonViewModel.SnapshotInspection snapshot => (Window)new ResultsSnapshotWindow(snapshot),
+            OutputHistoryComparisonViewModel.HistoryRowInspection history =>
+                new OutputHistoryWindow(history.Label, history.History, history.Output),
+            _ => null
+        };
+        if (dialog is null) return;
+        _showingDetail = true;
+        try { await KeyboardDialog.ShowAsync<object?>(this, dialog); }
+        finally
+        {
+            _showingDetail = false;
+            if (IsVisible && ReferenceEquals(DataContext, model) && ReferenceEquals(model.SelectedRow, row))
                 returnFocus.Focus();
         }
     }

@@ -236,7 +236,7 @@ public sealed class ResultsSnapshotUiTests
                 savePath = afterPath;
                 await SaveAsync(shell.ViewModel, """
                     [pscustomobject]@{ Station = 'Harbor'; Survey = [ordered]@{ State = 'Ready'; Readings = @(20) } }
-                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 31); State = 'Ready' } }
+                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ State = 'Ready'; Readings = @(18, 31) } }
                     [pscustomobject]@{ Station = 'Orchard'; Survey = [ordered]@{ Readings = @(9); State = 'New' } }
                     """);
             }
@@ -281,6 +281,21 @@ public sealed class ResultsSnapshotUiTests
             Assert.Equal(("#1", "#2"), (ridge.BeforeRow, ridge.AfterRow));
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-snapshot-comparison.png", reopened.ContentRoot)));
 
+            var currentRowButton = dialog.FindControl<Button>("CompareInspectCurrent")!;
+            await UiTestHost.WaitForAsync(() => currentRowButton.IsEnabled);
+            Click(currentRowButton);
+            var capturedRow = Assert.Single(dialog.OwnedWindows.OfType<ResultsSnapshotWindow>());
+            var capturedGrid = capturedRow.FindControl<TreeDataGrid>("SnapshotGrid")!;
+            var selection = ((HierarchicalTreeDataGridSource<ResultSnapshotNode>)capturedGrid.Source!).RowSelection!;
+            await UiTestHost.WaitForAsync(() => capturedGrid.IsKeyboardFocusWithin);
+            Assert.Equal(new IndexPath(1), selection.SelectedIndex);
+            Assert.Contains(selection.SelectedItem!.Children, node => node.Name == "Station" && node.Text == "Ridge");
+            Assert.False(capturedRow.FindControl<Button>("SnapshotCompare")!.IsVisible);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(capturedRow, "results-comparison-current-capture.png", reopened.ContentRoot)));
+            capturedRow.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => !capturedRow.IsVisible && currentRowButton.IsFocused);
+            Assert.Same(ridge, view.SelectedRow);
+
             dialog.FindControl<DataGrid>("CompareFields")!.SelectedItem = reading;
             var valuesButton = dialog.FindControl<Button>("CompareViewFieldValues")!;
             await UiTestHost.WaitForAsync(() => valuesButton.IsEnabled);
@@ -289,8 +304,27 @@ public sealed class ResultsSnapshotUiTests
             Assert.Equal(readingPath, valueViewer.FindControl<TextBox>("ComparedFieldPath")!.Text);
             Assert.Equal("24", valueViewer.FindControl<TextBox>("ComparedFieldBaselineValue")!.Text);
             Assert.Equal("31", valueViewer.FindControl<TextBox>("ComparedFieldCurrentValue")!.Text);
+            await VerifyLocatorAsync("ComparedFieldRevealBaseline", new IndexPath(0, 1, 0, 1), "24");
+            await VerifyLocatorAsync("ComparedFieldRevealCurrent", new IndexPath(1, 1, 1, 1), "31");
             valueViewer.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             await UiTestHost.WaitForAsync(() => !valueViewer.IsVisible && valuesButton.IsFocused);
+
+            async Task VerifyLocatorAsync(string button, IndexPath index, string value)
+            {
+                var reveal = valueViewer.FindControl<Button>(button)!;
+                await UiTestHost.WaitForAsync(() => reveal.IsVisible && reveal.Bounds.Width > 0);
+                Click(reveal);
+                var fieldCapture = Assert.Single(valueViewer.OwnedWindows.OfType<ResultsSnapshotWindow>());
+                var fieldGrid = fieldCapture.FindControl<TreeDataGrid>("SnapshotGrid")!;
+                var fieldSelection = Assert.IsType<HierarchicalTreeDataGridSource<ResultSnapshotNode>>(fieldGrid.Source).RowSelection!;
+                await UiTestHost.WaitForAsync(() => fieldGrid.IsKeyboardFocusWithin);
+                Assert.Equal(index, fieldSelection.SelectedIndex);
+                Assert.Equal(value, fieldCapture.FindControl<TextBox>("SnapshotValue")!.Text);
+                if (value == "31")
+                    await UiTestHost.CaptureAsync(fieldCapture, "results-comparison-current-field.png", reopened.ContentRoot);
+                fieldCapture.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                await UiTestHost.WaitForAsync(() => !fieldCapture.IsVisible && reveal.IsFocused);
+            }
 
             Click(dialog.FindControl<CheckBox>("CompareShowSame")!);
             await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Harbor  [String]") && view.SelectedFields.Count > 2);
@@ -382,6 +416,17 @@ public sealed class ResultsSnapshotUiTests
             Assert.Contains(view.SelectedFields, field => field.BeforeText == "24" && field.AfterText == "31");
             Assert.Single(view.Rows, row => row.IsRemoved && row.Identity == "West Pier  [String]");
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(comparison, "results-live-saved-baseline.png", shell.ContentRoot)));
+
+            var currentRowButton = comparison.FindControl<Button>("CompareInspectCurrent")!;
+            await UiTestHost.WaitForAsync(() => currentRowButton.IsEnabled && currentRowButton.Bounds.Width > 0);
+            currentRowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var captured = Assert.Single(comparison.OwnedWindows.OfType<ResultsSnapshotWindow>());
+            var capturedGrid = captured.FindControl<TreeDataGrid>("SnapshotGrid")!;
+            var source = Assert.IsType<HierarchicalTreeDataGridSource<ResultSnapshotNode>>(capturedGrid.Source);
+            Assert.Equal(new IndexPath(1), source.RowSelection!.SelectedIndex);
+            Assert.Contains(source.RowSelection.SelectedItem!.Children, node => node.Name == "StationId" && node.Text == "North Beacon");
+            captured.Close();
+            await UiTestHost.WaitForAsync(() => currentRowButton.IsFocused);
 
             Assert.Equal(baselineBytes, await File.ReadAllBytesAsync(baselinePath, token));
             Assert.Single(folder.EnumerateFiles());

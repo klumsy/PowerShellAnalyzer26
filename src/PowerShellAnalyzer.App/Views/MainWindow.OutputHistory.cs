@@ -26,7 +26,7 @@ public partial class MainWindow
         DataContextChanged += ValidateContext;
         try
         {
-            await dialog.ShowDialog(this);
+            await ShowKeyboardDialogAsync<object?>(dialog);
         }
         finally
         {

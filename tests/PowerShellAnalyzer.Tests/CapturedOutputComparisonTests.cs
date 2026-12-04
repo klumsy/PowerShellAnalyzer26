@@ -16,6 +16,7 @@ public sealed class CapturedOutputComparisonTests
 
         var changed = Assert.Single(rows, row => row.Difference == Diff.Changed);
         Assert.Equal(("42  [Int32]", "#1", "#2"), (changed.Identity, changed.BeforeRow, changed.AfterRow));
+        Assert.Equal((1, 2), (changed.BeforeNumber, changed.AfterNumber));
         var reading = Assert.Single(changed.Fields, field => field.Name == "Reading");
         Assert.Equal((Diff.Changed, "9", "Int32", "9", "String"),
             (reading.Difference, reading.BeforeText, reading.BeforeType, reading.AfterText, reading.AfterType));
@@ -37,8 +38,12 @@ public sealed class CapturedOutputComparisonTests
         Assert.All(rows, row => Assert.Equal(Diff.Unavailable, row.Difference));
         Assert.Contains("Duplicate", rows[0].Detail);
         Assert.Equal("2 rows", rows[0].BeforeRow);
+        Assert.Null(rows[0].BeforeNumber);
+        Assert.Null(rows[0].AfterNumber);
         Assert.Contains("partial", rows[1].Detail);
+        Assert.Equal((3, (int?)null), (rows[1].BeforeNumber, rows[1].AfterNumber));
         Assert.Contains("no comparable Id", rows[2].Detail);
+        Assert.Equal(((int?)null, 2), (rows[2].BeforeNumber, rows[2].AfterNumber));
     }
 
     [Fact]

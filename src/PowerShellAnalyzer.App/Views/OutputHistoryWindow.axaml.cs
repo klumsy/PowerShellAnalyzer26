@@ -3,12 +3,28 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.Views;
 
 public partial class OutputHistoryWindow : Window
 {
     private OutputHistoryComparisonWindow? _comparison;
+
+    internal OutputHistoryWindow(string label, OutputHistoryViewModel model, CapturedPipelineObject output) : this()
+    {
+        DataContext = model;
+        Title = label;
+        RecordedHistoryTitle.Text = label;
+        OutputHistoryCompare.IsVisible = false;
+        Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsVisible || !ReferenceEquals(RecordedObjects.SelectedItem, output)) return;
+            RecordedObjects.Focus(NavigationMethod.Tab);
+            RecordedObjects.ScrollIntoView(output, column: null);
+        }, DispatcherPriority.Loaded);
+    }
+
     public OutputHistoryWindow()
     {
         InitializeComponent();
@@ -40,9 +56,9 @@ public partial class OutputHistoryWindow : Window
     private async void OnCompareClick(object? sender, RoutedEventArgs e)
     {
         if (_comparison is not null || DataContext is not OutputHistoryViewModel { CanCompareRuns: true } history) return;
-        using var model = new OutputHistoryComparisonViewModel(history.Runs, history.SelectedRun);
+        using var model = new OutputHistoryComparisonViewModel(history.Runspace, history.Runs, history.SelectedRun);
         var dialog = _comparison = new OutputHistoryComparisonWindow { DataContext = model };
-        try { await dialog.ShowDialog(this); }
+        try { await KeyboardDialog.ShowAsync<object?>(this, dialog); }
         finally
         {
             _comparison = null;

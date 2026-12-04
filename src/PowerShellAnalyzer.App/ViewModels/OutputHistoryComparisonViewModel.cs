@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 
@@ -24,9 +25,11 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
     private string _coverage = "";
     private readonly bool _savedSnapshots;
     private readonly bool _includesLiveCapture;
+    private readonly string? _runspaceName;
 
-    internal OutputHistoryComparisonViewModel(IReadOnlyList<RecordedPipelineOutput> runs, RecordedPipelineOutput? selected)
+    internal OutputHistoryComparisonViewModel(string runspaceName, IReadOnlyList<RecordedPipelineOutput> runs, RecordedPipelineOutput? selected)
     {
+        _runspaceName = runspaceName;
         Runs = runs.Select(run => new RunChoice(run)).ToArray();
         _current = Runs.FirstOrDefault(choice => ReferenceEquals(choice.Run, selected)) ?? Runs.FirstOrDefault();
         _baseline = Runs.FirstOrDefault(choice => choice.Run?.Number < _current?.Run?.Number) ??
@@ -107,19 +110,55 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         get => _selectedRow;
         set
         {
-            if (!_applying && (value is null || Rows.Contains(value)) && SetProperty(ref _selectedRow, value))
+            if (!_applying && (value is null || Rows.Any(row => ReferenceEquals(row, value))) && SetProperty(ref _selectedRow, value))
             {
                 OnPropertyChanged(nameof(RowDetails));
                 OnPropertyChanged(nameof(SelectedFields));
+                OnPropertyChanged(nameof(CanInspectBaseline));
+                OnPropertyChanged(nameof(CanInspectCurrent));
             }
         }
     }
 
     public string RowDetails => SelectedRow is { } row ? $"{row.Identity}  /  {row.Detail}" : "Select a row to inspect its captured fields.";
+    public bool CanInspectBaseline => SelectedRow?.BeforeNumber is not null;
+    public bool CanInspectCurrent => SelectedRow?.AfterNumber is not null;
     public IReadOnlyList<CapturedOutputComparison.ComparedOutputField> SelectedFields =>
         SelectedRow is not { } row ? [] : !IncludeSameFields
             ? row.Fields.Where(entry => entry.Difference != CapturedOutputComparison.Status.SameCaptured).ToArray()
             : row.Fields;
+
+    internal RowInspection? GetRowInspection(bool baseline)
+    {
+        if (GetSide(baseline) is not { } side) return null;
+        var (source, number, label) = side;
+        if (source.Snapshot is { } snapshot && number <= snapshot.Roots.Count)
+            return new SnapshotInspection(label, snapshot, [number - 1]);
+        if (source.Run is { } run && run.Capture.Objects.FirstOrDefault(value => value.Number == number) is { } output)
+            return new HistoryRowInspection(label, new OutputHistoryViewModel(_runspaceName!, [run]) { SelectedObject = output }, output);
+        return null;
+    }
+
+    internal SnapshotInspection? GetSnapshotFieldInspection(bool baseline, CapturedOutputComparison.ComparedOutputField field)
+    {
+        var indexes = baseline ? field.BeforeIndexes : field.AfterIndexes;
+        if (indexes.IsDefault || GetSide(baseline) is not { } side || side.Source.Snapshot is not { } snapshot ||
+            side.Number > snapshot.Roots.Count || !SelectedFields.Any(candidate => ReferenceEquals(candidate, field))) return null;
+        return new(side.Label, snapshot, indexes.Insert(0, side.Number - 1));
+    }
+
+    private (RunChoice Source, int Number, string Label)? GetSide(bool baseline)
+    {
+        if (_disposed || _pending is not null || SelectedRow is not { } row) return null;
+        var source = baseline ? Baseline : Current;
+        var number = baseline ? row.BeforeNumber : row.AfterNumber;
+        if (source is null || number is not > 0) return null;
+        return (source, number.Value, $"{(baseline ? "Baseline" : "Current")} #{number}  /  {source.Label}");
+    }
+
+    internal abstract record RowInspection(string Label);
+    internal sealed record SnapshotInspection(string Label, ResultSnapshot Snapshot, ImmutableArray<int> Path) : RowInspection(Label);
+    internal sealed record HistoryRowInspection(string Label, OutputHistoryViewModel History, CapturedPipelineObject Output) : RowInspection(Label);
 
     internal void Swap()
     {
@@ -239,6 +278,8 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
             OnPropertyChanged(nameof(SelectedRow));
             OnPropertyChanged(nameof(RowDetails));
             OnPropertyChanged(nameof(SelectedFields));
+            OnPropertyChanged(nameof(CanInspectBaseline));
+            OnPropertyChanged(nameof(CanInspectCurrent));
             OnPropertyChanged(nameof(Summary));
             OnPropertyChanged(nameof(Coverage));
             OnPropertyChanged(nameof(EmptyMessage));
