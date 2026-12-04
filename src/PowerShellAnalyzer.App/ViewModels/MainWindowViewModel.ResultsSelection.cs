@@ -545,6 +545,7 @@ public sealed partial class MainWindowViewModel
 
     private void RetireResultHistory(RunspaceTabViewModel runspace)
     {
+        runspace.ClearInspectorDrill();
         runspace.ClearResultMarks();
         _groupedLayoutQueues.Remove(runspace);
         _publishedHierarchyObjects.Remove(runspace.ResultHistory);

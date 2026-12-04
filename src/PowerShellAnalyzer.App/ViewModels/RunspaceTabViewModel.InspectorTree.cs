@@ -99,6 +99,7 @@ public sealed partial class RunspaceTabViewModel
             })
             {
                 CapturedValue = node.CapturedValue,
+                HasCapturedChildren = node.Children.Any(child => child.CapturedPath is not null),
                 HasCapturedCollectionItems = node.HasCapturedCollectionItems,
                 CanEditNestedNote = node.CanEditNestedNote,
                 CanEditNestedCollection = node.CanEditNestedCollection,

@@ -163,6 +163,13 @@ public partial class InspectorToolView
         }
         if (GetReusableInspectorValue(action) is { } reusable)
         {
+            if (trail.LastOrDefault() is { HasCapturedChildren: true } &&
+                reusable.Value is { } member && runspace.CanDrillInspector(member))
+            {
+                var inspect = new MenuItem { Header = "Inspect as Object", StaysOpenOnClick = true };
+                inspect.Click += (_, _) => BeginInspectorDrill(action, reusable, fromTree: !isSheet);
+                menu.Items.Add(inspect);
+            }
             var store = new MenuItem { Header = "Store Value in Variable...", StaysOpenOnClick = true };
             store.Click += async (_, _) => await StoreInspectorValueAsync(action, reusable);
             menu.Items.Add(store);

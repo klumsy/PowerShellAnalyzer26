@@ -20,6 +20,107 @@ public sealed class InspectorRowActionsUiTests
     private const string StoreValueAction = "Store Value in Variable...";
 
     [AvaloniaFact]
+    public async Task InspectsTheExactRootCollectionMemberAndReturnsThroughTheDrillTrail()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1050;
+        window.Height = 760;
+        window.SetInspectorPaneWidth(265);
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var back = inspector.FindControl<Button>("InspectorReturnToParent")!;
+        runspace.CommandText = """
+            $global:DrillReads = 0
+            $member = [pscustomobject]@{ Station = 'North relay'; Policy = [pscustomobject]@{ Retries = 3 } }
+            $member | Add-Member ScriptProperty Deferred { $global:DrillReads++; 'bad' }
+            [ordered]@{ "North's uplink" = $member; 'North spare' = [pscustomobject]@{ Station = 'Other relay' } }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentInspectorSnapshot is { IsPreview: false });
+        var parent = runspace.SelectedInspectorTarget;
+        var revision = runspace.LatestExecutionRequestId;
+        var transcript = runspace.TranscriptBlocks.ToArray();
+        runspace.CommandText = "$unfinished |";
+        runspace.InspectorSearchText = "North's uplink";
+        var member = await FindInlineRowAsync(list, "North's uplink");
+        Assert.True(member.Focus());
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        Click(await MenuOptionAsync(member, "Inspect as Object"));
+        await UiTestHost.WaitForAsync(() => back.IsEffectivelyVisible && runspace.InspectorEntries.Any(entry => entry.Name == "Station"));
+        var memberTarget = runspace.SelectedInspectorTarget;
+        Assert.Equal("North relay", Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Station").DisplayValue);
+        Assert.Equal("", runspace.InspectorSearchText);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-root-member-drill.png", shell.ContentRoot)));
+
+        var policy = FindSheetRow(list, "Policy")!;
+        Click(policy, MouseButton.Right);
+        Click(await MenuOptionAsync(policy, "Inspect as Object"));
+        await UiTestHost.WaitForAsync(() => runspace.InspectorEntries.Any(entry => entry.Name == "Retries"));
+        Assert.Equal("3", Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Retries").DisplayValue);
+
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !back.IsEffectivelyVisible);
+        vm.SelectedRunspace = runspace;
+        await UiTestHost.WaitForAsync(() => back.IsEffectivelyVisible);
+        Click(back);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedInspectorTarget, memberTarget) &&
+            runspace.SelectedPropertyPath == "$.Policy");
+        Click(back);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedInspectorTarget, parent) &&
+            runspace.SelectedPropertyPath == "$['North''s uplink']");
+        Assert.False(back.IsEffectivelyVisible);
+        Assert.Equal("North's uplink", runspace.InspectorSearchText);
+        Assert.Equal(revision, runspace.LatestExecutionRequestId);
+        Assert.Equal("$unfinished |", runspace.CommandText);
+        Assert.Equal(transcript, runspace.TranscriptBlocks.ToArray());
+        Assert.Equal(0, Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace.SessionStateProxy.PSVariable.GetValue("DrillReads"));
+    }
+
+    [AvaloniaFact]
+    public async Task MemberDrillRejectsScalarAndStaleActionsAndEndsOnNewOutput()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var runspace = Assert.Single(vm.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var list = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var back = inspector.FindControl<Button>("InspectorReturnToParent")!;
+        runspace.CommandText = "[ordered]@{ Scalar = 'text'; Member = [pscustomobject]@{ Enabled = $true } }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.CurrentInspectorSnapshot is { IsPreview: false });
+        var parent = runspace.SelectedInspectorTarget;
+        var scalar = await FindInlineRowAsync(list, "Scalar");
+        Click(scalar, MouseButton.Right);
+        await MenuOptionAsync(scalar, "View Captured Value");
+        Assert.DoesNotContain(scalar.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Inspect as Object"));
+        scalar.ContextMenu.Close();
+
+        var member = await FindInlineRowAsync(list, "Member");
+        Click(member, MouseButton.Right);
+        var stale = await MenuOptionAsync(member, "Inspect as Object");
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => member.ContextMenu?.IsOpen != true);
+        stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Same(parent, runspace.SelectedInspectorTarget);
+        Assert.False(runspace.CanReturnInspectorParent);
+        vm.SelectedRunspace = runspace;
+
+        member = await FindInlineRowAsync(list, "Member");
+        Click(member, MouseButton.Right);
+        Click(await MenuOptionAsync(member, "Inspect as Object"));
+        await UiTestHost.WaitForAsync(() => back.IsEffectivelyVisible && runspace.InspectorEntries.Any(entry => entry.Name == "Enabled"));
+        runspace.CommandText = "[pscustomobject]@{ Fresh = 42 }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => runspace.InspectorEntries.Any(entry => entry.Name == "Fresh"));
+        Assert.False(runspace.CanReturnInspectorParent);
+        Assert.False(back.IsEffectivelyVisible);
+    }
+
+    [AvaloniaFact]
     public async Task StoresExactNestedValueAndPreservesTheCommandAndExistingVariables()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

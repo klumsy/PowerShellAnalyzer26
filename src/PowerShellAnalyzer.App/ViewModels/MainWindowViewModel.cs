@@ -874,7 +874,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
             else if (args.PropertyName == nameof(RunspaceTabViewModel.SelectedInspectorTarget))
             {
-                UpdateInspectorFromTarget(runspace);
+                runspace.InspectorTargetRead = UpdateInspectorFromTargetAsync(runspace, force: false, evaluateDeferred: false);
             }
             else if (args.PropertyName is nameof(RunspaceTabViewModel.CommandText) or nameof(RunspaceTabViewModel.CommandCaretIndex))
             {
@@ -2360,6 +2360,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         EnsureInspectorTarget(runspace, rawValue, "Output", detailText: null, capturedDisplayText: capturedDisplayText);
+    }
+
+    internal void DrillInspector(RunspaceTabViewModel runspace, InspectorTargetViewModel parent,
+        CapturedInspectionValue capture, string path, bool fromTree)
+    {
+        if (_isDisposing || !ReferenceEquals(SelectedRunspace, runspace) ||
+            !ReferenceEquals(runspace.SelectedInspectorTarget, parent) || !CanInspectTargetLive(runspace, parent) ||
+            runspace.IsReadingInspectorProperty || runspace.InspectionRequest is not null ||
+            capture.Value is not { } value || !runspace.CanDrillInspector(value)) return;
+
+        EnsureInspectorTarget(runspace, value, "Member", path);
+        if (runspace.FindInspectorTarget(value) is { } child) runspace.DrillInspector(child, path, fromTree);
     }
 
     private void EnsureInspectorTarget(

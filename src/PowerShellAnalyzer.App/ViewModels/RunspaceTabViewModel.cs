@@ -1172,7 +1172,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 ExecutionRevision++;
             if (SetProperty(ref _isBusy, value))
             {
-                if (value) CancelProviderAddress();
+                if (value)
+                {
+                    CancelProviderAddress();
+                    ClearInspectorDrill();
+                }
                 NotifyProviderNavigation();
                 OnPropertyChanged(nameof(CanManageBreakpoints));
                 OnPropertyChanged(nameof(CanEditBreakpointActions));
@@ -1360,6 +1364,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
             {
                 SetInspectorSelectionLock(false);
                 SetProperty(ref _selectedInspectorTarget, value);
+                OnInspectorDrillTargetChanged();
                 NotifyInspectorSelectionLockAvailability();
             }
         }

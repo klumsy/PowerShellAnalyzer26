@@ -200,12 +200,22 @@
         </ComboBox>
 
         <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="2,0">
-          <TextBlock x:Name="InspectorSourceLabel"
-                     Classes="inspector-line secondary"
-                     MaxWidth="128"
-                     Text="{Binding SelectedRunspace.InspectorSourceLabel}"
-                     FontWeight="SemiBold"
-                     ToolTip.Tip="{Binding SelectedRunspace.InspectorSourceDetailText}"/>
+          <StackPanel Orientation="Horizontal">
+            <Button x:Name="InspectorReturnToParent" Classes="workbench icon"
+                    Width="20" Height="16" MinWidth="20" MinHeight="16" Margin="0,-1,4,-1" Padding="3,0"
+                    VerticalAlignment="Center" HorizontalContentAlignment="Center"
+                    IsVisible="{Binding SelectedRunspace.CanReturnInspectorParent}"
+                    AutomationProperties.Name="Return to parent object" ToolTip.Tip="Return to parent object"
+                    Click="OnReturnToInspectorParentClick">
+              <PathIcon Width="11" Height="11" Data="M0,6 L5.5,0.5 7,2 4,5 H12 V7 H4 L7,10 5.5,11.5 Z"/>
+            </Button>
+            <TextBlock x:Name="InspectorSourceLabel"
+                       Classes="inspector-line secondary"
+                       MaxWidth="128"
+                       Text="{Binding SelectedRunspace.InspectorSourceLabel}"
+                       FontWeight="SemiBold"
+                       ToolTip.Tip="{Binding SelectedRunspace.InspectorSourceDetailText}"/>
+          </StackPanel>
           <TextBlock Grid.Column="1"
                      x:Name="InspectorTypeName"
                      Classes="inspector-line secondary"
