@@ -42,7 +42,7 @@ internal static partial class SourceOutputCompletion
                 Names.Equals(upstream.Source.UserPath, name))
                 return null;
             return new(upstream.Producer, [.. upstream.Stages, .. downstream], receiver.VariablePath, upstream.Literal, upstream.Mutations,
-                new(capture, option, suffix, kind, InputVariable: upstream.Source));
+                new(capture, option, suffix, kind, InputVariable: upstream.Source), upstream.InputVariable);
         }
         return null;
     }

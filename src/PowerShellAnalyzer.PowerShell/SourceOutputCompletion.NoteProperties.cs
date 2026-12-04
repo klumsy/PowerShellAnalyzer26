@@ -9,7 +9,8 @@ internal static partial class SourceOutputCompletion
         string? Name, ExpressionAst Value);
 
     private sealed record AssignedOutput(CommandAst? Producer, CommandAst[] Stages, VariablePath Source,
-        AssignmentStatementAst? Literal = null, CommandAst[]? Mutations = null, RecordCapture? Capture = null);
+        AssignmentStatementAst? Literal = null, CommandAst[]? Mutations = null, RecordCapture? Capture = null,
+        VariablePath? InputVariable = null);
 
     private static AssignedOutput? ReadAssignedOutput(Ast use, VariableExpressionAst receiver, CommandAst[] stages,
         Func<VariablePath, bool> hasLiveVariable, bool allowLiteral = false)
@@ -19,9 +20,23 @@ internal static partial class SourceOutputCompletion
             return null;
         mutations.Reverse();
         var writes = mutations.ToArray();
-        if (CalculatedPipelineCompletion.AssignedPipeline(assignment) is { } pipeline &&
-            FromPipeline(pipeline, pipeline.PipelineElements.Count) is { } upstream)
-            return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
+        if (CalculatedPipelineCompletion.AssignedPipeline(assignment) is { } pipeline)
+        {
+            if (FromPipeline(pipeline, pipeline.PipelineElements.Count) is { } upstream)
+                return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
+
+            // Follow one literal input assignment. Both variable names stay in the binding witness.
+            if (pipeline.PipelineElements[0] is CommandExpressionAst { Redirections.Count: 0, Expression: VariableExpressionAst input } &&
+                !SameReceiver(input) && WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(receiver.VariablePath.UserPath) &&
+                WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(input.VariablePath.UserPath) &&
+                ReadStages(pipeline, pipeline.PipelineElements.Count) is { Length: > 0 } selection &&
+                selection.All(IsSimpleRowSelection) &&
+                CalculatedPipelineCompletion.FindPriorAssignment(assignment, input, hasLiveVariable,
+                    statement => IsStoredRecordInitializer(statement, CancellationToken.None)) is { } literal &&
+                LiteralInitializer(literal) is not null)
+                return new(selection[0], [.. selection, .. writes, .. stages], receiver.VariablePath, literal, writes,
+                    InputVariable: input.VariablePath);
+        }
         if (SourceRecordOutput.IsControlFlowAssignment(assignment.Right))
             return writes.Length == 0 ? new(null, stages, receiver.VariablePath, assignment) : null;
         if (!WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(receiver.VariablePath.UserPath) || LiteralInitializer(assignment) is null ||
@@ -50,6 +65,10 @@ internal static partial class SourceOutputCompletion
         bool SameReceiver(VariableExpressionAst variable) => !variable.Splatted && variable.VariablePath.IsUnqualified &&
             Names.Equals(variable.VariablePath.UserPath, receiver.VariablePath.UserPath);
     }
+
+    private static bool IsSimpleRowSelection(CommandAst command) =>
+        CalculatedPipelineCompletion.TryReadSelectArguments(command, out var args) &&
+        args is { Properties: null, Exclude: null, Expand: null, Rows.ChangesMembership: true };
 
     private static ExpressionAst? LiteralInitializer(AssignmentStatementAst assignment) => ReadInitializerExpression(assignment) is
         (ConvertExpressionAst or ArrayExpressionAst or ArrayLiteralAst) and var literal ? literal : null;

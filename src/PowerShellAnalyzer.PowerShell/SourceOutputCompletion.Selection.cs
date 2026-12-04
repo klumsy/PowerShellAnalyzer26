@@ -7,10 +7,18 @@ internal static partial class SourceOutputCompletion
 {
     private static Shape.Record? ApplyRecordSelection(Shape.Record input, CalculatedPipelineCompletion.SelectArguments arguments)
     {
-        var limit = Math.Min(input.MaxRecords, arguments.RowLimit ?? int.MaxValue);
-        if (arguments is { Properties: null, Exclude: null, Expand: null })
-            return input with { MaxRecords = limit };
+        var limit = arguments.Rows.Maximum(input.MaxRecords);
         if (limit == 0) return null;
+        input = input with { MaxRecords = limit };
+        if (input.ExactRows is { } exact && arguments.Rows.ChangesMembership)
+        {
+            var rows = arguments.Rows.SelectIndexes(exact.Count).Select(index => exact[index]).ToArray();
+            if (CommonFields(rows) is not { } fields) return null;
+            input = input with { Fields = fields, MaxRecords = rows.Length, ExactRows = arguments.Rows.Unique ? null : rows };
+        }
+        if (arguments is { Properties: null, Exclude: null, Expand: null })
+            return input;
+        limit = input.MaxRecords;
 
         // Selecting properties with -ExpandProperty decorates the source object.
         // Only an unambiguous, unmodified expansion carries a record proof.
@@ -28,6 +36,34 @@ internal static partial class SourceOutputCompletion
             };
         }
 
+        if (input.ExactRows is { Count: <= 128 } selectedRows)
+        {
+            var rows = new List<SourceRecordOutput.Fields>(selectedRows.Count);
+            foreach (var row in selectedRows)
+            {
+                if (ProjectSelectedFields(row, arguments) is not { } projection) return null;
+                rows.Add(projection);
+            }
+            return CommonFields(rows) is { } fields ? new(fields, limit) { ExactRows = rows } : null;
+        }
+        return ProjectSelectedFields(input.Fields, arguments) is { Members.Count: > 0 } projected ? new(projected, limit) : null;
+    }
+
+    private static SourceRecordOutput.Fields? CommonFields(IReadOnlyList<SourceRecordOutput.Fields> rows)
+    {
+        if (rows.Count == 0) return null;
+        var common = rows[0];
+        for (var i = 1; i < rows.Count; i++)
+        {
+            if (SourceRecordOutput.Common(common, rows[i]) is not SourceRecordOutput.Fields fields) return null;
+            common = fields;
+        }
+        return common;
+    }
+
+    private static SourceRecordOutput.Fields? ProjectSelectedFields(SourceRecordOutput.Fields input,
+        CalculatedPipelineCompletion.SelectArguments arguments)
+    {
         var projected = new Dictionary<string, SourceRecordOutput.Value>(Names);
         var exclusions = new List<WildcardPattern>();
         try
@@ -44,7 +80,7 @@ internal static partial class SourceOutputCompletion
             }
             if (arguments.Properties is null)
             {
-                foreach (var (field, value) in input.Fields.Members)
+                foreach (var (field, value) in input.Members)
                     if (!IsExcluded(field)) projected.Add(field, value);
             }
             else if (Selectors(arguments.Properties) is { } selectors)
@@ -56,13 +92,13 @@ internal static partial class SourceOutputCompletion
                         if (WildcardPattern.ContainsWildcardCharacters(literal.Value))
                         {
                             var pattern = new WildcardPattern(literal.Value, WildcardOptions.IgnoreCase);
-                            foreach (var (field, value) in input.Fields.Members)
+                            foreach (var (field, value) in input.Members)
                                 if (pattern.IsMatch(field) && !IsExcluded(field) && !projected.TryAdd(field, value))
                                     return null;
                         }
                         else
                         {
-                            var field = FindStoredField(input.Fields, literal.Value);
+                            var field = FindStoredField(input, literal.Value);
                             var name = field?.Key ?? literal.Value;
                             if (!IsExcluded(name) && !projected.TryAdd(name, field?.Value ?? SourceRecordOutput.Unknown))
                                 return null;
@@ -71,7 +107,7 @@ internal static partial class SourceOutputCompletion
                     else if (selector is not HashtableAst table || exclusions.Count != 0 ||
                              CalculatedPipelineCompletion.ReadCalculatedSelector(table) is not { } calculated ||
                              !SourceRecordOutput.IsStoredFieldName(calculated.Name) ||
-                             ReadCalculatedValue(input.Fields, calculated.Expression) is not { } value ||
+                             ReadCalculatedValue(input, calculated.Expression) is not { } value ||
                              !projected.TryAdd(calculated.Name, value))
                     {
                         return null;
@@ -84,7 +120,7 @@ internal static partial class SourceOutputCompletion
         {
             return null;
         }
-        return projected.Count == 0 ? null : new(new(projected), limit);
+        return new(projected);
 
         bool IsExcluded(string name) => exclusions.Any(pattern => pattern.IsMatch(name));
     }

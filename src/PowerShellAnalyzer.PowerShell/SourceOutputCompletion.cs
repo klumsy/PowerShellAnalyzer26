@@ -82,6 +82,7 @@ internal static partial class SourceOutputCompletion
         }
         var groupedOutput = false;
         var projectedOutput = false;
+        var sampledOutput = false;
         var mappedOutput = false;
         var expandedOutput = false;
         var teeCapture = slot.Capture is { Kind: CaptureKind.Tee };
@@ -134,8 +135,10 @@ internal static partial class SourceOutputCompletion
             {
                 if (!CalculatedPipelineCompletion.TryReadSelectArguments(stage, out var arguments, captureOption) ||
                     ApplyRecordSelection(input, arguments) is not { } selected) return null;
-                shape = selected with { ExactRows = null };
+                shape = selected;
+                sampledOutput |= arguments.Rows.ChangesMembership;
                 if (arguments is not { Properties: null, Exclude: null, Expand: null }) possibleNoteInputs = null;
+                else if (possibleNoteInputs is not null && selected.ExactRows is { } rows) possibleNoteInputs = rows;
                 projectedOutput |= arguments.Properties is not null || arguments.Exclude is not null ||
                     arguments.Expand is not null && !groupedOutput;
             }
@@ -238,7 +241,7 @@ internal static partial class SourceOutputCompletion
             if (teeCapture && slot.IndexKey && slot.RootIndex is null && slot.Consumer is null && slot.IterationVariable is null &&
                 (teeArray || teeCount is null && maxRecords > 1)) return null;
             if ((boundedLoopOutput || slot.Collection is not null || slot is { Producer: null, LiteralAssignment: not null } ||
-                    storedList || teeCapture || groupedOutput || projectedOutput || mappedOutput || expandedOutput ||
+                    storedList || teeCapture || groupedOutput || projectedOutput || sampledOutput || mappedOutput || expandedOutput ||
                     addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
                 slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || (record.CaseSensitive || dataKind == ParsedDataKind.KeyedRecord && record.IsDictionary) &&
@@ -250,7 +253,9 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     materialized || maxRecords != 1))
                 return null;
-            if ((storedList || teeArray || (expandedOutput || slot.Collection is not null) && materialized) && slot.RootIndex is { } position &&
+            if ((storedList || teeArray || sampledOutput && !record.IsDictionary ||
+                    (expandedOutput || sampledOutput || slot.Collection is not null) && materialized) &&
+                slot.RootIndex is { } position &&
                 shape is Shape.Record { ExactRows: { } exactRows } &&
                 position < exactRows.Count)
                 record = exactRows[position];
@@ -258,7 +263,7 @@ internal static partial class SourceOutputCompletion
                 storedList ? "OutVariable rows" : teeCapture ? "Tee-Object capture" : slot.Capture is not null ? "Pipeline variable output" :
                 addedNotes.Count > 0 ? "Note property output" : expandedOutput ? "Expanded record output" :
                 mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
-                projectedOutput ? "Projected record output" : "Source record output";
+                projectedOutput ? "Projected record output" : sampledOutput ? "Selected row output" : "Source record output";
             var collectionMembers = slot.RootIndex is null && slot.Path is null && !slot.IndexKey && slot.Consumer is null &&
                 slot.IterationVariable is null && teeArray ? ReadClrCandidates(typeof(object[]), "Tee-Object capture array") :
                 slot.Collection is { AtCallback: false } && slot.RootIndex is null && slot.Path is null
@@ -459,7 +464,7 @@ internal static partial class SourceOutputCompletion
                 access is MemberExpressionAst loopMember && FindForEachInput(loopMember, iterationItem, hasLiveVariable) is { } loop)
                 return new(loop.Producer, start, length, prefix, null, loop.Stages, quoted,
                     loop.SourceVariable, RootPath(), IterationVariable: iterationItem.VariablePath,
-                    LiteralAssignment: loop.Literal, Mutations: loop.Mutations, Capture: loop.Capture);
+                    LiteralAssignment: loop.Literal, Mutations: loop.Mutations, Capture: loop.Capture, InputVariable: loop.InputVariable);
 
             if (receiver is VariableExpressionAst variable &&
                 (ReadAssignedOutput(scopeProbe, variable, [], hasLiveVariable) ??
@@ -474,7 +479,8 @@ internal static partial class SourceOutputCompletion
             if (expression is not null && FromPipeline(expression, expression.PipelineElements.Count) is { } output)
                 return new(output.Producer, start, length, prefix, null, output.Stages, quoted,
                     Path: RootPath(), RootIndex: ResultIndex(current));
-            if (expression is not null && FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, scopeProbe) is { } stored)
+            if (expression is not null && FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, scopeProbe,
+                allowLiteral: expression.PipelineElements.Skip(1).OfType<CommandAst>().Any(IsSimpleRowSelection)) is { } stored)
                 return FromAssignment(stored, start, length, prefix, null, quoted, RootPath(), ResultIndex(current));
 
             switch (current)
@@ -601,7 +607,7 @@ internal static partial class SourceOutputCompletion
     private static Slot FromAssignment(AssignedOutput input, int start, int length, string prefix,
         CalculatedPipelineCompletion.Consumer? consumer, bool quoted, IReadOnlyList<PathStep>? path = null, int? index = null) =>
         new(input.Producer, start, length, prefix, consumer, input.Stages, quoted, input.Source, path, index,
-            LiteralAssignment: input.Literal, Mutations: input.Mutations, Capture: input.Capture);
+            LiteralAssignment: input.Literal, Mutations: input.Mutations, Capture: input.Capture, InputVariable: input.InputVariable);
 
     private static AssignedOutput? FromAssignedInput(
         PipelineAst pipeline, int end, Func<VariablePath, bool> hasLiveVariable, Ast? scopeProbe = null, bool allowLiteral = false,
@@ -713,10 +719,10 @@ internal static partial class SourceOutputCompletion
     private sealed record Slot(CommandAst? Producer, int Start, int Length, string Prefix, CalculatedPipelineCompletion.Consumer? Consumer,
         CommandAst[] Stages, bool Quoted, VariablePath? Receiver = null, IReadOnlyList<PathStep>? Path = null, int? RootIndex = null,
         VariablePath? IterationVariable = null, bool IndexKey = false, AssignmentStatementAst? LiteralAssignment = null,
-        CommandAst[]? Mutations = null, RecordCapture? Capture = null, CollectionRead? Collection = null)
+        CommandAst[]? Mutations = null, RecordCapture? Capture = null, CollectionRead? Collection = null, VariablePath? InputVariable = null)
     {
         internal IReadOnlyList<VariablePath> Variables =>
-            new[] { Receiver, IterationVariable, Capture?.InputVariable, Collection?.ResultVariable }.OfType<VariablePath>().ToArray();
+            new[] { Receiver, IterationVariable, Capture?.InputVariable, Collection?.ResultVariable, InputVariable }.OfType<VariablePath>().ToArray();
 
         internal CommandParameterAst? CaptureOptionFor(CommandAst command) =>
             Capture is { } capture && ReferenceEquals(capture.Command, command) ? capture.Parameter : null;

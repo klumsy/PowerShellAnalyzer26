@@ -10,6 +10,32 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CollectionRecordCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task SelectedRowDemoOffersTheExactNestedFieldBeforeRunningTheScript()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        window.Width = 1280;
+        window.Height = 840;
+        owner.AutoParse = false;
+        var doc = owner.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var path = Path.Combine(shell.ContentRoot, "scripts", "67d-Selected-Row-IntelliSense-Demo.ps1");
+        var original = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+        var offset = original.IndexOf(".Packet.'Signal dB'", StringComparison.Ordinal) + ".Packet.".Length;
+        doc.Text = original.Remove(offset, "'Signal dB'".Length).Insert(offset, "SigOld");
+        doc.CaretOffset = offset + 3;
+        Assert.True(editor.FocusEditor());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editor.IsCompletionWindowOpen && editor.VisibleCompletionItems.Contains("'Signal dB'"));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("Selected row output", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "selected-row-intellisense.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => doc.Text == original);
+        Assert.DoesNotContain(owner.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task TheShippedLiteralRecordDemoCompletesBeforeAnyPipelineRuns()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

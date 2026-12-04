@@ -497,14 +497,17 @@ internal static partial class CalculatedPipelineCompletion
     {
         arguments = default;
         ExpressionAst? properties = null, exclude = null, expand = null;
-        int? first = null, last = null;
+        int? first = null, last = null, skipLast = null;
+        var skip = 0;
+        int[]? include = null, excludeIndexes = null;
         var elements = command.CommandElements;
         var seen = new HashSet<string>(Names);
         for (var index = 1; index < elements.Count; index++)
         {
             if (elements[index] is not CommandParameterAst parameter)
             {
-                if (properties is not null || elements[index] is not ExpressionAst candidate) return false;
+                if (properties is not null || elements[index] is not ExpressionAst candidate ||
+                    candidate is VariableExpressionAst { Splatted: true }) return false;
                 properties = candidate;
                 continue;
             }
@@ -517,7 +520,8 @@ internal static partial class CalculatedPipelineCompletion
                 continue;
             }
             if (!ReferenceEquals(parameter, capture) &&
-                name is not ("PROPERTY" or "EXCLUDEPROPERTY" or "EXPANDPROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST")) return false;
+                name is not ("PROPERTY" or "EXCLUDEPROPERTY" or "EXPANDPROPERTY" or "FIRST" or "LAST" or "SKIP" or "SKIPLAST" or
+                    "INDEX" or "SKIPINDEX")) return false;
             var value = parameter.Argument;
             if (value is null)
             {
@@ -535,16 +539,30 @@ internal static partial class CalculatedPipelineCompletion
                 case "PROPERTY": return false;
                 case "EXCLUDEPROPERTY": exclude = value; break;
                 case "EXPANDPROPERTY": expand = value; break;
+                case "INDEX" or "SKIPINDEX":
+                    if (ReadSelectIndexes(value) is not { } indexes) return false;
+                    if (name == "INDEX") include = indexes;
+                    else excludeIndexes = indexes;
+                    break;
                 default:
                     if (value is not ConstantExpressionAst { Value: int and >= 0 and var count }) return false;
-                    if (name == "FIRST") first = count;
-                    if (name == "LAST") last = count;
+                    switch (name)
+                    {
+                        case "FIRST": first = count; break;
+                        case "LAST": last = count; break;
+                        case "SKIP": skip = count; break;
+                        case "SKIPLAST": skipLast = count; break;
+                    }
                     break;
             }
         }
-        if (seen.Contains("SkipLast") && (first is not null || last is not null || seen.Contains("Wait"))) return false;
-        arguments = new(properties, exclude, expand, first is null && last is null ? null :
-            (int)Math.Min(int.MaxValue, (long)(first ?? 0) + (last ?? 0)));
+        if (skipLast is not null && (first is not null || last is not null || seen.Contains("Wait"))) return false;
+        if ((include is not null || excludeIndexes is not null) &&
+            (include is not null && excludeIndexes is not null || excludeIndexes is not null && seen.Contains("Wait") ||
+                properties is not null || exclude is not null || expand is not null || first is not null || last is not null ||
+                seen.Contains("Skip") || skipLast is not null)) return false;
+        arguments = new(properties, exclude, expand,
+            new(first, last, skip, skipLast ?? 0, include, excludeIndexes, seen.Contains("Unique"), seen.Contains("Wait")));
         return true;
     }
 
@@ -558,7 +576,7 @@ internal static partial class CalculatedPipelineCompletion
     internal static bool IsCaptureBridge(Type type, CommandAst command, bool storedList)
     {
         if (type == typeof(SelectObjectCommand))
-            return TryReadSelectArguments(command, out var select) && (!storedList || !CanStopSelectUpstream(command)) &&
+            return TryReadSelectArguments(command, out var select) && (!storedList || !select.Rows.CanStopUpstream) &&
                 (select.Properties is null or StringConstantExpressionAst ||
                     select.Properties is ArrayLiteralAst list && list.Elements.All(item => item is StringConstantExpressionAst)) &&
                 (select.Exclude is null or StringConstantExpressionAst ||
@@ -568,13 +586,6 @@ internal static partial class CalculatedPipelineCompletion
             return ReadSingleArgument(command) is { Value: ScriptBlockExpressionAst body } filter &&
                 (filter.Parameter is null || Names.Equals(filter.Parameter, "FilterScript")) && IsPassiveStageArgument(body);
         return type == typeof(SortObjectCommand) && TryReadPropertySelectors(command, SortProperties, target: null);
-
-        static bool CanStopSelectUpstream(CommandAst select)
-        {
-            // A later Select -First without -Wait can stop the earlier capture.
-            var parameters = select.CommandElements.OfType<CommandParameterAst>().Select(parameter => parameter.ParameterName).ToArray();
-            return parameters.Contains("First", Names) && !parameters.Contains("Wait", Names);
-        }
     }
 
     private static bool CanPassThroughSyntax(CommandAst command) => !HasExplicitInput(command) && command.CommandElements.Skip(1).All(element => element switch
@@ -667,7 +678,7 @@ internal static partial class CalculatedPipelineCompletion
         bool IsSortKey = false, ExpressionAst? SelectorExpression = null, CommandParameterAst? EmptySelector = null,
         bool IsSelectorOnly = false);
     internal sealed record StageBinding(string Name, Type ImplementingType);
-    internal readonly record struct SelectArguments(ExpressionAst? Properties, ExpressionAst? Exclude, ExpressionAst? Expand, int? RowLimit);
+    internal readonly record struct SelectArguments(ExpressionAst? Properties, ExpressionAst? Exclude, ExpressionAst? Expand, SelectRows Rows);
     private sealed record ShapeSlot(ScriptBlockAst Script, StringConstantExpressionAst Target, string Prefix, int Start, int Length, bool IsQuoted);
     private sealed record ProjectedField(string Name, bool IsCalculated);
     private sealed record ShapeStage(string Name, CommandAst Command, ProjectedField[]? Fields, bool FromAssignment, bool IsRecordMap);

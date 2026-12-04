@@ -38,10 +38,12 @@ internal static partial class SourceOutputCompletion
             commandName is not StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } name ||
             name.Value != name.Extent.Text ||
             findCommand(name.Value, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo first ||
-            VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, first.ImplementingType) is null ||
+            VerifiedStockPipeline(script, slot, name.Value, tokens, errors, findCommand, first.ImplementingType,
+                allowStoredRecords: true, token: token) is null ||
             !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
             SourceRecordOutput.ReadLiteralInput(source.Literal, token,
-                allowEmptyRecords: first.ImplementingType == typeof(Microsoft.PowerShell.Commands.AddMemberCommand)) is not { } output)
+                allowEmptyRecords: first.ImplementingType == typeof(Microsoft.PowerShell.Commands.AddMemberCommand) ||
+                    first.ImplementingType == typeof(Microsoft.PowerShell.Commands.SelectObjectCommand)) is not { } output)
             return null;
         return new(new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows },
             "literal PowerShell records", new HashSet<string>(Names),
@@ -60,7 +62,7 @@ internal static partial class SourceOutputCompletion
 
     private static PipelineAst? VerifiedStockPipeline(ScriptBlockAst script, Slot slot, string name,
         Token[] tokens, ParseError[] errors, Func<string, Func<string, bool>, CommandInfo?> findCommand, Type expected,
-        AssignmentStatementAst? pathInitializer = null)
+        AssignmentStatementAst? pathInitializer = null, bool allowStoredRecords = false, CancellationToken token = default)
     {
         if (slot.Producer is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst pipeline } producer ||
             script.UsingStatements.Count != 0 || script.ParamBlock is not null || script.Attributes.Count != 0 ||
@@ -68,7 +70,8 @@ internal static partial class SourceOutputCompletion
             !ReferenceEquals(body.Scope, script) || body.Block.Traps is { Count: > 0 } ||
             FindProducerStatement(pipeline, body.Block, allowLiteralDataInput: true) is not { } use ||
             !body.Block.Statements.TakeWhile(statement => !ReferenceEquals(statement, use)).All(statement =>
-                ReferenceEquals(statement, pathInitializer) || IsInertDataInitializer(statement)) ||
+                ReferenceEquals(statement, pathInitializer) || IsInertDataInitializer(statement) ||
+                allowStoredRecords && IsStoredRecordInitializer(statement, token)) ||
             findCommand(name, candidate => HasSourceFunction(script, candidate)) is not CmdletInfo { ImplementingType: var actual } ||
             actual != expected)
             return null;
