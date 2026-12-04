@@ -1073,7 +1073,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private async Task OpenFolderAsync()
     {
         if (DataContext is MainWindowViewModel viewModel &&
-            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickFolderAsync(this)) is { } path)
+            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickFolderAsync(this,
+                viewModel.CapturePickerStartFolders(viewModel.SelectedDocument?.SourcePath, workspaceFirst: true))) is { } path)
         {
             await viewModel.OpenFolderAsync(path);
         }
@@ -1082,7 +1083,8 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     private async Task OpenFileAsync()
     {
         if (DataContext is not MainWindowViewModel viewModel ||
-            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickFileAsync(this)) is not { } path)
+            await PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickFileAsync(this,
+                viewModel.CapturePickerStartFolders(viewModel.SelectedDocument?.SourcePath))) is not { } path)
         {
             return;
         }
@@ -1112,9 +1114,10 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
     Task<bool> IDocumentFileInteraction.ConfirmRevertAsync(string title, string path) =>
         ShowDocumentDialogAsync(() => _workspaceDocumentDialog.ConfirmRevertAsync(this, title, path), false);
 
-    Task<string?> IDocumentFileInteraction.PickSavePathAsync(string suggestedName) =>
+    Task<string?> IDocumentFileInteraction.PickSavePathAsync(string suggestedName, string? sourcePath) =>
         DataContext is MainWindowViewModel viewModel && IsVisible
-            ? PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickSavePathAsync(this, suggestedName))
+            ? PickWorkspacePathAsync(viewModel, () => _workspacePicker.PickSavePathAsync(this, suggestedName,
+                viewModel.CapturePickerStartFolders(sourcePath)))
             : Task.FromResult<string?>(null);
 
     Task<string?> IResultsExportInteraction.PickResultsExportPathAsync(string suggestedName) =>

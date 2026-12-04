@@ -6,9 +6,13 @@ namespace PowerShellAnalyzer.App.Views;
 public interface IWorkspacePathPicker
 {
     Task<string?> PickFolderAsync(Window owner);
+    Task<string?> PickFolderAsync(Window owner, IReadOnlyList<string> startFolders) => PickFolderAsync(owner);
     Task<string?> PickMoveFolderAsync(Window owner, string workspaceRoot) => PickFolderAsync(owner);
     Task<string?> PickFileAsync(Window owner);
+    Task<string?> PickFileAsync(Window owner, IReadOnlyList<string> startFolders) => PickFileAsync(owner);
     Task<string?> PickSavePathAsync(Window owner, string suggestedName);
+    Task<string?> PickSavePathAsync(Window owner, string suggestedName, IReadOnlyList<string> startFolders) =>
+        PickSavePathAsync(owner, suggestedName);
     Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) => Task.FromResult<string?>(null);
     Task<string?> PickInspectorSheetPathAsync(Window owner) => Task.FromResult<string?>(null);
     Task<string?> PickResultsHtmlPathAsync(Window owner) => Task.FromResult<string?>(null);
@@ -186,34 +190,83 @@ internal sealed class WorkspacePathPicker : IWorkspacePathPicker
         return GetLocalPath(items.FirstOrDefault());
     }
 
-    public async Task<string?> PickFolderAsync(Window owner)
+    public Task<string?> PickFolderAsync(Window owner) => PickFolderAsync(owner, startFolders: null);
+
+    public async Task<string?> PickFolderAsync(Window owner, IReadOnlyList<string>? startFolders)
     {
-        var items = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var provider = owner.StorageProvider;
+        using var start = startFolders is null ? null : await ResolveStartFolderAsync(provider, startFolders);
+        if (!owner.IsVisible) return null;
+        var items = await provider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = "Open Folder",
+            SuggestedStartLocation = start,
             AllowMultiple = false
         });
-        return GetLocalPath(items.FirstOrDefault());
+        using var folder = items.FirstOrDefault();
+        return GetLocalPath(folder);
     }
 
-    public async Task<string?> PickFileAsync(Window owner)
+    public Task<string?> PickFileAsync(Window owner) => PickFileAsync(owner, []);
+
+    public async Task<string?> PickFileAsync(Window owner, IReadOnlyList<string> startFolders)
     {
-        var items = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var provider = owner.StorageProvider;
+        using var start = await ResolveStartFolderAsync(provider, startFolders);
+        if (!owner.IsVisible) return null;
+        var items = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open File",
+            SuggestedStartLocation = start,
             AllowMultiple = false
         });
-        return GetLocalPath(items.FirstOrDefault());
+        using var file = items.FirstOrDefault();
+        return GetLocalPath(file);
     }
 
-    public async Task<string?> PickSavePathAsync(Window owner, string suggestedName)
+    public Task<string?> PickSavePathAsync(Window owner, string suggestedName) => PickSavePathAsync(owner, suggestedName, []);
+
+    public async Task<string?> PickSavePathAsync(Window owner, string suggestedName, IReadOnlyList<string> startFolders)
     {
-        var item = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var provider = owner.StorageProvider;
+        using var start = await ResolveStartFolderAsync(provider, startFolders);
+        if (!owner.IsVisible) return null;
+        using var item = await provider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Save Script As",
-            SuggestedFileName = suggestedName
+            SuggestedFileName = suggestedName,
+            SuggestedStartLocation = start
         });
         return GetLocalPath(item);
+    }
+
+    private static async Task<IStorageFolder?> ResolveStartFolderAsync(IStorageProvider provider, IReadOnlyList<string> startFolders)
+    {
+        if (await FindAccessibleFolderAsync(startFolders) is { } explicitFolder) return explicitFolder;
+
+        var fallbackFolders = await Task.Run(() => new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify)
+        });
+        return await FindAccessibleFolderAsync(fallbackFolders.Distinct());
+
+        async Task<IStorageFolder?> FindAccessibleFolderAsync(IEnumerable<string> candidates)
+        {
+            foreach (var path in candidates)
+            {
+                if (!Path.IsPathFullyQualified(path) || !await Task.Run(() => Directory.Exists(path))) continue;
+                try
+                {
+                    if (await provider.TryGetFolderFromPathAsync(path) is { } folder) return folder;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                {
+                    // A missing or inadmissible hint must not prevent opening the picker.
+                }
+            }
+            return null;
+        }
     }
 
     public Task<string?> PickResultsExportPathAsync(Window owner, string suggestedName) =>

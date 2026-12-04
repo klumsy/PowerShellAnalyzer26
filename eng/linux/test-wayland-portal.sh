@@ -123,9 +123,9 @@ run_fixture() {
     }
 
     local workspace="$HOME/Workspace [north]" target source
-    target="$workspace/Field notes/Relay [7].ps1"
+    target="$workspace/Relay [7].ps1"
     source=$'# Relay survey\n$Station = "North pier"\n$Reading = 42'
-    mkdir -p -- "${target%/*}"
+    mkdir -p -- "$workspace/Field notes"
     printf '%s' "$source" > "$report/expected.ps1"
     recent_folder() {
         grep -Fq -- "\"path\":\"$workspace\",\"isFolder\":true" "$PSA_PROFILE_ROOT/recent-workspace.json" 2>/dev/null
@@ -137,6 +137,7 @@ run_fixture() {
     printf 'Open Folder via the desktop portal\n'
     key ctrl+shift+o
     wait_for 'folder chooser request and focus transfer' picker_ready 'member=OpenFile' 1
+    wait_for 'folder chooser received a start location' match_count 'string "current_folder"' 1
     sleep .4
     key alt+Home
     sleep .6
@@ -153,6 +154,7 @@ run_fixture() {
     printf '%s' "$source" | xclip -selection clipboard -in
     key ctrl+v ctrl+shift+s
     wait_for 'Save As chooser request' picker_ready 'member=SaveFile' 1
+    wait_for 'Save As received a start location' match_count 'string "current_folder"' 2
     sleep .6
     key Escape
     wait_for 'dismissed chooser response' response_sequence '^0,[12]$'
@@ -162,10 +164,12 @@ run_fixture() {
     test ! -e "$target"
     key ctrl+shift+s
     wait_for 'second Save As chooser request' picker_ready 'member=SaveFile' 2
+    wait_for 'second Save As received a start location' match_count 'string "current_folder"' 3
     sleep .6
     shot portal-save-as
     key ctrl+a
-    type_path "$target"
+    # A bare name demonstrates that the workspace suggestion was honored, not just sent.
+    type_path "${target##*/}"
     wait_for 'portal accepted save' response_sequence '^0,[12],0$'
     wait_for 'Save As wrote exact UTF-8 bytes' saved
     wait_for 'focus returned after Save As' focused
@@ -174,6 +178,7 @@ run_fixture() {
     printf 'Reopen the file via the desktop portal\n'
     key ctrl+o
     wait_for 'Open File chooser request' picker_ready 'member=OpenFile' 2
+    wait_for 'Open File received a start location' match_count 'string "current_folder"' 4
     sleep .6
     shot portal-open-file
     key ctrl+l

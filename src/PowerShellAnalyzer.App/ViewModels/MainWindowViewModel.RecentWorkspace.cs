@@ -20,6 +20,21 @@ public sealed partial class MainWindowViewModel
     public bool HasRecentWorkspacePaths => _recentPaths.Length > 0;
     internal IReadOnlyList<RecentWorkspacePath> RecentWorkspacePaths => _recentPaths;
 
+    internal IReadOnlyList<string> CapturePickerStartFolders(string? sourcePath, bool workspaceFirst = false)
+    {
+        var workspace = RecentWorkspacePath.Normalize(WorkspaceFolderPath);
+        var document = ParentFolder(sourcePath);
+        string?[] preferred = workspaceFirst ? [workspace, document] : [document, workspace];
+        return preferred.Concat(_recentPaths.Select(item => item.IsFolder ? item.Path : ParentFolder(item.Path)))
+            .OfType<string>()
+            .Distinct(RecentWorkspacePath.PathComparer)
+            .Take(6)
+            .ToArray();
+
+        static string? ParentFolder(string? path) =>
+            RecentWorkspacePath.Normalize(path) is { } file ? Path.GetDirectoryName(file) : null;
+    }
+
     private async Task RestoreRecentWorkspaceAsync()
     {
         IReadOnlyList<RecentWorkspacePath> stored;

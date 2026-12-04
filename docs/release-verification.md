@@ -124,7 +124,7 @@ For a separate picker test, use an unprivileged Linux account and install Weston
 bash eng/linux/test-wayland-portal.sh /path/to/extracted/launch-psa.sh TestResults/linux-wayland-portal
 ```
 
-The replay creates a private Weston compositor with XWayland, a private D-Bus session, and a disposable clipboard and app profile. It checks four portal requests against the app's XWayland window, including Save As dismissal, and verifies exact UTF-8 bytes and the reopened buffer. The new report directory contains the portal log and screenshots. This verifies the XWayland workbench and GTK portal, not Avalonia's opt-in native Wayland backend, other portal implementations, or physical keyboard input.
+The replay creates a private Weston compositor with XWayland, a private D-Bus session, and a disposable clipboard and app profile. It checks four portal requests against the app's XWayland window, including Save As dismissal and suggested start locations. Entering only a filename in Save As must write the exact UTF-8 bytes in the selected workspace, not the package directory. The replay then verifies the reopened buffer. The new report directory contains the portal log and screenshots. This verifies the XWayland workbench and GTK portal, not Avalonia's opt-in native Wayland backend, other portal implementations, or physical keyboard input.
 
 ## Check Linux HTML Rendering
 

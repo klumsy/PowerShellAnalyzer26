@@ -15,7 +15,7 @@ internal interface IDocumentFileInteraction
     Task<UnsavedDocumentChoice> ConfirmCloseAsync(string title, string? path);
     Task<UnsavedDocumentChoice> ConfirmWindowCloseAsync(string title, string? path, bool canKeepDraft);
     Task<bool> ConfirmRevertAsync(string title, string path);
-    Task<string?> PickSavePathAsync(string suggestedName);
+    Task<string?> PickSavePathAsync(string suggestedName, string? sourcePath);
 }
 
 public sealed partial class MainWindowViewModel
@@ -80,7 +80,7 @@ public sealed partial class MainWindowViewModel
         {
             var snapshot = pending[document];
             var createNew = string.IsNullOrWhiteSpace(snapshot.Path);
-            var destination = createNew ? await interaction!.PickSavePathAsync(document.Title) : snapshot.Path;
+            var destination = createNew ? await interaction!.PickSavePathAsync(document.Title, snapshot.Path) : snapshot.Path;
             if (_isDisposing || !ReferenceEquals(interaction, DocumentFileInteraction) ||
                 string.IsNullOrWhiteSpace(destination) || !AllDirtyDocumentsReviewed() ||
                 !CanDiscardSnapshot(document, snapshot.Text, snapshot.Path, "close"))
@@ -361,7 +361,7 @@ public sealed partial class MainWindowViewModel
         var path = document.SourcePath;
         if (saveAs || string.IsNullOrWhiteSpace(path))
         {
-            path = DocumentFileInteraction is { } interaction ? await interaction.PickSavePathAsync(document.Title) : null;
+            path = DocumentFileInteraction is { } interaction ? await interaction.PickSavePathAsync(document.Title, path) : null;
         }
 
         return !string.IsNullOrWhiteSpace(path) && await SaveDocumentToPathAsync(document, path, cancellationToken);

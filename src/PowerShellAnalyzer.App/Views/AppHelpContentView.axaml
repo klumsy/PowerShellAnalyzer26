@@ -10,7 +10,7 @@
             CornerRadius="8">
       <StackPanel Spacing="8">
         <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
-        <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+Shift+O open folder, Ctrl+W close file, Ctrl+S save, File menu Save All/Revert/Open Containing Folder manage the shared document workspace." TextWrapping="Wrap" FontSize="11"/>
+        <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+Shift+O open folder, Ctrl+W close file, Ctrl+S save. Open File and Save As suggest the document folder when available, or the workspace for a new draft. Open Folder suggests the current workspace first. The system picker may choose a different starting folder." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Command Palette: Ctrl/Cmd+Shift+P or View &gt; Command Palette searches workbench actions by name, category, or abbreviation. Use Up/Down to select, Enter to run, and Esc to return to your previous focus. Unavailable commands are marked. Use Quick Open (Ctrl/Cmd+T) to find files instead." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Editor Appearance: Use the View menu or Command Palette to preview and save font size, wrapping, line numbers, and PowerShell syntax colors. Changes apply to all document editor panes, not Console or output." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Console Display: Use the View menu or Command Palette to set the current runspace's font size and choose host, fit-to-pane, or fixed output width. Width applies on the next ordinary run." TextWrapping="Wrap" FontSize="11"/>

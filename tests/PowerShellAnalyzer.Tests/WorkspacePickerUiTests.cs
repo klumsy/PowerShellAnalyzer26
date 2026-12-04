@@ -85,6 +85,7 @@ public sealed class WorkspacePickerUiTests
         await KeyAsync(window, Key.S, PhysicalKey.S, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => picker.Calls.Count == 2);
         Assert.Equal($"save:{original.Title}", picker.Calls[1]);
+        Assert.Equal(fixture.Filled.FullName, Assert.Single(picker.StartFolders[1]));
 
         vm.NewDocumentCommand.Execute(null);
         var other = vm.SelectedDocument!;
@@ -103,6 +104,47 @@ public sealed class WorkspacePickerUiTests
         await UiTestHost.WaitForAsync(() => !original.IsDirty);
         Assert.Equal("'updated'", await File.ReadAllTextAsync(savedPath, token));
         Assert.Equal(2, picker.Calls.Count);
+    }
+
+    [AvaloniaFact]
+    public async Task FileAndFolderPickersSuggestTheRightDirectoryWithoutChangingTheWorkspaceOnCancel()
+    {
+        using var fixture = new FolderFixture();
+        var picker = new RecordingPicker();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker);
+        var vm = shell.ViewModel;
+        await vm.OpenDocumentFromPathAsync(fixture.ScriptPath);
+        var document = vm.SelectedDocument!;
+        await vm.OpenFolderAsync(fixture.Empty.FullName);
+        vm.SelectedDocument = document;
+
+        await CheckAsync(Key.S, PhysicalKey.S, RawInputModifiers.Control | RawInputModifiers.Shift,
+            [fixture.Filled.FullName, fixture.Empty.FullName]);
+        await CheckAsync(Key.O, PhysicalKey.O, RawInputModifiers.Control,
+            [fixture.Filled.FullName, fixture.Empty.FullName]);
+        await CheckAsync(Key.O, PhysicalKey.O, RawInputModifiers.Control | RawInputModifiers.Shift,
+            [fixture.Empty.FullName, fixture.Filled.FullName]);
+        Assert.Same(document, vm.SelectedDocument);
+        Assert.Equal(fixture.ScriptPath, document.SourcePath);
+
+        vm.NewDocumentCommand.Execute(null);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "'untitled draft'";
+        await CheckAsync(Key.S, PhysicalKey.S, RawInputModifiers.Control,
+            [fixture.Empty.FullName, fixture.Filled.FullName]);
+        Assert.Null(draft.SourcePath);
+        Assert.True(draft.IsDirty);
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.Equal(fixture.Empty.FullName, vm.WorkspaceFolderPath);
+
+        async Task CheckAsync(Key key, PhysicalKey physical, RawInputModifiers modifiers, string[] folders)
+        {
+            var previous = picker.Calls.Count;
+            await KeyAsync(shell.Window, key, physical, modifiers);
+            await UiTestHost.WaitForAsync(() => picker.Calls.Count == previous + 1);
+            Assert.Equal(folders, picker.StartFolders[previous]);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
     }
 
     [AvaloniaFact]
@@ -152,6 +194,7 @@ public sealed class WorkspacePickerUiTests
     private sealed class RecordingPicker : IWorkspacePathPicker
     {
         public List<string> Calls { get; } = [];
+        public List<IReadOnlyList<string>> StartFolders { get; } = [];
         public Queue<Func<Task<string?>>> FolderReplies { get; } = new();
         public Queue<Func<Task<string?>>> FileReplies { get; } = new();
         public Queue<Func<Task<string?>>> SaveReplies { get; } = new();
@@ -159,12 +202,17 @@ public sealed class WorkspacePickerUiTests
         public void EnqueueFolder(string path) => FolderReplies.Enqueue(() => Task.FromResult<string?>(path));
 
         public Task<string?> PickFolderAsync(Window owner) => Record("folder", FolderReplies);
+        public Task<string?> PickFolderAsync(Window owner, IReadOnlyList<string> startFolders) => Record("folder", FolderReplies, startFolders);
         public Task<string?> PickFileAsync(Window owner) => Record("file", FileReplies);
+        public Task<string?> PickFileAsync(Window owner, IReadOnlyList<string> startFolders) => Record("file", FileReplies, startFolders);
         public Task<string?> PickSavePathAsync(Window owner, string suggestedName) => Record($"save:{suggestedName}", SaveReplies);
+        public Task<string?> PickSavePathAsync(Window owner, string suggestedName, IReadOnlyList<string> startFolders) =>
+            Record($"save:{suggestedName}", SaveReplies, startFolders);
 
-        private Task<string?> Record(string name, Queue<Func<Task<string?>>> replies)
+        private Task<string?> Record(string name, Queue<Func<Task<string?>>> replies, IReadOnlyList<string>? startFolders = null)
         {
             Calls.Add(name);
+            StartFolders.Add(startFolders ?? []);
             return replies.TryDequeue(out var reply) ? reply() : Task.FromResult<string?>(null);
         }
     }
