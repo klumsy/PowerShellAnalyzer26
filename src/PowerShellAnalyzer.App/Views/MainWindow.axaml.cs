@@ -997,14 +997,15 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private async Task OpenContextHelpAsync(MainWindowViewModel viewModel)
     {
-        var source = DocumentArea.ActiveEditorHasFocus()
+        var fromEditor = DocumentArea.ActiveEditorHasFocus();
+        var source = fromEditor
             ? DocumentArea.GetActiveEditorHelpSource()
             : RunspaceWorkspace.CommandEntryHasFocus
                 ? RunspaceWorkspace.GetCommandEntryHelpSource()
                 : null;
         if (source is not null)
         {
-            await viewModel.LoadHelpAtCaretAsync(source);
+            await viewModel.LoadHelpAtCaretAsync(source, fromEditor);
         }
         else if (RunspaceWorkspace.GetFocusedProviderHelpQuery() is { } providerQuery)
         {

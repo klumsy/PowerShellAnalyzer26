@@ -268,7 +268,7 @@ internal static class StaticCommandSignatures
         return true;
     }
 
-    private static string FormatSyntax(string name, CommandSignatureParameter[] parameters)
+    internal static string FormatSyntax(string name, CommandSignatureParameter[] parameters)
     {
         var groupCommon = Cmdlet.CommonParameters.All(common =>
             parameters.Any(parameter => NameComparer.Equals(common, parameter.Name)));

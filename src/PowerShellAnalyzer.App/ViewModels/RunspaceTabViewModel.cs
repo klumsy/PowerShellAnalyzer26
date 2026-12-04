@@ -870,6 +870,11 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 parts.Add(HelpContent.ModuleName!);
             }
 
+            if (HelpContent.SourceHelpFile is { } source)
+            {
+                parts.Add(source);
+            }
+
             return string.Join(" • ", parts);
         }
     }

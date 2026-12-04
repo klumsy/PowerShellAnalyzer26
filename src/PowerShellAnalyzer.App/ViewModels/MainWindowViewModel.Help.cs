@@ -91,11 +91,35 @@ public sealed partial class MainWindowViewModel
         string.IsNullOrWhiteSpace(query) ? Task.CompletedTask
             : LoadHelpRequestAsync(_ => Task.FromResult<ContextHelpTarget?>(new(query.Trim())), activateHelpTab);
 
-    internal Task LoadHelpAtCaretAsync(ContextHelpSource source) =>
-        LoadHelpRequestAsync(token => Task.Run(source.ResolveTarget, token), activateHelpTab: true);
+    internal Task LoadHelpAtCaretAsync(ContextHelpSource source, bool fromEditor = false)
+    {
+        if (!fromEditor || SelectedDocument is not { } document || document.Text != source.Text || SelectedRunspace is not { } runspace)
+            return LoadHelpRequestAsync(token => Task.Run(source.ResolveTarget, token), activateHelpTab: true);
+
+        var revision = document.TextRevision;
+        var executionRevision = runspace.ExecutionRevision;
+        var sourcePath = document.SourcePath;
+        var label = document.Title;
+        var root = WorkspaceFolderPath;
+        var workspaceRevision = DefinitionWorkspaceRevision;
+        var workspace = Path.IsPathFullyQualified(root) && sourcePath is not null && Path.IsPathFullyQualified(sourcePath);
+        var snapshots = workspace ? Documents.Where(entry => !ReferenceEquals(entry, document) && entry.SourcePath is not null)
+            .Select(entry => (Document: entry, Snapshot: new WorkspaceScriptSnapshot(entry.SourcePath!, entry.Text, entry.TextRevision))).ToArray() : [];
+        return LoadHelpRequestAsync(token => Task.Run(source.ResolveTarget, token), activateHelpTab: true,
+            readSource: (target, token) => target.CommandOffset is not { } offset ? Task.FromResult<HelpContent?>(null) :
+                runspace.Session.GetSourceHelpAsync(new(source.Text, label, target.Query, offset, workspace
+                    ? new(root, new(sourcePath!, source.Text, revision), offset, snapshots.Select(item => item.Snapshot).ToArray())
+                    : null), token),
+            sourceIsCurrent: () => ReferenceEquals(SelectedDocument, document) && document.TextRevision == revision &&
+                document.SourcePath == sourcePath && runspace.ExecutionRevision == executionRevision && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
+                (!workspace || (DefinitionWorkspaceRevision == workspaceRevision && WorkspaceFolderPath == root &&
+                    snapshots.All(entry => Documents.Contains(entry.Document) && entry.Document.TextRevision == entry.Snapshot.Revision &&
+                        entry.Document.SourcePath == entry.Snapshot.SourcePath))));
+    }
 
     private async Task LoadHelpRequestAsync(
-        Func<CancellationToken, Task<ContextHelpTarget?>> resolveTarget, bool activateHelpTab)
+        Func<CancellationToken, Task<ContextHelpTarget?>> resolveTarget, bool activateHelpTab,
+        Func<ContextHelpTarget, CancellationToken, Task<HelpContent?>>? readSource = null, Func<bool>? sourceIsCurrent = null)
     {
         if (SelectedRunspace is not { } runspace || _isDisposing)
         {
@@ -137,6 +161,8 @@ public sealed partial class MainWindowViewModel
                     return false;
                 }
 
+                if (sourceIsCurrent?.Invoke() == false) return false;
+
                 runspace.HelpBrowser.IsOpen = false;
                 runspace.HelpBrowser.Request?.Cancel();
                 runspace.HelpQuery = query;
@@ -153,6 +179,19 @@ public sealed partial class MainWindowViewModel
 
             if (!shouldLoad || query is null)
             {
+                return;
+            }
+
+            if (target is not null && readSource is not null &&
+                await readSource(target, request.Token).ConfigureAwait(false) is { } source)
+            {
+                await ApplyResultAsync(source, DescribeLoadedHelp(source), visit: true);
+                return;
+            }
+
+            if (sourceIsCurrent is not null && !await _uiDispatcher.InvokeAsync(sourceIsCurrent))
+            {
+                await ApplyResultAsync(null, "The source changed. Press F1 again.");
                 return;
             }
 
@@ -193,6 +232,12 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
+            if (sourceIsCurrent?.Invoke() == false)
+            {
+                SetHelpStatus(runspace, "The source changed. Press F1 again.");
+                return;
+            }
+
             if (help is not null)
             {
                 if (visit) runspace.HelpBrowser.Visit(help, target?.ParameterName);
@@ -203,7 +248,9 @@ public sealed partial class MainWindowViewModel
         }).GetTask();
     }
 
-    private static string DescribeLoadedHelp(HelpContent help) => help.HasOnlineEnrichment
+    private static string DescribeLoadedHelp(HelpContent help) => help.SourceHelpFile is { } file
+        ? $"Loaded source help from {file}."
+        : help.HasOnlineEnrichment
         ? $"Loaded online reference content for {help.CommandName}."
         : help.IsPartialLocalHelp
             ? $"Local help is incomplete for {help.CommandName}. Open Web Help for the full reference."

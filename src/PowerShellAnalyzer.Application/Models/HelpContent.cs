@@ -23,7 +23,11 @@ public sealed record HelpContent(
 {
     public bool HasOnlineHelp => !string.IsNullOrWhiteSpace(OnlineHelpUri);
     public IReadOnlyList<ConceptHelpSection> ConceptSections { get; init; } = [];
+    public string? SourceHelpFile { get; init; }
 }
+
+public sealed record SourceHelpRequest(string Text, string SourceName, string Query, int CommandOffset,
+    DotSourcedDefinitionRequest? Workspace = null);
 
 public sealed record ConceptHelpSection(string Heading, IReadOnlyList<ConceptHelpBlock> Blocks);
 

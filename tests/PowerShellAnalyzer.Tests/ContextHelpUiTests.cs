@@ -1,9 +1,12 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -14,6 +17,53 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ContextHelpUiTests
 {
+    [AvaloniaFact]
+    public async Task F1ShowsAnUnsavedFunctionsHelpAndOpensOnlyExampleCodeAsADraft()
+    {
+        var enrichment = new CountingEnrichment();
+        await using var shell = await LaunchAsync(enrichment);
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1260;
+        window.Height = 860;
+        vm.AutoParse = false;
+        var runspace = vm.SelectedRunspace!;
+        var original = vm.SelectedDocument!;
+        var title = original.Title;
+        var path = Path.Combine(shell.ContentRoot, "scripts", "63-Draft-Function-Help-Demo.ps1");
+        var token = TestContext.Current.CancellationToken;
+        original.Text = await File.ReadAllTextAsync(path, token);
+        var originalText = original.Text;
+        original.CaretOffset = original.Text.LastIndexOf("-Area", StringComparison.Ordinal) + 2;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        Assert.True(editor.FocusEditor());
+        PressF1(window);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var articles = workspace.FindControl<StackPanel>("HelpArticleBody")!;
+        var scroll = workspace.FindControl<ScrollViewer>("HelpArticleScrollViewer")!;
+        var parameters = workspace.FindControl<ItemsControl>("HelpParameterItems")!;
+        await UiTestHost.WaitForAsync(() => runspace.HelpContent?.SourceHelpFile == title && scroll.Offset.Y > 0 &&
+            parameters.GetRealizedContainers().Any(card => card.DataContext is HelpParameter { Name: "Region" } &&
+                card.TranslatePoint(default, articles) is { } location &&
+                Math.Abs(scroll.Offset.Y - Math.Clamp(location.Y - 4, 0, scroll.Extent.Height - scroll.Viewport.Height)) <= 1));
+        Assert.Equal(0, enrichment.Count);
+        Assert.Equal(RunspaceWorkspaceTab.Help, runspace.SelectedWorkspaceTab);
+        Assert.Contains(title, runspace.HelpHeaderDetailText);
+        var first = runspace.HelpContent!.Examples[0];
+        Assert.Equal("Get-RelaySummary -Region West", first.Code);
+        var examples = workspace.FindControl<StackPanel>("HelpExamplesSection")!;
+        await UiTestHost.WaitForAsync(() => examples.IsEffectivelyVisible && examples.Bounds.Height > 0);
+        examples.BringIntoView();
+        await UiTestHost.WaitForAsync(() => examples.GetVisualDescendants().OfType<SelectableTextBlock>().Any(text => text.Text == first.Code));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "draft-function-help.png", shell.ContentRoot)));
+        var open = Assert.Single(examples.GetVisualDescendants().OfType<Button>(), button =>
+            ReferenceEquals(button.DataContext, first) && AutomationProperties.GetName(button) == "Open PowerShell example as a draft");
+        open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UiTestHost.WaitForAsync(() => vm.SelectedDocument is { } draft && !ReferenceEquals(draft, original) && draft.Text == first.Code);
+        Assert.Null(vm.SelectedDocument!.SourcePath);
+        Assert.Equal(originalText, original.Text);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
     [AvaloniaFact]
     public async Task EditorAndCommandEntryResolveArgumentsAgainstTheirOwningCommand()
     {
@@ -200,6 +250,17 @@ public sealed class ContextHelpUiTests
     {
         public Task<HelpContent> EnrichAsync(HelpContent localHelp, CancellationToken cancellationToken = default) =>
             Task.FromResult(localHelp);
+    }
+
+    private sealed class CountingEnrichment : IOnlineHelpEnrichmentService
+    {
+        public int Count { get; private set; }
+
+        public Task<HelpContent> EnrichAsync(HelpContent localHelp, CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return Task.FromResult(localHelp);
+        }
     }
 
     private sealed class DelayedEnrichment : IOnlineHelpEnrichmentService
