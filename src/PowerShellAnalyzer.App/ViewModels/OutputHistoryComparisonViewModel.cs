@@ -6,6 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposable
 {
     private static readonly MatchChoice Position = new("Output position", null);
+    private static readonly RowChoice AnyState = new("Any state", null);
     private RunChoice? _baseline;
     private RunChoice? _current;
     private MatchChoice _match = Position;
@@ -14,6 +15,8 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
     private bool _applying;
     private bool _disposed;
     private bool _showSame;
+    private RowChoice _rowFilter = AnyState;
+    private bool _hasComparison;
     private IReadOnlyList<CapturedOutputComparison.ComparedOutputRow> _result = [];
     private IReadOnlyList<CapturedOutputComparison.ComparedOutputRow> _rows = [];
     private CapturedOutputComparison.ComparedOutputRow? _selectedRow;
@@ -52,13 +55,20 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
     private string ChooseMessage => _savedSnapshots ? "Choose two different snapshots." : "Choose two different runs.";
     public IReadOnlyList<RunChoice> Runs { get; }
     public IReadOnlyList<MatchChoice> MatchChoices => _choices;
+    public IReadOnlyList<RowChoice> RowChoices { get; } =
+    [AnyState, new("Changed", CapturedOutputComparison.Status.Changed), new("Added", CapturedOutputComparison.Status.Added),
+        new("Removed", CapturedOutputComparison.Status.Removed), new("Unavailable", CapturedOutputComparison.Status.Unavailable)];
     public IReadOnlyList<CapturedOutputComparison.ComparedOutputRow> Rows => _rows;
     public string Summary => _summary;
     public string Coverage => _coverage;
     public string EmptyMessage => _pending is not null ? "Comparing captured output..." :
+        _result.Count > 0 && RowFilter.Difference is not null ? "No captured rows in this state." :
         _result.Count > 0 ? "No rows differ in the captured fields. Turn on Show Same to inspect them." :
-        _savedSnapshots ? "No captured rows to display." : ChooseMessage;
+        _hasComparison || _savedSnapshots ? "No captured rows to display." : ChooseMessage;
     public bool HasNoRows => Rows.Count == 0;
+    public bool CanSearch => _hasComparison && _pending is null;
+    internal bool IncludeSameFields => !_savedSnapshots || ShowSame;
+    public string RowFilterSummary => RowFilter.Difference is null ? "" : $"{Rows.Count:N0} of {_result.Count:N0} rows";
     public bool CanChooseMatch => _pending is null && MatchChoices.Count > 1;
     public bool CanSwap => _baseline is not null && _current is not null && !ReferenceEquals(_baseline, _current);
 
@@ -86,6 +96,12 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         set { if (SetProperty(ref _showSame, value)) Filter(); }
     }
 
+    public RowChoice RowFilter
+    {
+        get => _rowFilter;
+        set { if (value is not null && RowChoices.Contains(value) && SetProperty(ref _rowFilter, value)) Filter(); }
+    }
+
     public CapturedOutputComparison.ComparedOutputRow? SelectedRow
     {
         get => _selectedRow;
@@ -101,7 +117,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
 
     public string RowDetails => SelectedRow is { } row ? $"{row.Identity}  /  {row.Detail}" : "Select a row to inspect its captured fields.";
     public IReadOnlyList<CapturedOutputComparison.ComparedOutputField> SelectedFields =>
-        SelectedRow is not { } row ? [] : _savedSnapshots && !ShowSame
+        SelectedRow is not { } row ? [] : !IncludeSameFields
             ? row.Fields.Where(entry => entry.Difference != CapturedOutputComparison.Status.SameCaptured).ToArray()
             : row.Fields;
 
@@ -127,6 +143,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
         _summary = ChooseMessage;
         _coverage = "";
         _result = [];
+        _hasComparison = false;
         OnPropertyChanged(nameof(CanSwap));
         if (Baseline is not { } baseline || Current is not { } current || ReferenceEquals(baseline, current))
         {
@@ -174,6 +191,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
             if (_disposed || !ReferenceEquals(_pending, request)) return;
             SetChoices(result.choices, result.match);
             _result = result.rows;
+            _hasComparison = true;
             _summary = $"{Count(CapturedOutputComparison.Status.Added)} added  /  {Count(CapturedOutputComparison.Status.Removed)} removed" +
                 $"  /  {Count(CapturedOutputComparison.Status.Changed)} changed  /  {Count(CapturedOutputComparison.Status.Unavailable)} unavailable";
             _coverage = result.coverage;
@@ -211,8 +229,9 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
 
     private void Filter()
     {
-        _rows = ShowSame ? _result : _result.Where(row => row.Difference != CapturedOutputComparison.Status.SameCaptured).ToArray();
-        _selectedRow = _selectedRow is { } selected && Rows.Contains(selected) ? selected : Rows.FirstOrDefault();
+        _rows = RowFilter.Difference is { } state ? _result.Where(row => row.Difference == state).ToArray() :
+            ShowSame ? _result : _result.Where(row => row.Difference != CapturedOutputComparison.Status.SameCaptured).ToArray();
+        _selectedRow = _selectedRow is { } selected && Rows.Any(row => ReferenceEquals(row, selected)) ? selected : Rows.FirstOrDefault();
         _applying = true;
         try
         {
@@ -225,11 +244,15 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
             OnPropertyChanged(nameof(EmptyMessage));
             OnPropertyChanged(nameof(HasNoRows));
             OnPropertyChanged(nameof(CanChooseMatch));
+            OnPropertyChanged(nameof(CanSearch));
+            OnPropertyChanged(nameof(RowFilterSummary));
         }
         finally { _applying = false; }
     }
 
     private static CapturedOutputComparison.Side Side(RecordedPipelineOutput run) => new(run.Capture, !run.WasStopped && run.ErrorCount == 0);
+
+    public sealed record RowChoice(string Label, CapturedOutputComparison.Status? Difference);
 
     public void Dispose()
     {

@@ -48,7 +48,7 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
   </Window.Styles>
-  <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,1*,5,1.08*,Auto" RowSpacing="7" KeyboardNavigation.TabNavigation="Cycle">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,1*,5,1.08*,Auto" RowSpacing="5" KeyboardNavigation.TabNavigation="Cycle">
     <Grid ColumnDefinitions="*,Auto,*,Auto" ColumnSpacing="8">
       <StackPanel Spacing="2">
         <TextBlock Text="Baseline" Classes="compare-caption"/>
@@ -86,19 +86,61 @@
         </ComboBox>
       </StackPanel>
     </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" Background="#172331" Margin="0,1">
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" Background="#172331" Margin="0,1">
       <TextBlock Text="{Binding Summary}" x:Name="CompareSummary" Margin="8,4" FontSize="12" FontWeight="SemiBold"
-                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
-      <CheckBox Grid.Column="1" x:Name="CompareShowSame" Margin="0,0,6,0" MinHeight="22" Content="Show Same"
+                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
+                 ToolTip.Tip="{Binding Summary}"/>
+      <ComboBox Grid.Column="1" x:Name="CompareStateFilter" Classes="workbench-input" MinHeight="24" Width="110"
+                ItemsSource="{Binding RowChoices}" SelectedItem="{Binding RowFilter, Mode=TwoWay}"
+                AutomationProperties.Name="Filter comparison rows by state" ToolTip.Tip="Filter rows by observed state">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:OutputHistoryComparisonViewModel+RowChoice">
+            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <CheckBox Grid.Column="2" x:Name="CompareShowSame" MinHeight="22" Content="Show Same"
                 IsChecked="{Binding ShowSame, Mode=TwoWay}" ToolTip.Tip="Show rows with no differences in captured fields"/>
+      <Button Grid.Column="3" x:Name="CompareOpenFind" Classes="workbench compact" Width="26" Padding="4" Margin="0,0,3,0"
+              AutomationProperties.Name="Find in comparison" ToolTip.Tip="Find in comparison (Ctrl/Cmd+F)"
+              IsEnabled="{Binding CanSearch}" Click="OnOpenCompareFindClick">
+        <PathIcon Width="12" Height="12" Data="M6,1 A5,5 0 1 0 9.4,9.65 L14,14 15,13 10.4,8.65 A5,5 0 0 0 6,1 Z M6,2.5 A3.5,3.5 0 1 1 6,9.5 3.5,3.5 0 0 1 6,2.5 Z"/>
+      </Button>
     </Grid>
-    <TextBlock Grid.Row="2" Text="{Binding Coverage}" Classes="compare-caption" TextWrapping="Wrap"
-               AutomationProperties.LiveSetting="Polite"/>
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBlock Text="{Binding Coverage}" Classes="compare-caption" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock Grid.Column="1" Text="{Binding RowFilterSummary}" Classes="compare-caption" VerticalAlignment="Top"/>
+      </Grid>
+      <Border Grid.Row="1" x:Name="CompareFindBar" IsVisible="False" Margin="0,5,0,0" Padding="4,3"
+              Background="#172331" CornerRadius="4">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+          <TextBox x:Name="CompareFindInput" Classes="workbench-input" MinHeight="24" Padding="6,2" MaxLength="256"
+                   PlaceholderText="Find a row, field path, or captured value" AutomationProperties.Name="Find in captured comparison"/>
+          <TextBlock Grid.Column="1" x:Name="CompareFindStatus" Classes="compare-caption" MinWidth="68" Margin="5,0"
+                     VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+          <Button Grid.Column="2" x:Name="CompareFindPrevious" Classes="workbench compact" Width="26" Padding="3"
+                  IsEnabled="False" AutomationProperties.Name="Previous comparison match" ToolTip.Tip="Previous match (Shift+Enter or Shift+F3)"
+                  Click="OnCompareFindPreviousClick">
+            <PathIcon Width="10" Height="8" Data="M0,7 L5,1 10,7 8,7 5,3.4 2,7 Z"/>
+          </Button>
+          <Button Grid.Column="3" x:Name="CompareFindNext" Classes="workbench compact" Width="26" Padding="3"
+                  IsEnabled="False" AutomationProperties.Name="Next comparison match" ToolTip.Tip="Next match (Enter or F3)"
+                  Click="OnCompareFindNextClick">
+            <PathIcon Width="10" Height="8" Data="M0,1 L2,1 5,4.6 8,1 10,1 5,7 Z"/>
+          </Button>
+          <Button Grid.Column="4" Classes="workbench compact" Width="26" Padding="3" AutomationProperties.Name="Close comparison Find"
+                  ToolTip.Tip="Close Find (Esc)" Click="OnCompareFindCloseClick">
+            <PathIcon Width="9" Height="9" Data="M1,0 L4.5,3.5 L8,0 L9,1 L5.5,4.5 L9,8 L8,9 L4.5,5.5 L1,9 L0,8 L3.5,4.5 L0,1 Z"/>
+          </Button>
+        </Grid>
+      </Border>
+    </Grid>
     <Border Grid.Row="3" Classes="compare-grid">
       <Panel>
         <DataGrid x:Name="CompareRows" Classes="compare-table" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                   IsReadOnly="True" AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
-                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="26"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="24"
                   AutomationProperties.Name="Compared pipeline rows">
           <DataGrid.Columns>
             <DataGridTemplateColumn x:DataType="cmp:CapturedOutputComparison+ComparedOutputRow" Header="State" Width="108">
@@ -133,7 +175,7 @@
         </Grid>
         <DataGrid Grid.Row="1" x:Name="CompareFields" Classes="compare-table" ItemsSource="{Binding SelectedFields}" IsReadOnly="True"
                   AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
-                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="35"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="32"
                   SelectionChanged="OnCompareFieldSelectionChanged" DoubleTapped="OnCompareFieldDoubleTapped"
                   AutomationProperties.Name="Captured fields for selected row">
           <DataGrid.Columns>

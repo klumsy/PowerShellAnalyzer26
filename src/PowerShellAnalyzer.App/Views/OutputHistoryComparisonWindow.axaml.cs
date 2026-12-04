@@ -15,6 +15,7 @@ public partial class OutputHistoryComparisonWindow : Window
     public OutputHistoryComparisonWindow()
     {
         InitializeComponent();
+        ConfigureComparisonFind();
         Opened += (_, _) =>
         {
             CompareCurrentPicker.Focus();
@@ -22,6 +23,8 @@ public partial class OutputHistoryComparisonWindow : Window
         };
         AddHandler(KeyDownEvent, async (_, args) =>
         {
+            if (CompareBaselinePicker.IsDropDownOpen || CompareCurrentPicker.IsDropDownOpen ||
+                CompareMatchPicker.IsDropDownOpen || CompareStateFilter.IsDropDownOpen || HandleComparisonFindKey(args)) return;
             if (args is { Key: Key.Enter, KeyModifiers: KeyModifiers.None } && CompareFields.IsKeyboardFocusWithin &&
                 CompareFields.SelectedItem is CapturedOutputComparison.ComparedOutputField field)
             {
@@ -29,8 +32,14 @@ public partial class OutputHistoryComparisonWindow : Window
                 await ShowFieldAsync(field, CompareFields);
                 return;
             }
-            if (args is not { Key: Key.Escape, KeyModifiers: KeyModifiers.None } ||
-                CompareBaselinePicker.IsDropDownOpen || CompareCurrentPicker.IsDropDownOpen || CompareMatchPicker.IsDropDownOpen)
+            if (args is { Key: Key.Enter, KeyModifiers: KeyModifiers.None } && CompareRows.IsKeyboardFocusWithin &&
+                DataContext is OutputHistoryComparisonViewModel { SelectedFields.Count: > 0 })
+            {
+                if (CompareFields.SelectedIndex < 0) CompareFields.SelectedIndex = 0;
+                args.Handled = CompareFields.Focus(NavigationMethod.Directional);
+                return;
+            }
+            if (args is not { Key: Key.Escape, KeyModifiers: KeyModifiers.None })
                 return;
             args.Handled = true;
             Close();
