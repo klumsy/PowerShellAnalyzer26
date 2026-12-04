@@ -131,8 +131,16 @@
     </Style>
   </UserControl.Styles>
 
+  <Panel x:DataType="vm:MainWindowViewModel">
+  <Border x:Name="InspectorNoRunspaceState" Padding="8,7" VerticalAlignment="Top"
+          IsVisible="{Binding SelectedRunspace, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}">
+    <StackPanel Spacing="3">
+      <TextBlock Text="No active runspace" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock Text="Captured objects will appear here." FontSize="11" Foreground="#AEBBCD" TextWrapping="Wrap"/>
+    </StackPanel>
+  </Border>
   <Grid RowDefinitions="Auto,*,Auto,Auto,Auto"
-        x:DataType="vm:MainWindowViewModel">
+        IsVisible="{Binding SelectedRunspace, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
     <Border x:Name="InspectorTargetBar"
             Background="{DynamicResource ThemeControlLowBrush}"
             BorderBrush="{DynamicResource ThemeBorderLowBrush}"
@@ -803,4 +811,5 @@
       </TabControl>
     </Border>
   </Grid>
+  </Panel>
 </UserControl>

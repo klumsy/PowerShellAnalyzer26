@@ -24,7 +24,7 @@ public sealed class RootCollectionInspectorUiTests
         var details = inspector.FindControl<ToggleButton>("InspectorDetailsToggle")!;
         runspace.CommandText = ",([int[]](1..58))";
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentInspectorSnapshot is not null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentInspectorSnapshot is { IsPreview: false });
         Assert.NotEmpty(runspace.InspectorEntries);
         Assert.NotNull(runspace.FindInlineSheetRow("$[0]"));
         Assert.InRange(Indices().Length, 1, 57);
@@ -72,7 +72,7 @@ public sealed class RootCollectionInspectorUiTests
             [ordered]@{ "North's uplink" = $item; 'South spare' = 'dock-south' }
             """;
         await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentInspectorSnapshot is not null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentInspectorSnapshot is { IsPreview: false });
         var snapshot = runspace.CurrentInspectorSnapshot;
         const string key = "$['North''s uplink']";
         const string path = key + ".Address";

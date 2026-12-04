@@ -447,6 +447,7 @@ public partial class RunspaceWorkspaceView : UserControl
 
     public bool FocusCommandEntry()
     {
+        if (_trackedRunspace is null) return false;
         RevealRunspaceRequested?.Invoke();
         CloseQuickCommandHistory(restoreFocus: false);
         CommandBox.Focus();

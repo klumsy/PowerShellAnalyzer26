@@ -487,6 +487,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         set => SetFileExplorerSelection(value);
     }
 
+    private bool _isInitialRunspaceStarting = true;
+    public bool IsInitialRunspaceStarting
+    {
+        get => _isInitialRunspaceStarting;
+        private set => SetProperty(ref _isInitialRunspaceStarting, value);
+    }
+
     public async Task InitializeAsync()
     {
         if (_initialized)
@@ -496,6 +503,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         _initialized = true;
 
+        try { await InitializeWorkbenchAsync().ConfigureAwait(false); }
+        finally { await _uiDispatcher.InvokeAsync(() => IsInitialRunspaceStarting = false); }
+    }
+
+    private async Task InitializeWorkbenchAsync()
+    {
         await Task.WhenAll(LoadEditorPreferencesAsync(), LoadEditorAppearanceAsync()).ConfigureAwait(false);
         if (_isDisposing)
         {

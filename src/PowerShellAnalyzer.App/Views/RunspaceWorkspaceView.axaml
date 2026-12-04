@@ -395,7 +395,8 @@
     <Border x:Name="RunspaceHeader" Grid.Row="0"
             Padding="4,2"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-            BorderThickness="0,0,0,1">
+            BorderThickness="0,0,0,1"
+            IsVisible="{Binding SelectedRunspace, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
       <DockPanel ClipToBounds="True">
         <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0"
                     Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -582,7 +583,26 @@
       </Border>
     </Popup>
 
-    <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True">
+    <Border x:Name="RunspaceStartupState" Grid.Row="1" Padding="12,10" VerticalAlignment="Top"
+            IsVisible="{Binding SelectedRunspace, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+        <Border Padding="5,2" Background="#1B3147" CornerRadius="3" VerticalAlignment="Top">
+          <TextBlock Text="PS" Foreground="#9CD2FA" FontSize="10" FontWeight="SemiBold"/>
+        </Border>
+        <StackPanel Grid.Column="1" Spacing="3">
+          <TextBlock x:Name="RunspaceStartingHeading" Text="Starting PowerShell..." FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding IsInitialRunspaceStarting, FallbackValue=True}"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="RunspaceUnavailableHeading" Text="No active runspace" FontWeight="SemiBold" TextWrapping="Wrap"
+                     IsVisible="{Binding !IsInitialRunspaceStarting, FallbackValue=False}"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Text="You can still browse and edit files." Foreground="#AEBBCD" FontSize="11" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid x:Name="OutputDockGrid" Grid.Row="1" ColumnDefinitions="*,0,0" ClipToBounds="True"
+          IsVisible="{Binding SelectedRunspace, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
       <TabControl x:Name="ResultTabControl"
                   Classes="workbench-tabs"
                   FontSize="12"
@@ -2180,7 +2200,8 @@
     <Border Grid.Row="2"
             Padding="{StaticResource WorkbenchCommandInset}"
             BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-            BorderThickness="0,1,0,0">
+            BorderThickness="0,1,0,0"
+            IsVisible="{Binding SelectedRunspace, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
       <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto,Auto"
             ColumnSpacing="4">
         <views:HostPromptCard x:Name="RunspaceHostPrompt" Grid.ColumnSpan="4" Margin="0,0,0,4"/>
