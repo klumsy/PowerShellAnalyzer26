@@ -19,6 +19,7 @@ internal sealed partial class SmokeRun
         await WaitUntilAsync(() => window.IsActive && !runspace.IsStartingProfile && !runspace.IsBusy);
         _report["Input"] = "X11 XTEST keyboard through xdotool; automation peers for pipeline and grid setup only";
         var keys = new X11WorkbenchInput(window);
+        await VerifyNativeWorkbenchMenusAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
         await VerifyLargeResultsPagingAsync(window, owner, runspace, SubmitAsync, keys);
 
         await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
@@ -36,7 +37,8 @@ internal sealed partial class SmokeRun
             await WaitUntilAsync(() => run.IsEffectivelyEnabled);
             Invoke(run);
             await WaitUntilAsync(() => !runspace.IsBusy && runspace.ExecutionRevision > revision &&
-                runspace.ResultRows.Count == expectedRows, () => $"Expected {expectedRows} live results, got {runspace.ResultRows.Count}.");
+                runspace.ResultRows.Count == expectedRows, () => $"Expected {expectedRows} live results after revision {revision}; " +
+                $"got {runspace.ResultRows.Count} at revision {runspace.ExecutionRevision}. Status: {runspace.StatusText}");
         }
     }
 
@@ -52,6 +54,7 @@ internal sealed partial class SmokeRun
                 (Key.Enter, KeyModifiers.None) => "Return",
                 (Key.Right, KeyModifiers.None) => "Right",
                 (Key.Down, KeyModifiers.None) => "Down",
+                (Key.Escape, KeyModifiers.None) => "Escape",
                 (Key.End, KeyModifiers.Control) => "ctrl+End",
                 (Key.Home, KeyModifiers.Control) => "ctrl+Home",
                 (Key.C, KeyModifiers.Control) => "ctrl+c",

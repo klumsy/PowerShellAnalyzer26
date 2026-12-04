@@ -22,6 +22,7 @@ internal sealed partial class SmokeRun
         await WaitUntilAsync(() => !runspace.IsBusy && !runspace.IsStartingProfile && runspace.ProviderItems.Count > 0);
         _report["Input"] = "Win32 SendInput scan codes and Unicode text; automation peers for fixture setup";
         _report["RenderScaling"] = window.RenderScaling;
+        await VerifyNativeWorkbenchMenusAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyNativeAssignedSurveyAndInspectorAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyWindowsSignalSurveyAsync(window, owner, runspace);
         await VerifyWindowsComparisonFindAsync(window, runspace);
