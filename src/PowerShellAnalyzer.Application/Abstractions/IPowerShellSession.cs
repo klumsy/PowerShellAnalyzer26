@@ -409,6 +409,10 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<InspectorCollectionEditDraft?> OpenInspectorNestedCollectionEditAsync(object target, ObjectInspectionSnapshot snapshot,
         string path, CancellationToken cancellationToken = default) => Task.FromResult<InspectorCollectionEditDraft?>(null);
 
+    Task<InspectorCollectionEditDraft?> OpenResultCollectionEditAsync(object output, ObjectInspectionSnapshot snapshot,
+        string path, object container, object expectedValue, CancellationToken cancellationToken = default) =>
+        Task.FromResult<InspectorCollectionEditDraft?>(null);
+
     Task<InspectorCollectionEditResult> ApplyInspectorCollectionEditAsync(InspectorCollectionEditDraft draft,
         IReadOnlyList<string?> items, CancellationToken cancellationToken = default) =>
         Task.FromResult(new InspectorCollectionEditResult(null, "This runspace cannot edit the collection."));

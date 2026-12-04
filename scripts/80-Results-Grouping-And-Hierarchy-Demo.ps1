@@ -125,8 +125,9 @@ $services
 #endregion
 
 #region @6 Edit Named Values
-# Pick Harbor desk in Properties and use the pencil on Routes. Change a value, not its key.
-# In Results Explorer > Hierarchy, expand both Routes branches to compare Apply with the shared reference.
+# In Results Explorer > Hierarchy, expand Harbor desk and right-click Routes.
+# Choose Edit Collection Items, change a value, and apply. Expand both Routes
+# branches to see that Shared reference still has the original values.
 $routes = [ordered]@{
     'North pier'     = $true
     "O'Brien gate"   = 38

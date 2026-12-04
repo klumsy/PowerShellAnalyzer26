@@ -38,6 +38,24 @@ public sealed partial class PowerShellSession
             return null;
         }
 
+        return await OpenCollectionSlotAsync(snapshot, owner, captured, nested ? captured.Path : captured.Note.Name, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task<InspectorCollectionEditDraft?> OpenResultCollectionEditAsync(object output, ObjectInspectionSnapshot snapshot,
+        string path, object container, object expectedValue, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return _collectionEditOwners.TryGetValue(snapshot, out var owner) && ReferenceEquals(owner.Target, output) &&
+            owner.Slots.FirstOrDefault(slot => slot.Path == path && ReferenceEquals(slot.Container, container) &&
+                ReferenceEquals(slot.RawValue, expectedValue)) is { } captured
+            ? OpenCollectionSlotAsync(snapshot, owner, captured, path, cancellationToken)
+            : Task.FromResult<InspectorCollectionEditDraft?>(null);
+    }
+
+    private async Task<InspectorCollectionEditDraft?> OpenCollectionSlotAsync(ObjectInspectionSnapshot snapshot,
+        CollectionEditOwner owner, CollectionEditSlot captured, string displayPath, CancellationToken cancellationToken)
+    {
         Task reservation;
         long executionVersion;
         lock (_pipelineSync)
@@ -69,7 +87,7 @@ public sealed partial class PowerShellSession
                     }
                     stamp = current;
                 }
-                var draft = CreateCollectionEditDraft(nested ? captured.Path : captured.Note.Name, captured.State, cancellationToken);
+                var draft = CreateCollectionEditDraft(displayPath, captured.State, cancellationToken);
                 lock (_pipelineSync)
                 {
                     cancellationToken.ThrowIfCancellationRequested();

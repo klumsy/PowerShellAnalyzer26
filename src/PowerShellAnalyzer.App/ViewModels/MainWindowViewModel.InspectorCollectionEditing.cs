@@ -77,11 +77,7 @@ public sealed partial class MainWindowViewModel
 
         var runspace = context.Runspace;
         var history = runspace.ResultHistory;
-        var result = await (submission.DictionaryEntries is { } entries
-            ? runspace.Session.ApplyInspectorDictionaryEditAsync(draft, entries, cancellationToken)
-            : submission.MixedArrayEntries is { } mixed
-                ? runspace.Session.ApplyInspectorMixedArrayEditAsync(draft, mixed, cancellationToken)
-                : runspace.Session.ApplyInspectorCollectionEditAsync(draft, submission.Values, cancellationToken)).ConfigureAwait(false);
+        var result = await SubmitCollectionEditAsync(runspace, draft, submission, cancellationToken).ConfigureAwait(false);
         if (result.Snapshot is not { } updated)
         {
             return result.Error ?? "Could not apply the collection changes.";
@@ -91,20 +87,7 @@ public sealed partial class MainWindowViewModel
             return null;
         }
 
-        IResultHierarchyCollectionEdit? resultsEdit = null;
-        if (result is { Replacement: { } change, ConfirmedItems: { } values })
-        {
-            resultsEdit = change.Value switch
-            {
-                Array replacement when values.Count == replacement.Length =>
-                    new ResultHierarchySequenceEdit(change.Owner, change.Member, change.Previous, replacement, values),
-                IList replacement when KnownClrList.GetElementType(replacement.GetType()) is not null && values.Count == replacement.Count =>
-                    new ResultHierarchySequenceEdit(change.Owner, change.Member, change.Previous, replacement, values),
-                IDictionary replacement when result.ConfirmedKeys is { } keys && keys.Count == values.Count =>
-                    new ResultHierarchyDictionaryEdit(change.Owner, change.Member, change.Previous, replacement, keys, values),
-                _ => null
-            };
-        }
+        var resultsEdit = PrepareResultsCollectionUpdate(result);
 
         await _uiDispatcher.InvokeAsync(() =>
         {
@@ -129,6 +112,26 @@ public sealed partial class MainWindowViewModel
         });
         return null;
     }
+
+    private static Task<InspectorCollectionEditResult> SubmitCollectionEditAsync(RunspaceTabViewModel runspace,
+        InspectorCollectionEditDraft draft, InspectorCollectionEditSubmission submission, CancellationToken cancellationToken) =>
+        submission.DictionaryEntries is { } entries
+            ? runspace.Session.ApplyInspectorDictionaryEditAsync(draft, entries, cancellationToken)
+            : submission.MixedArrayEntries is { } mixed
+                ? runspace.Session.ApplyInspectorMixedArrayEditAsync(draft, mixed, cancellationToken)
+                : runspace.Session.ApplyInspectorCollectionEditAsync(draft, submission.Values, cancellationToken);
+
+    private static IResultHierarchyCollectionEdit? PrepareResultsCollectionUpdate(InspectorCollectionEditResult result) =>
+        result is { Replacement: { } change, ConfirmedItems: { } values } ? change.Value switch
+        {
+            Array replacement when values.Count == replacement.Length =>
+                new ResultHierarchySequenceEdit(change.Owner, change.Member, change.Previous, replacement, values),
+            IList replacement when KnownClrList.GetElementType(replacement.GetType()) is not null && values.Count == replacement.Count =>
+                new ResultHierarchySequenceEdit(change.Owner, change.Member, change.Previous, replacement, values),
+            IDictionary replacement when result.ConfirmedKeys is { } keys && keys.Count == values.Count =>
+                new ResultHierarchyDictionaryEdit(change.Owner, change.Member, change.Previous, replacement, keys, values),
+            _ => null
+        } : null;
 
     private static ObjectInspectionSnapshot? PreserveOtherPagedBranches(InspectorCollectionContext context,
         ObjectInspectionSnapshot updated, InspectorCollectionEditResult result)

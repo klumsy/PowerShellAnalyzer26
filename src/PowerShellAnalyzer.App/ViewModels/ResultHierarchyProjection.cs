@@ -28,9 +28,11 @@ internal static class ResultHierarchyProjection
         object? value, ResultHierarchyRowShape rowShape)
     {
         var raw = value is PSObject wrapper ? wrapper.BaseObject : value;
-        return raw is PSCustomObject or Array || raw is IDictionary dictionary && IsDictionaryNoteShape(dictionary.GetType())
+        var node = raw is PSCustomObject or Array || raw is IDictionary dictionary && IsDictionaryNoteShape(dictionary.GetType())
             ? ProjectNode(name, value, ancestors: null, rowShape)
             : new(name, raw?.GetType().Name ?? typeName, contents, value, shape: rowShape);
+        node.IsStringDictionaryKey = rowShape == ResultHierarchyRowShape.Dictionary;
+        return node;
     }
 
     private static HierarchicalResultNodeViewModel ProjectNode(
@@ -71,7 +73,9 @@ internal static class ResultHierarchyProjection
                     var key = entry.Key is { } rawKey
                         ? SensitiveOutputDisplay.GetMarker(rawKey) ?? rawKey.ToString() ?? "<key>"
                         : "<key>";
-                    return Child(key, entry.Value, ResultHierarchyRowShape.Dictionary);
+                    var child = Child(key, entry.Value, ResultHierarchyRowShape.Dictionary);
+                    child.IsStringDictionaryKey = entry.Key is string;
+                    return child;
                 }, ResultHierarchyRowShape.Dictionary, IsPageableCollection(type)).Read : null,
                 shape: rowShape);
         }

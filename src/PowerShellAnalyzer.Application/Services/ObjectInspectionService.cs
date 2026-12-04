@@ -11,7 +11,9 @@ namespace PowerShellAnalyzer.Application.Services;
 
 public sealed class ObjectInspectionService : IObjectInspectionService
 {
-    public ObjectInspectionSnapshot Inspect(object value, int maxDepth = 3, int maxChildren = 20,
+    public const int DefaultCaptureDepth = 3;
+
+    public ObjectInspectionSnapshot Inspect(object value, int maxDepth = DefaultCaptureDepth, int maxChildren = 20,
         bool previewOnly = false, CancellationToken cancellationToken = default, bool evaluateDeferred = true)
     {
         ArgumentNullException.ThrowIfNull(value);

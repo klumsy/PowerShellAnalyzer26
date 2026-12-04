@@ -11,6 +11,38 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class InspectorCollectionEditIntegrationTests
 {
     [Fact]
+    public async Task ResultsCollectionLeaseRequiresTheSamePathContainerAndCapturedValue()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var session = new PowerShellSession("results-collection");
+        var output = await RunAsync(session, """
+            $station = [pscustomobject]@{ Rates = [int[]]@(12, 24) }
+            [pscustomobject]@{ Stations = [ordered]@{ 'North Pier' = $station } }
+            """, token);
+        var root = Assert.IsType<PSObject>(Assert.Single(output.OutputObjects));
+        var stations = Assert.IsAssignableFrom<IDictionary>(root.Properties["Stations"].Value);
+        var station = Assert.IsType<PSObject>(stations["North Pier"]);
+        var original = station.Properties["Rates"].Value;
+        const string path = "$.Stations['North Pier'].Rates";
+        var snapshot = await CaptureAsync(session, root, token);
+        Assert.Null(await session.OpenResultCollectionEditAsync(root, snapshot, path, root, original, token));
+        Assert.Null(await session.OpenResultCollectionEditAsync(root, snapshot, "$.Stations.Rates", station, original, token));
+        Assert.Null(await session.OpenResultCollectionEditAsync(root, snapshot, path, station, new[] { 12, 24 }, token));
+        var draft = Assert.IsType<InspectorCollectionEditDraft>(
+            await session.OpenResultCollectionEditAsync(root, snapshot, path, station, original, token));
+        Assert.Equal(path, draft.PropertyName);
+
+        var peer = new PSObject();
+        peer.Properties.Add(new PSNoteProperty("Rates", original));
+        stations["North Pier"] = peer;
+        Assert.Null((await session.ApplyInspectorCollectionEditAsync(draft, ["30"], token)).Snapshot);
+        Assert.Same(original, station.Properties["Rates"].Value);
+        Assert.Same(original, peer.Properties["Rates"].Value);
+        Assert.Null(await session.OpenResultCollectionEditAsync(root, await CaptureAsync(session, root, token),
+            path, station, original, token));
+    }
+
+    [Fact]
     public async Task TypedListRetainsItsClrTypeAndOnlyReplacesTheSelectedProperty()
     {
         var token = TestContext.Current.CancellationToken;

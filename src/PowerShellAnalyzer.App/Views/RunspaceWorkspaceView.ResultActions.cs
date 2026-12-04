@@ -372,6 +372,7 @@ public partial class RunspaceWorkspaceView
             source is HierarchicalTreeDataGridSource<HierarchicalResultNodeViewModel> hierarchy)
         {
             var originPath = indexed.ModelIndexPath;
+            AddResultCollectionAction(menu, grid, runspace, originPath, hierarchyNode, IsCurrent);
             if (TryGetGroupedResultDestination(runspace, originPath[0], out var destination))
             {
                 var reveal = new MenuItem { Header = "Reveal in Grouped Results", StaysOpenOnClick = true };
