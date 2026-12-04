@@ -7,12 +7,18 @@ namespace PowerShellAnalyzer.ReleaseVerification
     public static class NativeWindowsKeyboard
     {
         private const uint KeyboardInput = 1;
+        private const uint MouseInput = 0;
+        private const uint LeftDown = 0x0002;
+        private const uint LeftUp = 0x0004;
         private const uint Extended = 1;
         private const uint KeyUp = 2;
         private const uint Unicode = 4;
         private const uint ScanCode = 8;
         private const uint OwnerWindow = 4;
         private const uint ButtonClick = 0x00f5;
+        private const uint GetText = 0x000d;
+        private const uint AbortHungOrExited = 0x0023; // Block, abort if hung, error on exit.
+        private const int MaxEditLength = 512;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Keyboard
@@ -48,6 +54,20 @@ namespace PowerShellAnalyzer.ReleaseVerification
         {
             public uint Type;
             public InputUnion Data;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ScreenPoint { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ScreenRect { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GuiThreadInfo
+        {
+            public uint Size, Flags;
+            public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+            public ScreenRect CaretRect;
         }
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -86,8 +106,24 @@ namespace PowerShellAnalyzer.ReleaseVerification
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr ReadTextWithTimeout(IntPtr window, uint message, UIntPtr wParam, [Out] StringBuilder text,
+            uint options, uint timeout, out UIntPtr result);
+
         [DllImport("user32.dll")]
         private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out ScreenRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(ScreenPoint point);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetCursorPos(int x, int y);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
 
         public static IntPtr UsePhysicalScreenCoordinates()
         {
@@ -151,6 +187,62 @@ namespace PowerShellAnalyzer.ReleaseVerification
                 IsForeground(dialog, process) && PostMessage(button, ButtonClick, IntPtr.Zero, IntPtr.Zero);
         }
 
+        public static bool TryClickDialogEdit(IntPtr dialog, int process, IntPtr edit)
+        {
+            var dpi = UsePhysicalScreenCoordinates();
+            try
+            {
+                ScreenRect rect;
+                if (!IsOwnedDialogEdit(dialog, process, edit) || !GetWindowRect(edit, out rect) ||
+                    rect.Right - rect.Left < 8 || rect.Bottom - rect.Top < 8)
+                    return false;
+                var point = new ScreenPoint { X = rect.Left + (rect.Right - rect.Left) / 4, Y = rect.Top + (rect.Bottom - rect.Top) / 2 };
+                if (WindowFromPoint(point) != edit || !SetCursorPos(point.X, point.Y) ||
+                    WindowFromPoint(point) != edit || !IsOwnedDialogEdit(dialog, process, edit))
+                    return false;
+                Dispatch(dialog, process, new[] {
+                    new Input { Type = MouseInput, Data = new InputUnion { Mouse = new Mouse { Flags = LeftDown } } },
+                    new Input { Type = MouseInput, Data = new InputUnion { Mouse = new Mouse { Flags = LeftUp } } }
+                });
+                return true;
+            }
+            finally { RestoreScreenCoordinates(dpi); }
+        }
+
+        public static bool IsDialogEditFocused(IntPtr dialog, int process, IntPtr edit)
+        {
+            if (!IsOwnedDialogEdit(dialog, process, edit))
+                return false;
+            uint owner;
+            var thread = GetWindowThreadProcessId(edit, out owner);
+            var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
+            return thread != 0 && owner == (uint)process && GetGUIThreadInfo(thread, ref info) &&
+                info.Focus == edit && IsForeground(dialog, process);
+        }
+
+        public static string ReadDialogEditText(IntPtr dialog, int process, IntPtr edit)
+        {
+            if (!IsOwnedDialogEdit(dialog, process, edit))
+                return null;
+            var buffer = new StringBuilder(MaxEditLength + 2);
+            UIntPtr length;
+            if (ReadTextWithTimeout(edit, GetText, (UIntPtr)(uint)buffer.Capacity, buffer, AbortHungOrExited, 1000, out length) == IntPtr.Zero ||
+                length.ToUInt64() > MaxEditLength || length.ToUInt64() != (ulong)buffer.Length)
+                return null;
+            return buffer.ToString();
+        }
+
+        private static bool IsOwnedDialogEdit(IntPtr dialog, int process, IntPtr edit)
+        {
+            uint actualProcess;
+            var name = new StringBuilder(32);
+            return edit != IntPtr.Zero && IsForeground(dialog, process) && IsChild(dialog, edit) &&
+                IsWindowVisible(edit) && IsWindowEnabled(edit) &&
+                GetWindowThreadProcessId(edit, out actualProcess) != 0 && actualProcess == (uint)process &&
+                GetClassName(edit, name, name.Capacity) > 0 && String.Equals(name.ToString(), "Edit", StringComparison.OrdinalIgnoreCase) &&
+                IsForeground(dialog, process);
+        }
+
         public static void Chord(IntPtr window, int process, ushort[] scanCodes, int repeat)
         {
             Dispatch(window, process, BuildChord(scanCodes, repeat));
@@ -206,7 +298,7 @@ namespace PowerShellAnalyzer.ReleaseVerification
             var sent = SendInput((uint)events.Length, events, InputSize);
             if (sent != events.Length)
                 throw new InvalidOperationException("Windows accepted " + sent + "/" + events.Length +
-                    " keyboard events (Win32 error " + Marshal.GetLastWin32Error() + "). Check the interactive desktop and process integrity.");
+                    " input events (Win32 error " + Marshal.GetLastWin32Error() + "). Check the interactive desktop and process integrity.");
         }
     }
 }

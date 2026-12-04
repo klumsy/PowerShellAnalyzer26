@@ -208,6 +208,10 @@ try {
     }
     $report['ExitCode'] = $app.ExitCode
     if ($report['ExitCode'] -ne 0) { throw "The workbench exited with code $($report['ExitCode'])." }
+    if ($ReplayWorkspacePickers) {
+        $report.Stage = 'Verify exact saved and opened paths in the workspace checkpoint'
+        Confirm-NativePickerWorkspace $scenario $report
+    }
     $report.Status = 'Passed'
     $report.Stage = 'Complete'
     if ($ReplayWorkspacePickers) { Write-Host 'Native Windows workspace picker replay passed.' }

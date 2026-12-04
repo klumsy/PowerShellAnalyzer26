@@ -127,5 +127,27 @@ try {
         throw 'The picker witness did not round-trip the expected UTF-16 copy.'
     }
     Write-Host 'PASS isolated picker fixture and original/copy byte witnesses.'
+
+    $checkpoint = @{
+        session = @{
+            folder = $picker.TargetFolder
+            activeTab = 1
+            tabs = @(@{ path = $picker.Copy }, @{ path = $picker.Incoming })
+        }
+    }
+    $report = @{}
+    [IO.File]::WriteAllText($picker.SessionPath, ($checkpoint | ConvertTo-Json -Depth 6))
+    Confirm-NativePickerWorkspace $picker $report
+    if ($report.CheckpointPaths.Count -ne 2) { throw 'The checkpoint did not report both file paths.' }
+    $checkpoint.session.tabs[0].path = $picker.Source
+    [IO.File]::WriteAllText($picker.SessionPath, ($checkpoint | ConvertTo-Json -Depth 6))
+    $rejected = $false
+    try { Confirm-NativePickerWorkspace $picker @{} }
+    catch {
+        if ($_.Exception.Message -cne 'The closed workbench did not checkpoint the exact saved and opened paths.') { throw }
+        $rejected = $true
+    }
+    if (!$rejected) { throw 'The workspace checkpoint accepted a wrong saved path.' }
+    Write-Host 'PASS full-path and active-tab checkpoint witnesses reject a wrong saved path.'
 }
 finally { Remove-Item -LiteralPath $temp -Recurse -Force }
