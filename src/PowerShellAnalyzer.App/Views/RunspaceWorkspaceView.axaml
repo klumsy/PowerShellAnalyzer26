@@ -1856,33 +1856,32 @@
                                   <TextBlock Text="{Binding DisplayTitle}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                   <StackPanel Grid.Column="1" IsVisible="{Binding HasCode}" Orientation="Horizontal" Spacing="5">
                                     <Button Classes="compact" Content="Copy" Click="OnHelpCopyCodeClick"
+                                            ToolTip.Tip="Copy only the PowerShell commands"
                                             AutomationProperties.Name="Copy PowerShell example"/>
                                     <Button Classes="compact" Content="Open Draft" Click="OnHelpOpenDraftClick"
-                                            ToolTip.Tip="Open this example in a new editor without running it"
+                                            ToolTip.Tip="Open only the PowerShell commands in a new editor without running them"
                                             AutomationProperties.Name="Open PowerShell example as a draft"/>
                                   </StackPanel>
                                 </Grid>
-                                <ItemsControl ItemsSource="{Binding DisplayIntroduction}">
+                                <ItemsControl ItemsSource="{Binding DisplayBlocks}">
+                                  <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Spacing="6"/></ItemsPanelTemplate>
+                                  </ItemsControl.ItemsPanel>
                                   <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                      <TextBlock Text="{Binding .}" TextWrapping="Wrap" Opacity="0.88"/>
-                                    </DataTemplate>
-                                  </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <Border IsVisible="{Binding HasCode}"
-                                        Background="#0B1020"
-                                        BorderBrush="{DynamicResource ThemeBorderMidBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="4"
-                                        Padding="8">
-                                  <SelectableTextBlock Text="{Binding Code}"
-                                             FontFamily="Cascadia Code, Menlo, Monaco, Consolas"
-                                             TextWrapping="Wrap"/>
-                                </Border>
-                                <ItemsControl ItemsSource="{Binding Remarks}">
-                                  <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                      <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+                                    <DataTemplate x:DataType="models:HelpExampleBlock">
+                                      <Grid>
+                                        <TextBlock IsVisible="{Binding IsExplanation}" Text="{Binding Text}" TextWrapping="Wrap"/>
+                                        <Border IsVisible="{Binding IsPreformatted}"
+                                                Background="#0B1020"
+                                                BorderBrush="{DynamicResource ThemeBorderMidBrush}"
+                                                BorderThickness="1" CornerRadius="4" Padding="8,5,8,8">
+                                          <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Label}" FontSize="10" FontWeight="SemiBold" Opacity="0.78"/>
+                                            <SelectableTextBlock Text="{Binding Text}"
+                                                        FontFamily="Cascadia Code, Menlo, Monaco, Consolas" TextWrapping="Wrap"/>
+                                          </StackPanel>
+                                        </Border>
+                                      </Grid>
                                     </DataTemplate>
                                   </ItemsControl.ItemTemplate>
                                 </ItemsControl>

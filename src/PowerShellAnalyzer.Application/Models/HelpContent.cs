@@ -53,6 +53,8 @@ public sealed record HelpExample(
     string Code,
     IReadOnlyList<string> Remarks)
 {
+    public IReadOnlyList<HelpExampleBlock>? OnlineBlocks { get; init; }
+
     public string DisplayTitle
     {
         get
@@ -69,19 +71,34 @@ public sealed record HelpExample(
     }
 
     public IEnumerable<string> DisplayIntroduction =>
-        Introduction.Where(paragraph => paragraph.Trim() is not ("PS >" or "PS>"));
+        Introduction.Where(paragraph => !string.IsNullOrWhiteSpace(paragraph) && paragraph.Trim() is not ("PS >" or "PS>"));
 
-    public bool HasIntroduction => Introduction.Count > 0;
+    public IEnumerable<HelpExampleBlock> DisplayBlocks => OnlineBlocks ??
+        [
+            .. DisplayIntroduction.Select(text => new HelpExampleBlock(HelpExampleBlockKind.Explanation, text)),
+            .. HasCode ? new[] { new HelpExampleBlock(HelpExampleBlockKind.PowerShell, Code) } : [],
+            .. Remarks.Where(text => !string.IsNullOrWhiteSpace(text)).Select(text => new HelpExampleBlock(HelpExampleBlockKind.Explanation, text))
+        ];
 
     public bool HasCode => !string.IsNullOrWhiteSpace(Code);
 
-    public bool HasRemarks => Remarks.Count > 0;
+    public bool HasRenderableContent => OnlineBlocks?.Count > 0 || HasCode || DisplayIntroduction.Any() ||
+        Remarks.Any(text => !string.IsNullOrWhiteSpace(text));
+}
 
-    public bool HasRenderableContent =>
-        !string.IsNullOrWhiteSpace(Title)
-        || HasIntroduction
-        || HasCode
-        || HasRemarks;
+public enum HelpExampleBlockKind { Explanation, PowerShell, Output, Listing }
+
+public sealed record HelpExampleBlock(HelpExampleBlockKind Kind, string Text)
+{
+    public bool IsExplanation => Kind == HelpExampleBlockKind.Explanation;
+    public bool IsPreformatted => !IsExplanation;
+    public string Label => Kind switch
+    {
+        HelpExampleBlockKind.PowerShell => "PowerShell",
+        HelpExampleBlockKind.Output => "Output",
+        HelpExampleBlockKind.Listing => "Listing",
+        _ => string.Empty
+    };
 }
 
 public sealed record HelpLink(

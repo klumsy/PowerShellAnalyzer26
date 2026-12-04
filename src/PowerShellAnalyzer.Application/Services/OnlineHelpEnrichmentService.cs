@@ -76,8 +76,9 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         var mergedDescription = localHelp.DescriptionParagraphs.Count > 0
             ? localHelp.DescriptionParagraphs
             : parsed.DescriptionParagraphs;
-        var mergedExamples = localHelp.Examples.Count > 0
-            ? localHelp.Examples
+        var localExamples = localHelp.Examples.Where(static example => example.HasRenderableContent).ToArray();
+        var mergedExamples = localExamples.Length > 0
+            ? localExamples
             : parsed.Examples;
         var mergedParameters = MergeParameters(localHelp.Parameters, parsed.ParameterDescriptions);
         var mergedSyntax = localHelp.SyntaxItems.Count > 0
@@ -85,7 +86,7 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
             : parsed.SyntaxItems;
 
         var enriched = (localHelp.DescriptionParagraphs.Count == 0 && mergedDescription.Count > 0)
-            || (localHelp.Examples.Count == 0 && mergedExamples.Count > 0)
+            || (localExamples.Length == 0 && mergedExamples.Count > 0)
             || !ReferenceEquals(mergedParameters, localHelp.Parameters)
             || (localHelp.SyntaxItems.Count == 0 && mergedSyntax.Count > 0);
 
@@ -216,9 +217,11 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         var items = new List<string>();
         foreach (var sibling in EnumerateSectionSiblings(heading))
         {
-            foreach (var codeNode in sibling.SelectNodes(".//pre/code[contains(@class, 'lang-Syntax')]") ?? Enumerable.Empty<HtmlNode>())
+            foreach (var pre in sibling.DescendantsAndSelf("pre"))
             {
-                var text = NormalizeCode(codeNode.InnerText);
+                var code = ReadPreformatted(pre);
+                if (!HasLanguage(code, "syntax") && !HasLanguage(pre, "syntax")) continue;
+                var text = NormalizeCode(code.InnerText);
                 if (!string.IsNullOrWhiteSpace(text))
                 {
                     items.Add(text);
@@ -262,55 +265,65 @@ public sealed class OnlineHelpEnrichmentService : IOnlineHelpEnrichmentService
         }
 
         var examples = new List<HelpExample>();
-        var sibling = heading.NextSibling;
-        while (sibling is not null && !IsSectionHeading(sibling, level: "h2"))
+        var blocks = new List<HelpExampleBlock>();
+        var title = "Example";
+        foreach (var sibling in EnumerateSectionSiblings(heading))
         {
             if (IsSectionHeading(sibling, level: "h3"))
             {
-                var title = NormalizeText(sibling.InnerText);
-                var contentNodes = new List<HtmlNode>();
-                var cursor = sibling.NextSibling;
-                while (cursor is not null && !IsSectionHeading(cursor, level: "h2") && !IsSectionHeading(cursor, level: "h3"))
-                {
-                    if (cursor.NodeType == HtmlNodeType.Element)
-                    {
-                        contentNodes.Add(cursor);
-                    }
-
-                    cursor = cursor.NextSibling;
-                }
-
-                var codeBlocks = contentNodes
-                    .SelectMany(static node => node.SelectNodes(".//pre/code[contains(@class, 'lang-powershell')]") ?? Enumerable.Empty<HtmlNode>())
-                    .Select(node => NormalizeCode(node.InnerText))
-                    .Where(static text => !string.IsNullOrWhiteSpace(text))
-                    .ToArray();
-                var remarks = contentNodes
-                    .SelectMany(static node => node.DescendantsAndSelf("p"))
-                    .Select(static node => NormalizeText(node.InnerText))
-                    .Where(static text => !string.IsNullOrWhiteSpace(text))
-                    .ToArray();
-
-                var example = new HelpExample(
-                    title,
-                    [],
-                    string.Join($"{Environment.NewLine}{Environment.NewLine}", codeBlocks),
-                    remarks);
-
-                if (example.HasRenderableContent)
-                {
-                    examples.Add(example);
-                }
-
-                sibling = cursor;
-                continue;
+                FinishExample();
+                title = NormalizeText(sibling.InnerText);
             }
+            else
+                ReadExampleBlocks(sibling, blocks);
+        }
+        FinishExample();
+        return examples;
 
-            sibling = sibling.NextSibling;
+        void FinishExample()
+        {
+            if (blocks.Count == 0) return;
+            var code = string.Join("\n\n", blocks.Where(block => block.Kind == HelpExampleBlockKind.PowerShell).Select(block => block.Text));
+            var remarks = blocks.Where(block => block.IsExplanation).Select(block => block.Text).ToArray();
+            examples.Add(new HelpExample(title.Length == 0 ? "Example" : title, [], code, remarks) { OnlineBlocks = blocks.AsReadOnly() });
+            blocks = [];
+        }
+    }
+
+    private static void ReadExampleBlocks(HtmlNode node, List<HelpExampleBlock> blocks, int depth = 0)
+    {
+        switch (node.Name)
+        {
+            case "pre":
+                var code = ReadPreformatted(node);
+                var kind = HasLanguage(node, "output") || HasLanguage(code, "output") ? HelpExampleBlockKind.Output :
+                    HasLanguage(node, "powershell") || HasLanguage(code, "powershell") ? HelpExampleBlockKind.PowerShell : HelpExampleBlockKind.Listing;
+                Add(kind, NormalizeCode(code.InnerText));
+                break;
+            case "p" or "blockquote" or "h4":
+                Add(HelpExampleBlockKind.Explanation, NormalizeText(node.InnerText));
+                break;
+            case "ul" or "ol":
+                var number = 0;
+                foreach (var item in node.Elements("li"))
+                    Add(HelpExampleBlockKind.Explanation, (node.Name == "ol" ? $"{++number}. " : "\u2022 ") + NormalizeText(item.InnerText));
+                break;
+            case "div" or "section" or "article" when depth < 32:
+                foreach (var child in node.ChildNodes)
+                    ReadExampleBlocks(child, blocks, depth + 1);
+                break;
         }
 
-        return examples;
+        void Add(HelpExampleBlockKind kind, string text)
+        {
+            if (!string.IsNullOrWhiteSpace(text)) blocks.Add(new(kind, text));
+        }
     }
+
+    private static HtmlNode ReadPreformatted(HtmlNode node) => node.Element("code") ?? node;
+
+    private static bool HasLanguage(HtmlNode node, string language) => node.GetClasses().Any(name =>
+        name.Equals("lang-" + language, StringComparison.OrdinalIgnoreCase) || name.Equals("language-" + language, StringComparison.OrdinalIgnoreCase));
 
     private static IReadOnlyDictionary<string, IReadOnlyList<string>> ParseParameterDescriptions(HtmlDocument document)
     {

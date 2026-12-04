@@ -44,6 +44,8 @@ public sealed class PowerShellHelpTopicsTests
         Assert.Equal(["Read the relay record before continuing."], sample.DisplayIntroduction);
         Assert.Equal(introduction, sample.Introduction);
         Assert.Equal(code, sample.Code);
+        Assert.Equal([HelpExampleBlockKind.Explanation, HelpExampleBlockKind.PowerShell], sample.DisplayBlocks.Select(block => block.Kind));
+        Assert.False((sample with { Introduction = ["PS>"], Code = "" }).HasRenderableContent);
         Assert.Equal("Example 2: Group results", (sample with { Title = "Example 2: Group results" }).DisplayTitle);
         Assert.Equal("--- See also ---", (sample with { Title = "--- See also ---" }).DisplayTitle);
     }
@@ -155,6 +157,39 @@ public sealed class PowerShellHelpTopicsTests
         Assert.Contains("compare the current relay", localConcept.RawText);
         Assert.DoesNotContain(await peer.ListHelpTopicsAsync(token), item => item.Name == "psarelay" || item.Name == "Get-PsaHelpRelay");
         await Assert.ThrowsAsync<RuntimeException>(() => session.GetHelpAsync("Get-*", token));
+    }
+
+    [Fact]
+    public async Task NativeHelpPrefersAWebLinkOverDeclaredHelpUriAndNeverOffersNonWebAddresses()
+    {
+        await using var session = new PowerShellSession("help-web-uri");
+        var token = TestContext.Current.CancellationToken;
+        await RunAsync(session, """
+            function Get-PsaLinkedDocs {
+                <#
+                .SYNOPSIS
+                Reads an observation.
+                .LINK
+                https://docs.example.test/primary
+                #>
+                [CmdletBinding(HelpUri = 'https://docs.example.test/backup')]
+                param()
+                throw 'Help must not execute this command.'
+            }
+            function Get-PsaFileDocs {
+                <#
+                .SYNOPSIS
+                Reads a local note.
+                .LINK
+                file:///tmp/psa-notes.html
+                #>
+                [CmdletBinding()]
+                param()
+                throw 'Help must not execute this command.'
+            }
+            """, token);
+        Assert.Equal("https://docs.example.test/primary", (await session.GetHelpAsync("Get-PsaLinkedDocs", token)).OnlineHelpUri);
+        Assert.Null((await session.GetHelpAsync("Get-PsaFileDocs", token)).OnlineHelpUri);
     }
 
     [Fact]

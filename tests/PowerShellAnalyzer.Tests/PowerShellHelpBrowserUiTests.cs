@@ -19,6 +19,91 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class PowerShellHelpBrowserUiTests
 {
     [AvaloniaFact]
+    public async Task EditorF1UsesModuleHelpUriAndDisplaysSampleOutputWithoutCopyingItIntoTheDraft()
+    {
+        var visited = new System.Collections.Concurrent.ConcurrentQueue<Uri>();
+        var enrichment = new OnlineHelpEnrichmentService((uri, _) =>
+        {
+            visited.Enqueue(uri);
+            return Task.FromResult(OnlineHelpEnrichmentServiceTests.RelayExamplesFixture);
+        });
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IOnlineHelpEnrichmentService>(enrichment));
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1180;
+        window.Height = 880;
+        var workbench = window.FindControl<Grid>("CenterWorkbenchGrid")!;
+        workbench.RowDefinitions[0].Height = new GridLength(5, GridUnitType.Star);
+        workbench.RowDefinitions[2].Height = new GridLength(2, GridUnitType.Star);
+        var runspace = vm.SelectedRunspace!;
+        runspace.CommandText = $$"""
+            New-Module -Name PsaRelayDocs -ScriptBlock {
+                function Get-PsaRelayDocs {
+                    [CmdletBinding(HelpUri = '{{OnlineHelpEnrichmentServiceTests.RelayReferenceUri}}')]
+                    param([string] $Station)
+                    throw 'Help must not execute this command.'
+                }
+                Export-ModuleMember -Function Get-PsaRelayDocs
+            } | Import-Module
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy);
+        var execution = runspace.LatestExecutionRequestId;
+        var transcript = runspace.TranscriptBlocks.ToArray();
+        var original = vm.SelectedDocument!;
+        original.Text = "Get-PsaRelayDocs -Station North";
+        original.CaretOffset = 5;
+        Assert.True(UiTestHost.FindRequiredDescendant<DocumentEditorView>(window).FocusEditor());
+        window.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
+        window.KeyRelease(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
+        await UiTestHost.WaitForAsync(() => runspace.HelpContent is { CommandName: "Get-PsaRelayDocs", HasOnlineEnrichment: true });
+        Assert.Equal("PsaRelayDocs", runspace.HelpContent!.ModuleName);
+        Assert.Equal(OnlineHelpEnrichmentServiceTests.RelayReferenceUri, Assert.Single(visited).AbsoluteUri);
+
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var scroll = workspace.FindControl<ScrollViewer>("HelpArticleScrollViewer")!;
+        var examples = workspace.FindControl<StackPanel>("HelpExamplesSection")!;
+        await UiTestHost.WaitForAsync(() => examples.IsEffectivelyVisible && examples.Bounds.Height > 0 &&
+            examples.GetVisualDescendants().OfType<SelectableTextBlock>().Count(block => block.IsEffectivelyVisible) == 5);
+        Assert.Equal(["Get-PsaRelayDocs -Station North", "Station  State\nNorth    Ready", "Get-PsaRelayDocs -Station South",
+            "South    Standby", "Station: South"], examples.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .Where(block => block.IsEffectivelyVisible).Select(block => block.Text));
+        var copy = FindAction("Copy PowerShell example");
+        var draft = FindAction("Open PowerShell example as a draft");
+        var sections = workspace.FindControl<Button>("HelpSectionsButton")!;
+        Click(sections);
+        var sectionMenu = Assert.IsType<MenuFlyout>(sections.Flyout);
+        await UiTestHost.WaitForAsync(() => sectionMenu.IsOpen && sectionMenu.Items.OfType<MenuItem>()
+            .Any(item => Equals(item.Header, "Examples") && item.Bounds.Width > 0 && item.IsEffectivelyVisible));
+        Click(Assert.Single(sectionMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Examples")));
+        await UiTestHost.WaitForAsync(() => copy.TranslatePoint(new Rect(copy.Bounds.Size).Center, scroll) is { } p &&
+            p.Y >= 0 && p.Y < 80 && !sectionMenu.IsOpen);
+        var southOutput = Assert.Single(examples.GetVisualDescendants().OfType<SelectableTextBlock>(), block =>
+            block.IsEffectivelyVisible && block.Text == "South    Standby");
+        Assert.InRange(southOutput.TranslatePoint(new Rect(southOutput.Bounds.Size).BottomLeft, scroll)!.Value.Y, 0, scroll.Viewport.Height);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "powershell-help-ordered-examples.png", shell.ContentRoot)));
+        Click(copy);
+        Assert.Equal(OnlineHelpEnrichmentServiceTests.RelayPowerShell, await window.Clipboard!.TryGetTextAsync());
+        Click(draft);
+        await UiTestHost.WaitForAsync(() => !ReferenceEquals(vm.SelectedDocument, original) &&
+            vm.SelectedDocument?.Text == OnlineHelpEnrichmentServiceTests.RelayPowerShell);
+        Assert.Equal("Get-PsaRelayDocs -Station North", original.Text);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Equal(transcript, runspace.TranscriptBlocks);
+
+        Button FindAction(string name) => Assert.Single(examples.GetVisualDescendants().OfType<Button>(),
+            button => button.IsEffectivelyVisible && AutomationProperties.GetName(button) == name);
+
+        void Click(Control control)
+        {
+            var host = TopLevel.GetTopLevel(control)!;
+            var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, host)!.Value;
+            host.MouseDown(point, MouseButton.Left);
+            host.MouseUp(point, MouseButton.Left);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task SectionsAndRelatedLinksRestoreTheArticleAndExampleHandoffNeverRunsIt()
     {
         var enrichment = new OnlineHelpEnrichmentService((_, _) => Task.FromResult(string.Empty));

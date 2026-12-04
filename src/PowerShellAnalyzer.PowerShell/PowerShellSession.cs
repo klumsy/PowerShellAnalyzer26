@@ -3821,13 +3821,23 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         $aliasTarget = if ($command -is [System.Management.Automation.AliasInfo]) { [string]$command.Definition } else { $null }
         $resolvedCommandName = if ($command -and $command -is [System.Management.Automation.AliasInfo]) { $aliasTarget } elseif ($command) { [string]$command.Name } else { [string]$help.Name }
         # CommandInfo.Parameters can invoke dynamic parameter discovery. Use declared metadata instead.
-        $staticParameters = $null
+        $metadata = $null
         if ($command) {
-            try { $staticParameters = [System.Management.Automation.CommandMetadata]::new($command).Parameters }
+            try { $metadata = [System.Management.Automation.CommandMetadata]::new($command) }
             catch { }
         }
+        $staticParameters = if ($metadata) { $metadata.Parameters }
         $relatedLinks = @($help.RelatedLinks.NavigationLink | ForEach-Object { ConvertTo-PSARelatedLink $_ })
-        $onlineHelpUri = ($relatedLinks | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Uri) } | Select-Object -First 1 -ExpandProperty Uri)
+        $candidates = @($relatedLinks | ForEach-Object { $_.Uri })
+        if ($metadata -and $metadata.HelpUri) { $candidates += $metadata.HelpUri }
+        $onlineHelpUri = $null
+        foreach ($candidate in $candidates) {
+            $parsedUri = $null
+            if ([uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsedUri) -and $parsedUri.Scheme -in 'http', 'https') {
+                $onlineHelpUri = $candidate
+                break
+            }
+        }
         $rawText = $help | Out-String -Width 220
 
         [pscustomobject]@{
