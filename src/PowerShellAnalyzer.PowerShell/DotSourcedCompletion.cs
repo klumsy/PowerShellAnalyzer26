@@ -6,8 +6,14 @@ internal static class DotSourcedCompletion
 {
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
+    internal sealed record LoaderContext(Func<DotSourcedDefinitionResolver.HelperGraph, bool> Confirm,
+        Func<DotSourcedDefinitionResolver.HelperGraph, string, IDefinitionDiskWitness> Witness);
+
+    internal static bool CanUse(DotSourcedDefinitionResolver.HelperGraph graph, LoaderContext? loaders) =>
+        graph.NativeBindings is null || loaders?.Confirm(graph) == true;
+
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, CompletionItem[] baseline,
-        Func<string, bool> hasLiveCommand, CancellationToken cancellationToken)
+        Func<string, bool> hasLiveCommand, CancellationToken cancellationToken, LoaderContext? loaders = null)
     {
         var text = request.Caller.Text;
         var caret = request.CaretOffset;
@@ -30,12 +36,12 @@ internal static class DotSourcedCompletion
         if (EditorDraftCompletion.FindSlot(text, caret, site.Script, site.Tokens) is not
             { Kind: EditorDraftCompletion.SlotKind.CommandName or EditorDraftCompletion.SlotKind.ParameterName } slot)
         {
-            return DotSourcedLiteralValues.Append(request, site, baseline, hasLiveCommand, cancellationToken);
+            return DotSourcedLiteralValues.Append(request, site, baseline, hasLiveCommand, cancellationToken, loaders);
         }
         if (!ReferenceEquals(slot.Command, site.Command) ||
             slot.Kind == EditorDraftCompletion.SlotKind.ParameterName && EditorDraftScope.HasUncertainParameters(site.Command) ||
             !EditorDraftCompletion.HasCompatibleSpan(slot, baseline) ||
-            DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph)
+            DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph || !CanUse(graph, loaders))
         {
             return baseline;
         }
@@ -53,17 +59,18 @@ internal static class DotSourcedCompletion
             {
                 continue;
             }
+            var witness = graph.NativeBindings is not null ? loaders!.Witness(graph, name) : null;
 
             if (usingCommandName)
             {
-                Add(declaration.NameToken.Text, declaration.NameToken.Text, $"Dot-sourced function in {helperPath}", CompletionKind.Command);
+                Add(declaration.NameToken.Text, declaration.NameToken.Text, $"Dot-sourced function in {helperPath}", CompletionKind.Command, witness);
             }
             else
             {
                 foreach (var parameter in EditorDraftCompletion.MatchDeclaredParameters(
                     declaration.Definition, slot, cancellationToken, allowLiteralValidateSet))
                 {
-                    Add("-" + parameter, parameter, $"Declared parameter of {name} in {helperPath}", CompletionKind.ParameterName);
+                    Add("-" + parameter, parameter, $"Declared parameter of {name} in {helperPath}", CompletionKind.ParameterName, witness);
                 }
             }
         }
@@ -74,12 +81,12 @@ internal static class DotSourcedCompletion
         }
         return [.. baseline, .. additions];
 
-        void Add(string text, string label, string tooltip, CompletionKind kind)
+        void Add(string text, string label, string tooltip, CompletionKind kind, IDefinitionDiskWitness? witness)
         {
             if (seen.Add(text))
             {
                 additions.Add(new(text, label, tooltip, slot.Extent.StartOffset,
-                    slot.Extent.EndOffset - slot.Extent.StartOffset, kind));
+                    slot.Extent.EndOffset - slot.Extent.StartOffset, kind) { SourceDiskWitness = witness });
             }
         }
     }

@@ -23,6 +23,67 @@ public sealed class DotSourcedCompletionUiTests
     private const string Suffix = " # keep the caller suffix";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [AvaloniaFact]
+    public async Task ShippedJoinedHelperDemoCompletesAndNavigatesButRejectsAnOpenPopupAfterRebinding()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var owner = shell.ViewModel;
+        window.Width = 1130;
+        window.Height = 770;
+        owner.AutoParse = false;
+        var root = TestPaths.FindRepoRoot();
+        var script = Path.Combine(root, "scripts", "66zw-Dot-Sourced-Helper-IntelliSense-Demo.ps1");
+        var target = Path.Combine(root, "scripts", "RelayHelperDemo", "RelayCheckpoint.ps1");
+        await owner.OpenFolderAsync(root, Token);
+        await owner.OpenDocumentFromPathAsync(script, Token);
+        var caller = owner.SelectedDocument!;
+        var runspace = owner.SelectedRunspace!;
+        await UiTestHost.WaitForAsync(() => runspace.ProviderItems.Count > 0);
+        var original = caller.Text;
+        var typo = original.Replace("North Pier", "NorthTypo", StringComparison.Ordinal);
+        var cursor = typo.IndexOf("NorthTypo", StringComparison.Ordinal) + "North".Length;
+        var (view, editor) = await SetCallerAsync(shell, caller, typo, cursor);
+        ExplicitCompletion(window);
+        await ExpectNorthAsync();
+        await ChangeLiveBindingAsync("Set-Alias Join-Path Write-Output");
+        Assert.True(view.IsCompletionWindowOpen);
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => !view.IsCompletionWindowOpen);
+        Assert.Equal(typo, caller.Text);
+        await ChangeLiveBindingAsync("Remove-Item Alias:Join-Path");
+
+        await SetCallerAsync(shell, caller, typo.Remove(cursor - 1, 1), cursor - 1);
+        window.KeyTextInput("h");
+        await ExpectNorthAsync();
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => caller.Text == original);
+        editor.CaretOffset = original.IndexOf("North Pier", StringComparison.Ordinal) + 2;
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
+            card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Dot-sourced file | RelayHelperDemo/RelayCheckpoint.ps1" &&
+            card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "dot-sourced-joined-helper-signature.png", shell.ContentRoot)));
+
+        editor.CaretOffset = original.IndexOf("Get-DemoRelayCheckpoint", StringComparison.Ordinal) + 3;
+        Press(window, Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
+        await UiTestHost.WaitForAsync(() => owner.SelectedDocument?.SourcePath == target && owner.SelectedDocument.CaretOffset == "function ".Length);
+        Assert.Equal(original, caller.Text);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+
+        async Task ExpectNorthAsync()
+        {
+            await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Contains("'North Pier'"));
+            Assert.Equal(["'North Pier'"], view.VisibleCompletionItems);
+        }
+
+        async Task ChangeLiveBindingAsync(string command)
+        {
+            var events = await runspace.Session.ExecuteAsync(new(command), Token);
+            await foreach (var item in events.ReadAllAsync(Token)) Assert.IsNotType<ErrorReceivedEvent>(item);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]

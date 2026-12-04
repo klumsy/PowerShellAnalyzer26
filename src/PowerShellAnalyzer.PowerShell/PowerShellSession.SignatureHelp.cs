@@ -259,7 +259,7 @@ public sealed partial class PowerShellSession
                     DraftFunctionSignature.Read(draft, cancellationToken) is { } signature
                     ? StaticCommandSignatures.ProjectDraft(draft.Name, signature, context)
                     : command is not null ? StaticCommandSignatures.Project(command, context, cancellationToken)
-                    : blocksDraft ? null : sibling?.GetCurrentHelp(cancellationToken) ??
+                    : blocksDraft ? null : GetSiblingHelp(commands) ??
                         (module is not null && ConfirmNativeWorkspaceModuleCommands(commands, module.NativeBindings, cancellationToken)
                             ? module.Help : null);
             }
@@ -283,6 +283,15 @@ public sealed partial class PowerShellSession
         if (result?.SourceDiskWitness is { } witness && !await witness.IsCurrentAsync(cancellationToken).ConfigureAwait(false))
             return null;
         return result;
+
+        CommandSignatureHelp? GetSiblingHelp(CommandInvocationIntrinsics commands)
+        {
+            if (sibling is null || !ConfirmDotSourcedLoaders(commands, sibling.Graph, cancellationToken)) return null;
+            return sibling.Graph.NativeBindings is null ? sibling.GetCurrentHelp(cancellationToken) : sibling.Help with
+            {
+                SourceDiskWitness = WitnessDotSourcedLoaders(sibling.Graph, context!.InvocationName)
+            };
+        }
     }
 
     private bool ReadLiveMethodReceiver(VariablePath path, out object? value)

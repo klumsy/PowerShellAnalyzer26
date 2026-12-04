@@ -82,13 +82,31 @@ public sealed partial class PowerShellSession
             return null;
         }
 
-        return await ConfirmDefinitionAsync(commands =>
+        var bound = await ConfirmDefinitionAsync(commands =>
         {
             const CommandTypes kinds = CommandTypes.Alias | CommandTypes.Function | CommandTypes.Filter |
                 CommandTypes.Cmdlet | CommandTypes.Configuration;
-            return commands.GetCommands(projection.Location.Name, kinds, nameIsPattern: false).Any(IsPublicCommand)
-                ? null : projection.GetCurrentLocation(cancellationToken);
+            return commands.GetCommands(projection.Location.Name, kinds, nameIsPattern: false).Any(IsPublicCommand) ||
+                !ConfirmDotSourcedLoaders(commands, projection.Graph, cancellationToken) ? null : projection;
         }, cancellationToken).ConfigureAwait(false);
+        if (bound?.GetCurrentLocation(cancellationToken) is not { } location) return null;
+        return bound.Graph.NativeBindings is null ? location : location with
+        {
+            DiskWitness = WitnessDotSourcedLoaders(bound.Graph, location.Name)
+        };
+    }
+
+    private bool ConfirmDotSourcedLoaders(CommandInvocationIntrinsics commands, DotSourcedDefinitionResolver.HelperGraph graph,
+        CancellationToken token) => graph.NativeBindings is not { } bindings ||
+        ConfirmNativeWorkspaceModuleCommands(commands, bindings, token) &&
+        graph.Sources.All(source => !HasWorkspaceScriptOverride(commands, source.Path));
+
+    private IDefinitionDiskWitness WitnessDotSourcedLoaders(DotSourcedDefinitionResolver.HelperGraph graph, string name)
+    {
+        var files = DotSourcedDefinitionResolver.CreateWitness(graph);
+        return graph.NativeBindings is null ? files : new OutputTypeWitness(files, async token =>
+            await ConfirmDefinitionAsync(commands => !HasEditorCompletionCommand(commands, name) &&
+                ConfirmDotSourcedLoaders(commands, graph, token) ? name : null, token).ConfigureAwait(false) is not null);
     }
 
     private static bool IsPublicCommand(CommandInfo command) => command.Visibility == SessionStateEntryVisibility.Public;

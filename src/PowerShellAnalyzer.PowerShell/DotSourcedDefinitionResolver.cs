@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
 using PowerShellAnalyzer.Application.Models;
@@ -13,7 +14,8 @@ internal static class DotSourcedDefinitionResolver
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public static DotSourcedDefinitionLocation? Resolve(DotSourcedDefinitionRequest request, CancellationToken cancellationToken) =>
-        ProjectDefinition(request, cancellationToken)?.GetCurrentLocation(cancellationToken);
+        ProjectDefinition(request, cancellationToken) is { Graph.NativeBindings: null } projection
+            ? projection.GetCurrentLocation(cancellationToken) : null;
 
     internal static DefinitionProjection? ProjectDefinition(DotSourcedDefinitionRequest request, CancellationToken cancellationToken)
     {
@@ -75,13 +77,13 @@ internal static class DotSourcedDefinitionResolver
         if (!IsDeclarativeScript(script) ||
             EditorDraftScope.FindInvocationScope(script, command, tokens, errors) is null ||
             (!ReferenceEquals(scope, script) && !IsOrdinaryFunctionPrologue(scope, cancellationToken)) ||
-            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports)
+            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Files.Count: > 0 } imports)
         {
             return null;
         }
 
         var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var useIndex = imports.Count;
+        var useIndex = imports.StatementCount;
         while (useIndex < statements.Count)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -108,7 +110,7 @@ internal static class DotSourcedDefinitionResolver
             return null;
         }
 
-        return new(workspace, callerPath, imports, script, tokens, command, name, localNames);
+        return new(workspace, callerPath, imports, script, scope, tokens, command, name, localNames);
     }
 
     private static CallSite? FindPipelineCallSite(string workspace, string callerPath, ScriptBlockAst script,
@@ -120,14 +122,14 @@ internal static class DotSourcedDefinitionResolver
             !HasStaticParameters(script, inlineParameters: null, cancellationToken) ||
             !ReferenceEquals(scope, script) && (scope.Parent is not FunctionDefinitionAst owner ||
                 !HasStaticParameters(scope, owner.Parameters, cancellationToken)) ||
-            ReadImports(workspace, callerPath, begin.Statements, cancellationToken) is not { Count: > 0 } imports)
+            ReadImports(workspace, callerPath, begin.Statements, cancellationToken) is not { Files.Count: > 0 } imports)
         {
             return null;
         }
 
-        var importCommands = begin.Statements.Take(imports.Count).Select(GetDirectCommand).ToHashSet();
+        var importCommands = imports.Files.Select(import => import.Command).ToHashSet();
         var context = new EditorDraftScope(scope, block, command.Extent.StartOffset, tokens, errors);
-        if (!IsPrologue(begin, imports.Count) || !ReferenceEquals(block, begin) && !IsPrologue(block, 0) ||
+        if (!IsPrologue(begin, imports.StatementCount) || !ReferenceEquals(block, begin) && !IsPrologue(block, 0) ||
             scope.Find(node => context.MayRunBeforeCall(node) && (EditorDraftScope.ChangesCommandBindings(node) ||
                 node is CommandAst { InvocationOperator: TokenKind.Dot } dot && !importCommands.Contains(dot)), searchNestedScriptBlocks: true) is not null)
         {
@@ -137,7 +139,7 @@ internal static class DotSourcedDefinitionResolver
         // Previous process iterations and scoped definitions can affect the same name.
         var localNames = EditorDraftScope.FindScopeNodes(script).OfType<FunctionDefinitionAst>().Where(context.MayPrecede)
             .Select(CommandSignatureContext.UnqualifiedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new(workspace, callerPath, imports, script, tokens, command, name, localNames);
+        return new(workspace, callerPath, imports, script, scope, tokens, command, name, localNames);
 
         bool IsPrologue(NamedBlockAst candidate, int start)
         {
@@ -191,7 +193,18 @@ internal static class DotSourcedDefinitionResolver
     }
 
     internal static HelperGraph? ReadGraph(CallSite site, IReadOnlyList<WorkspaceScriptSnapshot> snapshots,
-        CancellationToken cancellationToken) => ReadGraph(site.WorkspaceRoot, site.CallerPath, site.Imports, snapshots, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        if (ReadGraph(site.WorkspaceRoot, site.CallerPath, site.Imports, snapshots, cancellationToken) is not { } graph) return null;
+        if (graph.NativeBindings is not { } bindings) return graph;
+        // An unknown enclosing caller can change the loader or supply a constrained variable slot.
+        if (!ReferenceEquals(site.Scope, site.Script) || bindings.PathVariables?.Any(variable =>
+                site.Scope.ParamBlock?.Parameters.Any(parameter => Names.Equals(parameter.Name.VariablePath.UserPath, variable.UserPath)) == true) == true ||
+            bindings.Commands.Any(name => !name.Contains('\\') && site.Script.Find(node => node is FunctionDefinitionAst function &&
+                Names.Equals(CommandSignatureContext.UnqualifiedName(function), name), searchNestedScriptBlocks: true) is not null))
+            return null;
+        return graph;
+    }
 
     internal static HelperGraph? ReadVerifiedBufferImports(DotSourcedDefinitionRequest request, ScriptBlockAst script,
         IReadOnlyList<CommandAst> precedingDots, ParseError[] errors, CancellationToken cancellationToken)
@@ -200,18 +213,17 @@ internal static class DotSourcedDefinitionResolver
             DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) || script.EndBlock?.Statements is not { } statements ||
-            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Count: > 0 } imports ||
-            imports.Count != precedingDots.Count ||
-            !statements.Take(imports.Count).Select(GetDirectCommand).SequenceEqual(precedingDots) ||
-            errors.Any(error => error.Extent.StartOffset < statements[imports.Count - 1].Extent.EndOffset))
+            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Files.Count: > 0 } imports ||
+            imports.Files.Count != precedingDots.Count || !imports.Files.Select(import => import.Command).SequenceEqual(precedingDots) ||
+            errors.Any(error => error.Extent.StartOffset < statements[imports.StatementCount - 1].Extent.EndOffset))
         {
             return null;
         }
 
-        return ReadGraph(workspace, callerPath, imports, request.OpenScripts, cancellationToken);
+        return ReadGraph(workspace, callerPath, imports, request.OpenScripts, cancellationToken) is { NativeBindings: null } graph ? graph : null;
     }
 
-    private static HelperGraph? ReadGraph(string workspace, string callerPath, IReadOnlyList<string> imports,
+    private static HelperGraph? ReadGraph(string workspace, string callerPath, Prologue imports,
         IReadOnlyList<WorkspaceScriptSnapshot> snapshots, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -233,20 +245,27 @@ internal static class DotSourcedDefinitionResolver
         var directory = Path.GetDirectoryName(callerPath)!;
         var sources = new List<HelperSource>();
         var ordered = new List<Declaration>();
-        var winners = new Dictionary<string, Declaration?>(StringComparer.OrdinalIgnoreCase);
+        var winners = new Dictionary<string, Declaration?>(Names);
+        var loaders = new HashSet<string>(Names);
+        var variables = new Dictionary<string, VariablePath>(Names);
         var remaining = MaximumImports;
-        if (!Visit(imports))
+        if (!Visit(imports) || loaders.Any(name => !name.Contains('\\') && winners.ContainsKey(name)))
         {
             return null;
         }
 
-        return new(callerPath, sources, ordered.Where(item => ReferenceEquals(winners[item.Definition.Name], item)).ToArray());
+        var bindings = loaders.Count == 0 && variables.Count == 0 ? null : new WorkspaceModuleCompletion.ModuleBindings(
+            loaders.ToArray(), false, [], null, null, PathVariables: variables.Values.ToArray());
+        return new(callerPath, sources, ordered.Where(item => ReferenceEquals(winners[item.Definition.Name], item)).ToArray(), bindings);
 
-        bool Visit(IReadOnlyList<string> paths)
+        bool Visit(Prologue prologue)
         {
-            foreach (var path in paths)
+            foreach (var import in prologue.Files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var path = import.Path;
+                if (import.Loader is { } loader) loaders.Add(loader);
+                if (import.Variable is { } variable) variables.TryAdd(variable.UserPath, variable);
                 if (remaining-- == 0 || ReadSource(path) is not { } source ||
                     ParseScript(source.Snapshot.Text, out var tokens, out var errors) is not { EndBlock.Statements: { } statements } helper ||
                     ReadImports(workspace, path, statements, cancellationToken) is not { } nested || !Visit(nested))
@@ -256,7 +275,7 @@ internal static class DotSourcedDefinitionResolver
 
                 sources.Add(source);
                 var declaredHere = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (var index = nested.Count; index < statements.Count; index++)
+                for (var index = nested.StatementCount; index < statements.Count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (statements[index] is not FunctionDefinitionAst definition ||
@@ -295,8 +314,8 @@ internal static class DotSourcedDefinitionResolver
         CommandSignatureContext.IsRootDeclaration(script, definition, name, tokens, errors, script.Extent.EndOffset)
             ? name : null;
 
-    internal sealed record CallSite(string WorkspaceRoot, string CallerPath, IReadOnlyList<string> Imports, ScriptBlockAst Script, Token[] Tokens,
-        CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames)
+    internal sealed record CallSite(string WorkspaceRoot, string CallerPath, Prologue Imports, ScriptBlockAst Script, ScriptBlockAst Scope,
+        Token[] Tokens, CommandAst Command, StringConstantExpressionAst Name, IReadOnlySet<string> LocalNames)
     {
         public bool CanReadLiteralChoices => !DraftFunctionSignature.ShadowsLiteralChoices(Script);
     }
@@ -305,7 +324,8 @@ internal static class DotSourcedDefinitionResolver
 
     internal sealed record HelperSource(string Path, string RelativePath, WorkspaceScriptSnapshot Snapshot, DiskSiblingSource.Stamp? DiskVersion);
 
-    internal sealed record HelperGraph(string CallerPath, IReadOnlyList<HelperSource> Sources, IReadOnlyList<Declaration> Declarations)
+    internal sealed record HelperGraph(string CallerPath, IReadOnlyList<HelperSource> Sources, IReadOnlyList<Declaration> Declarations,
+        WorkspaceModuleCompletion.ModuleBindings? NativeBindings)
     {
         public Declaration? Find(string name) => Declarations.FirstOrDefault(item => item.Definition.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
@@ -343,34 +363,79 @@ internal static class DotSourcedDefinitionResolver
     };
 
     private static CommandAst? GetLeadingCommand(StatementAst statement) =>
-        statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command, ..] } ? command : null;
+        statement is PipelineAst { Background: false, PipelineElements: [CommandAst { Redirections.Count: 0 } command, ..] } ? command : null;
 
     private static CommandAst? GetDirectCommand(StatementAst statement) =>
-        statement is PipelineAst { PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
+        statement is PipelineAst { Background: false, PipelineElements: [CommandAst { Redirections.Count: 0 } command] } ? command : null;
 
-    private static List<string>? ReadImports(string workspace, string sourcePath, IReadOnlyList<StatementAst> statements,
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+
+    internal sealed record HelperImport(string Path, CommandAst Command, string? Loader, VariablePath? Variable);
+    internal sealed record Prologue(IReadOnlyList<HelperImport> Files, int StatementCount);
+
+    private static Prologue? ReadImports(string workspace, string sourcePath, IReadOnlyList<StatementAst> statements,
         CancellationToken cancellationToken)
     {
-        var imports = new List<string>();
+        var imports = new List<HelperImport>();
         var directory = Path.GetDirectoryName(sourcePath)!;
-        foreach (var statement in statements)
+        var variables = new HashSet<string>(Names);
+        var index = 0;
+        while (index < statements.Count)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (GetDirectCommand(statement) is not { InvocationOperator: TokenKind.Dot } command)
+            var command = GetDirectCommand(statements[index]);
+            var assigned = ReadPathAssignment(statements[index]);
+            VariablePath? variable = null;
+            string? loader = null;
+            string? relative;
+            if (command is { InvocationOperator: TokenKind.Dot })
             {
-                break;
+                if (command.CommandElements is not [ExpressionAst operand]) return null;
+                (relative, loader) = ReadHelperPath(operand);
             }
-            if (imports.Count == MaximumImports || command.CommandElements is not [ExpandableStringExpressionAst path] ||
-                GetHelperRelativePath(path) is not { } relative ||
+            else if (assigned is { } initializer && index + 1 < statements.Count && GetDirectCommand(statements[index + 1]) is
+                { InvocationOperator: TokenKind.Dot, CommandElements: [VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } operand] } dot &&
+                Names.Equals(initializer.Variable.UserPath, operand.VariablePath.UserPath))
+            {
+                if (!variables.Add(initializer.Variable.UserPath)) return null;
+                (variable, relative, loader) = initializer;
+                command = dot;
+                index++;
+            }
+            else break;
+            if (imports.Count == MaximumImports || relative is null ||
                 DiskSiblingSource.NormalizeLocalPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar))) is not { } helper ||
+                loader is not null && helper.AsSpan().IndexOfAny("[]*?") >= 0 ||
                 Paths.Equals(sourcePath, helper) || !IsWithinWorkspace(workspace, helper))
             {
                 return null;
             }
-            imports.Add(helper);
+            imports.Add(new(helper, command, loader, variable));
+            index++;
         }
-        return imports;
+        return new(imports, index);
     }
+
+    private static (VariablePath Variable, string Relative, string? Loader)? ReadPathAssignment(StatementAst statement)
+    {
+        if (statement is not AssignmentStatementAst { Operator: TokenKind.Equals,
+                Left: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } target } assignment ||
+            !WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(target.VariablePath.UserPath)) return null;
+        var (relative, loader) = assignment.Right switch
+        {
+            CommandExpressionAst { Redirections.Count: 0, Expression: var expression } => ReadHelperPath(expression),
+            PipelineAst { Background: false, PipelineElements: [CommandAst command] } when
+                WorkspaceModuleFolderLoad.ReadJoinedPath(command) is { } joined => ReadHelperJoin(joined),
+            _ => (null, null)
+        };
+        return relative is null ? null : (target.VariablePath, relative, loader);
+    }
+
+    private static (string? Relative, string? Loader) ReadHelperPath(ExpressionAst expression) => expression is ExpandableStringExpressionAst path
+        ? (GetHelperRelativePath(path), null) : ReadHelperJoin(WorkspaceModuleFolderLoad.ReadJoinedPath(expression));
+
+    private static (string?, string?) ReadHelperJoin(WorkspaceModuleFolderLoad.JoinedPath? joined) =>
+        joined is not null && HelperSuffix.IsMatch("/" + joined.Relative) ? (joined.Relative, joined.Command) : (null, null);
 
     internal static string? GetHelperRelativePath(ExpandableStringExpressionAst path)
     {

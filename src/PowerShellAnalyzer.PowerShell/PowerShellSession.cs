@@ -1826,7 +1826,9 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                 }
                 if (editor && workspace is not null)
                 {
-                    baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken);
+                    baseline = DotSourcedCompletion.Append(workspace, baseline, HasLiveCommand, cancellationToken,
+                        new(graph => ConfirmDotSourcedLoaders(_runspace.SessionStateProxy.InvokeCommand, graph, cancellationToken),
+                            WitnessDotSourcedLoaders));
                     baseline = WorkspaceModuleCompletion.Append(workspace, scriptText, modulePreamble, baseline,
                         HasLiveCommand, ConfirmWorkspaceBindings,
                         cancellationToken, ReadWorkspaceRequirementContext(modulePreamble, workspace.Caller.Text));

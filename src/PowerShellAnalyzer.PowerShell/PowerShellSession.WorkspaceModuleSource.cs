@@ -38,10 +38,11 @@ public sealed partial class PowerShellSession
         if (preamble is null && DotSourcedDefinitionResolver.FindCallSite(request.WorkspaceRoot, request.Caller, request.CaretOffset,
                 token, resultProducer: true) is { } site && !site.LocalNames.Contains(site.Name.Value) && !hasLiveCommand(site.Name.Value) &&
             DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, token) is { } graph &&
-            graph.Find(site.Name.Value) is { } declaration && graph.IsCurrent(token))
+            graph.Find(site.Name.Value) is { } declaration && graph.IsCurrent(token) &&
+            ConfirmDotSourcedLoaders(_runspace.SessionStateProxy.InvokeCommand, graph, token))
             return Project(declaration.Definition, declaration.Source.RelativePath,
                 graph.Declarations.Select(command => command.Definition.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
-                DotSourcedDefinitionResolver.CreateWitness(graph), site.Name.Value);
+                WitnessDotSourcedLoaders(graph, site.Name.Value), site.Name.Value);
         return null;
 
         bool ReceiversUnbound() => !receivers.Any(HasLiveDraftVariable);
@@ -174,9 +175,10 @@ public sealed partial class PowerShellSession
             !site.LocalNames.Contains(site.Name.Value) && !hasLiveCommand(site.Name.Value) &&
             DotSourcedDefinitionResolver.ReadGraph(site, proof.OpenScripts, token) is { } graph &&
             graph.Find(site.Name.Value) is { } declaration && graph.IsCurrent(token) &&
+            ConfirmDotSourcedLoaders(_runspace.SessionStateProxy.InvokeCommand, graph, token) &&
             DraftFunctionSignature.Read(declaration.Definition, token, allowLiteralValidateSet: site.CanReadLiteralChoices,
                 allowLiteralHints: site.CanReadLiteralChoices) is { } helper)
-            return new(helper, declaration.Source.RelativePath, DotSourcedDefinitionResolver.CreateWitness(graph));
+            return new(helper, declaration.Source.RelativePath, WitnessDotSourcedLoaders(graph, site.Name.Value));
         return null;
     }
 

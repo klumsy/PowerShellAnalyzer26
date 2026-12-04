@@ -8,7 +8,8 @@ internal static class DotSourcedLiteralValues
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     public static CompletionItem[] Append(WorkspaceCompletionRequest request, DotSourcedDefinitionResolver.CallSite site,
-        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, CancellationToken cancellationToken)
+        CompletionItem[] baseline, Func<string, bool> hasLiveCommand, CancellationToken cancellationToken,
+        DotSourcedCompletion.LoaderContext? loaders)
     {
         var name = site.Name.Value;
         if (EditorDraftScope.HasUncertainParameters(site.Command) || site.LocalNames.Contains(name) ||
@@ -16,14 +17,14 @@ internal static class DotSourcedLiteralValues
             FindValueSite(request.Caller.Text, request.CaretOffset, site.Script, site.Tokens, site.Command, site.Name, baseline) is not { } target ||
             hasLiveCommand(name) ||
             DotSourcedDefinitionResolver.ReadGraph(site, request.OpenScripts, cancellationToken) is not { } graph ||
-            graph.Find(name) is not { } declaration)
+            !DotSourcedCompletion.CanUse(graph, loaders) || graph.Find(name) is not { } declaration)
         {
             return baseline;
         }
 
         var additions = ProjectValues(site.Command, target, declaration.Definition, declaration.Source.RelativePath, baseline, cancellationToken);
         if (additions.Length == 0 || !graph.IsCurrent(cancellationToken)) return baseline;
-        var witness = DotSourcedDefinitionResolver.CreateWitness(graph);
+        var witness = loaders?.Witness(graph, name) ?? DotSourcedDefinitionResolver.CreateWitness(graph);
         return [.. baseline, .. additions.Select(item => item with { SourceDiskWitness = witness })];
     }
 
