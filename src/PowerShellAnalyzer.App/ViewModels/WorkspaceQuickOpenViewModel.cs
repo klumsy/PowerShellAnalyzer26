@@ -5,13 +5,13 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 internal enum WorkspaceQuickOpenAction { Open, Preview, Reveal }
 
-public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
+public sealed partial class WorkspaceQuickOpenViewModel : ViewModelBase
 {
     private const int MaxMatches = 80;
     private const int MaxFuzzyQueryLength = 160;
     private readonly IWorkspaceFileDiscovery _discovery;
     private readonly Func<bool> _isCurrent;
-    private readonly Func<WorkspaceQuickOpenAction, string, QuickOpenCoordinate?, Func<bool>, CancellationToken,
+    private readonly Func<WorkspaceQuickOpenAction, string, QuickOpenCoordinate?, QuickOpenSymbolTarget?, Func<bool>, CancellationToken,
         Task<(bool Applied, WorkspaceSymbolNavigation? Navigation)>> _apply;
     private WorkspaceFileSnapshot? _snapshot;
     private string _query = string.Empty;
@@ -24,8 +24,9 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
     private long _selectionRevision;
 
     internal WorkspaceQuickOpenViewModel(string root, IWorkspaceFileDiscovery discovery, Func<bool> isCurrent,
-        Func<WorkspaceQuickOpenAction, string, QuickOpenCoordinate?, Func<bool>, CancellationToken,
-            Task<(bool Applied, WorkspaceSymbolNavigation? Navigation)>> apply)
+        Func<WorkspaceQuickOpenAction, string, QuickOpenCoordinate?, QuickOpenSymbolTarget?, Func<bool>, CancellationToken,
+            Task<(bool Applied, WorkspaceSymbolNavigation? Navigation)>> apply,
+        Func<string, Func<bool>, CancellationToken, Task<QuickOpenSymbolSource?>> readSymbols)
     {
         Root = root;
         var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
@@ -33,6 +34,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         _discovery = discovery;
         _isCurrent = isCurrent;
         _apply = apply;
+        _readSymbols = readSymbols;
     }
 
     public string Root { get; }
@@ -69,6 +71,8 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             if (SetProperty(ref _selectedFile, value))
             {
                 _selectionRevision++;
+                if (IsPickingSymbol) SetSymbolSource(null);
+                OnPropertyChanged(nameof(CanReveal));
                 OnPropertyChanged(nameof(CanOpen));
             }
         }
@@ -80,7 +84,8 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         private set => SetProperty(ref _status, value);
     }
 
-    public bool CanOpen => !_isOpening && SelectedFile is not null;
+    public bool CanReveal => !_isOpening && SelectedFile is not null;
+    public bool CanOpen => CanReveal && (!IsPickingSymbol || SelectedSymbol is not null);
 
     internal async Task LoadAsync(CancellationToken cancellationToken)
     {
@@ -107,12 +112,14 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
 
     internal async Task<bool> ApplySelectedAsync(WorkspaceQuickOpenAction action, CancellationToken cancellationToken)
     {
-        if (!CanApply(cancellationToken) || !CanOpen || SelectedFile is not { } file || !Matches.Any(row => ReferenceEquals(row, file)))
+        if (!CanApply(cancellationToken) || !(action == WorkspaceQuickOpenAction.Reveal ? CanReveal : CanOpen) ||
+            SelectedFile is not { } file || !Matches.Any(row => ReferenceEquals(row, file)))
         {
             return false;
         }
 
         _isOpening = true;
+        OnPropertyChanged(nameof(CanReveal));
         OnPropertyChanged(nameof(CanOpen));
         var submittedQuery = Query;
         var revision = _selectionRevision;
@@ -127,7 +134,35 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         Status = $"{progress} {file.RelativePath}...";
         try
         {
-            var (applied, navigation) = await _apply(action, file.FullPath, coordinate, StillRequested, cancellationToken);
+            QuickOpenSymbolTarget? symbol = null;
+            if (action != WorkspaceQuickOpenAction.Reveal && _symbolQuery is { } symbolQuery)
+            {
+                if (_symbolSource is null)
+                {
+                    Status = $"Reading symbols in {file.RelativePath}...";
+                    var loaded = await _readSymbols(file.FullPath, StillRequested, cancellationToken);
+                    if (!StillRequested()) return false;
+                    if (loaded is null)
+                    {
+                        Status = $"Could not read current source for {file.Name}.";
+                        return false;
+                    }
+                    SetSymbolSource(loaded);
+                    if (symbolQuery.Length == 0 || SymbolMatches.Count != 1) return false;
+                    revision = _selectionRevision;
+                }
+
+                if (_symbolSource is not { } source || SelectedSymbol is not { } declaration ||
+                    !SymbolMatches.Any(candidate => ReferenceEquals(candidate, declaration))) return false;
+                if (!source.IsCurrent())
+                {
+                    RetireSymbols();
+                    return false;
+                }
+                symbol = new(source, declaration);
+            }
+
+            var (applied, navigation) = await _apply(action, file.FullPath, coordinate, symbol, StillRequested, cancellationToken);
             if (applied)
             {
                 CompletedAction = action;
@@ -135,7 +170,11 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
                 CompletedNavigation = navigation;
                 return true;
             }
-            if (StillRequested()) Status = $"Could not {verb} {file.Name}. The request is no longer current.";
+            if (StillRequested())
+            {
+                if (symbol is not null) RetireSymbols();
+                else Status = $"Could not {verb} {file.Name}. The request is no longer current.";
+            }
             return false;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -146,7 +185,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         {
             if (StillRequested())
             {
-                if (exactPath && error is IOException && _snapshot is { } snapshot)
+                if (exactPath && _symbolQuery is null && error is IOException && _snapshot is { } snapshot)
                 {
                     // The guarded open rejected an indexed path. Do not offer that stale entry again in this dialog.
                     _snapshot = snapshot with { Files = snapshot.Files.Where(candidate => candidate != file).ToArray() };
@@ -162,10 +201,17 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         finally
         {
             _isOpening = false;
+            OnPropertyChanged(nameof(CanReveal));
             OnPropertyChanged(nameof(CanOpen));
         }
 
         bool StillRequested() => CanApply(cancellationToken) && revision == _selectionRevision && ReferenceEquals(SelectedFile, file);
+
+        void RetireSymbols()
+        {
+            SetSymbolSource(null);
+            Status = $"Source changed for {file.Name}. Find the symbol again.";
+        }
     }
 
     private bool CanApply(CancellationToken cancellationToken) => !cancellationToken.IsCancellationRequested && IsCurrent;
@@ -177,16 +223,32 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             return;
         }
 
+        var previousSymbolFile = _symbolFileQuery;
         var fileQuery = Query;
-        WorkspaceFileMatch? literalMatch = null;
-        _coordinate = QuickOpenCoordinate.Split(Query, out var coordinateQuery);
-        if (_coordinate is not null)
+        _symbolFileQuery = _symbolQuery = null;
+        var coordinate = QuickOpenCoordinate.Split(Query, out var coordinateQuery);
+        var separator = Query.LastIndexOf('@');
+        var literalMatch = coordinate is not null || separator > 0 ? FindExact(Query) : null;
+        WorkspaceFileMatch[]? literalNames = null;
+        if (literalMatch is null && coordinate is null && separator > 0 && Query.AsSpan(0, separator).Trim().Length > 0)
         {
-            // On Unix, a complete indexed filename can itself end in a numeric colon suffix.
-            literalMatch = FindExact(Query);
-            if (literalMatch is not null) _coordinate = null;
-            else fileQuery = coordinateQuery;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            literalNames = snapshot.Files.Where(file => string.Equals(file.Name, Query, comparison)).Take(MaxMatches).ToArray();
+            if (literalNames.Length == 0)
+            {
+                _symbolFileQuery = fileQuery = Query[..separator].Trim();
+                _symbolQuery = Query[(separator + 1)..].Trim();
+            }
         }
+        if (_symbolSource is not null && _symbolQuery is { Length: <= MaxFuzzyQueryLength } && _symbolFileQuery == previousSymbolFile)
+        {
+            UpdateSymbolMatches();
+            return;
+        }
+        SetSymbolSource(null);
+        // A complete indexed filename takes precedence over a numeric colon suffix or a symbol query.
+        _coordinate = literalMatch is null ? coordinate : null;
+        if (_coordinate is not null) fileQuery = coordinateQuery;
 
         _isAbsoluteQuery = Path.IsPathFullyQualified(fileQuery);
         IReadOnlyList<WorkspaceFileMatch> matches;
@@ -195,6 +257,16 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         {
             matches = [literalMatch];
             status = "1 exact path match";
+        }
+        else if (literalNames is { Length: > 0 })
+        {
+            matches = literalNames;
+            status = matches.Count == 1 ? "1 exact filename match" : $"{matches.Count} exact filename matches";
+        }
+        else if (_symbolQuery is { Length: > MaxFuzzyQueryLength })
+        {
+            matches = [];
+            status = $"Symbol search text exceeds {MaxFuzzyQueryLength} characters.";
         }
         else if (_coordinate is { IsValid: false })
         {
@@ -231,9 +303,13 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             };
         }
 
-        if (matches.Count > 0 && _coordinate is { } coordinate)
+        if (matches.Count > 0 && _coordinate is { } destination)
         {
-            status = $"Line {coordinate.Line}, column {coordinate.Column} on Open or Preview. {status}";
+            status = $"Line {destination.Line}, column {destination.Column} on Open or Preview. {status}";
+        }
+        else if (matches.Count > 0 && _symbolQuery is not null)
+        {
+            status = $"Enter finds symbols in the selected file. {status}";
         }
 
         if (snapshot.LimitReached)

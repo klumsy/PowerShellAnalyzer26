@@ -50,7 +50,8 @@ public partial class WorkspaceQuickOpenWindow : Window
             return;
         }
 
-        if (!QuickOpenQuery.IsKeyboardFocusWithin && !QuickOpenResults.IsKeyboardFocusWithin)
+        var activeList = QuickOpenSymbols.IsVisible ? QuickOpenSymbols : QuickOpenResults;
+        if (!QuickOpenQuery.IsKeyboardFocusWithin && !activeList.IsKeyboardFocusWithin)
         {
             return;
         }
@@ -58,12 +59,12 @@ public partial class WorkspaceQuickOpenWindow : Window
         if (e.Key is Key.Up or Key.Down)
         {
             e.Handled = true;
-            if (QuickOpenResults.ItemCount > 0)
+            if (activeList.ItemCount > 0)
             {
                 var delta = e.Key == Key.Down ? 1 : -1;
-                var index = Math.Clamp(QuickOpenResults.SelectedIndex + delta, 0, QuickOpenResults.ItemCount - 1);
-                QuickOpenResults.SelectedIndex = index;
-                QuickOpenResults.ScrollIntoView(index);
+                var index = Math.Clamp(activeList.SelectedIndex + delta, 0, activeList.ItemCount - 1);
+                activeList.SelectedIndex = index;
+                activeList.ScrollIntoView(index);
             }
         }
         else if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift or KeyModifiers.Alt)
@@ -97,10 +98,15 @@ public partial class WorkspaceQuickOpenWindow : Window
         if (DataContext is WorkspaceQuickOpenViewModel viewModel)
         {
             var token = _lifetime.Token;
+            var wasPickingSymbol = viewModel.IsPickingSymbol;
             var opened = await viewModel.ApplySelectedAsync(action, token);
             if (!token.IsCancellationRequested && (opened || !viewModel.IsCurrent))
             {
                 Close(opened);
+            }
+            else if (!token.IsCancellationRequested && wasPickingSymbol != viewModel.IsPickingSymbol)
+            {
+                QuickOpenQuery.Focus();
             }
         }
     }

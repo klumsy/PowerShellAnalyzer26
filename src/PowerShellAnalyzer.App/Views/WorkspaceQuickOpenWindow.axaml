@@ -8,16 +8,16 @@
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="6">
     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-      <TextBlock Text="Workspace files" FontWeight="SemiBold"/>
+      <TextBlock Text="{Binding ResultsHeading}" FontWeight="SemiBold" MaxWidth="340" TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="QuickOpenWorkspaceName" Grid.Column="1" Text="{Binding WorkspaceName}"
                  TextAlignment="Right" Foreground="#AEBBCD" FontSize="11"
                  TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
     </Grid>
     <TextBox x:Name="QuickOpenQuery" Grid.Row="1" Classes="workbench-input"
-             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="File name, abbreviation, or path:line:column"
+             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="File name, path:line, or file@symbol"
              AutomationProperties.Name="Search workspace files"
-             AutomationProperties.HelpText="Add :line or :line:column to jump to source. Use Up and Down to select a file. Enter opens, Shift+Enter previews, Alt+Enter reveals in Explorer, and Escape cancels."/>
-    <ListBox x:Name="QuickOpenResults" Grid.Row="2" ItemsSource="{Binding Matches}"
+             AutomationProperties.HelpText="Add :line or :line:column for a position, or @ followed by a symbol name to search the selected file. Use Up and Down to select. Enter opens, Shift+Enter previews, Alt+Enter reveals the file in Explorer, and Escape cancels."/>
+    <ListBox x:Name="QuickOpenResults" Grid.Row="2" ItemsSource="{Binding Matches}" IsVisible="{Binding !IsPickingSymbol}"
              SelectedItem="{Binding SelectedFile, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
              Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Matching workspace files">
@@ -37,6 +37,28 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
+    <ListBox x:Name="QuickOpenSymbols" Grid.Row="2" ItemsSource="{Binding SymbolMatches}" IsVisible="{Binding IsPickingSymbol}"
+             SelectedItem="{Binding SelectedSymbol, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
+             Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Matching declarations in the selected file">
+      <ListBox.Styles>
+        <Style Selector="ListBoxItem">
+          <Setter Property="Padding" Value="7,3"/>
+          <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding DisplayName}"/>
+        </Style>
+      </ListBox.Styles>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="models:SourceSymbol">
+          <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding DisplayName}">
+            <TextBlock Text="{Binding Kind}" FontSize="11" VerticalAlignment="Center" Foreground="#9CBCD5"
+                       TextTrimming="CharacterEllipsis"/>
+            <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Grid.Column="2" Text="{Binding Line, StringFormat='Ln {0}'}" Opacity="0.72"
+                       VerticalAlignment="Center" FontSize="11"/>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
     <TextBlock x:Name="QuickOpenStatus" Grid.Row="3" Text="{Binding Status}" Opacity="0.8" FontSize="11"
                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite"/>
@@ -45,11 +67,11 @@
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <Button x:Name="QuickOpenRevealButton" Grid.Column="1" Classes="workbench toolbar" Content="Reveal"
               AutomationProperties.Name="Reveal in Explorer" ToolTip.Tip="Reveal in Explorer without opening (Alt+Enter)"
-              IsEnabled="{Binding CanOpen}" Click="OnRevealClick"/>
+              IsEnabled="{Binding CanReveal}" Click="OnRevealClick"/>
       <Button x:Name="QuickOpenPreviewButton" Grid.Column="2" Classes="workbench toolbar" Content="Preview"
-              ToolTip.Tip="Open a reusable preview tab (Shift+Enter)" IsEnabled="{Binding CanOpen}" Click="OnPreviewClick"/>
-      <Button x:Name="QuickOpenButton" Grid.Column="3" Classes="workbench toolbar" Content="Open"
-              ToolTip.Tip="Open in the editor (Enter)"
+              ToolTip.Tip="Find a symbol or open a reusable preview tab (Shift+Enter)" IsEnabled="{Binding CanOpen}" Click="OnPreviewClick"/>
+      <Button x:Name="QuickOpenButton" Grid.Column="3" Classes="workbench toolbar" Content="{Binding OpenLabel}"
+              ToolTip.Tip="Find a symbol or open in the editor (Enter)"
               IsEnabled="{Binding CanOpen}" Click="OnOpenClick"/>
       <Button Grid.Column="4" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
     </Grid>

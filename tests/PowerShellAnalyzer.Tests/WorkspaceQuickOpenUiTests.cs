@@ -14,11 +14,155 @@ using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Infrastructure;
+using PowerShellAnalyzer.PowerShell;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class WorkspaceQuickOpenUiTests
 {
+    [AvaloniaFact]
+    public async Task FileAndSymbolQueryBrowsesTheExactDraftAndNavigatesBack()
+    {
+        using var fixture = new Workspaces();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var origin = vm.SelectedDocument!;
+        await vm.OpenDocumentFromPathAsync(fixture.Release, token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "# draft\nfunction Get-SurveyPlan { 'plan' }\nfunction Get-SurveyReading { 'reading' }\n";
+        vm.SelectedDocument = origin;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        editor.CaretOffset = 4;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        dialog.KeyTextInput("scripts/release/build.ps1@Get-Survey");
+        Assert.Equal(fixture.Release, Assert.Single(model.Matches).FullPath);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        var symbols = dialog.FindControl<ListBox>("QuickOpenSymbols");
+        Assert.NotNull(symbols);
+        await UiTestHost.WaitForAsync(() => symbols.IsEffectivelyVisible && symbols.ItemCount == 2);
+        Assert.Same(origin, vm.SelectedDocument);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "workspace-quick-open-symbols.png", shell.ContentRoot)));
+
+        model.Query = "scripts/release/build.ps1@Get-SurveyR";
+        await UiTestHost.WaitForAsync(() => symbols.ItemCount == 1);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        var offset = draft.Text.IndexOf("Get-SurveyReading", StringComparison.Ordinal);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && editor.TextArea.IsFocused && editor.CaretOffset == offset);
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.True(draft.IsDirty);
+        Assert.Equal("# release build", await File.ReadAllTextAsync(fixture.Release, token));
+        vm.NavigateSourceBackCommand.Execute(null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(origin, vm.SelectedDocument) && editor.CaretOffset == 4);
+    }
+
+    [AvaloniaFact]
+    public async Task RejectsChangedSymbolSourceThenPreviewsTheNewDeclarationWithoutLosingEncoding()
+    {
+        using var fixture = new Workspaces();
+        const string before = "function Start-One { 'one' }\r\nfunction Start-Two { 'two' }\r\n";
+        var after = before.Replace("Start-Two", "Start-New", StringComparison.Ordinal);
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(fixture.Verify, before, System.Text.Encoding.Unicode, token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var origin = vm.SelectedDocument;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        dialog.KeyTextInput("verify.ps1@Start");
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => model.SymbolMatches.Count == 2);
+        KeyInput(dialog, Key.Down, PhysicalKey.ArrowDown);
+        Assert.Equal("Start-Two", model.SelectedSymbol?.Name);
+        await File.WriteAllTextAsync(fixture.Verify, after, System.Text.Encoding.Unicode, token);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => model.CanOpen && !model.IsPickingSymbol && model.Status.Contains("Source changed", StringComparison.Ordinal));
+        Assert.True(dialog.IsVisible);
+        Assert.Same(origin, Assert.Single(vm.Documents));
+
+        model.Query = "verify.ps1@Start-New";
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument is { IsPreview: true });
+        var preview = vm.SelectedDocument!;
+        Assert.Equal(fixture.Verify, preview.SourcePath);
+        Assert.Equal("UTF-16 LE", preview.FileEncodingLabel);
+        Assert.Equal(after.IndexOf("Start-New", StringComparison.Ordinal), preview.CaretOffset);
+        Assert.Equal(after, await File.ReadAllTextAsync(fixture.Verify, token));
+    }
+
+    [AvaloniaFact]
+    public async Task LiteralAtFilenameWinsAndFolderRevealDoesNotRequireAMatchingSymbol()
+    {
+        using var fixture = new Workspaces();
+        var literal = Path.Combine(Path.GetDirectoryName(fixture.Dev)!, "build@night.ps1");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(literal, "# durable file name\n'Night build'", token);
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var origin = vm.SelectedDocument;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        dialog.KeyTextInput("rls bld@NoSuchSymbol");
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Alt);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedFileExplorerItem?.FullPath == fixture.Release);
+        Assert.Same(origin, Assert.Single(vm.Documents));
+
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        dialog = await GetDialogAsync(window);
+        model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        dialog.KeyTextInput("build@night.ps1");
+        Assert.Equal(literal, Assert.Single(model.Matches).FullPath);
+        Assert.Equal("Open", model.OpenLabel);
+        model.Query = "scripts/dev/build@night.ps1:2";
+        Assert.Equal(literal, Assert.Single(model.Matches).FullPath);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument is { CaretLine: 2 } document &&
+            document.SourcePath == literal);
+    }
+
+    [AvaloniaFact]
+    public async Task ChangingTheQueryDuringSymbolParsingCannotOpenEvenIfTheOriginalQueryReturns()
+    {
+        using var fixture = new Workspaces();
+        var parser = new GatedSymbolParser();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IWorkspaceSymbolParser>(parser));
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(fixture.Verify, "# gated quick open\nfunction Test-Verification { 1 }", token);
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var origin = vm.SelectedDocument;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        model.Query = "verify.ps1@Test";
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        try
+        {
+            await parser.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            model.Query = "verify.ps1@Missing";
+            model.Query = "verify.ps1@Test";
+            parser.Release.TrySetResult();
+            await UiTestHost.WaitForAsync(() => model.CanOpen);
+            Assert.True(dialog.IsVisible);
+            Assert.False(model.IsPickingSymbol);
+            Assert.Same(origin, Assert.Single(vm.Documents));
+            KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+            await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument?.SourcePath == fixture.Verify);
+        }
+        finally
+        {
+            parser.Release.TrySetResult();
+        }
+    }
+
     [AvaloniaFact]
     public async Task FileCoordinatesJumpIntoTheExactDraftAndParticipateInSourceHistory()
     {
@@ -699,6 +843,19 @@ public sealed class WorkspaceQuickOpenUiTests
         }
 
         public void Dispose() => _root.Delete(recursive: true);
+    }
+
+    private sealed class GatedSymbolParser : IWorkspaceSymbolParser
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IReadOnlyList<SourceSymbol>? Parse(string source, CancellationToken cancellationToken)
+        {
+            if (source.Contains("# gated quick open", StringComparison.Ordinal) && Started.TrySetResult())
+                Release.Task.WaitAsync(cancellationToken).GetAwaiter().GetResult();
+            return new WorkspaceSymbolParser().Parse(source, cancellationToken);
+        }
     }
 
     private sealed class GatedDiscovery : IWorkspaceFileDiscovery
