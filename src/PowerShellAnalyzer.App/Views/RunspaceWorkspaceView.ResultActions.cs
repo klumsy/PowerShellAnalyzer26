@@ -331,6 +331,8 @@ public partial class RunspaceWorkspaceView
             if (batch.Outputs.Length > ResultPropertyReview.MaximumOutputs)
                 ToolTip.SetTip(properties, $"Select up to {ResultPropertyReview.MaximumOutputs} output rows to review together.");
             menu.Items.Add(properties);
+            if (batch.Outputs.Length == 2)
+                AddSelectedOutputComparison(menu, grid, runspace, batch, IsCurrent);
         }
         if (target.Row.Model is not HierarchicalResultNodeViewModel { IsContinuation: true })
         {

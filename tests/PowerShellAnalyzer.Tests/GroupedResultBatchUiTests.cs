@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -10,6 +11,7 @@ using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.PowerShell;
 
@@ -28,6 +30,160 @@ public sealed class GroupedResultBatchUiTests
     private const string Store = "Store Selected Outputs in Variable...";
     private const string Visualize = "Visualize Selected Rows";
     private const string SharedProperties = "Properties for Selected Outputs...";
+    private const string CompareSelected = "Compare Selected Outputs...";
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ComparesOnlyTheSelectedOccurrencesInPipelineOrder(bool sameObject)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner, runspace, grid) = await PopulateAsync(shell);
+        var originalSource = runspace.GroupedResultsTreeSource!;
+        runspace.IsResultSortDescending = true;
+        await UiTestHost.WaitForAsync(() => !runspace.IsGroupedResultsUpdating && !ReferenceEquals(runspace.GroupedResultsTreeSource, originalSource));
+        var source = runspace.GroupedResultsTreeSource!;
+        source.Expand(0);
+        source.Expand(1);
+        var displayOrder = source.Rows.Select(row => row.Model).OfType<ResultTreeNodeViewModel>()
+            .Where(node => node.Row is not null).Select(node => node.Row!.OutputIndex).ToList();
+        Assert.Contains(1, displayOrder);
+        Assert.Contains(0, displayOrder);
+        Assert.True(displayOrder.IndexOf(1) < displayOrder.IndexOf(0));
+
+        var later = sameObject ? 2 : 1;
+        Click(window, (await LeafAsync(grid, later)).TryGetCell(0)!);
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, later]));
+        Assert.True(owner.TryChangeResultMark(runspace, 4, marked: true));
+        var execution = runspace.LatestExecutionRequestId;
+        var transcript = runspace.ConsoleTranscript;
+        var action = await OpenComparisonMenuAsync(window, await LeafAsync(grid, 0));
+        Assert.True(action.IsEnabled);
+        Click(TopLevel.GetTopLevel(action)!, action);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<InspectorComparisonWindow>().Any(dialog => dialog.IsVisible));
+        var dialog = Assert.Single(window.OwnedWindows.OfType<InspectorComparisonWindow>());
+        var viewModel = Assert.IsType<InspectorComparisonViewModel>(dialog.DataContext);
+        Assert.Equal("#1  Alder", viewModel.BaselineLabel);
+        Assert.Equal(sameObject ? "#3  Alder" : "#2  Pier", viewModel.CurrentLabel);
+        if (sameObject)
+            Assert.True(viewModel.IsEmpty);
+        else
+        {
+            var signal = Assert.Single(viewModel.VisibleRows, row => row.Name == "Signal");
+            Assert.Equal(("10", "20"), (signal.BaselineValue, signal.CurrentValue));
+            Assert.True(signal.IsChanged);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-compare-selected-outputs.png", shell.ContentRoot)));
+        }
+        Press(dialog, Key.Escape, PhysicalKey.Escape, RawInputModifiers.None);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible);
+        Assert.True(grid.IsKeyboardFocusWithin);
+        Assert.Equal([0, later], Selected(runspace));
+        Assert.Equal([4], runspace.MarkedResultIndexes);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Equal(transcript, runspace.ConsoleTranscript);
+        Assert.Equal("$unfinished |", runspace.CommandText);
+    }
+
+    [AvaloniaFact]
+    public async Task AStaleComparisonMenuNeverUsesTheReplacementSelection()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, _, runspace, grid) = await PopulateAsync(shell);
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 1]));
+        var original = await OpenComparisonMenuAsync(window, await LeafAsync(grid, 0));
+        var selection = runspace.GroupedResultsTreeSource!.RowSelection!;
+        var paths = selection.SelectedIndexes.ToArray();
+        selection.Clear();
+        foreach (var path in paths) selection.Select(path);
+        Assert.Equal([0, 1], Selected(runspace));
+        Assert.False(original.IsEnabled);
+        original.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Empty(window.OwnedWindows.OfType<InspectorComparisonWindow>());
+    }
+
+    [AvaloniaFact]
+    public async Task APreparedComparisonIsDiscardedIfTheSameOutputsAreReselected()
+    {
+        var sessions = new DelayedResultComparer();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+            services.AddSingleton<IPowerShellSessionManager>(sessions));
+        var (window, _, runspace, grid) = await PopulateAsync(shell);
+        Click(window, (await LeafAsync(grid, 0)).TryGetCell(0)!);
+        Click(window, (await LeafAsync(grid, 1)).TryGetCell(0)!, PlatformCommand(window));
+        await UiTestHost.WaitForAsync(() => Selected(runspace).SequenceEqual([0, 1]));
+        var action = await OpenComparisonMenuAsync(window, await LeafAsync(grid, 0));
+        Click(TopLevel.GetTopLevel(action)!, action);
+        var token = TestContext.Current.CancellationToken;
+        var pending = await sessions.Entered.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
+        try
+        {
+            var selection = runspace.GroupedResultsTreeSource!.RowSelection!;
+            var paths = selection.SelectedIndexes.ToArray();
+            selection.Clear();
+            foreach (var path in paths) selection.Select(path);
+            Assert.Equal([0, 1], Selected(runspace));
+            Assert.True(pending.IsCancellationRequested);
+        }
+        finally { sessions.Release.TrySetResult(); }
+        await sessions.Returned.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Empty(window.OwnedWindows.OfType<InspectorComparisonWindow>());
+    }
+
+    private sealed class DelayedResultComparer : IPowerShellSessionManager
+    {
+        internal TaskCompletionSource<CancellationToken> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Returned { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IPowerShellSession> CreateSessionAsync(string name, CancellationToken cancellationToken)
+        {
+            var session = DispatchProxy.Create<IPowerShellSession, ComparisonProxy>();
+            ((ComparisonProxy)(object)session).Initialize(new PowerShellSession(name), Delay);
+            return Task.FromResult(session);
+        }
+
+        private async Task<CapturedPropertyComparison.Pair?> Delay(string left, object? before, string right, object? after, CancellationToken token)
+        {
+            var capture = CapturedPropertyComparison.CompareStoredOutputs(left, before, right, after, token);
+            Entered.TrySetResult(token);
+            // Deliberately ignore cancellation here to verify that the late value cannot open the dialog.
+            await Release.Task;
+            Returned.TrySetResult();
+            return capture;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    public class ComparisonProxy : DispatchProxy
+    {
+        private IPowerShellSession _session = null!;
+        private Func<string, object?, string, object?, CancellationToken, Task<CapturedPropertyComparison.Pair?>> _compare = null!;
+
+        internal void Initialize(IPowerShellSession session,
+            Func<string, object?, string, object?, CancellationToken, Task<CapturedPropertyComparison.Pair?>> compare) =>
+            (_session, _compare) = (session, compare);
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            method?.Name == nameof(IPowerShellSession.CompareStoredOutputsAsync) &&
+            args is [string left, var before, string right, var after, CancellationToken token]
+                ? _compare(left, before, right, after, token) : method?.Invoke(_session, args);
+    }
+
+    private static async Task<MenuItem> OpenComparisonMenuAsync(MainWindow window, TreeDataGridRow row)
+    {
+        Assert.True(row.TryGetCell(0)!.Focus());
+        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
+        MenuItem? action = null;
+        await UiTestHost.WaitForAsync(() => (action = row.ContextMenu?.Items.OfType<MenuItem>()
+            .FirstOrDefault(candidate => Equals(candidate.Header, CompareSelected))) is { Bounds.Width: > 0 });
+        return action!;
+    }
 
     [AvaloniaTheory]
     [InlineData(0, false)]

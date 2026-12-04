@@ -101,7 +101,7 @@ public partial class MarkedResultsWindow : Window
         MarkedResultsDetails.Text = "Comparing stored properties...";
         try
         {
-            var comparison = await _compare(review, Describe(before), Describe(after), request.Token);
+            var comparison = await _compare(review, MarkedResultListItem.Describe(before), MarkedResultListItem.Describe(after), request.Token);
             if (request.IsCancellationRequested || !IsVisible || !ReferenceEquals(_review, review)) return;
             if (comparison is null)
             {
@@ -124,12 +124,6 @@ public partial class MarkedResultsWindow : Window
             _comparisonRequest = null;
             CompareMarks.IsEnabled = _review?.Rows.Length == 2;
         }
-
-        static string Describe(ResultTableRow row)
-        {
-            var item = MarkedResultListItem.Create(row);
-            return $"#{item.Ordinal}  {item.Caption}";
-        }
     }
 
     private void Finish(bool export)
@@ -143,6 +137,12 @@ public partial class MarkedResultsWindow : Window
 internal sealed record MarkedResultListItem(int Ordinal, string Caption, string TypeName)
 {
     private static readonly string[] PreferredCaptions = ["Name", "Title", "Station", "Id"];
+
+    internal static string Describe(ResultTableRow row)
+    {
+        var item = Create(row);
+        return $"#{item.Ordinal}  {item.Caption}";
+    }
 
     internal static MarkedResultListItem Create(ResultTableRow row)
     {

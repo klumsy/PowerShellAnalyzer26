@@ -5,13 +5,9 @@ namespace PowerShellAnalyzer.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    internal bool IsCurrentMarkedRunspace(RunspaceTabViewModel runspace) => !_isDisposing && !runspace.IsRetired &&
-        ReferenceEquals(SelectedRunspace, runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ResultsExplorer &&
-        !runspace.IsTraceResultsMode;
-
     internal bool TryChangeResultMark(RunspaceTabViewModel runspace, int index, bool marked)
     {
-        if (!IsCurrentMarkedRunspace(runspace) || index < 0 || index >= runspace.ResultRows.Count)
+        if (!IsCurrentResultRunspace(runspace) || index < 0 || index >= runspace.ResultRows.Count)
             return false;
         if (!runspace.SetResultMarked(index, marked))
         {
@@ -25,7 +21,7 @@ public sealed partial class MainWindowViewModel
 
     internal void ClearCurrentRunspaceResultMarks(RunspaceTabViewModel runspace)
     {
-        if (!IsCurrentMarkedRunspace(runspace)) return;
+        if (!IsCurrentResultRunspace(runspace)) return;
         var indexes = runspace.MarkedResultIndexes.ToArray();
         runspace.ClearResultMarks();
         foreach (var index in indexes) ApplyResultMark(runspace, index, marked: false);
@@ -42,7 +38,7 @@ public sealed partial class MainWindowViewModel
 
     internal MarkedResultReview? CaptureMarkedResults(RunspaceTabViewModel runspace)
     {
-        if (!IsCurrentMarkedRunspace(runspace) || !runspace.HasMarkedResults ||
+        if (!IsCurrentResultRunspace(runspace) || !runspace.HasMarkedResults ||
             runspace.CachedResultProjection is not { } table)
             return null;
         var selected = new List<ResultTableRow>(runspace.MarkedResultCount);
@@ -58,22 +54,15 @@ public sealed partial class MainWindowViewModel
     }
 
     internal bool IsCurrentMarkedResultReview(RunspaceTabViewModel runspace, MarkedResultReview review) =>
-        IsCurrentMarkedRunspace(runspace) && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
+        IsCurrentResultRunspace(runspace) && !runspace.IsBusy && !runspace.IsDebuggerStopped &&
         ReferenceEquals(runspace.ResultHistory, review.History) && runspace.ResultMarkRevision == review.Revision;
 
     internal async Task<InspectorComparisonViewModel?> CompareMarkedResultPropertiesAsync(RunspaceTabViewModel runspace,
         MarkedResultReview review, string baselineLabel, string currentLabel, CancellationToken token)
     {
-        if (review.Rows is not [var baseline, var current] || !IsCurrent()) return null;
-        var pair = await runspace.Session.CompareStoredOutputsAsync(baselineLabel, baseline.Source, currentLabel, current.Source, token);
-        return pair is not null && IsCurrent()
-            ? new InspectorComparisonViewModel(pair.Baseline, pair.Current, pair.Rows, isMarkedResults: true)
-            : null;
-
-        bool IsCurrent() => !token.IsCancellationRequested && IsCurrentMarkedResultReview(runspace, review) &&
-            runspace.CachedResultProjection is { } table && review.Rows.All(row => row.OutputIndex >= 0 &&
-                row.OutputIndex < table.Rows.Count && row.OutputIndex < runspace.ResultRows.Count &&
-                ReferenceEquals(row, table.Rows[row.OutputIndex]) && ReferenceEquals(row.Source, runspace.ResultRows[row.OutputIndex]));
+        if (review.Rows is not [var baseline, var current] || !IsCurrentMarkedResultReview(runspace, review)) return null;
+        var pair = await CompareResultPropertiesAsync(runspace, review.History, baseline, baselineLabel, current, currentLabel, token);
+        return IsCurrentMarkedResultReview(runspace, review) ? pair : null;
     }
 
     internal async Task ExportMarkedResultCsvAsync(RunspaceTabViewModel runspace, MarkedResultReview review,

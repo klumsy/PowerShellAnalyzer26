@@ -10,7 +10,7 @@ public partial class InspectorComparisonWindow : Window
     public InspectorComparisonWindow()
     {
         InitializeComponent();
-        Opened += (_, _) => (DataContext is InspectorComparisonViewModel { IsMarkedResults: true }
+        Opened += (_, _) => (DataContext is InspectorComparisonViewModel { IsResultComparison: true }
             ? (Control)ComparisonFilter : ComparisonShowSame).Focus(NavigationMethod.Tab);
         AddHandler(KeyDownEvent, OnComparisonKeyDown, RoutingStrategies.Tunnel);
     }

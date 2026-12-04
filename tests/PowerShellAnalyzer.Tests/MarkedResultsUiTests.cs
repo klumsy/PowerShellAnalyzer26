@@ -149,7 +149,7 @@ public sealed class MarkedResultsUiTests
             Raise(review.FindControl<Button>("RemoveMark")!);
             Assert.True(comparisonToken.IsCancellationRequested);
             var stale = CapturedPropertyComparison.CompareStoredOutputs("#1", 1, "#2", 2, token);
-            delayed.TrySetResult(new(stale.Baseline, stale.Current, stale.Rows, isMarkedResults: true));
+            delayed.TrySetResult(new(stale.Baseline, stale.Current, stale.Rows, isResultComparison: true));
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.Empty(review.OwnedWindows.OfType<InspectorComparisonWindow>());
             Assert.False(compare.IsEnabled);
