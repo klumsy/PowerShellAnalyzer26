@@ -4,12 +4,142 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using Microsoft.Extensions.DependencyInjection;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
+using PowerShellAnalyzer.Application.Abstractions;
 
 namespace PowerShellAnalyzer.Tests;
 
 public sealed class ExplorerDragUiTests
 {
+    [AvaloniaFact]
+    public async Task DragToEditorOpensATabWithoutMovingTheFileOrReplacingADirtyDraft()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-drag-open-");
+        try
+        {
+            var folder = root.CreateSubdirectory("Surveys");
+            var path = Path.Combine(root.FullName, "Field Notes.ps1");
+            const string source = "# field notes\n'North pier'\n";
+            await File.WriteAllTextAsync(path, source);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            window.Width = 1000;
+            window.Height = 720;
+            var token = TestContext.Current.CancellationToken;
+            await vm.OpenFolderAsync(root.FullName, token);
+            var original = vm.SelectedDocument!;
+            original.Text = "'unsaved draft'";
+            original.CaretOffset = 3;
+            var area = UiTestHost.FindRequiredDescendant<DocumentAreaView>(window, "DocumentArea");
+            var hint = UiTestHost.FindRequiredDescendant<Border>(window, "EditorExternalDropHint");
+            var row = await RowAsync(window, path);
+            var runspace = vm.SelectedRunspace!;
+
+            BeginDrag(window, row, area);
+            Assert.True(hint.IsEffectivelyVisible);
+            Assert.Equal("Field Notes.ps1", UiTestHost.FindRequiredDescendant<TextBlock>(hint, "EditorDropDetail").Text);
+            Assert.Same(original, Assert.Single(vm.Documents));
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "explorer-drop-open-editor.png", shell.ContentRoot)));
+            EndDrag(window, area);
+            await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == path && area.ActiveEditorHasFocus());
+            Assert.False(hint.IsVisible);
+            var opened = vm.SelectedDocument!;
+            Assert.Equal(source, opened.Text);
+            Assert.Equal("'unsaved draft'", original.Text);
+            Assert.Equal(3, original.CaretOffset);
+            Assert.True(original.IsDirty);
+            Assert.False(opened.IsPreview);
+            Assert.Empty(folder.EnumerateFileSystemInfos());
+            Assert.Equal(source, await File.ReadAllTextAsync(path, token));
+
+            opened.Text = "# newer unsaved notes";
+            vm.SelectedDocument = original;
+            var tabs = UiTestHost.FindRequiredDescendant<TabControl>(area, "DocumentTabs");
+            var header = tabs.GetVisualDescendants().OfType<TabItem>().First(tab => Equals(tab.DataContext, original));
+            BeginDrag(window, row, header);
+            Assert.True(hint.IsVisible);
+            EndDrag(window, header);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedDocument, opened) && area.ActiveEditorHasFocus());
+            Assert.Equal(2, vm.Documents.Count);
+            Assert.Equal("# newer unsaved notes", opened.Text);
+            Assert.Equal(source, await File.ReadAllTextAsync(path, token));
+            Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+            var directory = await RowAsync(window, folder.FullName);
+            BeginDrag(window, directory, area);
+            Assert.False(hint.IsVisible);
+            EndDrag(window, area);
+            Assert.Equal(2, vm.Documents.Count);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task AnEditorDropCannotBecomeAMoveOrOverrideALaterEditorSelection()
+    {
+        var root = Directory.CreateTempSubdirectory("psa-drag-open-guards-");
+        try
+        {
+            var destination = root.CreateSubdirectory("Archive");
+            var pending = Path.Combine(root.FullName, "Slow Survey.ps1");
+            var other = Path.Combine(root.FullName, "Other.ps1");
+            var token = TestContext.Current.CancellationToken;
+            await File.WriteAllTextAsync(pending, "'North'", token);
+            await File.WriteAllTextAsync(other, "'South'", token);
+            var service = new ExternalWorkspaceDropUiTests.PendingDropRead(pending);
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(configureServices: services =>
+                services.AddSingleton<IWorkspaceFileService>(service));
+            var (window, vm) = (shell.Window, shell.ViewModel);
+            await vm.OpenFolderAsync(root.FullName, token);
+            await vm.OpenDocumentFromPathAsync(other, token);
+            var otherDocument = vm.SelectedDocument!;
+            var original = vm.Documents[0];
+            vm.SelectedDocument = original;
+            var row = await RowAsync(window, pending);
+            var folder = await RowAsync(window, destination.FullName);
+            var area = UiTestHost.FindRequiredDescendant<DocumentAreaView>(window, "DocumentArea");
+            var hint = UiTestHost.FindRequiredDescendant<Border>(window, "EditorExternalDropHint");
+
+            BeginDrag(window, row, area);
+            Assert.True(hint.IsVisible);
+            EndDrag(window, folder);
+            Assert.False(hint.IsVisible);
+            Assert.False(service.Entered.Task.IsCompleted);
+            Assert.Empty(destination.EnumerateFileSystemInfos());
+            Assert.True(File.Exists(pending));
+            Assert.Same(original, vm.SelectedDocument);
+
+            BeginDrag(window, row, area);
+            Assert.True(hint.IsVisible);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            EndDrag(window, area);
+            Assert.False(hint.IsVisible);
+            Assert.False(service.Entered.Task.IsCompleted);
+
+            BeginDrag(window, row, area);
+            EndDrag(window, area);
+            try
+            {
+                await UiTestHost.WaitForAsync(() => service.Entered.Task.IsCompletedSuccessfully);
+                vm.SelectedDocument = otherDocument;
+                vm.SelectedDocument = original;
+                Assert.True(area.FocusActiveEditor());
+            }
+            finally { service.Release.TrySetResult(); }
+
+            await UiTestHost.WaitForAsync(() => !vm.IsOpeningExplorerSelection);
+            Assert.Same(original, vm.SelectedDocument);
+            Assert.True(area.ActiveEditorHasFocus());
+            Assert.False(hint.IsVisible);
+            Assert.Equal([original, otherDocument], vm.Documents.ToArray());
+            Assert.Equal("'North'", await File.ReadAllTextAsync(pending, token));
+            Assert.Empty(destination.EnumerateFileSystemInfos());
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [AvaloniaFact]
     public async Task DragMovesADirectoryAndAFileUsingTheSameDraftAndBreakpointIdentity()
     {

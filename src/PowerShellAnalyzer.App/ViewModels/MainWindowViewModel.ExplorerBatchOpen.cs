@@ -11,18 +11,20 @@ public sealed partial class MainWindowViewModel
     private bool _publishingExplorerBatch;
 
     internal bool IsOpeningExplorerSelection => _explorerBatchRead is not null;
+    internal bool CanOpenExplorerSelection => !_isDisposing && !_documentFileOperationInProgress &&
+        _activeExplorerRelocation is null && _activeExplorerTrash is null;
     internal void CancelExplorerBatchOpen() => _explorerBatchRead?.Cancel();
 
-    internal async Task OpenExplorerSelectionAsync(IReadOnlyList<FileExplorerItemViewModel> selection,
+    internal async Task<DocumentTabViewModel?> OpenExplorerSelectionAsync(IReadOnlyList<FileExplorerItemViewModel> selection,
         FileExplorerItemViewModel preferred, Func<bool> selectionIsCurrent)
     {
-        if (!CanOpen() || !selectionIsCurrent()) return;
+        if (!CanOpenExplorerSelection || !selectionIsCurrent()) return null;
         var files = selection.Where(item => !item.IsDirectory && !item.IsPlaceholder)
             .DistinctBy(item => item.FullPath, ExplorerPathComparer).ToArray();
         if (files.Length is 0 or > ExplorerOpenLimit)
         {
             StatusText = $"Select between 1 and {ExplorerOpenLimit} files to open.";
-            return;
+            return null;
         }
 
         var origin = SelectedDocument;
@@ -42,7 +44,7 @@ public sealed partial class MainWindowViewModel
         {
             foreach (var file in files)
             {
-                if (!await _uiDispatcher.InvokeAsync(IsCurrent)) return;
+                if (!await _uiDispatcher.InvokeAsync(IsCurrent)) return null;
                 if (existing.Contains(file.FullPath))
                 {
                     results.Add((file, null, null));
@@ -68,9 +70,9 @@ public sealed partial class MainWindowViewModel
                     results.Add((file, null, error.Message));
                 }
             }
-            await _uiDispatcher.InvokeAsync(Publish);
+            return await _uiDispatcher.InvokeAsync(Publish);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return null; }
         finally
         {
             await _uiDispatcher.InvokeAsync(() =>
@@ -79,11 +81,11 @@ public sealed partial class MainWindowViewModel
             });
         }
 
-        void Publish()
+        DocumentTabViewModel? Publish()
         {
             // Publish only while the entire captured selection and editor intent
             // still match. Keep dirty tabs and select one document after the batch.
-            if (!IsCurrent()) return;
+            if (!IsCurrent()) return null;
             var opened = 0;
             var skipped = 0;
             string? firstError = null;
@@ -111,15 +113,16 @@ public sealed partial class MainWindowViewModel
                     opened++;
                 }
                 if (activate is not null) SelectedDocument = activate;
-                StatusText = $"Opened {opened} selected {(opened == 1 ? "file" : "files")}." +
+                StatusText = (files.Length == 1 && activate is not null ? $"Opened {activate.Title}." :
+                    $"Opened {opened} selected {(opened == 1 ? "file" : "files")}.") +
                     (skipped == 0 ? "" : $" Skipped {skipped}. {firstError}");
+                return activate;
             }
             finally { _publishingExplorerBatch = false; }
         }
 
-        bool CanOpen() => !_isDisposing && !_documentFileOperationInProgress && _activeExplorerRelocation is null && _activeExplorerTrash is null;
         bool IsCurrent() => ReferenceEquals(_explorerBatchRead, cancellation) && !cancellation.IsCancellationRequested &&
-            CanOpen() && selectionIsCurrent() &&
+            CanOpenExplorerSelection && selectionIsCurrent() &&
             intent == Interlocked.Read(ref _sourceRunIntent) && ReferenceEquals(origin, SelectedDocument) &&
             origin?.TextRevision == originRevision;
     }

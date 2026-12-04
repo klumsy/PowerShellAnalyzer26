@@ -13,6 +13,8 @@ namespace PowerShellAnalyzer.App.Views;
 public partial class MainWindow
 {
     private CancellationTokenSource? _externalDrop;
+    private bool _editorExternalDropActive;
+    private string? _editorExplorerDropName;
 
     static MainWindow()
     {
@@ -33,15 +35,15 @@ public partial class MainWindow
 
     private void ConfigureExternalWorkspaceDrop()
     {
-        Configure(WorkbenchSidebar, ExplorerExternalDropHint);
-        Configure(DocumentArea, EditorExternalDropHint);
+        Configure(WorkbenchSidebar, visible => ExplorerExternalDropHint.IsVisible = visible);
+        Configure(DocumentArea, SetExternalEditorDropHint);
 
-        void Configure(Control target, Border hint)
+        void Configure(Control target, Action<bool> setHint)
         {
             DragDrop.SetAllowDrop(target, true);
             target.AddHandler(DragDrop.DragEnterEvent, ShowHint, RoutingStrategies.Bubble, handledEventsToo: true);
             target.AddHandler(DragDrop.DragOverEvent, ShowHint, RoutingStrategies.Bubble, handledEventsToo: true);
-            target.AddHandler(DragDrop.DragLeaveEvent, (_, _) => hint.IsVisible = false, RoutingStrategies.Bubble, handledEventsToo: true);
+            target.AddHandler(DragDrop.DragLeaveEvent, (_, _) => setHint(false), RoutingStrategies.Bubble, handledEventsToo: true);
             target.AddHandler(DragDrop.DropEvent, OnExternalWorkspaceDrop, RoutingStrategies.Bubble, handledEventsToo: true);
 
             void ShowHint(object? sender, DragEventArgs e)
@@ -54,7 +56,7 @@ public partial class MainWindow
                 e.Handled = true;
                 e.DragEffects = target.IsEffectivelyVisible && DataContext is MainWindowViewModel { CanOpenExternalDrop: true } && IsVisible
                     ? e.DragEffects & DragDropEffects.Copy : DragDropEffects.None;
-                hint.IsVisible = e.DragEffects == DragDropEffects.Copy;
+                setHint(e.DragEffects == DragDropEffects.Copy);
             }
         }
     }
@@ -116,7 +118,26 @@ public partial class MainWindow
 
     private void ClearExternalDropHints()
     {
-        ExplorerExternalDropHint.IsVisible = EditorExternalDropHint.IsVisible = false;
+        ExplorerExternalDropHint.IsVisible = false;
+        SetExternalEditorDropHint(false);
+    }
+
+    internal void SetExplorerEditorDropHint(string? fileName)
+    {
+        _editorExplorerDropName = fileName;
+        UpdateEditorDropHint();
+    }
+
+    private void SetExternalEditorDropHint(bool visible)
+    {
+        _editorExternalDropActive = visible;
+        UpdateEditorDropHint();
+    }
+
+    private void UpdateEditorDropHint()
+    {
+        EditorDropDetail.Text = _editorExplorerDropName ?? "Files or one workspace folder";
+        EditorExternalDropHint.IsVisible = _editorExplorerDropName is not null || _editorExternalDropActive;
     }
 
     private void CancelExternalWorkspaceDrop()

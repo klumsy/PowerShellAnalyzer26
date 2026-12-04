@@ -198,7 +198,7 @@ public sealed class ExternalWorkspaceDropUiTests
         public void Dispose() => _root.Delete(recursive: true);
     }
 
-    private sealed class PendingDropRead(string gated) : IWorkspaceFileService
+    internal sealed class PendingDropRead(string gated) : IWorkspaceFileService
     {
         private readonly WorkspaceFileService _files = new();
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

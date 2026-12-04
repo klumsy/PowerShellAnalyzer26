@@ -645,7 +645,8 @@
                     <Border Classes="external-drop-label">
                         <StackPanel Spacing="2">
                             <TextBlock Text="Drop to open" Foreground="#C7EBFF" FontWeight="SemiBold"/>
-                            <TextBlock Text="Files or one workspace folder" Foreground="#ADCADD" FontSize="11"/>
+                            <TextBlock x:Name="EditorDropDetail" Text="Files or one workspace folder" Foreground="#ADCADD" FontSize="11"
+                                       MaxWidth="250" TextTrimming="LeadingCharacterEllipsis"/>
                         </StackPanel>
                     </Border>
                 </Border>

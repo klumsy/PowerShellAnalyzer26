@@ -90,10 +90,37 @@ public partial class WorkbenchSidebarView
         EndExplorerDrag();
         if (target is { } selected && drag.Move.IsCurrent())
         {
-            var error = await drag.Move.Apply(selected.Path);
-            if (error is not null && ReferenceEquals(DataContext, drag.Owner) && drag.Owner.WorkspaceFolderPath == drag.Move.Root)
-                drag.Owner.StatusText = error;
+            if (selected.Control is DocumentAreaView editor)
+                await OpenExplorerEditorDropAsync(drag, editor);
+            else if (selected.Folder is { } folder)
+            {
+                var error = await drag.Move.Apply(folder);
+                if (error is not null && ReferenceEquals(DataContext, drag.Owner) && drag.Owner.WorkspaceFolderPath == drag.Move.Root)
+                    drag.Owner.StatusText = error;
+            }
         }
+    }
+
+    private async Task OpenExplorerEditorDropAsync(ExplorerDrag drag, DocumentAreaView area)
+    {
+        var owner = drag.Owner;
+        if (owner.CaptureExplorerRow(drag.Item) is not { } row) return;
+        var focus = drag.Root.FocusManager?.GetFocusedElement();
+        var selection = _explorerSelectionVersion;
+        var opened = await owner.OpenExplorerSelectionAsync([drag.Item], drag.Item,
+            () => selection == _explorerSelectionVersion && EditorIsCurrent() && row.IsCurrent());
+        if (opened is null) return;
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var currentFocus = drag.Root.FocusManager?.GetFocusedElement();
+            if (EditorIsCurrent() && ReferenceEquals(opened, owner.SelectedDocument) &&
+                (ReferenceEquals(currentFocus, focus) || currentFocus is null or TopLevel))
+                area.FocusActiveEditor();
+        }, DispatcherPriority.Loaded);
+
+        bool EditorIsCurrent() => ReferenceEquals(DataContext, owner) && area.IsEffectivelyVisible &&
+            ReferenceEquals(area.DataContext, owner) && ReferenceEquals(TopLevel.GetTopLevel(area), drag.Root);
     }
 
     private void OnExplorerDragKeyDown(object? sender, KeyEventArgs e)
@@ -145,6 +172,11 @@ public partial class WorkbenchSidebarView
             return new(ExplorerWorkspacePath, drag.Move.Root);
 
         var hit = drag.Root.InputHitTest(drag.Position);
+        if (!drag.Item.IsDirectory && drag.Owner.CanOpenExplorerSelection && drag.Root is MainWindow && hit is Visual visual &&
+            visual.FindAncestorOfType<DocumentAreaView>(includeSelf: true) is { IsEffectivelyVisible: true } editor &&
+            ReferenceEquals(editor.DataContext, drag.Owner))
+            return new(editor, null);
+
         return FindExplorerDragRow(hit) is { DataContext: FileExplorerItemViewModel { IsDirectory: true, IsPlaceholder: false } folder } row &&
             SidebarExplorerTree.IsVisualAncestorOf(row) && drag.Owner.CaptureExplorerRow(folder) is not null && drag.Move.CanMoveTo(folder.FullPath)
             ? new(row, folder.FullPath) : null;
@@ -156,9 +188,13 @@ public partial class WorkbenchSidebarView
     private static void SetExplorerDropHint(ExplorerDrag drag, ExplorerDrop? target)
     {
         if (drag.Target == target) return;
-        drag.Target?.Control.Classes.Remove("explorer-drop-target");
+        if (drag.Target is { Folder: not null } previous)
+            previous.Control.Classes.Remove("explorer-drop-target");
+        if (drag.Root is MainWindow window && (drag.Target?.Control is DocumentAreaView || target?.Control is DocumentAreaView))
+            window.SetExplorerEditorDropHint(target?.Control is DocumentAreaView ? drag.Item.Name : null);
         drag.Target = target;
-        target?.Control.Classes.Add("explorer-drop-target");
+        if (target is { Folder: not null })
+            target.Control.Classes.Add("explorer-drop-target");
     }
 
     private void EndExplorerDrag()
@@ -174,7 +210,7 @@ public partial class WorkbenchSidebarView
         if (ReferenceEquals(drag.Pointer.Captured, this)) drag.Pointer.Capture(null);
     }
 
-    private sealed record ExplorerDrop(Control Control, string Path);
+    private sealed record ExplorerDrop(Control Control, string? Folder);
 
     private sealed record ExplorerDrag(IPointer Pointer, Control InitialCapture, TopLevel Root, Grid Source,
         FileExplorerItemViewModel Item, MainWindowViewModel Owner, MainWindowViewModel.ExplorerMoveTarget Move, Point Origin)
