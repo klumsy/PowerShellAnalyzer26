@@ -106,6 +106,7 @@ public sealed class ProviderLocationIntegrationTests
             var current = owner.NativeRunspace.SessionStateProxy.Path.CurrentLocation;
             Assert.Equal("Survey", current.Drive.Name);
             Assert.Equal(target, current.ProviderPath);
+            Assert.Equal(target, await owner.TryGetFileSystemLocationAsync(context, Token));
             var retainedRoot = Assert.Single(await owner.GetDrivesAsync(Token), entry => entry.Name == "Survey");
             Assert.Equal(workspace.FullName, retainedRoot.DisplayPath);
             Assert.Equal("Survey:" + Path.DirectorySeparatorChar, retainedRoot.LocationPath);
@@ -123,6 +124,7 @@ public sealed class ProviderLocationIntegrationTests
             var environment = await owner.TrySetProviderLocationAsync(context, env.LocationPath!, Token);
             Assert.Null(environment.Error);
             Assert.Equal("Env", owner.NativeRunspace.SessionStateProxy.Path.CurrentLocation.Drive.Name);
+            Assert.Null(await owner.TryGetFileSystemLocationAsync(context, Token));
         }
         finally { workspace.Delete(recursive: true); }
     }
@@ -137,12 +139,14 @@ public sealed class ProviderLocationIntegrationTests
         var destination = Assert.Single(await owner.GetDrivesAsync(Token), item => item.Name == "Env").LocationPath!;
         Assert.Equal(ProviderLocationChange.Unavailable, await other.TrySetProviderLocationAsync(permit, destination, Token));
         Assert.Equal(ProviderPathResolution.Unavailable, await other.TryResolveProviderPathAsync(permit, destination, Token));
+        Assert.Null(await other.TryGetFileSystemLocationAsync(permit, Token));
 
         var reader = await owner.ExecuteAsync(new("Start-Sleep -Milliseconds 300", AddToHistory: false), Token);
         Assert.Null(owner.CaptureProviderLocationContext());
         await foreach (var _ in reader.ReadAllAsync(Token)) { }
         Assert.Equal(ProviderLocationChange.Unavailable, await owner.TrySetProviderLocationAsync(permit, destination, Token));
         Assert.Equal(ProviderPathResolution.Unavailable, await owner.TryResolveProviderPathAsync(permit, destination, Token));
+        Assert.Null(await owner.TryGetFileSystemLocationAsync(permit, Token));
         var current = Assert.IsAssignableFrom<ProviderLocationContext>(owner.CaptureProviderLocationContext());
         var missing = Path.Combine(Path.GetTempPath(), $"psa-nonexistent-{Guid.NewGuid():N} [missing]");
         var rejected = await owner.TrySetProviderLocationAsync(current, missing, Token);

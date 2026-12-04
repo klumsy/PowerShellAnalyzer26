@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
+using Microsoft.PowerShell.Commands;
 using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.PowerShell;
@@ -29,6 +30,17 @@ public sealed partial class PowerShellSession
                 ? new(location.Path, null)
                 : new(null, "PowerShell did not return a working location.");
         }, error => new(null, error.ErrorRecord?.ToString() ?? error.Message), cancellationToken);
+
+    public Task<string?> TryGetFileSystemLocationAsync(ProviderLocationContext context, CancellationToken cancellationToken = default) =>
+        RunIdleProviderQueryAsync(context, (string?)null, () => ReadCurrentFileSystemDirectory() is { } path && Path.IsPathFullyQualified(path)
+            ? path : null, _ => null, cancellationToken);
+
+    private string? ReadCurrentFileSystemDirectory()
+    {
+        // Use the active provider, not the last FileSystem location. Named drives have a separate physical path.
+        var location = _runspace.SessionStateProxy.Path.CurrentLocation;
+        return location.Provider?.ImplementingType == typeof(FileSystemProvider) ? location.ProviderPath : null;
+    }
 
     private Task<T> RunIdleProviderQueryAsync<T>(ProviderLocationContext context, T unavailable, Func<T> invoke,
         Func<RuntimeException, T> onError, CancellationToken cancellationToken) => Task.Run(async () =>

@@ -428,6 +428,19 @@ public partial class WorkbenchSidebarView : UserControl
                 actions.Add(compare);
             }
         }
+        var useLocation = viewModel.CaptureExplorerRunspaceLocation(item);
+        var location = new MenuItem
+        {
+            Name = "ExplorerUseRunspaceLocationAction",
+            Header = item.IsDirectory ? "Use Folder in Runspace" : "Use Containing Folder in Runspace",
+            IsEnabled = useLocation is not null
+        };
+        location.Click += async (_, _) =>
+        {
+            if (IsCurrent() && useLocation is not null) await useLocation();
+        };
+        actions.Add(location);
+
         if (item.IsDirectory && topLevel is Window owner)
         {
             AddCreateAction("New Script…", false);

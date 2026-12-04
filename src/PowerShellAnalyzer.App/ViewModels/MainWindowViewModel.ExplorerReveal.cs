@@ -73,7 +73,7 @@ public sealed partial class MainWindowViewModel
 
     private async Task<bool> RevealExplorerPathAsync(string? sourcePath, bool automatic,
         Func<bool>? stillRequested = null, Action<string>? reportFailure = null,
-        CancellationToken cancellationToken = default, Func<Task<bool>>? validateFile = null)
+        CancellationToken cancellationToken = default, Func<Task<bool>>? validateFile = null, bool revealDirectory = false)
     {
         var revision = ++_fileExplorerRevealRevision;
         var followRevision = _explorerFollowRevision;
@@ -99,7 +99,7 @@ public sealed partial class MainWindowViewModel
         var segments = GetWorkspaceFileSegments(workspacePath, sourcePath);
         if (segments is null)
         {
-            return Fail("The file is outside the current workspace.");
+            return Fail(revealDirectory ? "The runspace location is outside the current workspace." : "The file is outside the current workspace.");
         }
 
         var ancestors = new List<FileExplorerItemViewModel>();
@@ -108,7 +108,7 @@ public sealed partial class MainWindowViewModel
         for (var index = 0; index < segments.Length; index++)
         {
             path = Path.Combine(path, segments[index]);
-            var isDirectory = index < segments.Length - 1;
+            var isDirectory = revealDirectory || index < segments.Length - 1;
             var item = siblings.FirstOrDefault(candidate => candidate.IsDirectory == isDirectory &&
                 !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, path));
             if (item is null)
@@ -117,7 +117,7 @@ public sealed partial class MainWindowViewModel
             }
             if (!ExplorerFilterShows(item)) return Fail(ExplorerEntryHiddenMessage);
 
-            if (!isDirectory)
+            if (index == segments.Length - 1)
             {
                 if (validateFile is not null && !await validateFile())
                 {
@@ -168,7 +168,7 @@ public sealed partial class MainWindowViewModel
 
             if (item.LoadState == FileExplorerLoadState.Error)
             {
-                return Fail($"Could not reveal the file: {item.Name}: {item.LoadErrorText}");
+                return Fail($"Could not reveal the {(revealDirectory ? "folder" : "file")}: {item.Name}: {item.LoadErrorText}");
             }
 
             ancestors.Add(item);

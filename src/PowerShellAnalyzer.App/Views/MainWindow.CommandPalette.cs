@@ -111,6 +111,8 @@ public partial class MainWindow
         Add(InsertScriptHelpMenuItem, "Edit", "document script synopsis parameter",
             () => owner.SelectedDocument?.IsPowerShellScript == true, requiresUnchangedDraft: true);
         Add(NewRunspaceMenuItem, "Run", "new session tab");
+        Add(UseWorkspaceFolderMenuItem, "Run", "cd pwd set location working directory workspace", () => owner.CanUseWorkspaceRunspaceLocation);
+        Add(RevealRunspaceLocationMenuItem, "Workspace", "locate cwd pwd current directory", () => owner.CanUseWorkspaceRunspaceLocation);
         Add(CommandBuilderMenuItem, "Run", "compose parameters signature", () => CanBuildCommand(owner.SelectedRunspace));
         Add(CommandHistoryMenuItem, "Run", "previous command repl");
         Add(OutputHistoryMenuItem, "Run", "previous pipeline results compare");

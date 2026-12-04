@@ -228,6 +228,12 @@
                           Click="OnToggleConsoleScrollingClick" IsEnabled="{Binding !!SelectedRunspace}"/>
                 <MenuItem x:Name="SaveConsoleTranscriptMenuItem" Header="Save Console Transcript..."
                           Click="OnSaveConsoleTranscriptClick" IsEnabled="{Binding !!SelectedRunspace}"/>
+                <MenuItem Header="Working Location">
+                    <MenuItem x:Name="UseWorkspaceFolderMenuItem" Header="Use Workspace Folder in Runspace"
+                              Click="OnUseWorkspaceFolderInRunspaceClick"/>
+                    <MenuItem x:Name="RevealRunspaceLocationMenuItem" Header="Reveal Runspace Location in Explorer"
+                              Click="OnRevealRunspaceLocationClick"/>
+                </MenuItem>
                 <MenuItem x:Name="HistoryScriptBuilderMenuItem" Header="Build Script from History..." Click="OnHistoryScriptBuilderClick"
                           IsEnabled="{Binding !!SelectedRunspace}"/>
                 <MenuItem x:Name="RunDocumentMenuItem" Header="Run Script" Command="{Binding RunDocumentCommand}" InputGesture="Ctrl+F5"/>

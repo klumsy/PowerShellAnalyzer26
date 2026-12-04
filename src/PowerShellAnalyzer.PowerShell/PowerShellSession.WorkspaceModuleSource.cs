@@ -306,13 +306,8 @@ public sealed partial class PowerShellSession
         preamble?.Imports.Any(module => module.UsingUsesCurrentDirectory) == true ||
         WorkspaceModuleCompletion.MightImportFromCurrentDirectory(source);
 
-    private string? ReadRequirementDirectory()
-    {
-        // The provider's current location, not the .ps1 directory or the last FileSystem location.
-        var location = _runspace.SessionStateProxy.Path.CurrentLocation;
-        return location.Provider?.ImplementingType == typeof(Microsoft.PowerShell.Commands.FileSystemProvider)
-            ? DiskSiblingSource.NormalizeLocalPath(location.ProviderPath) : null;
-    }
+    private string? ReadRequirementDirectory() =>
+        ReadCurrentFileSystemDirectory() is { } path ? DiskSiblingSource.NormalizeLocalPath(path) : null;
 
     private async Task<bool> ConfirmWorkspaceRequirementsAsync(WorkspaceModuleCompletion.ModuleBindings bindings, CancellationToken token) =>
         await ConfirmDefinitionAsync(commands => ConfirmNativeWorkspaceModuleCommands(commands, bindings, token) ? bindings : null,

@@ -176,6 +176,9 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<ProviderLocationChange> TrySetProviderLocationAsync(ProviderLocationContext context, string literalPath,
         CancellationToken cancellationToken = default) => Task.FromResult(ProviderLocationChange.Unavailable);
 
+    Task<string?> TryGetFileSystemLocationAsync(ProviderLocationContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     Task<ProviderValueCapture> TryCaptureProviderValueAsync(ProviderLocationContext context, string literalPath,
         CancellationToken cancellationToken = default) => Task.FromResult(ProviderValueCapture.Unsupported);
 

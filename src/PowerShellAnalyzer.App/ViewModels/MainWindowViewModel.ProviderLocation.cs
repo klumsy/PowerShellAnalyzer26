@@ -18,16 +18,23 @@ public sealed partial class MainWindowViewModel
             ? SetProviderLocationAsync(runspace, item) : Task.CompletedTask;
 
     internal bool CanSetProviderLocation(RunspaceTabViewModel runspace, ProviderItemViewModel item) =>
-        !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) &&
-        runspace is { IsRetired: false, IsBusy: false, IsDebuggerStopped: false, IsStartingProfile: false,
-            SelectedWorkspaceTab: RunspaceWorkspaceTab.ProviderExplorer } &&
-        !_providerLocationPending.Contains(runspace) &&
+        CanUseRunspaceLocation(runspace) && runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ProviderExplorer &&
         item is { IsContainer: true, IsPlaceholder: false, LocationPath: { Length: > 0 } };
 
-    internal async Task SetProviderLocationAsync(RunspaceTabViewModel runspace, ProviderItemViewModel item)
+    private bool CanUseRunspaceLocation(RunspaceTabViewModel runspace) =>
+        !_isDisposing && ReferenceEquals(SelectedRunspace, runspace) &&
+        runspace is { IsRetired: false, IsBusy: false, IsDebuggerStopped: false, IsStartingProfile: false, HasPendingHostPrompt: false } &&
+        !_providerLocationPending.Contains(runspace);
+
+    internal Task SetProviderLocationAsync(RunspaceTabViewModel runspace, ProviderItemViewModel item) =>
+        CanSetProviderLocation(runspace, item) && item.LocationPath is { } path
+            ? SetRunspaceLocationAsync(runspace, path) : Task.CompletedTask;
+
+    private async Task SetRunspaceLocationAsync(RunspaceTabViewModel runspace, string path, ProviderLocationContext? context = null)
     {
-        if (!CanSetProviderLocation(runspace, item) || item.LocationPath is not { } path) return;
-        if (runspace.Session.CaptureProviderLocationContext() is not { } context)
+        if (!CanUseRunspaceLocation(runspace)) return;
+        context ??= runspace.Session.CaptureProviderLocationContext();
+        if (context is null)
         {
             Report(ProviderLocationChange.Unavailable.Error!);
             return;

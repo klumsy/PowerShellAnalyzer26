@@ -53,7 +53,7 @@ public partial class MainWindowViewModel
 
             try
             {
-                await Task.Run(() => CheckNewScriptFolder(root, segments));
+                await Task.Run(() => RequireUnlinkedWorkspaceDirectory(root, segments));
                 if (!IsCurrent())
                 {
                     return stale;
@@ -68,7 +68,7 @@ public partial class MainWindowViewModel
                 var admitted = await Task.Run(async () =>
                 {
                     // Recheck the path as close to exclusive create as possible, off the UI thread.
-                    CheckNewScriptFolder(root, segments);
+                    RequireUnlinkedWorkspaceDirectory(root, segments);
                     if (!IsCurrentWorkspace())
                     {
                         return false;
@@ -238,10 +238,10 @@ public partial class MainWindowViewModel
         return name.Length <= 255 ? name : null;
     }
 
-    private static void CheckNewScriptFolder(string root, string[] parts)
+    private static void RequireUnlinkedWorkspaceDirectory(string root, string[] parts)
     {
         // Like Quick Open, reject the root itself and each known reparse point below it.
-        // Portable path checks are not atomic with create; they do not protect against concurrent parent replacement.
+        // Portable path checks are not atomic with the following operation.
         var path = Path.TrimEndingDirectorySeparator(root);
         RequireUnlinkedDirectory(path);
         foreach (var part in parts)
@@ -255,7 +255,7 @@ public partial class MainWindowViewModel
             var attributes = File.GetAttributes(path);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
             {
-                throw new IOException("New Script requires an existing, unlinked workspace folder.");
+                throw new IOException("An existing, unlinked workspace folder is required.");
             }
         }
     }

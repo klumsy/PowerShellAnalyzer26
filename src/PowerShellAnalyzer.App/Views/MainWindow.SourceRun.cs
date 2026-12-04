@@ -22,11 +22,25 @@ public partial class MainWindow
             RunSelectionMenuItem.IsEnabled = DataContext is MainWindowViewModel owner && DocumentArea.CanRunActiveSelection(owner);
             CommandBuilderMenuItem.IsEnabled = DataContext is MainWindowViewModel model && CanBuildCommand(model.SelectedRunspace);
             QuickCommandHistoryMenuItem.IsEnabled = RunspaceWorkspace.CanSearchQuickCommandHistory;
+            var canUseLocation = DataContext is MainWindowViewModel { CanUseWorkspaceRunspaceLocation: true };
+            UseWorkspaceFolderMenuItem.IsEnabled = canUseLocation;
+            RevealRunspaceLocationMenuItem.IsEnabled = canUseLocation;
         }
     }
 
     private async void OnRunSelectionClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel owner) await DocumentArea.RunActiveSelectionAsync(owner);
+    }
+
+    private async void OnUseWorkspaceFolderInRunspaceClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel owner && owner.CaptureExplorerRunspaceLocation() is { } useLocation)
+            await useLocation();
+    }
+
+    private async void OnRevealRunspaceLocationClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel owner) await owner.RevealRunspaceLocationInExplorerAsync();
     }
 }
