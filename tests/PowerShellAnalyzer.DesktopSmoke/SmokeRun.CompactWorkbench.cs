@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
+using LiveChartsCore.SkiaSharpView.Avalonia;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -146,6 +147,7 @@ internal sealed partial class SmokeRun
             DraftPreserved = true, SameExecution = true };
         await ResizeAsync(window.MinWidth, window.MinHeight);
         await VerifyNativeObjectSearchAsync(window, runspace, selector);
+        await VerifyNativeCompactChartAsync(window, vm);
 
         async Task ResizeAsync(double width, double height)
         {
@@ -208,6 +210,55 @@ internal sealed partial class SmokeRun
                     : hit?.GetType().Name;
                 return $"'{control.Name}' at {bounds} could not be hit; actual target {ancestry}.";
             });
+        }
+    }
+
+    private async Task VerifyNativeCompactChartAsync(MainWindow window, MainWindowViewModel owner)
+    {
+        Stage("Render the compact Chart and reveal its captured output");
+        var previous = owner.SelectedRunspace;
+        await owner.NewRunspaceCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => owner.SelectedRunspace is { IsStartingProfile: false, IsBusy: false } tab && !ReferenceEquals(tab, previous));
+        var runspace = owner.SelectedRunspace!;
+        var input = FindById<TextBox>(window, "PsaConsoleInput");
+        Peer<IValueProvider>(input).SetValue("""
+            1..6 | ForEach-Object { [pscustomobject]@{ Name = ('Relay {0:D2}' -f $_); Signal = 10 + $_ } } |
+                Out-PSAChart
+            """);
+        var run = FindById<Button>(window, "PsaConsoleRun");
+        await WaitUntilAsync(() => run.IsEffectivelyEnabled);
+        Invoke(run);
+        await WaitUntilAsync(() => !runspace.IsBusy && runspace.ChartDataRows.Count == 6);
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.Chart;
+        var plot = await FindChartControlAsync<CartesianChart>("VerticalChartPlot");
+        await WaitUntilAsync(() => plot.IsEffectivelyVisible && plot.CoreChart.DrawMarginSize is { Width: >= 30, Height: >= 20 } &&
+            plot.CoreCanvas.DrawablesCount > 0,
+            () => $"The compact Chart did not render: plot {plot.Bounds}, draw area {plot.CoreChart.DrawMarginSize}.");
+        await CaptureAsync(window, "native-compact-chart.png");
+
+        var tabs = FindByName<TabControl>(window, "ChartViews");
+        tabs.SelectedIndex = 1;
+        var data = await FindChartControlAsync<DataGrid>("ChartDataGrid");
+        await WaitUntilAsync(() => data.IsEffectivelyVisible && data.Bounds.Height > 40 &&
+            data.GetVisualDescendants().OfType<DataGridRow>().Count(row => row.IsEffectivelyVisible && row.Bounds.Height > 0) >= 2);
+        data.SelectedIndex = 1;
+        var reveal = FindByName<Button>(window, "RevealChartSourceButton");
+        await WaitUntilAsync(() => reveal.IsEffectivelyEnabled && runspace.SelectedChartDataRow is { OutputNumber: 2, Value: 12 });
+        var execution = runspace.LatestExecutionRequestId;
+        Invoke(reveal);
+        await WaitUntilAsync(() => runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.ResultsExplorer &&
+            runspace.SelectedResultRow?["Name"] == "Relay 02");
+        Require(runspace.LatestExecutionRequestId == execution && ReferenceEquals(owner.SelectedRunspace, runspace),
+            "Revealing the Chart point replayed or switched its runspace.");
+        _report["CompactChart"] = new { DataRows = 6, Source = "Relay 02", Value = 12, WithoutReplay = true };
+
+        async Task<T> FindChartControlAsync<T>(string name) where T : Control
+        {
+            T? control = null;
+            await WaitUntilAsync(() => (control = window.GetVisualDescendants().OfType<T>()
+                .SingleOrDefault(item => item.Name == name && item.IsEffectivelyVisible)) is not null,
+                () => $"The Chart did not realize {name} for {runspace.SelectedChartType}.");
+            return control!;
         }
     }
 

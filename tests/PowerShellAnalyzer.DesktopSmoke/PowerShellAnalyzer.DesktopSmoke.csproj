@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/PowerShellAnalyzer.App/PowerShellAnalyzer.App.csproj" />
+    <Compile Include="../../eng/windows/NativeWindowsKeyboard.cs" Link="NativeWindowsKeyboard.cs" />
     <Content Include="../../scripts/66zf-Pipeline-Module-IntelliSense-Demo.ps1"
              Link="Fixtures/PipelineModule/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/FieldReadings/**/*"

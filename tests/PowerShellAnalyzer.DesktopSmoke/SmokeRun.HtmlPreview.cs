@@ -1,5 +1,6 @@
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
@@ -36,6 +37,19 @@ internal sealed partial class SmokeRun
             "[pscustomobject]@{ Station = 'West relay'; Reading = 58 } | ConvertTo-Html; 'outside report'", "West relay");
         await RequireTableAsync("West relay", 58);
         Require(!second.HtmlDocumentContent.Contains("outside report", StringComparison.Ordinal), "Non-HTML output leaked into the report.");
+        if (expectNative && OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("PSA_SMOKE_PRIVATE_WINDOWS") == "1")
+        {
+            Stage("Copy the exact current HTML document through the Windows clipboard");
+            var clipboard = window.Clipboard!;
+            await clipboard.SetTextAsync("No report copied");
+            var copy = FindByName<Button>(window, "CopyHtmlSourceButton");
+            await WaitUntilAsync(() => copy.IsEffectivelyVisible && copy.IsEffectivelyEnabled);
+            Invoke(copy);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!string.Equals(await clipboard.TryGetTextAsync().WaitAsync(timeout.Token), second.HtmlDocumentContent, StringComparison.Ordinal))
+                await Task.Delay(30, timeout.Token);
+            _report["HtmlClipboard"] = "Matched the active runspace's complete streamed HTML, not the prior report or adjacent text";
+        }
         await CaptureAsync(window, "html-streamed-table.png");
         _report["HtmlPreview"] = new { Native = expectNative, Updated = 43, SecondRunspace = 17, StreamedTable = "West relay|58" };
 

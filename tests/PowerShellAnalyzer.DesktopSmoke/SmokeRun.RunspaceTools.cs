@@ -15,12 +15,25 @@ internal sealed partial class SmokeRun
 {
     private async Task VerifyRunspaceToolsAsync(MainWindow window, MainWindowViewModel vm, RunspaceTabViewModel runspace)
     {
+        var revision = await VerifyPipelineModuleAsync(window, vm, runspace);
+
+        Stage("Open the native Command Palette and edit the editor appearance");
+        await WaitUntilAsync(() => window.GetVisualDescendants().OfType<DocumentEditorView>().Any(view => view.IsEffectivelyVisible &&
+            ReferenceEquals(view.DataContext, vm.SelectedDocument)));
+        var documentView = window.GetVisualDescendants().OfType<DocumentEditorView>().Single(view => view.IsEffectivelyVisible);
+        var editor = FindByName<TextEditor>(documentView, "Editor");
+        await VerifyRemainingRunspaceToolsAsync(window, vm, runspace, documentView, editor, revision);
+    }
+
+    private async Task<long> VerifyPipelineModuleAsync(MainWindow window, MainWindowViewModel vm, RunspaceTabViewModel runspace,
+        Func<Key, KeyModifiers, Task>? send = null)
+    {
         Stage("Native editor completion through the shipped pipeline-loaded module");
         const string callerName = "66zf-Pipeline-Module-IntelliSense-Demo.ps1";
         const string value = "'North Ridge'";
         const string typo = "'NoTypo'";
         var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "PipelineModule");
-        var workspace = Directory.CreateDirectory(Path.Combine(scratch, "Work area [native]")).FullName;
+        var workspace = Directory.CreateDirectory(Path.Combine(scratch, send is null ? "Work area [native]" : "Survey's workspace")).FullName;
         foreach (var source in Directory.EnumerateFiles(fixture, "*", SearchOption.AllDirectories))
         {
             var destination = Path.Combine(workspace, Path.GetRelativePath(fixture, source));
@@ -45,7 +58,7 @@ internal sealed partial class SmokeRun
         var caret = editor.Text.IndexOf(typo, StringComparison.Ordinal) + 3;
         Require(caret >= 3 && editor.Text == draft, "The expected demo draft is not in the native editor.");
         editor.CaretOffset = caret;
-        Press(editor.TextArea, Key.Space, PhysicalKey.Space, KeyModifiers.Control);
+        await SendAsync(Key.Space, PhysicalKey.Space, KeyModifiers.Control);
         try
         {
             await WaitUntilAsync(() => documentView.IsCompletionWindowOpen && documentView.VisibleCompletionItems.Contains(value),
@@ -60,22 +73,58 @@ internal sealed partial class SmokeRun
                 ServiceRows = rows.Select(row => row.CompletionText).ToArray() };
             throw;
         }
-        Press(editor.TextArea, Key.Tab, PhysicalKey.Tab);
+        if (send is not null)
+            await CaptureAsync(window, "win32-editor-module-completion.png");
+        await SendAsync(Key.Tab, PhysicalKey.Tab);
         await WaitUntilAsync(() => caller.Text == correct && !documentView.IsCompletionWindowOpen);
         Require(await File.ReadAllTextAsync(callerPath) == draft && runspace.LatestExecutionRequestId == revision,
             "IntelliSense wrote to disk or ran the draft.");
 
+        if (send is not null)
+        {
+            Stage("Run and save the completed module draft with Win32 keys");
+            var elsewhere = Directory.CreateDirectory(Path.Combine(scratch, "Other location")).FullName;
+            var context = runspace.Session.CaptureProviderLocationContext();
+            Require(context is not null, "The runspace was not idle before the named draft run.");
+            var location = await runspace.Session.TrySetProviderLocationAsync(context!, elsewhere);
+            Require(string.Equals(location.Path, elsewhere, StringComparison.OrdinalIgnoreCase),
+                $"Could not change the fixture's location: {location.Error ?? location.Path}.");
+            var execution = runspace.ExecutionRevision;
+            await send(Key.F5, KeyModifiers.Control);
+            await WaitUntilAsync(() => !runspace.IsBusy && runspace.ExecutionRevision > execution &&
+                runspace.VisibleResultRows.Any(row => row["Station"] == "North Ridge" &&
+                    row.GetCapturedChartNumber("Samples") == 12 && row.GetCapturedChartNumber("CorrectedReading") is > 0),
+                () => $"Expected the completed draft's reading, got {runspace.StatusText}.");
+            var finalContext = runspace.Session.CaptureProviderLocationContext();
+            Require(finalContext is not null &&
+                string.Equals(await runspace.Session.TryGetFileSystemLocationAsync(finalContext), elsewhere, StringComparison.OrdinalIgnoreCase) &&
+                await File.ReadAllTextAsync(callerPath) == draft,
+                "Run Script changed the runspace location or saved the draft.");
+            revision = runspace.LatestExecutionRequestId;
+            Require(documentView.FocusEditor(), "Run Script did not leave an editable draft.");
+            await send(Key.S, KeyModifiers.Control);
+            await WaitUntilAsync(() => File.ReadAllText(callerPath) == correct);
+            _report["NamedDraft"] = new { Output = "North Ridge", Samples = 12, LocationUnchanged = true, SavedByShortcut = true };
+        }
+
         editor.CaretOffset = correct.LastIndexOf("Get-FieldReading", StringComparison.Ordinal) + 6;
-        Press(editor.TextArea, Key.F12, PhysicalKey.F12, KeyModifiers.Alt);
+        await SendAsync(Key.F12, PhysicalKey.F12, KeyModifiers.Alt);
         var target = Path.Combine(workspace, "FieldReadings", "Public", "Get-PSAFieldReading.ps1");
         await WaitUntilAsync(() => vm.SelectedDocument?.SourcePath == target);
         _report["PipelineModule"] = new { Completion = value, Definition = Path.GetRelativePath(workspace, target), DraftNotRun = true, DiskUnchanged = true };
+        return revision;
 
-        Stage("Open the native Command Palette and edit the editor appearance");
-        await WaitUntilAsync(() => window.GetVisualDescendants().OfType<DocumentEditorView>().Any(view => view.IsEffectivelyVisible &&
-            ReferenceEquals(view.DataContext, vm.SelectedDocument)));
-        documentView = window.GetVisualDescendants().OfType<DocumentEditorView>().Single(view => view.IsEffectivelyVisible);
-        editor = FindByName<TextEditor>(documentView, "Editor");
+        Task SendAsync(Key key, PhysicalKey physical, KeyModifiers modifiers = KeyModifiers.None)
+        {
+            if (send is not null) return send(key, modifiers);
+            Press(editor.TextArea, key, physical, modifiers);
+            return Task.CompletedTask;
+        }
+    }
+
+    private async Task VerifyRemainingRunspaceToolsAsync(MainWindow window, MainWindowViewModel vm, RunspaceTabViewModel runspace,
+        DocumentEditorView documentView, TextEditor editor, long revision)
+    {
         var sourceText = editor.Text;
         editor.Select(0, 8);
         var selection = editor.SelectedText;

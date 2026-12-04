@@ -22,7 +22,7 @@ internal sealed partial class SmokeRun
         await VerifyLargeResultsPagingAsync(window, owner, runspace, SubmitAsync, keys);
 
         await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
-        await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, keys);
+        await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
 
         async Task SubmitAsync(string script, int expectedRows)
         {
