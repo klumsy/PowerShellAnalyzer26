@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.RunnableRegionWindow"
+        Title="Create Runnable Region" Width="410" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="RegionSource" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="Add two region markers around the selected lines. Nothing is run or saved."
+                 TextWrapping="Wrap" Foreground="#AEBBCD"/>
+    </StackPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+      <TextBlock Text="Run shortcut" VerticalAlignment="Center"/>
+      <ComboBox Grid.Column="1" x:Name="RegionKey" HorizontalAlignment="Stretch"
+                AutomationProperties.Name="Available region shortcut"/>
+    </Grid>
+    <TextBlock Grid.Row="2" x:Name="OccupiedRegionKeys" TextWrapping="Wrap" FontSize="11" Foreground="#AEBBCD"/>
+    <TextBox Grid.Row="3" x:Name="RegionTitle" Classes="workbench-input" MaxLength="80"
+             PlaceholderText="Title (optional)" AutomationProperties.Name="Region title"/>
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button Classes="workbench toolbar" Content="Cancel" IsCancel="True" Click="OnCancelClick"/>
+      <Button x:Name="CreateRegion" Classes="workbench toolbar" Content="Create Region"
+              IsDefault="True" Click="OnCreateClick"/>
+    </StackPanel>
+  </Grid>
+</Window>

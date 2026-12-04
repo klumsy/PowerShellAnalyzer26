@@ -116,6 +116,9 @@ public partial class MainWindow
         Add(RunCommandMenuItem, "Run", "execute repl console", requiresUnchangedDraft: true);
         Add(StopAllRunspacesMenuItem, "Run", "cancel interrupt running commands pipelines runspaces");
         Add(ParseNowMenuItem, "Run", "parse script syntax");
+        Add(CreateRunnableRegionMenuItem, "Regions", "assign hotkey shortcut wrap script block selection",
+            () => lineEditor?.CanCreateRunnableRegion == true && lineSelection == lineEditor.LineSelection,
+            requiresUnchangedDraft: true);
         Add(MoveEditorLinesUpMenuItem, "Edit", "reorder source block", CanEditLines, requiresUnchangedDraft: true);
         Add(MoveEditorLinesDownMenuItem, "Edit", "reorder source block", CanEditLines, requiresUnchangedDraft: true);
         Add(DuplicateEditorLinesAboveMenuItem, "Edit", "copy source block", CanEditLines, requiresUnchangedDraft: true);

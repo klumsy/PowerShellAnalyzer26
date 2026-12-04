@@ -20,7 +20,7 @@ public sealed class RegionExecutionService : IRegionExecutionService
         if (folds is null)
         {
             // Do not resolve modules or assemblies merely to find where an explicitly selected region ends.
-            if (PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out _) is null)
+            if (PowerShellScriptParseService.ParsePassiveEditorText(source, out var tokens, out _) is null)
             {
                 return new(null, NeedsParse: true);
             }

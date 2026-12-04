@@ -142,6 +142,14 @@ public sealed class PowerShellScriptParseService : IScriptParseService
     public Task<ScriptFormatResult> FormatEditorSourceAsync(string source, ScriptFormatSelection? selection,
         CancellationToken cancellationToken = default) => Task.Run(() => ScriptWhitespaceFormatter.Format(source, selection, cancellationToken), cancellationToken);
 
+    public Task<RunnableRegionAnalysis> PlanRunnableRegionAsync(string source, ScriptSelectionRange selection,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => RunnableRegionAuthoring.Plan(source, selection, cancellationToken), cancellationToken);
+
+    public Task<bool> VerifyRunnableRegionAsync(string source, RunnableRegionEdit edit,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => RunnableRegionAuthoring.Verify(source, edit, cancellationToken), cancellationToken);
+
     internal static Task<IReadOnlyList<ParseIssue>> ParseOnWorkerAsync(string scriptText, CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<ParseIssue>>(() =>
         {
@@ -181,31 +189,11 @@ public sealed class PowerShellScriptParseService : IScriptParseService
                     AddFold(open, token, hashtable ? ScriptFoldKind.Hashtable : ScriptFoldKind.Block,
                         hashtable ? "@{...}" : "{...}");
                     break;
-                case TokenKind.Comment:
-                    var extent = token.Extent;
-                    var comment = text.AsSpan(extent.StartOffset, extent.EndOffset - extent.StartOffset).TrimEnd();
-                    var startsRegion = IsDirective(comment, "#region");
-                    if (!startsRegion && !IsDirective(comment, "#endregion"))
-                    {
-                        break;
-                    }
-
-                    // A region directive must be a standalone line comment, optionally indented.
-                    var prefixLength = extent.StartColumnNumber - 1;
-                    if (!text.AsSpan(extent.StartOffset - prefixLength, prefixLength).IsWhiteSpace())
-                    {
-                        break;
-                    }
-
+                case TokenKind.Comment when TryReadRegionDirective(text, token, out var startsRegion, out var name):
                     if (startsRegion)
-                    {
-                        var name = comment["#region".Length..].Trim();
-                        regions.Push((token, name.IsEmpty ? "#region" : $"#region {name}"));
-                    }
+                        regions.Push((token, name.Length == 0 ? "#region" : $"#region {name}"));
                     else if (regions.TryPop(out var region))
-                    {
                         AddFold(region.Open, token, ScriptFoldKind.Region, region.Title);
-                    }
                     break;
             }
         }
@@ -219,6 +207,22 @@ public sealed class PowerShellScriptParseService : IScriptParseService
                 folds.Add(new ScriptFold(open.Extent.StartOffset, close.Extent.EndOffset, kind, title));
             }
         }
+
+    }
+
+    internal static bool TryReadRegionDirective(string text, Token token, out bool opens, out ReadOnlySpan<char> name)
+    {
+        opens = false;
+        name = default;
+        if (token.Kind != TokenKind.Comment) return false;
+        var extent = token.Extent;
+        var comment = text.AsSpan(extent.StartOffset, extent.EndOffset - extent.StartOffset).TrimEnd();
+        opens = IsDirective(comment, "#region");
+        if (!opens && !IsDirective(comment, "#endregion")) return false;
+        var prefixLength = extent.StartColumnNumber - 1;
+        if (!text.AsSpan(extent.StartOffset - prefixLength, prefixLength).IsWhiteSpace()) return false;
+        if (opens) name = comment["#region".Length..].Trim();
+        return true;
 
         static bool IsDirective(ReadOnlySpan<char> comment, ReadOnlySpan<char> directive) =>
             comment.StartsWith(directive, StringComparison.OrdinalIgnoreCase) &&

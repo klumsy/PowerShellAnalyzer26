@@ -12,6 +12,12 @@ public sealed partial class MainWindowViewModel
     private readonly Dictionary<DocumentTabViewModel, ParseRequest?> _documentParses = [];
     private bool _autoParse = true;
 
+    internal Task<RunnableRegionAnalysis> PlanRunnableRegionAsync(string source, ScriptSelectionRange selection) =>
+        _scriptParseService.PlanRunnableRegionAsync(source, selection);
+
+    internal Task<bool> VerifyRunnableRegionAsync(string source, RunnableRegionEdit edit) =>
+        _scriptParseService.VerifyRunnableRegionAsync(source, edit);
+
     public bool AutoParse
     {
         get => _autoParse;

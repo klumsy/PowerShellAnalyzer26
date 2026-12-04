@@ -383,6 +383,9 @@
                 <MenuItem x:Name="DetachDebuggerMenuItem" Header="Detach from Runspace" Command="{Binding DetachDebuggerCommand}"/>
             </MenuItem>
             <MenuItem Header="_Regions">
+                <MenuItem x:Name="CreateRunnableRegionMenuItem" Header="Create Runnable Region..."
+                          IsEnabled="{Binding !!SelectedDocument}" Click="OnCreateRunnableRegionClick"/>
+                <Separator/>
                 <MenuItem x:Name="RegionRun1MenuItem" Command="{Binding RunRegion1Command}">
                     <MenuItem.Header>
                         <Grid ColumnDefinitions="Auto,24,Auto" MinWidth="132">
