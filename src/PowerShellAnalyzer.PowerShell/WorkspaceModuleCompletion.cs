@@ -277,8 +277,9 @@ internal static class WorkspaceModuleCompletion
         var (workspace, callerPath, script, tokens, errors) = caller;
         if (invocation is not { InvocationOperator: TokenKind.Unknown, Parent: PipelineAst active } ||
             EditorDraftScope.FindInvocationBody(script, invocation, tokens, errors, allowNamedBlocks: true) is not { } body ||
-            (resultProducer ? SourceOutputCompletion.FindProducerStatement(active, body.Block)
-                : ReferenceEquals(active.Parent, body.Block) ? active : null) is not { } use || body.Block.Traps is { Count: > 0 } ||
+            (EditorDraftScope.FindStraightLineCommandStatement(active, body.Block) ??
+                (resultProducer ? SourceOutputCompletion.FindProducerStatement(active, body.Block) : null)) is not { } use ||
+            body.Block.Traps is { Count: > 0 } ||
             !body.Block.Unnamed && body.Block.BlockKind is not (TokenKind.Begin or TokenKind.Process or TokenKind.End) ||
             active.PipelineElements.TakeWhile(element => !ReferenceEquals(element, invocation)).Any(element => !IsSupportedPipelineInput(element)) ||
             !ReferenceEquals(body.Scope, script) && (body.Scope.Parent is not FunctionDefinitionAst owner ||

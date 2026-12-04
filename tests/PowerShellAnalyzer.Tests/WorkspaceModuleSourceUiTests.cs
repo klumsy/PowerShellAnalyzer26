@@ -181,16 +181,20 @@ public sealed class WorkspaceModuleSourceUiTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task ShippedSignalSurveyDemoCompletesJoinedPublicFilesAndNavigatesWithoutImport()
+    [AvaloniaTheory]
+    [InlineData("66b-Nested-Module-IntelliSense-Demo.ps1", "intellisense-joined-module-demo.png", false)]
+    [InlineData("67b-Assigned-Module-IntelliSense-Demo.ps1", "intellisense-assigned-module-call.png", true)]
+    public async Task ShippedSignalSurveyDemoCompletesJoinedPublicFilesAndNavigatesWithoutImport(
+        string demo, string screenshot, bool assigned)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
         var token = TestContext.Current.CancellationToken;
         var scripts = Path.Combine(shell.ContentRoot, "scripts");
         await vm.OpenFolderAsync(scripts, token);
-        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, "66b-Nested-Module-IntelliSense-Demo.ps1"), token);
+        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, demo), token);
         var caller = vm.SelectedDocument!;
+        var before = caller.Text;
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
         Assert.True(view.FocusEditor());
@@ -202,6 +206,7 @@ public sealed class WorkspaceModuleSourceUiTests
         Press(Key.Down, PhysicalKey.ArrowDown);
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => caller.Text.Contains("-Station 'North Ridge' -Batch 8", StringComparison.Ordinal));
+        Assert.Equal(before.Replace("'North Lab'", "'North Ridge'", StringComparison.Ordinal), caller.Text);
 
         editor.CaretOffset = caller.Text.IndexOf("'North Ridge'", StringComparison.Ordinal) + 3;
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control | RawInputModifiers.Shift);
@@ -210,7 +215,7 @@ public sealed class WorkspaceModuleSourceUiTests
             origin.StartsWith("Module file | SignalSurvey | ", StringComparison.Ordinal) &&
             origin.EndsWith("/Get-PSASignalReading.ps1", StringComparison.Ordinal) &&
             card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, "intellisense-joined-module-demo.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(shell.Window, screenshot, shell.ContentRoot)));
 
         editor.CaretOffset = caller.Text.IndexOf("Get-PSASignalReading -Station", StringComparison.Ordinal) + 4;
         Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);
@@ -218,6 +223,15 @@ public sealed class WorkspaceModuleSourceUiTests
         await UiTestHost.WaitForAsync(() => vm.SelectedDocument?.SourcePath == leaf);
         Assert.False(vm.SelectedDocument!.IsDirty);
         Assert.DoesNotContain(vm.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText || block.Entries.Count > 0);
+        if (assigned)
+        {
+            Press(Key.OemMinus, PhysicalKey.Minus, RawInputModifiers.Control);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(vm.SelectedDocument, caller) &&
+                editor.CaretOffset == caller.Text.IndexOf("Get-PSASignalReading -Station", StringComparison.Ordinal) + 4);
+            Assert.Contains("$readings = @(SignalSurvey\\Get-PSASignalReading -Station 'North Ridge' -Batch 8)", caller.Text);
+            Assert.True(caller.IsDirty);
+            Assert.Equal(before, await File.ReadAllTextAsync(caller.SourcePath!, token));
+        }
 
         void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
         {

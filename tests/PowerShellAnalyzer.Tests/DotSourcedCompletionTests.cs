@@ -17,6 +17,8 @@ public sealed class DotSourcedCompletionTests
     [InlineData(Import + "Get-WorkspaceW^Typo -Name demo # keep", "Get-WorkspaceWTypo", "Get-WorkspaceWidget", CompletionKind.Command)]
     [InlineData(BracedImport + "Get-WorkspaceWidget -Na^Typo demo # keep", "-NaTypo", "-Name", CompletionKind.ParameterName)]
     [InlineData(Import + "Get-WorkspaceWidget -Name used -N^", "-N", "-Note", CompletionKind.ParameterName)]
+    [InlineData(Import + "$items = @(Get-WorkspaceWidget -Na^Typo demo)", "-NaTypo", "-Name", CompletionKind.ParameterName)]
+    [InlineData(Import + "$items = Get-WorkspaceW^Typo -Name demo", "Get-WorkspaceWTypo", "Get-WorkspaceWidget", CompletionKind.Command)]
     [InlineData("function Invoke-Inventory {\n" + Import + "Get-WorkspaceW^Typo -Name demo # keep\n}", "Get-WorkspaceWTypo", "Get-WorkspaceWidget", CompletionKind.Command)]
     [InlineData("function Invoke-Inventory {\n  param([string]$Group = 'default')\n" + BracedImport + "Get-WorkspaceWidget -Na^Typo demo # keep\n}", "-NaTypo", "-Name", CompletionKind.ParameterName)]
     public async Task OpenSnapshotSuppliesNamesAndParametersAtTheWholeCallerTokenSpan(
@@ -52,6 +54,7 @@ public sealed class DotSourcedCompletionTests
             ("Get-WorkspaceWidget -Mode Re^Typo # keep", "ReTypo", "'Relay Lab'"),
             ("Get-WorkspaceWidget -State 'Relay^Typo' # keep", "'RelayTypo'", "'Relay Lab'"),
             ("Get-WorkspaceWidget -Mode:\"Relay^Typo\" # keep", "\"RelayTypo\"", "\"Relay Lab\""),
+            ("$items = (Get-WorkspaceWidget -Mode Re^Typo) # keep", "ReTypo", "'Relay Lab'"),
             ("Get-WorkspaceWidget Relay^Typo # keep", "RelayTypo", "'Relay Lab'")
         })
         {

@@ -99,6 +99,42 @@ internal sealed class EditorDraftScope(ScriptBlockAst scope, NamedBlockAst block
     internal static ScriptBlockAst? FindInvocationScope(ScriptBlockAst script, CommandAst command,
         Token[] tokens, ParseError[] errors) => FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: false)?.Scope;
 
+    internal static StatementAst? FindStraightLineCommandStatement(PipelineAst pipeline, NamedBlockAst block)
+    {
+        if (ReferenceEquals(pipeline.Parent, block)) return pipeline;
+        if (pipeline.Background || pipeline.PipelineElements.Any(element => element.Redirections.Count != 0) ||
+            pipeline.Find(static node => ChangesCommandBindings(node) || node is ScriptBlockExpressionAst or
+                CommandAst { InvocationOperator: TokenKind.Dot or TokenKind.Ampersand }, searchNestedScriptBlocks: false) is not null)
+            return null;
+
+        // Only transparent wrappers with one executable statement. A sibling statement,
+        // expandable string, control-flow condition, or callback can introduce another binding.
+        Ast current = pipeline;
+        for (var depth = 0; depth < 16; depth++)
+        {
+            if (ReferenceEquals(current.Parent, block)) return current as StatementAst;
+            switch (current.Parent)
+            {
+                case ParenExpressionAst paren when ReferenceEquals(paren.Pipeline, current):
+                case StatementBlockAst { Traps: null or { Count: 0 }, Statements: [var only],
+                    Parent: ArrayExpressionAst or SubExpressionAst } when ReferenceEquals(only, current):
+                case ArrayExpressionAst or SubExpressionAst when current is StatementBlockAst:
+                case CommandExpressionAst { Redirections.Count: 0 } wrapper when ReferenceEquals(wrapper.Expression, current):
+                case PipelineAst { Background: false, PipelineElements: [var sole] } when ReferenceEquals(sole, current):
+                case AssignmentStatementAst { Operator: TokenKind.Equals,
+                    Left: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } } assignment
+                    when ReferenceEquals(assignment.Right, current) && ReferenceEquals(assignment.Parent, block):
+                case ReturnStatementAst statement when ReferenceEquals(statement.Pipeline, current) &&
+                    ReferenceEquals(statement.Parent, block):
+                    current = current.Parent;
+                    break;
+                default:
+                    return null;
+            }
+        }
+        return null;
+    }
+
     internal static (ScriptBlockAst Scope, NamedBlockAst Block)? FindInvocationBody(ScriptBlockAst script, CommandAst command,
         Token[] tokens, ParseError[] errors, bool allowNamedBlocks)
     {

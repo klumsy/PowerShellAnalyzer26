@@ -53,9 +53,11 @@ internal static class DotSourcedDefinitionResolver
             command.CommandElements[0] is not StringConstantExpressionAst name ||
             name.Value != name.Extent.Text || !CommandSignatureContext.IsCommandName(name.Value) || name.Value.Contains('\\') ||
             EditorDraftScope.FindInvocationBody(script, command, tokens, errors, allowNamedBlocks: true) is not { } body ||
-            (resultProducer && command.Parent is PipelineAst producer
+            command.Parent is not PipelineAst producer ||
+            (resultProducer
                 ? SourceOutputCompletion.FindProducerStatement(producer, body.Block)
-                : ReferenceEquals(command.Parent?.Parent, body.Block) ? command.Parent as PipelineAst : null) is not { } use ||
+                : EditorDraftScope.FindStraightLineCommandStatement(producer, body.Block)) is not { } use ||
+            !resultProducer && ReferenceEquals(use, producer) && body.Block.Unnamed && producer.PipelineElements.Count != 1 ||
             body.Block.Traps is { Count: > 0 })
         {
             return null;
@@ -63,15 +65,15 @@ internal static class DotSourcedDefinitionResolver
 
         return body.Block.Unnamed
             ? FindOrdinaryCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken,
-                reviewedInitializerOffset, resultProducer ? use : null)
+                reviewedInitializerOffset, use)
             : FindPipelineCallSite(workspace, callerPath, script, body.Scope, body.Block, command, name, tokens, errors, cancellationToken,
-                resultProducer ? use : null);
+                use);
     }
 
     private static CallSite? FindOrdinaryCallSite(string workspace, string callerPath, ScriptBlockAst script,
         ScriptBlockAst scope, NamedBlockAst block, CommandAst command, StringConstantExpressionAst name,
         Token[] tokens, ParseError[] errors, CancellationToken cancellationToken, int? reviewedInitializerOffset,
-        StatementAst? resultUse)
+        StatementAst use)
     {
         var statements = block.Statements;
         if (!IsDeclarativeScript(script) ||
@@ -104,9 +106,7 @@ internal static class DotSourcedDefinitionResolver
             useIndex++;
         }
 
-        if (useIndex == statements.Count || (resultUse is null
-                ? !ReferenceEquals(GetDirectCommand(statements[useIndex]), command)
-                : !ReferenceEquals(statements[useIndex], resultUse)))
+        if (useIndex == statements.Count || !ReferenceEquals(statements[useIndex], use))
         {
             return null;
         }
@@ -116,7 +116,7 @@ internal static class DotSourcedDefinitionResolver
 
     private static CallSite? FindPipelineCallSite(string workspace, string callerPath, ScriptBlockAst script,
         ScriptBlockAst scope, NamedBlockAst block, CommandAst command, StringConstantExpressionAst name,
-        Token[] tokens, ParseError[] errors, CancellationToken cancellationToken, StatementAst? resultUse)
+        Token[] tokens, ParseError[] errors, CancellationToken cancellationToken, StatementAst use)
     {
         if (block.BlockKind is not (TokenKind.Begin or TokenKind.Process or TokenKind.End) ||
             scope.BeginBlock is not { Traps: null or { Count: 0 } } begin ||
@@ -148,7 +148,7 @@ internal static class DotSourcedDefinitionResolver
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var statement = candidate.Statements[i];
-                if (resultUse is null ? ReferenceEquals(GetLeadingCommand(statement), command) : ReferenceEquals(statement, resultUse))
+                if (ReferenceEquals(statement, use))
                 {
                     return true;
                 }

@@ -46,8 +46,10 @@ public sealed class WorkspaceReferenceTests
             request with { Caret = text.IndexOf("# Get-", StringComparison.Ordinal) + 3 }, Token));
     }
 
-    [Fact]
-    public async Task FindsDotSourcedCallsAgainstAnOpenDraftAndDoesNotLoadOrExecuteIt()
+    [Theory]
+    [InlineData("Get-PsaSignal")]
+    [InlineData("$result = @(Get-PsaSignal)")]
+    public async Task FindsDotSourcedCallsAgainstAnOpenDraftAndDoesNotLoadOrExecuteIt(string invocation)
     {
         var root = CreateWorkspace();
         try
@@ -58,7 +60,7 @@ public sealed class WorkspaceReferenceTests
             var helper = new WorkspaceSource(helperPath, "Helpers.ps1",
                 $"function {CommandName} {{ [IO.File]::WriteAllText('{marker}', 'unexpected') }}", null);
             var caller = new WorkspaceSource(Path.Combine(root.FullName, "Caller.ps1"), "Caller.ps1",
-                "$setup = @{ Region = 'Ridge' }\n. \"$PSScriptRoot/Helpers.ps1\"\n$mode = 'Quiet'\nGet-PsaSignal", null);
+                "$setup = @{ Region = 'Ridge' }\n. \"$PSScriptRoot/Helpers.ps1\"\n$mode = 'Quiet'\n" + invocation, null);
             var shadow = caller with { Path = Path.Combine(root.FullName, "Unrelated.ps1"),
                 Text = ". \"$PSScriptRoot/Helpers.ps1\"\nfunction Get-PsaSignal {}\nGet-PsaSignal" };
             await File.WriteAllTextAsync(caller.Path!, caller.Text, Token);
@@ -82,9 +84,11 @@ public sealed class WorkspaceReferenceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FindsVerifiedQualifiedModuleCallsAndRetainsTheDiskWitness(bool pipeline)
+    [InlineData(false, "Network\\Get-PsaRouteStatus")]
+    [InlineData(true, "Network\\Get-PsaRouteStatus")]
+    [InlineData(false, "$result = @(Network\\Get-PsaRouteStatus)")]
+    [InlineData(true, "$result = @(Network\\Get-PsaRouteStatus)")]
+    public async Task FindsVerifiedQualifiedModuleCallsAndRetainsTheDiskWitness(bool pipeline, string invocation)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         const string name = "Get-PsaRouteStatus";
@@ -92,8 +96,8 @@ public sealed class WorkspaceReferenceTests
         await File.WriteAllTextAsync(files.ModulePath, moduleText, Token);
         var module = new WorkspaceSource(files.ModulePath, "Route.psm1", moduleText, null);
         var caller = new WorkspaceSource(Path.Combine(files.Root, "Caller.ps1"), "Caller.ps1",
-            pipeline ? "begin { Import-Module \"$PSScriptRoot/Network.psd1\" } process { Network\\Get-PsaRouteStatus }"
-                : WorkspaceModuleSourceTests.ManifestImport + "Network\\Get-PsaRouteStatus", null);
+            pipeline ? "begin { Import-Module \"$PSScriptRoot/Network.psd1\" } process { " + invocation + " }"
+                : WorkspaceModuleSourceTests.ManifestImport + invocation, null);
         var request = new WorkspaceReferenceRequest(files.Root, caller, caller.Text.LastIndexOf(name, StringComparison.Ordinal),
             new([caller, module], 0, false), []);
         await using var session = new PowerShellSession("source-references-module");

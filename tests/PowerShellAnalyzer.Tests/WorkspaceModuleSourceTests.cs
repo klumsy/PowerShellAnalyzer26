@@ -30,6 +30,8 @@ public sealed class WorkspaceModuleSourceTests
     [InlineData("function Invoke-Route {\n" + DirectImport + "Get-PsaRouteStatus -RouteId 12^\n}", "ById", "RouteId", true)]
     [InlineData("begin {\n" + DirectImport + "} process {\nGet-PsaRouteStatus -RouteId 12^\n}", "ById", "RouteId", false)]
     [InlineData(ManifestImport + "process { $_ } end {\nNetwork\\Get-PsaRouteStatus -Area ^\n}", "ByRegion", "Region", true)]
+    [InlineData(ManifestImport + "$report = @(Network\\Get-PsaRouteStatus -RouteId 12^)", "ById", "RouteId", true)]
+    [InlineData("function Invoke-Route {\n" + DirectImport + "return (Get-PsaRouteStatus -RouteId 12^)\n}", "ById", "RouteId", false)]
     public async Task SignatureShowsTheExactModuleParameterSetWithoutImport(string marked, string setName, string parameter, bool draft)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -51,6 +53,8 @@ public sealed class WorkspaceModuleSourceTests
     [Theory]
     [InlineData("Network\\gpRo^ute", true)]
     [InlineData("Network\\Get-PsaRou^teStatus", false)]
+    [InlineData("$report = @(Network\\gpRo^ute -Region 'West')", true)]
+    [InlineData("$report = Network\\Get-PsaRou^teStatus -RouteId 12", false)]
     public async Task DefinitionFollowsExportAndVerifiesBothSourceDependencies(string invocation, bool draft)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();

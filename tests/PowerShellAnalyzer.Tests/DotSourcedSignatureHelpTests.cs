@@ -24,6 +24,7 @@ public sealed class DotSourcedSignatureHelpTests
     [InlineData(Import + "Get-WorkspaceWidget ^", "ByName", "Name")]
     [InlineData(BracedImport + "get-workspacewidget -Tit ^ # keep", "ByName", "Name")]
     [InlineData(Import + "Get-WorkspaceWidget -Id 10^", "ById", "Id")]
+    [InlineData(Import + "$items = @(Get-WorkspaceWidget -Id 10^)", "ById", "Id")]
     [InlineData("function Invoke-Inventory {\nparam([string]$Group = 'default')\n" + Import + "Get-WorkspaceWidget -Id ^ # keep\n}", "ById", "Id")]
     [InlineData("function Invoke-Outer {\nfunction Invoke-Inventory {\n" + BracedImport + "Get-WorkspaceWidget -Tit ^ # keep\n}\n}", "ByName", "Name")]
     public async Task OpenSnapshotProvidesStaticSetsAndActiveParameter(string marked, string setName, string parameter)

@@ -14,6 +14,7 @@ public sealed class DotSourcedDefinitionTests
 
     [Theory]
     [InlineData(Import, "")]
+    [InlineData(Import + "$items = @(", ")")]
     [InlineData(". \"${PSScriptRoot}/Helpers.ps1\"\r\n", "")]
     [InlineData("function Invoke-Nested {\n" + Import, "\n}")]
     [InlineData("$settings = @{ Name = 'Relay'; Tags = @('East'; 'Indoor'); Alerts = @{ Enabled = $true; Limit = (8) } }\n" + Import + "$options = 'quiet', $null\n", "")]
@@ -50,6 +51,8 @@ public sealed class DotSourcedDefinitionTests
     [InlineData("function Invoke-Nested {\nparam($PSScriptRoot)\n" + Import + Call + "\n}")]
     [InlineData("function Invoke-Nested {\n" + Import + "function Get-WorkspaceWidget {}\n" + Call + "\n}")]
     [InlineData(Import + "if ($true) { " + Call + " }")]
+    [InlineData(Import + "$items = @(Set-Alias Get-WorkspaceWidget Get-Item; " + Call + ")")]
+    [InlineData(Import + "$items = " + Call + " > out.txt")]
     [InlineData(Import + Call + " | Out-Null")]
     [InlineData(Import + "Set-Alias Get-WorkspaceWidget Get-Item\n" + Call)]
     [InlineData("$PSScriptRoot = 'somewhere'\n" + Import + Call)]

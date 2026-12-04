@@ -77,8 +77,10 @@ public sealed class WorkspaceCallHierarchyTests
             request with { Caret = text.LastIndexOf("Get-PsaReading", StringComparison.Ordinal) }, Token));
     }
 
-    [Fact]
-    public async Task ResolvesAcrossAQualifiedModuleWithoutExecutingItAndRetainsTheWitness()
+    [Theory]
+    [InlineData("Network\\Get-PsaRouteStatus")]
+    [InlineData("$report = @(Network\\Get-PsaRouteStatus)")]
+    public async Task ResolvesAcrossAQualifiedModuleWithoutExecutingItAndRetainsTheWitness(string invocation)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         const string name = "Get-PsaRouteStatus";
@@ -87,7 +89,7 @@ public sealed class WorkspaceCallHierarchyTests
         await File.WriteAllTextAsync(files.ModulePath, moduleText, Token);
         var module = new WorkspaceSource(files.ModulePath, "Route.psm1", moduleText, null);
         var caller = new WorkspaceSource(Path.Combine(files.Root, "Caller.ps1"), "Caller.ps1",
-            $"function Invoke-PsaAudit {{\n    Import-Module \"$PSScriptRoot/Network.psd1\"\n    Network\\{name}\n}}\nInvoke-PsaAudit", null);
+            $"function Invoke-PsaAudit {{\n    Import-Module \"$PSScriptRoot/Network.psd1\"\n    {invocation}\n}}\nInvoke-PsaAudit", null);
         await File.WriteAllTextAsync(caller.Path!, caller.Text, Token);
         var request = new WorkspaceReferenceRequest(files.Root, caller, caller.Text.LastIndexOf("Invoke-PsaAudit", StringComparison.Ordinal),
             new([caller, module], 0, false), []);

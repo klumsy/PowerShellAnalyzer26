@@ -59,6 +59,11 @@ public sealed class WorkspaceModuleCompletionTests
     [InlineData(UsingManifest, "Network\\Get-PsaRouteSt^Typo # suffix", "Network\\Get-PsaRouteStTypo", "Network\\Get-PsaRouteStatus", CompletionKind.Command)]
     [InlineData(UsingManifest, "Network\\Get-PsaRouteStatus -Re^Typo # suffix", "-ReTypo", "-Region", CompletionKind.ParameterName)]
     [InlineData(UsingManifest, "Network\\Get-PsaRouteStatus -Region Ea^Typo # suffix", "EaTypo", "'East Lab'", CompletionKind.ParameterValue)]
+    [InlineData(RuntimeImport, "$report = Get-PsaRouteSt^Typo # suffix", "Get-PsaRouteStTypo", "Get-PsaRouteStatus", CompletionKind.Command)]
+    [InlineData(UsingManifest, "$report = @(Network\\Get-PsaRouteStatus -Re^Typo)", "-ReTypo", "-Region", CompletionKind.ParameterName)]
+    [InlineData(UsingManifest, "$report = (Network\\Get-PsaRouteStatus -Region Ea^Typo)", "EaTypo", "'East Lab'", CompletionKind.ParameterValue)]
+    [InlineData(UsingManifest, "$report = $(Network\\Get-PsaRouteStatus -Region Ea^Typo)", "EaTypo", "'East Lab'", CompletionKind.ParameterValue)]
+    [InlineData(RuntimeImport, "$report = Get-PsaRouteStatus -Ro^Typo | Out-String", "-RoTypo", "-RouteId", CompletionKind.ParameterName)]
     public async Task OffersModuleMembersAtTheWholeTokenWithoutImporting(string import, string command, string replaced, string expected,
         CompletionKind kind)
     {
@@ -94,6 +99,7 @@ public sealed class WorkspaceModuleCompletionTests
     [InlineData(UsingManifest + "begin { $tag = 'lab' } process { $_ } end {\nNetwork\\Get-PsaRouteSt^Typo\n}",
         "Network\\Get-PsaRouteStatus")]
     [InlineData("begin {\n" + RuntimeImport + "} process { $_ } end {\nGet-PsaRouteStatus -Ro^Typo\n}", "-RouteId")]
+    [InlineData("begin {\n" + RuntimeImport + "} process {\n$report = @(Get-PsaRouteStatus -Ro^Typo)\n}", "-RouteId")]
     public async Task CompletesLocalExportsAcrossGuaranteedPipelinePhases(string source, string expected)
     {
         using var fixture = new Files();
@@ -111,6 +117,11 @@ public sealed class WorkspaceModuleCompletionTests
     [InlineData("begin {\n" + RuntimeImport + "} process {\nGet-PsaRouteSta^tus | Set-Alias Get-PsaRouteStatus Write-Output\n}")]
     [InlineData("begin {\n" + RuntimeImport + "} process { & $setup } end {\nGet-PsaRouteSta^tus\n}")]
     [InlineData("begin {\n" + RuntimeImport + "} clean {\nGet-PsaRouteSta^tus\n}")]
+    [InlineData(RuntimeImport + "$report = @(Set-Alias Get-PsaRouteStatus Write-Output; Get-PsaRouteSta^tus)")]
+    [InlineData(RuntimeImport + "$report = & { Get-PsaRouteSta^tus }")]
+    [InlineData(RuntimeImport + "$report = Get-PsaRouteSta^tus > out.txt")]
+    [InlineData(RuntimeImport + "$report = Get-PsaRouteSta^tus | Set-Alias Get-PsaRouteStatus Write-Output")]
+    [InlineData(RuntimeImport + "if (Get-PsaRouteSta^tus) { 'ok' }")]
     public async Task DeclinesUncertainExportsAcrossPipelinePhases(string source)
     {
         using var fixture = new Files();
