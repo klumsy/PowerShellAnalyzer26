@@ -221,6 +221,11 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
         // Record the submitted source, not the wrapper used for formatting and debugging.
         powerShell.HistoryString = request.ScriptText;
         var isParagraph = request.Kind == ExecutionKind.Paragraph;
+        var editorSourcePath = request is
+        {
+            Kind: ExecutionKind.Script, SourcePath: { } sourcePath, FileTextOverride: null, ExpectedSavedFileText: null,
+            StartInDebugger: false, StepAtEntry: false, BreakOnErrors: false, ScriptLaunch: null
+        } && Path.IsPathFullyQualified(sourcePath) ? sourcePath : null;
         // Interactive input must see the original runspace status and parse as its own script,
         // not after a generated assignment inside a dot-sourced block.
         var directSource = isParagraph || request is
@@ -229,7 +234,7 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             FileTextOverride: null, ExpectedSavedFileText: null, StartInDebugger: false, StepAtEntry: false
         };
         var wrapper = pickerAttach is not null ? null : directSource ?
-            new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) : BuildExecutionScript(request);
+            new ExecutionWrapper(request.ScriptText, 0, request.ScriptText.Length, false) : BuildExecutionScript(request, editorSourcePath is not null);
         if (!isParagraph && wrapper is not null)
         {
             powerShell.AddScript(wrapper.Script, useLocalScope: request.ExpectedSavedFileText is not null ||
@@ -393,6 +398,15 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
                     {
                         throw new InvalidOperationException("The paragraph no longer matches its parsed command context.");
                     }
+                }
+                else if (editorSourcePath is not null)
+                {
+                    if (LaunchCanceled())
+                    {
+                        stopped = true;
+                        return;
+                    }
+                    powerShell.AddArgument(CompileEditorScript(request.ScriptText, editorSourcePath));
                 }
 
                 RunToCursorRequest? cursorTarget = null;
@@ -2829,14 +2843,39 @@ public sealed partial class PowerShellSession : IPowerShellSession, IRunspacePro
             owner?.PublishControl(output);
     }
 
-    private static ExecutionWrapper BuildExecutionScript(ExecutionRequest request)
+    private ScriptBlock CompileEditorScript(string text, string sourcePath)
     {
+        // Parse only after explicit execution has reserved the target runspace. A using
+        // directive can load modules, and must resolve them relative to the editor file.
+        var previous = Runspace.DefaultRunspace;
+        try
+        {
+            Runspace.DefaultRunspace = _runspace;
+            var ast = Parser.ParseInput(text, sourcePath, out _, out var errors);
+            return errors.Length == 0 ? ast.GetScriptBlock() : throw new ParseException(errors);
+        }
+        finally
+        {
+            Runspace.DefaultRunspace = previous;
+        }
+    }
+
+    private static ExecutionWrapper BuildExecutionScript(ExecutionRequest request, bool editorDocument)
+    {
+        const string formatting = "$PSStyle.OutputRendering = 'PlainText'\n";
+        if (editorDocument)
+        {
+            // Dot-source the captured draft without injecting a user-visible variable.
+            const string invocation = formatting + ". ($args[0])";
+            return new(invocation, formatting.Length, invocation.Length, IsFileInvocation: true);
+        }
+
         var hasCapturedSource = request.FileTextOverride is not null || request.ExpectedSavedFileText is not null;
         var arguments = request.ScriptLaunch is not null ? "$__psaDebugScript, $__psaNamed, $__psaPositional" : "$__psaDebugScript";
         if (request.BreakOnErrors)
             arguments += ", $__psaErrorPolicy";
         var parameters = hasCapturedSource ? "param(" + arguments + ")\n" : "";
-        var prefix = parameters + "$PSStyle.OutputRendering = 'PlainText'\n" +
+        var prefix = parameters + formatting +
             (request.BreakOnErrors ? "$ExecutionContext.SessionState.PSVariable.Set($__psaErrorPolicy)\n" : "") + ". {\n";
         var body = request.ScriptLaunch is not null ? "& $__psaDebugScript @__psaNamed @__psaPositional" :
             hasCapturedSource ? "& $__psaDebugScript" : request.ScriptText;
