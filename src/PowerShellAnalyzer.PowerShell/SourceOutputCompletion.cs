@@ -290,23 +290,22 @@ internal static partial class SourceOutputCompletion
 
         (Declaration? Declaration, bool Local, ParsedDataKind DataKind) ReadDeclaration(ScriptBlockAst script)
         {
-            if (slot is { Producer: null, LiteralAssignment: { } conditional })
-                return (preamble is null && ReadAssignedLiteral(script, conditional, token) is { } conditionalInput
-                    ? StockRecord(conditionalInput, conditional.Right is TryStatementAst ? "draft try/catch assignment" :
-                        SourceRecordOutput.GetEmittingLoop(conditional.Right) is not null ? "draft foreach assignment" :
-                        "draft conditional assignment") : null, false, ParsedDataKind.None);
+            if (slot.Producer is { } leading &&
+                (leading.InvocationOperator is not (TokenKind.Unknown or TokenKind.Ampersand) || leading.Redirections.Count != 0 ||
+                 leading.CommandElements[0].Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(leading)))
+                return default;
+            if (slot.LiteralAssignment is { } assignment)
+                return (preamble is null && ReadAssignedLiteral(script, assignment, token) is { } input
+                    ? StockRecord(input, assignment.Right is TryStatementAst ? "draft try/catch assignment" :
+                        SourceRecordOutput.GetEmittingLoop(assignment.Right) is not null ? "draft foreach assignment" :
+                        SourceRecordOutput.IsControlFlowAssignment(assignment.Right) ? "draft conditional assignment" :
+                        "literal draft records") : null, false, ParsedDataKind.None);
             if (slot.Producer is null)
                 return (preamble is null && slot.Collection is { } inputCollection &&
                     ReadLiteralCollection(script, inputCollection, token) is { } literal ? StockRecord(literal, "literal array") : null,
                     false, ParsedDataKind.None);
-            if (slot.Producer is not { InvocationOperator: TokenKind.Unknown or TokenKind.Ampersand, Redirections.Count: 0,
-                    CommandElements: [var name, ..] } producer ||
-                name.Extent.EndOffset > slot.Start || EditorDraftScope.HasUncertainParameters(producer))
+            if (slot.Producer is not { CommandElements: [var name, ..] } producer)
                 return default;
-
-            if (slot.LiteralAssignment is { } assignment)
-                return (preamble is null && ReadAssignedLiteral(script, assignment, token) is { } input
-                    ? StockRecord(input, "draft variable") : null, false, ParsedDataKind.None);
 
             var literalPipe = producer.Parent is PipelineAst p &&
                 (ReferenceEquals(LiteralDataPipelineProducer(p), producer) || LiteralRecordPipelineInput(p) is not null);
@@ -594,7 +593,7 @@ internal static partial class SourceOutputCompletion
         if (FromPipeline(pipeline, end) is { } output)
             return new(output.Producer, start, length, prefix, consumer, output.Stages, quoted);
         return FromAssignedInput(pipeline, end, hasLiveVariable,
-            allowLiteral: inputBoundary is not null, allowStoredCapture: inputBoundary is null) is { } input
+            allowLiteral: true, allowStoredCapture: inputBoundary is null) is { } input
             ? FromAssignment(input, start, length, prefix, consumer, quoted)
             : null;
     }

@@ -24,14 +24,15 @@ internal static partial class SourceOutputCompletion
             return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
         if (SourceRecordOutput.IsControlFlowAssignment(assignment.Right))
             return writes.Length == 0 ? new(null, stages, receiver.VariablePath, assignment) : null;
-        if (LiteralInitializer(assignment) is null || mutations.Count == 0 &&
-            (stages.Length == 0 || !allowLiteral && !stages.Any(command => ReadNoteArguments(command) is not null)))
+        if (!WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(receiver.VariablePath.UserPath) || LiteralInitializer(assignment) is null ||
+            mutations.Count == 0 && !allowLiteral && !stages.Any(command => ReadNoteArguments(command) is not null))
             return null;
         var combined = writes.Concat(stages).ToArray();
-        return new(combined[0], combined, receiver.VariablePath, assignment, writes);
+        return new(combined.FirstOrDefault(), combined, receiver.VariablePath, assignment, writes);
 
         bool CollectMutation(StatementAst statement)
         {
+            if (allowLiteral && IsStoredRecordInitializer(statement, CancellationToken.None)) return true;
             if (statement is not PipelineAst { Background: false } pipe) return false;
             CommandAst? result = pipe.PipelineElements switch
             {
@@ -50,13 +51,13 @@ internal static partial class SourceOutputCompletion
             Names.Equals(variable.VariablePath.UserPath, receiver.VariablePath.UserPath);
     }
 
-    private static ExpressionAst? LiteralInitializer(AssignmentStatementAst assignment) => assignment.Right switch
-    {
-        CommandExpressionAst { Redirections.Count: 0, Expression: ConvertExpressionAst literal } => literal,
-        PipelineAst { Background: false, PipelineElements: [CommandExpressionAst
-            { Redirections.Count: 0, Expression: ConvertExpressionAst literal }] } => literal,
-        _ => null
-    };
+    private static ExpressionAst? LiteralInitializer(AssignmentStatementAst assignment) => ReadInitializerExpression(assignment) is
+        (ConvertExpressionAst or ArrayExpressionAst or ArrayLiteralAst) and var literal ? literal : null;
+
+    private static bool IsStoredRecordInitializer(StatementAst statement, CancellationToken token) => statement is AssignmentStatementAst
+        { Operator: TokenKind.Equals, Left: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } target } assignment &&
+        WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(target.VariablePath.UserPath) && LiteralInitializer(assignment) is { } literal &&
+        SourceRecordOutput.ReadLiteralInput(literal, token, allowEmptyRecords: true) is not null;
 
     private static SourceRecordOutput.Output? ReadAssignedLiteral(ScriptBlockAst script, AssignmentStatementAst assignment,
         CancellationToken token)
@@ -66,6 +67,7 @@ internal static partial class SourceOutputCompletion
             scope.Block.Traps is { Count: > 0 } ||
             !scope.Block.Statements.Take(scope.Index).All(statement => WorkspaceModuleExports.IsLiteralInitializer(statement) ||
                 statement is FunctionDefinitionAst { IsWorkflow: false } ||
+                IsStoredRecordInitializer(statement, token) ||
                 SourceRecordOutput.GetEmittingLoop(assignment.Right) is not null && SourceRecordOutput.IsLoopLiteralInitializer(statement, token)))
             return null;
         if (SourceRecordOutput.IsControlFlowAssignment(assignment.Right))

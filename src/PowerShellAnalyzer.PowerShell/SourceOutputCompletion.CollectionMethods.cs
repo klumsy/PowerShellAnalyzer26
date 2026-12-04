@@ -64,7 +64,7 @@ internal static partial class SourceOutputCompletion
             if (assigned is not null ||
                 CalculatedPipelineCompletion.FindPriorAssignment(use, variable, hasLiveVariable) is not { } assignment)
                 return null;
-            return ReadCollectionInitializer(assignment) is { } initializer ? FromLiteral(initializer, assignment, variable.VariablePath) : null;
+            return ReadInitializerExpression(assignment) is { } initializer ? FromLiteral(initializer, assignment, variable.VariablePath) : null;
         }
 
         // A simple parenthesized comma list still has a known array type.
@@ -84,14 +84,14 @@ internal static partial class SourceOutputCompletion
         bool quoted, IReadOnlyList<PathStep>? path, int? rootIndex, Func<VariablePath, bool> hasLiveVariable)
     {
         if (CalculatedPipelineCompletion.FindPriorAssignment(use, variable, hasLiveVariable) is not { } assignment ||
-            ReadCollectionInitializer(assignment) is not InvokeMemberExpressionAst call ||
+            ReadInitializerExpression(assignment) is not InvokeMemberExpressionAst call ||
             FromCollectionMethod(call, assignment, start, length, prefix, quoted, path, rootIndex, atCallback: false, hasLiveVariable)
                 is not { Collection: { } read } result)
             return null;
         return result with { Collection = read with { ResultVariable = variable.VariablePath } };
     }
 
-    private static ExpressionAst? ReadCollectionInitializer(AssignmentStatementAst statement) => statement.Right switch
+    private static ExpressionAst? ReadInitializerExpression(AssignmentStatementAst statement) => statement.Right switch
     {
         CommandExpressionAst { Redirections.Count: 0, Expression: var expression } => expression,
         PipelineAst { Background: false, PipelineElements: [CommandExpressionAst { Redirections.Count: 0,

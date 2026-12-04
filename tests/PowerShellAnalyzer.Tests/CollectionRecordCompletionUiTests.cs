@@ -10,6 +10,45 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CollectionRecordCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task TheShippedLiteralRecordDemoCompletesBeforeAnyPipelineRuns()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var owner = shell.ViewModel;
+        owner.AutoParse = false;
+        var doc = owner.SelectedDocument!;
+        var token = TestContext.Current.CancellationToken;
+        var script = Path.Combine(shell.ContentRoot, "scripts", "67a-Stored-Record-Pipeline-IntelliSense-Demo.ps1");
+        var original = await File.ReadAllTextAsync(script, token);
+        var prefix = original[..original.LastIndexOf("'Signal dB'", StringComparison.Ordinal)];
+        var suffix = original[(prefix.Length + "'Signal dB'".Length)..];
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        doc.Text = prefix + "SigOld" + suffix;
+        doc.CaretOffset = prefix.Length + 3;
+        Assert.True(view.FocusEditor());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => view.IsCompletionWindowOpen && view.VisibleCompletionItems.Contains("'Signal dB'"));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("literal draft records", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "stored-record-pipeline-intellisense.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => doc.Text == original);
+
+        var command = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!.FindControl<TextBox>("CommandBox")!;
+        var runspace = owner.SelectedRunspace!;
+        var pipeline = StoredLiteralRecordCompletionTests.Source + "$stations | Select-Object -Property ";
+        command.Text = pipeline + "StaOld # keep this suffix";
+        command.CaretIndex = pipeline.Length + 3;
+        Assert.True(command.Focus());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => runspace.CommandSuggestions.Any(row => StoredLiteralRecordCompletionTests.IsStoredRecord(row.Item) &&
+            row.Item.CompletionText == "Station"));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => command.Text == pipeline + "Station # keep this suffix");
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task BothSurfacesAcceptACollectionFieldWithoutRunningTheCallback()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

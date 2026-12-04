@@ -47,7 +47,7 @@ internal static partial class SourceOutputCompletion
             if (FromPipeline(input, input.PipelineElements.Count) is { } producer)
                 return (producer.Producer, producer.Stages, null, null, null, null);
             if (input.PipelineElements[0] is CommandExpressionAst { Expression: VariableExpressionAst collection } &&
-                !SameItem(collection) && FromAssignedInput(input, input.PipelineElements.Count, hasLiveVariable, loop) is { } saved)
+                !SameItem(collection) && FromAssignedInput(input, input.PipelineElements.Count, hasLiveVariable, loop, allowLiteral: true) is { } saved)
                 return (saved.Producer, saved.Stages, saved.Source, saved.Literal, saved.Mutations, saved.Capture);
             return null;
         }
