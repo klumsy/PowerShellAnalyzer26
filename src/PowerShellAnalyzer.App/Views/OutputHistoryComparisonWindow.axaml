@@ -124,11 +124,17 @@
                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="Resize compared fields"/>
     <Border Grid.Row="5" Classes="compare-grid">
       <Grid RowDefinitions="Auto,*">
-        <TextBlock Text="{Binding RowDetails}" Margin="8,5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                   ToolTip.Tip="{Binding RowDetails}"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="8,3,5,3">
+          <TextBlock Text="{Binding RowDetails}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" ToolTip.Tip="{Binding RowDetails}"/>
+          <Button x:Name="CompareViewFieldValues" Grid.Column="1" Classes="workbench toolbar" Content="View Values"
+                  IsEnabled="False" AutomationProperties.Name="View captured values for the selected field"
+                  ToolTip.Tip="View the selected field (Enter)" Click="OnViewFieldValuesClick"/>
+        </Grid>
         <DataGrid Grid.Row="1" x:Name="CompareFields" Classes="compare-table" ItemsSource="{Binding SelectedFields}" IsReadOnly="True"
                   AutoGenerateColumns="False" CanUserSortColumns="False" SelectionMode="Single"
                   HeadersVisibility="Column" GridLinesVisibility="Horizontal" ColumnHeaderHeight="24" RowHeight="35"
+                  SelectionChanged="OnCompareFieldSelectionChanged" DoubleTapped="OnCompareFieldDoubleTapped"
                   AutomationProperties.Name="Captured fields for selected row">
           <DataGrid.Columns>
             <DataGridTemplateColumn Header="Field / Path" Width="1.2*">

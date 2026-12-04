@@ -274,11 +274,23 @@ public sealed class ResultsSnapshotUiTests
             var grid = dialog.FindControl<DataGrid>("CompareRows")!;
             grid.SelectedItem = ridge;
             await UiTestHost.WaitForAsync(() => ReferenceEquals(view.SelectedRow, ridge) && view.SelectedFields.Count == 2);
-            Assert.Contains(view.SelectedFields, detail => detail.Name == "$.Survey[\"Readings\"][1]" &&
-                detail.BeforeText == "24" && detail.AfterText == "31");
+            const string readingPath = "$.Survey[\"Readings\"][1]";
+            var reading = Assert.Single(view.SelectedFields, detail => detail.Name == readingPath);
+            Assert.Equal(("24", "31"), (reading.BeforeText, reading.AfterText));
             Assert.DoesNotContain(view.Rows, row => row.Identity == "Harbor  [String]");
             Assert.Equal(("#1", "#2"), (ridge.BeforeRow, ridge.AfterRow));
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-snapshot-comparison.png", reopened.ContentRoot)));
+
+            dialog.FindControl<DataGrid>("CompareFields")!.SelectedItem = reading;
+            var valuesButton = dialog.FindControl<Button>("CompareViewFieldValues")!;
+            await UiTestHost.WaitForAsync(() => valuesButton.IsEnabled);
+            Click(valuesButton);
+            var valueViewer = Assert.Single(dialog.OwnedWindows.OfType<ComparedFieldValuesWindow>());
+            Assert.Equal(readingPath, valueViewer.FindControl<TextBox>("ComparedFieldPath")!.Text);
+            Assert.Equal("24", valueViewer.FindControl<TextBox>("ComparedFieldBaselineValue")!.Text);
+            Assert.Equal("31", valueViewer.FindControl<TextBox>("ComparedFieldCurrentValue")!.Text);
+            valueViewer.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            await UiTestHost.WaitForAsync(() => !valueViewer.IsVisible && valuesButton.IsFocused);
 
             Click(dialog.FindControl<CheckBox>("CompareShowSame")!);
             await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Harbor  [String]") && view.SelectedFields.Count > 2);

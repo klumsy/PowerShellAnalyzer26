@@ -1,0 +1,78 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PowerShellAnalyzer.App.Views.ComparedFieldValuesWindow"
+        Title="Captured Field Values" Width="760" Height="350" MinWidth="510" MinHeight="270"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" RequestedThemeVariant="Dark"
+        Background="#10151D" Foreground="#E6EDF7">
+  <Window.Styles>
+    <Style Selector="TextBlock.field-caption">
+      <Setter Property="Foreground" Value="#A8BED4"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="TextBox.captured-value">
+      <Setter Property="FontFamily" Value="monospace"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="AcceptsReturn" Value="True"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="VerticalAlignment" Value="Stretch"/>
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+    </Style>
+    <Style Selector="Border.captured-side">
+      <Setter Property="Background" Value="#172331"/>
+      <Setter Property="BorderBrush" Value="#2C4053"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Padding" Value="8"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="ComparedFieldContext" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #ComparedFieldContext.Text}"/>
+      <TextBlock x:Name="ComparedFieldState" Grid.Column="1" Classes="field-caption"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+      <TextBox x:Name="ComparedFieldPath" Classes="workbench-input" IsReadOnly="True" FontFamily="monospace"
+               AutomationProperties.Name="Captured field path"/>
+      <Button x:Name="ComparedFieldCopyPath" Grid.Column="1" Classes="workbench toolbar" Content="Copy Path"
+              AutomationProperties.Name="Copy captured field path" Click="OnCopyPath"/>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8">
+      <Border Classes="captured-side">
+        <Grid RowDefinitions="Auto,*" RowSpacing="6">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <StackPanel>
+              <TextBlock Text="Baseline" FontWeight="SemiBold"/>
+              <TextBlock x:Name="ComparedFieldBaselineType" Classes="field-caption"/>
+            </StackPanel>
+            <Button x:Name="ComparedFieldCopyBaseline" Grid.Column="1" Classes="workbench toolbar" Content="Copy"
+                    VerticalAlignment="Center" AutomationProperties.Name="Copy baseline value" Click="OnCopyBaseline"/>
+          </Grid>
+          <TextBox x:Name="ComparedFieldBaselineValue" Grid.Row="1" Classes="workbench-input captured-value"
+                   AutomationProperties.Name="Captured baseline value"/>
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Classes="captured-side">
+        <Grid RowDefinitions="Auto,*" RowSpacing="6">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <StackPanel>
+              <TextBlock Text="Current" FontWeight="SemiBold"/>
+              <TextBlock x:Name="ComparedFieldCurrentType" Classes="field-caption"/>
+            </StackPanel>
+            <Button x:Name="ComparedFieldCopyCurrent" Grid.Column="1" Classes="workbench toolbar" Content="Copy"
+                    VerticalAlignment="Center" AutomationProperties.Name="Copy current value" Click="OnCopyCurrent"/>
+          </Grid>
+          <TextBox x:Name="ComparedFieldCurrentValue" Grid.Row="1" Classes="workbench-input captured-value"
+                   AutomationProperties.Name="Captured current value"/>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="ComparedFieldNotice" Text="Read-only captured values" Classes="field-caption"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <Button Grid.Column="1" Classes="workbench toolbar" Content="Close" Click="OnClose"/>
+    </Grid>
+  </Grid>
+</Window>
