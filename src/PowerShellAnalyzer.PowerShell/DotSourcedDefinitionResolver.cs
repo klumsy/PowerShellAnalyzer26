@@ -77,7 +77,7 @@ internal static class DotSourcedDefinitionResolver
         if (!IsDeclarativeScript(script) ||
             EditorDraftScope.FindInvocationScope(script, command, tokens, errors) is null ||
             (!ReferenceEquals(scope, script) && !IsOrdinaryFunctionPrologue(scope, cancellationToken)) ||
-            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Files.Count: > 0 } imports)
+            ReadImports(workspace, callerPath, statements, cancellationToken, allowCallerData: true) is not { Files.Count: > 0 } imports)
         {
             return null;
         }
@@ -88,7 +88,8 @@ internal static class DotSourcedDefinitionResolver
         {
             cancellationToken.ThrowIfCancellationRequested();
             var statement = statements[useIndex];
-            if (statement.Extent.StartOffset == reviewedInitializerOffset && IsLiteralInitializer(statement) ||
+            if (CallerLiteralSetup.ReadAssignedVariable(statement, cancellationToken) is { } assigned && !imports.UsesLoaderVariable(assigned) ||
+                statement.Extent.StartOffset == reviewedInitializerOffset && IsLiteralInitializer(statement) ||
                 SplatKeyCompletion.IsVerifiedSourceInitializer(statement, command))
             {
                 useIndex++;
@@ -122,7 +123,7 @@ internal static class DotSourcedDefinitionResolver
             !HasStaticParameters(script, inlineParameters: null, cancellationToken) ||
             !ReferenceEquals(scope, script) && (scope.Parent is not FunctionDefinitionAst owner ||
                 !HasStaticParameters(scope, owner.Parameters, cancellationToken)) ||
-            ReadImports(workspace, callerPath, begin.Statements, cancellationToken) is not { Files.Count: > 0 } imports)
+            ReadImports(workspace, callerPath, begin.Statements, cancellationToken, allowCallerData: true) is not { Files.Count: > 0 } imports)
         {
             return null;
         }
@@ -153,7 +154,7 @@ internal static class DotSourcedDefinitionResolver
                 }
                 if (statement is FunctionDefinitionAst definition && CommandSignatureContext.IsDeclarationIn(candidate,
                         definition, CommandSignatureContext.GetFunctionNameToken(definition, tokens), tokens, errors, candidate.Extent.EndOffset) ||
-                    IsLiteralInitializer(statement))
+                    CallerLiteralSetup.ReadAssignedVariable(statement, cancellationToken) is { } assigned && !imports.UsesLoaderVariable(assigned))
                 {
                     continue;
                 }
@@ -213,7 +214,7 @@ internal static class DotSourcedDefinitionResolver
             DiskSiblingSource.NormalizeLocalPath(request.Caller.SourcePath) is not { } callerPath ||
             !Path.GetExtension(callerPath).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
             !IsWithinWorkspace(workspace, callerPath) || script.EndBlock?.Statements is not { } statements ||
-            ReadImports(workspace, callerPath, statements, cancellationToken) is not { Files.Count: > 0 } imports ||
+            ReadImports(workspace, callerPath, statements, cancellationToken, allowCallerData: true) is not { Files.Count: > 0 } imports ||
             imports.Files.Count != precedingDots.Count || !imports.Files.Select(import => import.Command).SequenceEqual(precedingDots) ||
             errors.Any(error => error.Extent.StartOffset < statements[imports.StatementCount - 1].Extent.EndOffset))
         {
@@ -371,14 +372,18 @@ internal static class DotSourcedDefinitionResolver
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     internal sealed record HelperImport(string Path, CommandAst Command, string? Loader, VariablePath? Variable);
-    internal sealed record Prologue(IReadOnlyList<HelperImport> Files, int StatementCount);
+    internal sealed record Prologue(IReadOnlyList<HelperImport> Files, int StatementCount)
+    {
+        internal bool UsesLoaderVariable(string name) => Files.Any(import => Names.Equals(name, import.Variable?.UserPath));
+    }
 
     private static Prologue? ReadImports(string workspace, string sourcePath, IReadOnlyList<StatementAst> statements,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool allowCallerData = false)
     {
         var imports = new List<HelperImport>();
         var directory = Path.GetDirectoryName(sourcePath)!;
         var variables = new HashSet<string>(Names);
+        HashSet<string>? callerVariables = allowCallerData ? new(Names) : null;
         var index = 0;
         while (index < statements.Count)
         {
@@ -397,10 +402,17 @@ internal static class DotSourcedDefinitionResolver
                 { InvocationOperator: TokenKind.Dot, CommandElements: [VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } operand] } dot &&
                 Names.Equals(initializer.Variable.UserPath, operand.VariablePath.UserPath))
             {
-                if (!variables.Add(initializer.Variable.UserPath)) return null;
+                if (!variables.Add(initializer.Variable.UserPath) || callerVariables?.Contains(initializer.Variable.UserPath) == true) return null;
                 (variable, relative, loader) = initializer;
                 command = dot;
                 index++;
+            }
+            else if (callerVariables is not null && CallerLiteralSetup.ReadAssignedVariable(statements[index], cancellationToken) is { } data)
+            {
+                if (variables.Contains(data)) return null;
+                callerVariables.Add(data);
+                index++;
+                continue;
             }
             else break;
             if (imports.Count == MaximumImports || relative is null ||

@@ -16,6 +16,9 @@ public sealed class DotSourcedDefinitionTests
     [InlineData(Import, "")]
     [InlineData(". \"${PSScriptRoot}/Helpers.ps1\"\r\n", "")]
     [InlineData("function Invoke-Nested {\n" + Import, "\n}")]
+    [InlineData("$settings = @{ Name = 'Relay'; Tags = @('East'; 'Indoor'); Alerts = @{ Enabled = $true; Limit = (8) } }\n" + Import + "$options = 'quiet', $null\n", "")]
+    [InlineData("function Invoke-Nested {\n$settings = @{ Thresholds = @(5; 10) }\n" + Import + "$name = 'Widget'\n", "\n}")]
+    [InlineData("function Invoke-Nested {\nbegin {\n$settings = @{ Site = 'Harbor' }\n" + Import + "}\nprocess {\n$options = @{ Enabled = $false }\n", "\n}\n}")]
     public async Task ResolvesOnlyTheOpenDirtySnapshotWithoutImportingOrRunningIt(string prologue, string tail)
     {
         using var files = new DotSourcedDefinitionFiles();
@@ -50,6 +53,17 @@ public sealed class DotSourcedDefinitionTests
     [InlineData(Import + Call + " | Out-Null")]
     [InlineData(Import + "Set-Alias Get-WorkspaceWidget Get-Item\n" + Call)]
     [InlineData("$PSScriptRoot = 'somewhere'\n" + Import + Call)]
+    [InlineData(Import + "$PSDefaultParameterValues = @{ 'Get-WorkspaceWidget:Name' = 'alternate' }\n" + Call)]
+    [InlineData(Import + "$ErrorActionPreference = 'Stop'\n" + Call)]
+    [InlineData(Import + "$global:options = @{ Name = 'alternate' }\n" + Call)]
+    [InlineData(Import + "[string] $options = 'alternate'\n" + Call)]
+    [InlineData(Import + "$options = @{ Mode = $(Get-Mode) }\n" + Call)]
+    [InlineData(Import + "$options = @{ Mode = $defaults.Mode }\n" + Call)]
+    [InlineData(Import + "$options = @{ Mode = \"$name\" }\n" + Call)]
+    [InlineData(Import + "$options = @{ Mode = 'safe'; MODE = 'duplicate' }\n" + Call)]
+    [InlineData(Import + "$options = @(trap { Set-Alias Get-WorkspaceWidget Get-Item }; 'safe')\n" + Call)]
+    [InlineData(Import + "$options = @('safe' > './do-not-write.txt')\n" + Call)]
+    [InlineData(Import + "$options = @{ Mode = 'safe' }\n. $unverified\n" + Call)]
     [InlineData(Call + "\n" + Import)]
     [InlineData(Import + "& 'Get-WorkspaceWidget'")]
     public async Task DeclinesCallsOutsideTheVerifiedPrologueAndScope(string caller)
@@ -68,6 +82,7 @@ public sealed class DotSourcedDefinitionTests
     [InlineData("param($Option)\nfunction Get-WorkspaceWidget {}")]
     [InlineData("function Get-WorkspaceWidget {")]
     [InlineData("function Get-WorkspaceWidget {}; [System.Int32, PsaAbsentAssembly]")]
+    [InlineData("$data = @{ Mode = 'safe' }\nfunction Get-WorkspaceWidget {}")]
     [InlineData("#requires -Modules ([System.Int32, PsaAbsentAssembly])\nfunction Get-WorkspaceWidget {}")]
     [InlineData("configuration PsaUnsafe {}\nfunction Get-WorkspaceWidget {}")]
     public async Task DeclinesAmbiguousUnsafeOrNonDeclarativeHelpers(string helper)

@@ -58,7 +58,7 @@ public sealed class WorkspaceReferenceTests
             var helper = new WorkspaceSource(helperPath, "Helpers.ps1",
                 $"function {CommandName} {{ [IO.File]::WriteAllText('{marker}', 'unexpected') }}", null);
             var caller = new WorkspaceSource(Path.Combine(root.FullName, "Caller.ps1"), "Caller.ps1",
-                ". \"$PSScriptRoot/Helpers.ps1\"\nGet-PsaSignal", null);
+                "$setup = @{ Region = 'Ridge' }\n. \"$PSScriptRoot/Helpers.ps1\"\n$mode = 'Quiet'\nGet-PsaSignal", null);
             var shadow = caller with { Path = Path.Combine(root.FullName, "Unrelated.ps1"),
                 Text = ". \"$PSScriptRoot/Helpers.ps1\"\nfunction Get-PsaSignal {}\nGet-PsaSignal" };
             await File.WriteAllTextAsync(caller.Path!, caller.Text, Token);
@@ -71,7 +71,7 @@ public sealed class WorkspaceReferenceTests
             var result = Assert.IsType<WorkspaceReferences>(await session.FindWorkspaceReferencesAsync(request, Token));
             Assert.Collection(result.Entries,
                 row => { Assert.Same(helper, row.Source); Assert.True(row.IsDeclaration); },
-                row => { Assert.Same(caller, row.Source); Assert.Equal(2, row.Line); });
+                row => { Assert.Same(caller, row.Source); Assert.Equal(4, row.Line); });
             Assert.False(File.Exists(marker));
             Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(CommandName, CommandTypes.Function, false));
         }

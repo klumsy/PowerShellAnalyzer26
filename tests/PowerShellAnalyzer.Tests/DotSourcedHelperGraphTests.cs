@@ -5,7 +5,9 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class DotSourcedHelperGraphTests
 {
-    private const string Intro = ". \"$PSScriptRoot/Helpers.ps1\"\n. \"$PSScriptRoot/lib/Loader.ps1\"\n";
+    private const string Intro = "$settings = @{ Site = 'Ridge'; Limits = @(4; 8) }\n" +
+        ". \"$PSScriptRoot/Helpers.ps1\"\n$labels = 'Relay', 'Node'\n. \"$PSScriptRoot/lib/Loader.ps1\"\n" +
+        "$flags = @{ IncludeReadings = $true }\n";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]

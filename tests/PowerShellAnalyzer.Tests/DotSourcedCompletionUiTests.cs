@@ -109,9 +109,11 @@ public sealed class DotSourcedCompletionUiTests
         }
         await owner.OpenDocumentFromPathAsync(files.Main, Token);
         var caller = owner.SelectedDocument!;
-        var start = pipeline ? "function Invoke-Inventory {\n    begin {\n        " + Import +
-            "    }\n    process {\n        Get-WorkspaceWidget -Mode " :
-            "function Invoke-Inventory {\n    " + Import + "    Get-WorkspaceWidget -Mode ";
+        const string setup = "$settings = @{ Region = 'Dock'; Limits = @(5; 12) }\n";
+        const string options = "$labels = 'Relays', 'Stations'\n";
+        var start = pipeline ? "function Invoke-Inventory {\n    begin {\n        " + setup + "        " + Import +
+            "    }\n    process {\n        " + options + "        Get-WorkspaceWidget -Mode " :
+            "function Invoke-Inventory {\n    " + setup + "    " + Import + "    " + options + "    Get-WorkspaceWidget -Mode ";
         var end = pipeline ? " | Out-Null # keep\n    }\n}\n" : " # keep\n}\n";
         var (view, editor) = await SetCallerAsync(shell, caller, start + "'RelayTypo'" + end, start.Length + "'Relay".Length);
         ExplicitCompletion(shell.Window);

@@ -79,7 +79,8 @@ public sealed class WorkspaceSplatCompletionTests
         await using var session = new PowerShellSession("workspace-splat-companion");
         var table = value ? "$route = @{ Station = 'No^Old' }\n" : "$route = @{ St^Old = 'North Dock' }\n";
         var text = companion ? table + "& \"$PSScriptRoot/Segment.ps1\" @route" :
-            ". \"$PSScriptRoot/Segment.ps1\"\n" + table + "Get-PsaSegment @route";
+            "$setup = @{ Status = 'Current' }\n. \"$PSScriptRoot/Segment.ps1\"\n$late = @('North', 'East')\n" +
+            table + "Get-PsaSegment @route";
         var rows = await session.CompleteEditorAsync(files.Request(text), Token);
         Assert.Equal(value ? ["'North Dock'", "'North Ridge'"] : new[] { "Station" }, rows.Select(row => row.CompletionText));
         Assert.All(rows, row => Assert.Contains("Segment.ps1", row.ToolTip, StringComparison.Ordinal));
