@@ -51,6 +51,7 @@ public sealed class ChartSourceUiTests
             runspace.InspectorEntries.Any(entry => entry.Name == "Site" && entry.DisplayValue == "Harbor"));
         Assert.True(vm.IsPropertyPaneVisible);
         Assert.Equal(4, runspace.SelectedChartDataRow?.OutputNumber);
+        Assert.Equal(3, runspace.GetInspectedResultSource()?.OutputIndex);
         Assert.Equal(RunspaceWorkspaceTab.Chart, runspace.SelectedWorkspaceTab);
         await UiTestHost.WaitForAsync(() => plot.Bounds.Width < originalWidth);
         await WaitForPlotAsync(window, plot);

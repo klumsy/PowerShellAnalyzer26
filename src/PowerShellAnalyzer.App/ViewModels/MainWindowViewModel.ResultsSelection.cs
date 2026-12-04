@@ -18,6 +18,14 @@ public sealed partial class MainWindowViewModel
     private readonly ConditionalWeakTable<object, List<Func<ResultTableProjection, ResultTableProjection>>> _pendingTableEdits = new();
     private readonly ConditionalWeakTable<HierarchicalTreeDataGridSource<ResultTreeNodeViewModel>,
         PublishedGroupedLayout> _publishedGroupedLayouts = new();
+    private readonly HashSet<RunspaceTabViewModel> _inspectorSourceNavigation = [];
+
+    internal void NavigateToInspectorSource(RunspaceTabViewModel runspace, Action navigate)
+    {
+        if (!_inspectorSourceNavigation.Add(runspace)) return;
+        try { navigate(); }
+        finally { _inspectorSourceNavigation.Remove(runspace); }
+    }
 
     private sealed class PublishedGroupedLayout(GroupedResultLayout layout)
     {
@@ -792,15 +800,18 @@ public sealed partial class MainWindowViewModel
 
     private void ApplyActiveResultSelection(RunspaceTabViewModel runspace, bool inspect)
     {
+        inspect &= !_inspectorSourceNavigation.Contains(runspace);
         if (runspace.IsHierarchicalResultsMode)
         {
-            var node = runspace.HierarchicalResultsTreeSource?.RowSelection?.SelectedItem;
+            var selection = runspace.HierarchicalResultsTreeSource?.RowSelection;
+            var node = selection?.SelectedItem;
             runspace.SelectedResultGroup = null;
             runspace.SelectedResultRow = null;
             runspace.SelectedHierarchicalResultNode = node;
             if (inspect && !runspace.IsDebuggerStopped && node?.RawValue is { } value)
             {
-                EnsureInspectorTarget(runspace, value, "Results hierarchy", node.Name, select: true);
+                var origin = selection!.SelectedIndex is { Count: > 0 } path ? runspace.CaptureInspectorResultSource(path[0]) : null;
+                EnsureInspectorTarget(runspace, value, "Results hierarchy", node.Name, select: true, resultSource: origin);
             }
         }
         else
@@ -818,9 +829,10 @@ public sealed partial class MainWindowViewModel
             runspace.SelectedHierarchicalResultNode = null;
             runspace.SelectedResultGroup = group?.Group;
             runspace.SelectedResultRow = node?.Row;
-            if (inspect && !runspace.IsDebuggerStopped && node?.Row?.Source is { } value)
+            if (inspect && !runspace.IsDebuggerStopped && node?.Row is { Source: { } value, OutputIndex: var outputIndex })
             {
-                EnsureInspectorTarget(runspace, value, "Results grid", "Selected result row", select: true);
+                EnsureInspectorTarget(runspace, value, "Results grid", "Selected result row", select: true,
+                    resultSource: runspace.CaptureInspectorResultSource(outputIndex));
             }
         }
 

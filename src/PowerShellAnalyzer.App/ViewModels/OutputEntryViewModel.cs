@@ -21,6 +21,7 @@ public sealed class OutputEntryViewModel
     public string Text { get; }
 
     public object? RawValue { get; }
+    internal InspectorResultSource? ResultSource { get; init; }
     public RuntimeErrorSnapshot? RuntimeError { get; init; }
 
     public DateTimeOffset Timestamp { get; }

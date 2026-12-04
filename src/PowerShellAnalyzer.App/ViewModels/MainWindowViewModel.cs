@@ -1832,14 +1832,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             foreach (var output in pendingOutputs)
             {
-                var outputEntry = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp);
+                var origin = output.Value is { } value ? new InspectorResultSource(runspace.ResultHistory, runspace.ResultRows.Count, value) : null;
                 if (runspace.SelectedOutput is null)
                 {
-                    runspace.SelectedOutput = outputEntry;
+                    runspace.SelectedOutput = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp) { ResultSource = origin };
                 }
 
                 runspace.ResultRows.Add(output.Value ?? output.Text);
-                TrackInspectorTarget(runspace, output.Value, output.Text);
+                TrackInspectorTarget(runspace, output.Value, output.Text, origin);
             }
 
             QueueDocumentPreviews(runspace, deliveryId, pendingOutputs);
@@ -1866,7 +1866,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 case OutputReceivedEvent output:
                     if (output.WriteToTranscript)
                     {
-                        var captured = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp);
+                        var captured = new OutputEntryViewModel("output", output.Text, output.Value, output.Timestamp)
+                        {
+                            ResultSource = output.Value is { } value
+                                ? new(runspace.ResultHistory, runspace.ResultRows.Count + pendingOutputs.Count, value) : null
+                        };
                         runspace.ConsoleEntries.Add(captured);
                         AppendTranscriptEntry(runspace, captured);
                         AppendConsoleLine(transcriptBuilder, output.Text);
@@ -2319,7 +2323,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         EnsureInspectorTarget(runspace, runspace.SelectedOutput.RawValue, "Output", detailText: null, select: true,
-            capturedDisplayText: runspace.SelectedOutput.Text);
+            capturedDisplayText: runspace.SelectedOutput.Text, resultSource: runspace.SelectedOutput.ResultSource);
     }
 
     private void UpdateInspectorFromDebuggerLocal(RunspaceTabViewModel runspace)
@@ -2353,7 +2357,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             debuggerScope: new(stop, ownsValue ? entry.LastUpdatedFrameIndex : null));
     }
 
-    private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue, string capturedDisplayText)
+    private void TrackInspectorTarget(RunspaceTabViewModel runspace, object? rawValue, string capturedDisplayText, InspectorResultSource? origin)
     {
         if (rawValue is null)
         {
@@ -2361,6 +2365,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         EnsureInspectorTarget(runspace, rawValue, "Output", detailText: null, capturedDisplayText: capturedDisplayText);
+        if (origin is not null) runspace.FindInspectorTarget(rawValue)?.RecordEmission(origin);
     }
 
     internal void DrillInspector(RunspaceTabViewModel runspace, InspectorTargetViewModel parent,
@@ -2377,7 +2382,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private void EnsureInspectorTarget(
         RunspaceTabViewModel runspace, object rawValue, string sourceKind, string? detailText, bool select = false,
-        string? capturedDisplayText = null, DebuggerInspectorScope? debuggerScope = null)
+        string? capturedDisplayText = null, DebuggerInspectorScope? debuggerScope = null, InspectorResultSource? resultSource = null)
     {
         if (select && runspace.IsInspectorSelectionLocked)
         {
@@ -2429,6 +2434,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         }
 
+        if (select) existing.RecordExplicitSelection(resultSource);
         if ((select || runspace.SelectedInspectorTarget is null) &&
             !ReferenceEquals(runspace.SelectedInspectorTarget, existing))
         {

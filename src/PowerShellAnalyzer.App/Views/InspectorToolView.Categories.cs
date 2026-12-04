@@ -13,6 +13,7 @@ public partial class InspectorToolView
     private IReadOnlyList<object>? _inspectorLayoutProjection;
     private InspectorTargetViewModel? _inspectorLayoutTarget;
     private long _inspectorLayoutPinRevision;
+    private InspectorResultSource? _inspectorLayoutResultSource;
 
     private void OnInspectorNameContextRequested(object? sender, ContextRequestedEventArgs e)
     {
@@ -28,6 +29,8 @@ public partial class InspectorToolView
         _inspectorLayoutPinRevision = _inspectorLayoutOwner?.InspectorPropertyPinRevision ?? -1;
         _inspectorMenuSnapshot = _inspectorLayoutOwner?.CurrentInspectorSnapshot;
         _inspectorMenuBaseline = _inspectorLayoutOwner?.InspectorBaseline;
+        _inspectorLayoutResultSource = _inspectorLayoutOwner?.GetInspectedResultSource();
+        InspectorRevealSourceMenuItem.IsEnabled = _inspectorLayoutResultSource is not null;
     }
 
     private void OnInspectorPropertyLayoutClosed(object? sender, EventArgs e)
@@ -38,6 +41,25 @@ public partial class InspectorToolView
         _inspectorLayoutPinRevision = -1;
         _inspectorMenuSnapshot = null;
         _inspectorMenuBaseline = null;
+        _inspectorLayoutResultSource = null;
+    }
+
+    private void OnRevealInspectorSourceClick(object? sender, RoutedEventArgs e)
+    {
+        if (_inspectorLayoutOwner is not { } runspace || _inspectorLayoutResultSource is not { } origin ||
+            !OwnsSource() || TopLevel.GetTopLevel(this) is not MainWindow window)
+            return;
+
+        var target = _inspectorLayoutTarget;
+        InspectorPropertyLayoutButton.Flyout?.Hide();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (InspectorPropertyLayoutButton.Flyout?.IsOpen != true && ReferenceEquals(runspace.SelectedInspectorTarget, target) && OwnsSource())
+                window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")?.RevealInspectorResultSource(runspace, origin);
+        }, DispatcherPriority.Input);
+
+        bool OwnsSource() => !HasActiveInspectorEdit && ReferenceEquals(GetCurrentPropertySheetRunspace(), runspace) &&
+            ReferenceEquals(runspace.GetInspectedResultSource(), origin);
     }
 
     private void OnInspectorFlatLayoutClick(object? sender, RoutedEventArgs e) => SetInspectorLayout(false);

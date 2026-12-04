@@ -7,6 +7,10 @@ public sealed class InspectorTargetViewModel : ViewModelBase
     private string _displayName;
     private string _detailText;
     private string _pickerIdentity;
+    private InspectorResultSource? _uniqueEmission;
+    private bool _hasRepeatedEmission;
+    private InspectorResultSource? _explicitResultSource;
+    private bool _hasExplicitSelection;
 
     public InspectorTargetViewModel(string displayName, object rawValue, string sourceKind, string typeName, string detailText,
         string? pickerIdentity = null, int? pickerOrdinal = null)
@@ -35,6 +39,25 @@ public sealed class InspectorTargetViewModel : ViewModelBase
     internal DebuggerInspectorScope? DebuggerScope { get; init; }
     internal string? PassiveIdentityPrefix { get; init; }
     internal bool DetailFollowsIdentity { get; init; }
+
+    internal InspectorResultSource? ResultSource => _hasExplicitSelection ? _explicitResultSource : _uniqueEmission;
+
+    internal void RecordEmission(InspectorResultSource source)
+    {
+        if (_hasRepeatedEmission) return;
+        if (_uniqueEmission is null) _uniqueEmission = source;
+        else if (_uniqueEmission.OutputIndex != source.OutputIndex)
+        {
+            _hasRepeatedEmission = true;
+            _uniqueEmission = null;
+        }
+    }
+
+    internal void RecordExplicitSelection(InspectorResultSource? source)
+    {
+        _hasExplicitSelection = true;
+        _explicitResultSource = source;
+    }
 
     internal void RefreshPassiveIdentity(string identity)
     {

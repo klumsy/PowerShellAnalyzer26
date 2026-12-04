@@ -92,3 +92,23 @@ foreach ($number in 1..82) {
 }
 $stations
 #endregion
+
+#region @8 Return from a nested object to its source output
+# In Grouped Results, use the third output (the same relay also appears first).
+# In Properties, right-click Endpoint and choose Inspect as Object.
+# Use Show Source in Results from the Properties header menu to return to
+# output 3 without closing the endpoint inspector. If a Ridge filter hides the
+# relay, Show Source opens its row in Hierarchy and keeps the filter unchanged.
+$harborRelay = [pscustomobject]@{
+    Name = 'Harbor relay'
+    Zone = 'Harbor'
+    Endpoint = [pscustomobject]@{ Code = 'North Pier'; Channel = 12 }
+}
+$harborRelay
+[pscustomobject]@{
+    Name = 'Ridge beacon'
+    Zone = 'Ridge'
+    Endpoint = [pscustomobject]@{ Code = 'West Hill'; Channel = 7 }
+}
+$harborRelay
+#endregion

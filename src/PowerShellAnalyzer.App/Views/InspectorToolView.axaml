@@ -375,6 +375,8 @@
                             IsEnabled="{Binding !!SelectedRunspace.InspectorTargets.Count}" Click="OnFindInspectorObjectClick"/>
                   <MenuItem Header="Go to Captured Path..." InputGesture="Ctrl+G"
                             IsEnabled="{Binding !!SelectedRunspace.CurrentInspectorSnapshot}" Click="OnGoToCapturedInspectorPathClick"/>
+                  <MenuItem x:Name="InspectorRevealSourceMenuItem" Header="Show Source in Results"
+                            StaysOpenOnClick="True" Click="OnRevealInspectorSourceClick"/>
                   <MenuItem x:Name="ShareInspectorSheetMenuItem" Header="Share Visible Properties..." Click="OnShareInspectorSheetClick">
                     <MenuItem.IsEnabled>
                       <MultiBinding Converter="{x:Static converters:BoolConverters.And}">

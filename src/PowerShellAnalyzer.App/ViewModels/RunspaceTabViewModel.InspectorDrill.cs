@@ -9,6 +9,9 @@ public sealed partial class RunspaceTabViewModel
     internal Task InspectorTargetRead { get; set; } = Task.CompletedTask;
     internal InspectorParent? ReturningToInspectorParent { get; private set; }
 
+    private InspectorTargetViewModel GetInspectorSourceTarget(InspectorTargetViewModel selected) =>
+        _inspectorParents.TryPeek(out var visit) && ReferenceEquals(selected, visit.Child) ? _inspectorParents.Last().Target : selected;
+
     public bool CanReturnInspectorParent => !IsBusy && !IsDebuggerStopped && !IsRetired &&
         _inspectorParents.TryPeek(out var visit) && ReferenceEquals(SelectedInspectorTarget, visit.Child);
 

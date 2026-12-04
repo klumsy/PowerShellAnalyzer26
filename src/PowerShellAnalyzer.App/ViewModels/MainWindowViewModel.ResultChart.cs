@@ -160,7 +160,8 @@ public sealed partial class MainWindowViewModel
             return false;
         }
 
-        EnsureInspectorTarget(runspace, runspace.ResultRows[index]!, "Chart", $"Output {index + 1}", select: true);
+        EnsureInspectorTarget(runspace, runspace.ResultRows[index]!, "Chart", $"Output {index + 1}", select: true,
+            resultSource: runspace.CaptureInspectorResultSource(index));
         if (!TryGetChartSource(runspace, row, out _)) return false;
         if (runspace.IsPropertiesDockedInOutput)
             runspace.IsOutputPropertiesVisibilityRequested = true;
