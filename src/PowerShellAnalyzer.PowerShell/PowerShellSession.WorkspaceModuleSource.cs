@@ -75,9 +75,9 @@ public sealed partial class PowerShellSession
         HasPlainRecordTypeData(names) ? new OutputTypeWitness(source, async token =>
             await ConfirmDefinitionAsync(_ => HasPlainRecordTypeData(names) ? names : null, token).ConfigureAwait(false) is not null) : null;
 
-    private IDefinitionDiskWitness? TryWitnessForEachPreference(IDefinitionDiskWitness source) =>
-        ForEachMemberReadDoesNotPrompt() ? new OutputTypeWitness(source, async token =>
-            await ConfirmDefinitionAsync(_ => ForEachMemberReadDoesNotPrompt() ? source : null, token).ConfigureAwait(false) is not null) : null;
+    private IDefinitionDiskWitness? TryWitnessShouldProcess(IDefinitionDiskWitness source, ConfirmImpact impact) =>
+        DoesNotPrompt(impact) ? new OutputTypeWitness(source, async token =>
+            await ConfirmDefinitionAsync(_ => DoesNotPrompt(impact) ? source : null, token).ConfigureAwait(false) is not null) : null;
 
     private IDefinitionDiskWitness? TryWitnessCollectionMethod(IDefinitionDiskWitness source, Type type, string name)
     {
@@ -96,11 +96,12 @@ public sealed partial class PowerShellSession
         }
     }
 
-    private bool ForEachMemberReadDoesNotPrompt()
+    private bool DoesNotPrompt(ConfirmImpact impact)
     {
         var variables = _runspace.SessionStateProxy.PSVariable;
         return variables.GetValue("WhatIfPreference") is false &&
-            variables.GetValue("ConfirmPreference") is ConfirmImpact.None or ConfirmImpact.Medium or ConfirmImpact.High;
+            variables.GetValue("ConfirmPreference") is ConfirmImpact preference && Enum.IsDefined(preference) &&
+            (preference == ConfirmImpact.None || preference > impact);
     }
 
     private bool HasPlainRecordTypeData(IReadOnlyList<string> names)

@@ -124,7 +124,7 @@ internal static partial class CalculatedPipelineCompletion
                 return false;
             var mapped = ReadRecordMap(command);
             var fields = mapped ?? ReadProjection(command);
-            if (fields is null && !CanPassThroughSyntax(command) &&
+            if (fields is null && SourceOutputCompletion.ReadTeeVariableArgument(command) is null && !CanPassThroughSyntax(command) &&
                 !TryReadPropertySelectors(command, SortProperties, target: null)) return false;
             stages.Add(new(name, command, fields, fromAssignment, mapped is not null));
         }
@@ -550,7 +550,8 @@ internal static partial class CalculatedPipelineCompletion
 
     internal static bool IsPassThrough(Type type, CommandAst command) => type == typeof(SelectObjectCommand)
         ? TryReadSelectArguments(command, out var arguments) && arguments is { Properties: null, Exclude: null, Expand: null }
-        : type == typeof(WhereObjectCommand) && CanPassThroughSyntax(command) ||
+        : type == typeof(TeeObjectCommand) && SourceOutputCompletion.ReadTeeVariableArgument(command) is not null ||
+            type == typeof(WhereObjectCommand) && CanPassThroughSyntax(command) ||
             type == typeof(SortObjectCommand) && (CanPassThroughSyntax(command) ||
                 TryReadPropertySelectors(command, SortProperties, target: null));
 

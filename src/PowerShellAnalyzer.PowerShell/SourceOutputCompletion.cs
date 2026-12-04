@@ -19,7 +19,7 @@ internal static partial class SourceOutputCompletion
         Func<string, Func<string, bool>, CommandInfo?> findConsumer, Func<string, int, CompletionItem[]> complete,
         Func<IDefinitionDiskWitness, string, Type, IDefinitionDiskWitness> watchConsumer,
         StockProducerWitness watchStockProducer, Func<IDefinitionDiskWitness, IReadOnlyList<string>, IDefinitionDiskWitness?> watchNotes,
-        Func<IDefinitionDiskWitness, IDefinitionDiskWitness?> watchForEachPreference,
+        Func<IDefinitionDiskWitness, ConfirmImpact, IDefinitionDiskWitness?> watchShouldProcess,
         Func<IDefinitionDiskWitness, Type, string, IDefinitionDiskWitness?> watchCollectionMethod,
         DataWorkspaceContext dataWorkspace,
         CancellationToken token)
@@ -75,6 +75,8 @@ internal static partial class SourceOutputCompletion
         var projectedOutput = false;
         var mappedOutput = false;
         var expandedOutput = false;
+        var teeCapture = slot.Capture is { Kind: CaptureKind.Tee };
+        int? teeCount = null;
         var addedNotes = new HashSet<string>(Names);
         // Filtering or sorting retires exact positions, but every surviving row still comes from this set.
         var possibleNoteInputs = (shape as Shape.Record)?.ExactRows;
@@ -86,8 +88,21 @@ internal static partial class SourceOutputCompletion
                 return null;
             var isMutation = slot.Mutations?.Contains(stage) == true;
             var captureOption = slot.CaptureOptionFor(stage);
-            if (captureOption is not null && stock.ImplementingType != typeof(SelectObjectCommand)) return null;
-            if (stock.ImplementingType == typeof(AddMemberCommand))
+            if (captureOption is not null && stock.ImplementingType != (teeCapture ? typeof(TeeObjectCommand) : typeof(SelectObjectCommand)))
+                return null;
+            if (stock.ImplementingType == typeof(TeeObjectCommand))
+            {
+                if (isMutation || ReadTeeVariableArgument(stage) is null) return null;
+                if (captureOption is not null)
+                {
+                    if (shape is not Shape.Record records || HasPromptPreferenceBefore(stage) ||
+                        watchShouldProcess(witness, ConfirmImpact.Medium) is not { } preference) return null;
+                    witness = preference;
+                    teeCount = records.ExactRows?.Count;
+                }
+                // Tee passes through the same object occurrences in the same order.
+            }
+            else if (stock.ImplementingType == typeof(AddMemberCommand))
             {
                 if (preamble is not null || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
                     shape is not Shape.Record { MaxRecords: > 0 } noteInput || possibleNoteInputs is not { } rows ||
@@ -130,11 +145,8 @@ internal static partial class SourceOutputCompletion
                 if (ApplyForEachProjection(projectionInput, selector, token) is not { } expanded) return null;
                 if (selector.IsMemberName)
                 {
-                    if (script.Find(node => node is VariableExpressionAst variable &&
-                            variable.Extent.StartOffset < stage.Extent.StartOffset &&
-                            (CalculatedPipelineCompletion.SameVariableName(variable, "WhatIfPreference") ||
-                             CalculatedPipelineCompletion.SameVariableName(variable, "ConfirmPreference")), true) is not null ||
-                        watchForEachPreference(witness) is not { } preference) return null;
+                    if (HasPromptPreferenceBefore(stage) ||
+                        watchShouldProcess(witness, ConfirmImpact.Low) is not { } preference) return null;
                     witness = preference;
                 }
                 shape = expanded;
@@ -165,7 +177,7 @@ internal static partial class SourceOutputCompletion
                 consumer.Command.GetCommandName() is not { } consumerName ||
                 findConsumer(consumerName, IsSourceCommand) is not CmdletInfo cmdlet ||
                 !CalculatedPipelineCompletion.SupportsShapeConsumer(cmdlet.ImplementingType, consumer) ||
-                slot.Capture is { StoredList: false } &&
+                slot.Capture is { Kind: CaptureKind.Pipeline } &&
                     cmdlet.ImplementingType != typeof(WhereObjectCommand) && cmdlet.ImplementingType != typeof(ForEachObjectCommand))
                 return null;
             witness = watchConsumer(witness, consumerName, cmdlet.ImplementingType);
@@ -175,7 +187,7 @@ internal static partial class SourceOutputCompletion
             for (var i = 0; i < variableSlot.Bridges.Length; i++)
             {
                 var bridge = variableSlot.Bridges[i];
-                if (ResolveCaptureBridge(bridge, findConsumer, IsSourceCommand, variableSlot.StoredList,
+                if (ResolveCaptureBridge(bridge, findConsumer, IsSourceCommand, variableSlot.Kind != CaptureKind.Pipeline,
                     terminal: i == variableSlot.Bridges.Length - 1) is not { } cmdlet) return null;
                 witness = watchConsumer(witness, bridge.GetCommandName()!, cmdlet.ImplementingType);
             }
@@ -210,8 +222,13 @@ internal static partial class SourceOutputCompletion
         {
             if (maxRecords <= 0) return null;
             var storedList = slot.Collection is null && slot.Capture is { StoredList: true };
-            var materialized = slot.Collection is { } collectionRead ? !collectionRead.AtCallback : storedList || IsMaterializedArray(slot.Producer);
-            if ((slot.Collection is not null || storedList || groupedOutput || projectedOutput || mappedOutput || expandedOutput || addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
+            var teeArray = teeCapture && teeCount > 1;
+            var materialized = slot.Collection is { } collectionRead ? !collectionRead.AtCallback :
+                storedList || (teeCapture ? teeArray : IsMaterializedArray(slot.Producer));
+            // A string index addresses a scalar dictionary, not a possible array of dictionaries.
+            if (teeCapture && slot.IndexKey && slot.RootIndex is null && slot.Consumer is null && slot.IterationVariable is null &&
+                (teeArray || teeCount is null && maxRecords > 1)) return null;
+            if ((slot.Collection is not null || storedList || teeCapture || groupedOutput || projectedOutput || mappedOutput || expandedOutput || addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
                 slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || (record.CaseSensitive || dataKind == ParsedDataKind.KeyedRecord && record.IsDictionary) &&
                     !materialized && (maxRecords == 1 || slot.Stages.Length != 0)))
@@ -222,17 +239,20 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     materialized || maxRecords != 1))
                 return null;
-            if ((storedList || (expandedOutput || slot.Collection is not null) && materialized) && slot.RootIndex is { } position &&
+            if ((storedList || teeArray || (expandedOutput || slot.Collection is not null) && materialized) && slot.RootIndex is { } position &&
                 shape is Shape.Record { ExactRows: { } exactRows } &&
                 position < exactRows.Count)
                 record = exactRows[position];
             var origin = slot.Collection is not null ? "Collection record" :
-                storedList ? "OutVariable rows" : slot.Capture is not null ? "Pipeline variable output" :
+                storedList ? "OutVariable rows" : teeCapture ? "Tee-Object capture" : slot.Capture is not null ? "Pipeline variable output" :
                 addedNotes.Count > 0 ? "Note property output" : expandedOutput ? "Expanded record output" :
                 mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
                 projectedOutput ? "Projected record output" : "Source record output";
-            return ReadFieldCandidates(record, origin, slot.Collection is { AtCallback: false } && slot.RootIndex is null && slot.Path is null
-                ? ReadClrCandidates(typeof(System.Collections.ObjectModel.Collection<PSObject>), "Collection method result") : null);
+            var collectionMembers = slot.RootIndex is null && slot.Path is null && !slot.IndexKey && slot.Consumer is null &&
+                slot.IterationVariable is null && teeArray ? ReadClrCandidates(typeof(object[]), "Tee-Object capture array") :
+                slot.Collection is { AtCallback: false } && slot.RootIndex is null && slot.Path is null
+                    ? ReadClrCandidates(typeof(System.Collections.ObjectModel.Collection<PSObject>), "Collection method result") : null;
+            return ReadFieldCandidates(record, origin, collectionMembers);
         }
         if (slot.IndexKey || slot.Quoted || slot.Path is { Count: > 0 }) return null;
 
@@ -309,6 +329,12 @@ internal static partial class SourceOutputCompletion
 
         bool IsSourceCommand(string candidate) => declaration.PossibleShadows.Contains(Unqualified(candidate)) ||
             HasSourceFunction(script, candidate);
+
+        bool HasPromptPreferenceBefore(CommandAst stage) => script.Find(node =>
+            node.Extent.StartOffset < stage.Extent.StartOffset && (node is VariableExpressionAst variable &&
+                (CalculatedPipelineCompletion.SameVariableName(variable, "WhatIfPreference") ||
+                 CalculatedPipelineCompletion.SameVariableName(variable, "ConfirmPreference")) ||
+                node is NamedAttributeArgumentAst attribute && Names.Equals(attribute.ArgumentName, "SupportsShouldProcess")), true) is not null;
 
         CompletionItem[]? ReadFieldCandidates(SourceRecordOutput.Fields record, string origin, CompletionItem[]? preferred = null)
         {
@@ -422,7 +448,7 @@ internal static partial class SourceOutputCompletion
 
             if (receiver is VariableExpressionAst variable &&
                 (ReadAssignedOutput(scopeProbe, variable, [], hasLiveVariable) ??
-                    ReadOutVariableOutput(scopeProbe, variable, [], hasLiveVariable)) is { } assigned)
+                    ReadStoredOutput(scopeProbe, variable, [], hasLiveVariable)) is { } assigned)
                 return FromAssignment(assigned, start, length, prefix, null, quoted, RootPath(), ResultIndex(current));
             if (receiver is VariableExpressionAst storedCollection &&
                 FromStoredCollectionResult(storedCollection, scopeProbe, start, length, prefix, quoted,
@@ -552,7 +578,7 @@ internal static partial class SourceOutputCompletion
         if (FromPipeline(pipeline, end) is { } output)
             return new(output.Producer, start, length, prefix, consumer, output.Stages, quoted);
         return FromAssignedInput(pipeline, end, hasLiveVariable,
-            allowLiteral: inputBoundary is not null, allowOutVariable: inputBoundary is null) is { } input
+            allowLiteral: inputBoundary is not null, allowStoredCapture: inputBoundary is null) is { } input
             ? FromAssignment(input, start, length, prefix, consumer, quoted)
             : null;
     }
@@ -564,14 +590,14 @@ internal static partial class SourceOutputCompletion
 
     private static AssignedOutput? FromAssignedInput(
         PipelineAst pipeline, int end, Func<VariablePath, bool> hasLiveVariable, Ast? scopeProbe = null, bool allowLiteral = false,
-        bool allowOutVariable = true)
+        bool allowStoredCapture = true)
     {
         if (pipeline.PipelineElements[0] is not CommandExpressionAst
                 { Redirections.Count: 0, Expression: VariableExpressionAst receiver } ||
             ReadStages(pipeline, end) is not { } downstream)
             return null;
         return ReadAssignedOutput(scopeProbe ?? receiver, receiver, downstream, hasLiveVariable, allowLiteral) ??
-            (allowOutVariable ? ReadOutVariableOutput(scopeProbe ?? receiver, receiver, downstream, hasLiveVariable) : null);
+            (allowStoredCapture ? ReadStoredOutput(scopeProbe ?? receiver, receiver, downstream, hasLiveVariable) : null);
     }
 
     private static (CommandAst Producer, CommandAst[] Stages)? FromPipeline(PipelineAst pipeline, int end)

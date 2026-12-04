@@ -6,8 +6,13 @@ namespace PowerShellAnalyzer.PowerShell;
 
 internal static partial class SourceOutputCompletion
 {
+    private enum CaptureKind { Pipeline, OutVariable, Tee }
+
     private sealed record RecordCapture(CommandAst Command, CommandParameterAst Parameter, CommandAst[] Bridges,
-        bool StoredList = false, VariablePath? InputVariable = null);
+        CaptureKind Kind = CaptureKind.Pipeline, VariablePath? InputVariable = null)
+    {
+        internal bool StoredList => Kind == CaptureKind.OutVariable;
+    }
 
     private static Slot? FromPipelineVariable(ExpressionAst access, VariableExpressionAst variable, int start, int length,
         string prefix, bool quoted, Func<VariablePath, bool> hasLiveVariable)

@@ -54,9 +54,9 @@ internal static partial class SourceOutputCompletion
 
         if (input is VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable)
         {
-            var assigned = ReadAssignedOutput(use, variable, [], hasLiveVariable) ?? ReadOutVariableOutput(use, variable, [], hasLiveVariable);
+            var assigned = ReadAssignedOutput(use, variable, [], hasLiveVariable) ?? ReadStoredOutput(use, variable, [], hasLiveVariable);
             if (assigned is { Mutations: null or { Length: 0 } } &&
-                (assigned.Capture is { StoredList: true } || IsMaterializedArray(assigned.Producer)))
+                (assigned.Capture is { StoredList: true } || assigned.Capture is null && IsMaterializedArray(assigned.Producer)))
             {
                 if (assigned.Capture is { StoredList: true }) read = read with { InputType = typeof(ArrayList) };
                 return FromAssignment(assigned, start, length, prefix, null, quoted, path, rootIndex) with { Collection = read };
