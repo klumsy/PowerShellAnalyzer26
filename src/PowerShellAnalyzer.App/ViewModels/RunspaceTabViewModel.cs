@@ -943,6 +943,17 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
 
     private string _chartTitle = "Result Chart";
 
+    private int _chartViewIndex;
+
+    public int ChartViewIndex
+    {
+        get => _chartViewIndex;
+        set
+        {
+            if (value is 0 or 1) SetProperty(ref _chartViewIndex, value);
+        }
+    }
+
     public string ChartTitle
     {
         get => _chartTitle;

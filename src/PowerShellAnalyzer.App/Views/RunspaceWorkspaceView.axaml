@@ -2052,19 +2052,69 @@
         </TabItem>
 
         <TabItem Header="Chart">
-          <Grid x:Name="ChartPane" RowDefinitions="Auto,*" RowSpacing="6" Margin="6">
+          <Grid x:Name="ChartPane" RowDefinitions="Auto,*" RowSpacing="4" Margin="6" SizeChanged="OnChartPaneSizeChanged">
             <Grid.Styles>
               <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+              <Style Selector="ComboBox#ChartTypePicker">
+                <Setter Property="Width" Value="128"/>
+              </Style>
+              <Style Selector="Border#ChartBody">
+                <Setter Property="Padding" Value="6"/>
+              </Style>
+              <Style Selector="TabControl#ChartViews /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Margin" Value="0"/>
+              </Style>
+              <Style Selector="PathIcon.chart-source-glyph">
+                <Setter Property="IsVisible" Value="False"/>
+              </Style>
+              <Style Selector="Button#ChartDetailsButton">
+                <Setter Property="IsVisible" Value="False"/>
+              </Style>
+              <Style Selector="StackPanel#ChartOverview">
+                <Setter Property="IsVisible" Value="{Binding SelectedRunspace.HasChartData}"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart StackPanel#ChartOverview, Grid#ChartPane.compact-chart TextBlock#ChartFooterStatus, Grid#ChartPane.compact-chart TextBlock.chart-source-label">
+                <Setter Property="IsVisible" Value="False"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart Button#ChartDetailsButton">
+                <Setter Property="IsVisible" Value="{Binding SelectedRunspace.HasChartData}"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart ComboBox#ChartTypePicker">
+                <Setter Property="Width" Value="102"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart Border#ChartBody">
+                <Setter Property="Padding" Value="2"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart Grid#ChartContent">
+                <Setter Property="RowSpacing" Value="0"/>
+              </Style>
+              <Style Selector="Grid#ChartActionStrip">
+                <Setter Property="Grid.Row" Value="1"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart Grid#ChartActionStrip">
+                <Setter Property="Grid.Row" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Right"/>
+                <Setter Property="VerticalAlignment" Value="Top"/>
+                <Setter Property="Margin" Value="0,2,2,0"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart Button.chart-source-action">
+                <Setter Property="Width" Value="24"/>
+                <Setter Property="MinWidth" Value="24"/>
+                <Setter Property="Height" Value="22"/>
+                <Setter Property="MinHeight" Value="22"/>
+                <Setter Property="Padding" Value="0"/>
+              </Style>
+              <Style Selector="Grid#ChartPane.compact-chart PathIcon.chart-source-glyph">
+                <Setter Property="IsVisible" Value="True"/>
+              </Style>
             </Grid.Styles>
             <StackPanel Spacing="4">
               <Grid x:Name="ChartHeader" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                 <TextBlock x:Name="ChartTitle" Text="{Binding SelectedRunspace.ChartTitle}" FontWeight="Bold" FontSize="12"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding $self.Text}"/>
-                <ComboBox x:Name="ChartTypePicker" Grid.Column="1" Classes="workbench-input" Width="128"
+                <ComboBox x:Name="ChartTypePicker" Grid.Column="1" Classes="workbench-input"
                           VerticalAlignment="Center" Padding="6,2" PlaceholderText="Chart type"
-                          AutomationProperties.Name="Chart type" IsEnabled="{Binding SelectedRunspace.HasChartData}"
-                          ItemsSource="{Binding SelectedRunspace.ChartTypeOptions}"
-                          SelectedItem="{Binding SelectedRunspace.SelectedChartType}">
+                          AutomationProperties.Name="Chart type" IsEnabled="{Binding SelectedRunspace.HasChartData}">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="x:String">
                       <TextBlock Text="{Binding Converter={x:Static views:RunspaceWorkspaceView.ChartTypeLabel}}"/>
@@ -2077,6 +2127,38 @@
                           AutomationProperties.Name="Restore automatic chart" ToolTip.Tip="Restore automatic chart from the full capture">
                     <PathIcon Width="13" Height="13"
                               Data="M12,4 A5.5,5.5 0 1 0 13.5,9 H12 A4,4 0 1 1 11,5 L8.5,5 V6.5 H14 V1 H12.5 V4.5 Z"/>
+                  </Button>
+                  <Button x:Name="ChartDetailsButton" Classes="workbench icon" Width="24" Height="24" Padding="0"
+                          AutomationProperties.Name="Chart details" ToolTip.Tip="Chart details and statistics">
+                    <Button.Flyout>
+                      <Flyout Placement="BottomEdgeAlignedRight" Opened="OnChartDetailsOpened">
+                        <StackPanel Width="236" Spacing="6" KeyDown="OnChartDetailsKeyDown">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Chart details" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Button x:Name="CloseChartDetailsButton" Grid.Column="1" Classes="workbench icon"
+                                    Width="22" Height="22" Padding="0" Click="OnCloseChartDetailsClick"
+                                    AutomationProperties.Name="Close chart details" ToolTip.Tip="Close chart details (Escape)">
+                              <PathIcon Width="9" Height="9" Data="M0,1 L1,0 L4.5,3.5 L8,0 L9,1 L5.5,4.5 L9,8 L8,9 L4.5,5.5 L1,9 L0,8 L3.5,4.5 Z"/>
+                            </Button>
+                          </Grid>
+                          <TextBlock Text="{Binding SelectedRunspace.ChartSummaryText}" TextWrapping="Wrap" FontSize="11"/>
+                          <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,*" RowSpacing="4" ColumnSpacing="8"
+                                IsVisible="{Binding SelectedRunspace.ShowChartMetrics}">
+                            <Grid.Styles>
+                              <Style Selector="TextBlock">
+                                <Setter Property="FontSize" Value="11"/>
+                              </Style>
+                            </Grid.Styles>
+                            <TextBlock Text="{Binding SelectedRunspace.ChartPointCount, StringFormat='Points: {0}'}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding SelectedRunspace.ChartTotal, StringFormat='Total: {0:0.###}'}"/>
+                            <TextBlock Grid.Row="1" Text="{Binding SelectedRunspace.ChartAverage, StringFormat='Average: {0:0.###}'}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedRunspace.ChartMinimum, StringFormat='Minimum: {0:0.###}'}"/>
+                          </Grid>
+                          <TextBlock Text="{Binding SelectedRunspace.ChartExportStatus}" TextWrapping="Wrap" FontSize="10.5" Opacity="0.75"/>
+                        </StackPanel>
+                      </Flyout>
+                    </Button.Flyout>
+                    <PathIcon Width="13" Height="13" Data="M8,1 A7,7 0 1 0 8,15 A7,7 0 1 0 8,1 Z M8,2.5 A5.5,5.5 0 1 1 8,13.5 A5.5,5.5 0 1 1 8,2.5 Z M7.3,7 H8.7 V11 H7.3 Z M8,4.6 A.85,.85 0 1 0 8,6.3 A.85,.85 0 1 0 8,4.6 Z"/>
                   </Button>
                   <Button x:Name="ChartActionsButton" Classes="workbench icon" Width="24" Height="24" Padding="0"
                           IsEnabled="{Binding SelectedRunspace.HasChartData}"
@@ -2095,41 +2177,42 @@
                   </Button>
                 </StackPanel>
               </Grid>
-              <TextBlock x:Name="ChartSummary" Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="10.5"
-                         TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"
-                         IsVisible="{Binding SelectedRunspace.HasChartData}"/>
-              <Grid x:Name="ChartMetrics" ColumnDefinitions="*,*,*,*" ColumnSpacing="8"
-                    IsVisible="{Binding SelectedRunspace.ShowChartMetrics}">
-                <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="Points" FontSize="10"/>
-                    <TextBlock x:Name="ChartPointsValue" Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="15"/>
-                  </StackPanel>
-                </Border>
-                <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="Total" FontSize="10"/>
-                    <TextBlock x:Name="ChartTotalValue" Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
-                  </StackPanel>
-                </Border>
-                <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="Average" FontSize="10"/>
-                    <TextBlock x:Name="ChartAverageValue" Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
-                  </StackPanel>
-                </Border>
-                <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="Minimum" FontSize="10"/>
-                    <TextBlock x:Name="ChartMinimumValue" Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
-                  </StackPanel>
-                </Border>
-              </Grid>
+              <StackPanel x:Name="ChartOverview" Spacing="4">
+                <TextBlock x:Name="ChartSummary" Text="{Binding SelectedRunspace.ChartSummaryText}" FontSize="10.5"
+                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
+                <Grid x:Name="ChartMetrics" ColumnDefinitions="*,*,*,*" ColumnSpacing="8"
+                      IsVisible="{Binding SelectedRunspace.ShowChartMetrics}">
+                  <Border Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="Points" FontSize="10"/>
+                      <TextBlock x:Name="ChartPointsValue" Text="{Binding SelectedRunspace.ChartPointCount}" FontWeight="Bold" FontSize="15"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="1" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="Total" FontSize="10"/>
+                      <TextBlock x:Name="ChartTotalValue" Text="{Binding SelectedRunspace.ChartTotal, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="2" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="Average" FontSize="10"/>
+                      <TextBlock x:Name="ChartAverageValue" Text="{Binding SelectedRunspace.ChartAverage, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="3" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6" Padding="6">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="Minimum" FontSize="10"/>
+                      <TextBlock x:Name="ChartMinimumValue" Text="{Binding SelectedRunspace.ChartMinimum, StringFormat={}{0:0.###}}" FontWeight="Bold" FontSize="15"/>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </StackPanel>
             </StackPanel>
-            <Grid Grid.Row="1" RowDefinitions="*,Auto" RowSpacing="4">
-              <Border x:Name="ChartBody" Padding="6" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
+            <Grid x:Name="ChartContent" Grid.Row="1" RowDefinitions="*,Auto" RowSpacing="4">
+              <Border x:Name="ChartBody" Background="{DynamicResource ThemeControlLowBrush}" CornerRadius="6">
                 <Grid>
-                  <TabControl x:Name="ChartViews" Classes="tool-tabs" IsVisible="{Binding SelectedRunspace.HasChartData}">
+                  <TabControl x:Name="ChartViews" Classes="tool-tabs" Padding="0" IsVisible="{Binding SelectedRunspace.HasChartData}">
                     <TabItem Header="Visual">
                       <Grid RowDefinitions="Auto,*">
                         <StackPanel x:Name="HeatScale" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7" Margin="0,3,0,2"
@@ -2163,24 +2246,31 @@
                       <DataGrid x:Name="ChartDataGrid" Classes="compact-grid"
                                 AutomationProperties.Name="Chart data"
                                 AutomationProperties.HelpText="The first column is the original pipeline output number."
-                                ItemsSource="{Binding SelectedRunspace.ChartDataRows}"
-                                SelectedItem="{Binding SelectedRunspace.SelectedChartDataRow, Mode=TwoWay}"
+                                FontSize="11.5" RowHeight="22" ColumnHeaderHeight="22"
                                 SelectionMode="Single"
                                 AutoGenerateColumns="False"
                                 IsReadOnly="True">
+                        <DataGrid.Resources>
+                          <SolidColorBrush x:Key="DataGridColumnHeaderBackgroundBrush"
+                                           Color="{DynamicResource SystemChromeMediumLowColor}"/>
+                          <x:Double x:Key="DataGridSortIconMinWidth">10</x:Double>
+                        </DataGrid.Resources>
                         <DataGrid.Styles>
                           <Style Selector="DataGridColumnHeader">
-                            <Setter Property="Padding" Value="8,0"/>
+                            <Setter Property="Padding" Value="4,0"/>
+                            <Setter Property="MinHeight" Value="22"/>
+                            <Setter Property="FontSize" Value="11"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
                           </Style>
                         </DataGrid.Styles>
                         <DataGrid.Columns>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Output" Binding="{Binding OutputNumber}" Width="92" CanUserSort="False"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Series" Binding="{Binding Series}" Width="*" MinWidth="50"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Label" Binding="{Binding Label}" Width="2*" MinWidth="64"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="X" Binding="{Binding X}" Width="*" MinWidth="40"/>
-                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Value" Binding="{Binding Value}" Width="*" MinWidth="52"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Output" Binding="{Binding OutputNumber}" FontSize="11" Width="56" CanUserSort="False"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Series" Binding="{Binding Series}" FontSize="11" Width="*" MinWidth="64"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Label" Binding="{Binding Label}" FontSize="11" Width="2*" MinWidth="51"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="X" Binding="{Binding X}" FontSize="11" Width="*" MinWidth="30"/>
+                          <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Value" Binding="{Binding Value}" FontSize="11" Width="*" MinWidth="50"/>
                           <DataGridTextColumn x:DataType="models:ChartDataRow" Header="Size" Binding="{Binding Size}"
-                                              Width="*" MinWidth="42" IsVisible="False"/>
+                                              FontSize="11" Width="*" MinWidth="42" IsVisible="False"/>
                         </DataGrid.Columns>
                       </DataGrid>
                     </TabItem>
@@ -2192,18 +2282,30 @@
                   </StackPanel>
                 </Grid>
               </Border>
-              <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4"
+              <Grid x:Name="ChartActionStrip" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" ZIndex="1"
                     IsVisible="{Binding SelectedRunspace.HasChartData}">
-                <TextBlock Text="{Binding SelectedRunspace.ChartExportStatus}" FontSize="10.5"
+                <TextBlock x:Name="ChartFooterStatus" Text="{Binding SelectedRunspace.ChartExportStatus}" FontSize="10.5"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}"/>
-                <Button x:Name="InspectChartSourceButton" Grid.Column="1" Classes="workbench toolbar"
-                        Content="Inspect" FontSize="10.5" Click="OnInspectChartSource"
+                <Button x:Name="InspectChartSourceButton" Grid.Column="1" Classes="workbench toolbar chart-source-action"
+                        FontSize="10.5" Click="OnInspectChartSource"
                         IsEnabled="{Binding SelectedRunspace.HasSelectedChartSource}"
-                        AutomationProperties.Name="Inspect chart source object" ToolTip.Tip="Inspect the original output in Properties"/>
-                <Button x:Name="RevealChartSourceButton" Grid.Column="2" Classes="workbench toolbar"
-                        Content="Show in Results" FontSize="10.5" Click="OnRevealChartSource"
+                        AutomationProperties.Name="Inspect chart source object" ToolTip.Tip="Inspect the original output in Properties">
+                  <Panel>
+                    <TextBlock Classes="chart-source-label" Text="Inspect"/>
+                    <PathIcon Classes="chart-source-glyph" Width="13" Height="13"
+                              Data="M7,1 A5,5 0 1 0 10.4,9.7 L14.7,14 13.7,15 9.3,10.7 A5,5 0 0 0 7,1 Z M7,2.5 A3.5,3.5 0 1 1 7,9.5 A3.5,3.5 0 1 1 7,2.5 Z"/>
+                  </Panel>
+                </Button>
+                <Button x:Name="RevealChartSourceButton" Grid.Column="2" Classes="workbench toolbar chart-source-action"
+                        FontSize="10.5" Click="OnRevealChartSource"
                         IsEnabled="{Binding SelectedRunspace.HasSelectedChartSource}"
-                        AutomationProperties.Name="Show chart source in Results Explorer" ToolTip.Tip="Reveal this exact output without changing Results filters"/>
+                        AutomationProperties.Name="Show chart source in Results Explorer" ToolTip.Tip="Reveal this exact output without changing Results filters">
+                  <Panel>
+                    <TextBlock Classes="chart-source-label" Text="Show in Results"/>
+                    <PathIcon Classes="chart-source-glyph" Width="13" Height="13"
+                              Data="M2,2 H9 V3.5 H3.5 V12.5 H8 V14 H2 Z M7,7.5 H12 L10,5.5 L11,4.5 L15,8.5 L11,12.5 L10,11.5 L12,9.5 H7 Z"/>
+                  </Panel>
+                </Button>
               </Grid>
             </Grid>
           </Grid>

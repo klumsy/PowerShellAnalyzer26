@@ -14,6 +14,32 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
+    private bool _syncingChartSelection;
+
+    private void OnChartPaneSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        var compact = e.NewSize.Height is > 0 and < 270 || e.NewSize.Width is > 0 and < 275;
+        ChartPane.Classes.Set("compact-chart", compact);
+        if (!compact) ChartDetailsButton.Flyout?.Hide();
+    }
+
+    private void OnChartDetailsOpened(object? sender, EventArgs e) => CloseChartDetailsButton.Focus();
+
+    private void OnChartDetailsKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e is not { Key: Key.Escape, KeyModifiers: KeyModifiers.None }) return;
+        e.Handled = true;
+        CloseChartDetails();
+    }
+
+    private void OnCloseChartDetailsClick(object? sender, RoutedEventArgs e) => CloseChartDetails();
+
+    private void CloseChartDetails()
+    {
+        ChartDetailsButton.Flyout?.Hide();
+        if (ChartDetailsButton.IsEffectivelyVisible) ChartDetailsButton.Focus();
+    }
+
     public static IBrush HeatScaleBrush { get; } = new LinearGradientBrush
     {
         StartPoint = new(0, 0.5, Avalonia.RelativeUnit.Relative),
@@ -37,6 +63,60 @@ public partial class RunspaceWorkspaceView
         HorizontalChartPlot.AddHandler(PointerPressedEvent, OnChartPointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);
         PieChartPlot.AddHandler(PointerPressedEvent, OnChartPointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);
         ChartDataGrid.AddHandler(KeyDownEvent, OnChartDataKeyDown, RoutingStrategies.Tunnel);
+        ChartDataGrid.SelectionChanged += OnChartDataSelectionChanged;
+        ChartViews.SelectionChanged += OnChartViewSelectionChanged;
+        ChartTypePicker.SelectionChanged += OnChartTypeSelectionChanged;
+    }
+
+    private void SyncChartSelection()
+    {
+        if (_syncingChartSelection) return;
+        _syncingChartSelection = true;
+        try
+        {
+            var runspace = _trackedRunspace;
+            // Rebinding a shared grid clears its UI selection. Don't write that back to either runspace.
+            if (!ReferenceEquals(ChartDataGrid.ItemsSource, runspace?.ChartDataRows))
+                ChartDataGrid.ItemsSource = runspace?.ChartDataRows;
+            if (!ReferenceEquals(ChartDataGrid.SelectedItem, runspace?.SelectedChartDataRow))
+                ChartDataGrid.SelectedItem = runspace?.SelectedChartDataRow;
+            var view = runspace?.ChartViewIndex ?? 0;
+            if (ChartViews.SelectedIndex != view) ChartViews.SelectedIndex = view;
+            if (!ReferenceEquals(ChartTypePicker.ItemsSource, runspace?.ChartTypeOptions))
+                ChartTypePicker.ItemsSource = runspace?.ChartTypeOptions;
+            var kind = runspace?.ChartTypeOptions.FirstOrDefault(option => option == runspace.SelectedChartType);
+            if (!Equals(ChartTypePicker.SelectedItem, kind)) ChartTypePicker.SelectedItem = kind;
+        }
+        finally
+        {
+            _syncingChartSelection = false;
+        }
+    }
+
+    private void OnChartViewSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncingChartSelection && ReferenceEquals(e.Source, ChartViews) && _trackedRunspace is { } runspace &&
+            ReferenceEquals(_viewModel?.SelectedRunspace, runspace))
+            runspace.ChartViewIndex = ChartViews.SelectedIndex;
+    }
+
+    private void OnChartDataSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingChartSelection || !ReferenceEquals(e.Source, ChartDataGrid) || _trackedRunspace is not { } runspace ||
+            !ReferenceEquals(_viewModel?.SelectedRunspace, runspace) ||
+            !ReferenceEquals(ChartDataGrid.ItemsSource, runspace.ChartDataRows)) return;
+        if (ChartDataGrid.SelectedItem is not ChartDataRow row)
+            runspace.SelectedChartDataRow = null;
+        else if (runspace.ChartDataRows.Any(candidate => ReferenceEquals(candidate, row)))
+            runspace.SelectedChartDataRow = row;
+    }
+
+    private void OnChartTypeSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncingChartSelection && ReferenceEquals(e.Source, ChartTypePicker) &&
+            _trackedRunspace is { } runspace && ReferenceEquals(_viewModel?.SelectedRunspace, runspace) &&
+            ReferenceEquals(ChartTypePicker.ItemsSource, runspace.ChartTypeOptions) && ChartTypePicker.SelectedItem is string kind)
+            runspace.SelectedChartType = kind;
     }
 
     private void OnRestoreAutomaticChartClick(object? sender, RoutedEventArgs e) =>

@@ -197,6 +197,8 @@ public partial class RunspaceWorkspaceView : UserControl
         EndResultGroupDrag();
         ResultSortKeysButton.Flyout?.Hide();
         ResultGroupKeysButton.Flyout?.Hide();
+        ChartDetailsButton.Flyout?.Hide();
+        ChartTypePicker.IsDropDownOpen = false;
         CloseResultColumnChooser();
         CloseResultFilter();
         InvalidateResultRowActions();
@@ -230,6 +232,7 @@ public partial class RunspaceWorkspaceView : UserControl
         SyncOutputPropertiesLayout();
         RefreshConsoleFit();
         SyncChartSizeColumn();
+        SyncChartSelection();
         SyncHostPrompt(focusNewRequest: false);
         RestoreConsoleViewport();
     }
@@ -237,7 +240,19 @@ public partial class RunspaceWorkspaceView : UserControl
     private void OnTrackedRunspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(RunspaceTabViewModel.ConsoleDisplaySettings)) RefreshConsoleFit();
-        if (e.PropertyName == nameof(RunspaceTabViewModel.ChartDataRows)) SyncChartSizeColumn();
+        if (e.PropertyName == nameof(RunspaceTabViewModel.ChartDataRows))
+        {
+            SyncChartSizeColumn();
+            if (_trackedRunspace?.HasChartData != true) ChartDetailsButton.Flyout?.Hide();
+        }
+        if (e.PropertyName is nameof(RunspaceTabViewModel.ChartDataRows) or nameof(RunspaceTabViewModel.SelectedChartDataRow)
+            or nameof(RunspaceTabViewModel.ChartViewIndex) or nameof(RunspaceTabViewModel.ChartTypeOptions)
+            or nameof(RunspaceTabViewModel.SelectedChartType)) SyncChartSelection();
+        if (e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab) &&
+            _trackedRunspace?.SelectedWorkspaceTab != RunspaceWorkspaceTab.Chart)
+        {
+            ChartDetailsButton.Flyout?.Hide();
+        }
         if (_replHistory is { } history && (!IsCurrentQuickCommandHistory(history) ||
             e.PropertyName == nameof(RunspaceTabViewModel.SelectedWorkspaceTab)))
             CloseQuickCommandHistory(restoreFocus: false);
