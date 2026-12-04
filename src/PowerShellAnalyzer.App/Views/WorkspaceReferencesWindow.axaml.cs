@@ -37,9 +37,9 @@ public partial class WorkspaceReferencesWindow : Window
         if (search.IsFileLookup)
         {
             Title = "Find File References";
-            ReferenceHeading.Text = "Finding literal file references...";
-            ReferenceScope.Text = "Supported literal PowerShell paths only. Module names, computed paths, and calls relative to the working location are not resolved.";
-            AutomationProperties.SetName(ReferenceList, "Literal PowerShell file references");
+            ReferenceHeading.Text = "Finding file references...";
+            ReferenceScope.Text = "Matches literal paths and path variables assigned immediately before use. Module names, dynamic paths, and working-location-relative calls are not resolved.";
+            AutomationProperties.SetName(ReferenceList, "PowerShell file references");
         }
         var token = _lifetime.Token;
         try
@@ -58,7 +58,7 @@ public partial class WorkspaceReferencesWindow : Window
             if (search.IsFileLookup)
             {
                 var count = result.Entries.Count;
-                ReferenceHeading.Text = $"{result.Name}  |  {count:N0} literal {(count == 1 ? "reference" : "references")}";
+                ReferenceHeading.Text = $"{result.Name}  |  {count:N0} {(count == 1 ? "reference" : "references")}";
                 ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
                     ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
                     : "Searched open drafts and workspace files without running or loading PowerShell source.";

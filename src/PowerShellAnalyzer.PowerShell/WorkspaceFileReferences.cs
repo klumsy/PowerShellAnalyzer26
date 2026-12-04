@@ -91,22 +91,24 @@ public static class WorkspaceFileReferences
             {
                 foreach (var function in script.FindAll(node => node is FunctionDefinitionAst, searchNestedScriptBlocks: true).Cast<FunctionDefinitionAst>())
                     localCommands.Add(CommandSignatureContext.UnqualifiedName(function));
+                var assignments = ReadAdjacentPathAssignments(script, token);
                 foreach (var command in script.FindAll(node => node is CommandAst, searchNestedScriptBlocks: true).Cast<CommandAst>())
                 {
                     token.ThrowIfCancellationRequested();
                     if (command.CommandElements is not [ExpressionAst name, ..]) continue;
+                    assignments.TryGetValue(command, out var assignment);
                     if (command.InvocationOperator is TokenKind.Ampersand or TokenKind.Dot ||
                         command.InvocationOperator == TokenKind.Unknown && name is StringConstantExpressionAst literal &&
                             literal.StringConstantType == StringConstantType.BareWord && Path.IsPathFullyQualified(literal.Value))
                     {
                         if (Names.Equals(Path.GetExtension(fullPath), ".ps1"))
                             Add(name, command.InvocationOperator == TokenKind.Dot ? "Dot-source" : "Script call", 0,
-                                allowScriptRoot: true, wildcard: false);
+                                allowScriptRoot: true, wildcard: false, assignment: assignment);
                     }
                     else if (command.InvocationOperator == TokenKind.Unknown && command.GetCommandName() is { } commandName &&
                         !localCommands.Contains(commandName) && ReadCommandPath(command) is { } argument)
                         Add(argument.Value, argument.Kind, 0, allowScriptRoot: true, allowModules: argument.ModuleSpecification,
-                            wildcard: argument.Wildcard);
+                            wildcard: argument.Wildcard, assignment: assignment);
                 }
             }
 
@@ -124,14 +126,16 @@ public static class WorkspaceFileReferences
             if (limited && references.Count == MaximumSites) break;
 
             void Add(ExpressionAst expression, string kind, int offset, RelativeSource relative = RelativeSource.None,
-                bool allowModules = false, bool allowScriptRoot = false, bool wildcard = true)
+                bool allowModules = false, bool allowScriptRoot = false, bool wildcard = true, AssignedPath? assignment = null)
             {
                 foreach (var operand in PathOperands(expression, allowModules, depth: 0))
                 {
                     token.ThrowIfCancellationRequested();
-                    if (operand is ParenExpressionAst paren && WorkspaceModuleFolderLoad.ReadJoinedPath(paren) is { } join &&
-                        localCommands.Contains(join.Command)) continue;
-                    if (ResolvePath(operand, baseDirectory, relative, allowScriptRoot, wildcard) is { } candidate && Paths.Equals(candidate, fullPath))
+                    var pathExpression = assignment is not null && operand is VariableExpressionAst
+                        { Splatted: false, VariablePath.IsUnqualified: true } variable && Names.Equals(variable.VariablePath.UserPath, assignment.Name)
+                        ? assignment.Value : operand;
+                    if (ResolvePath(pathExpression, baseDirectory, relative, allowScriptRoot, wildcard, localCommands) is { } candidate &&
+                        Paths.Equals(candidate, fullPath))
                         sites.Add((offset + operand.Extent.StartOffset, operand.Extent.EndOffset - operand.Extent.StartOffset, kind));
                 }
             }
@@ -142,7 +146,38 @@ public static class WorkspaceFileReferences
     }
 
     private readonly record struct CommandPath(ExpressionAst Value, string Kind, bool ModuleSpecification, bool Wildcard);
+    private sealed record AssignedPath(string Name, Ast Value);
     private enum RelativeSource { None, Explicit, Manifest }
+
+    private static Dictionary<CommandAst, AssignedPath> ReadAdjacentPathAssignments(ScriptBlockAst script, CancellationToken token)
+    {
+        var paths = new Dictionary<CommandAst, AssignedPath>();
+        foreach (var block in script.FindAll(node => node is NamedBlockAst or StatementBlockAst, searchNestedScriptBlocks: true))
+        {
+            var statements = block is NamedBlockAst named ? named.Statements : ((StatementBlockAst)block).Statements;
+            for (var index = 0; index + 1 < statements.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                // Only carry a simple assignment to the next statement in the same block, never across branches or commands.
+                if (statements[index] is not AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst
+                        { Splatted: false, VariablePath.IsUnqualified: true } target } assignment ||
+                    !WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(target.VariablePath.UserPath)) continue;
+                var next = statements[index + 1] is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst
+                    { Splatted: false, VariablePath.IsUnqualified: true } } capture ? capture.Right : statements[index + 1];
+                if (next is not PipelineAst { Background: false,
+                        PipelineElements: [CommandAst { Redirections.Count: 0 } consumer, ..] }) continue;
+                Ast? value = assignment.Right switch
+                {
+                    CommandExpressionAst { Redirections.Count: 0, Expression: StringConstantExpressionAst or
+                        ExpandableStringExpressionAst or ParenExpressionAst } expression => expression.Expression,
+                    PipelineAst { Background: false, PipelineElements: [CommandAst { Redirections.Count: 0 } command] } => command,
+                    _ => null
+                };
+                if (value is not null) paths.Add(consumer, new(target.VariablePath.UserPath, value));
+            }
+        }
+        return paths;
+    }
 
     private static CommandPath? ReadCommandPath(CommandAst command)
     {
@@ -190,13 +225,15 @@ public static class WorkspaceFileReferences
             csv && IsOneOf(parameter, "Encoding", "Delimiter", "Header");
     }
 
-    private static string? ResolvePath(ExpressionAst operand, string directory, RelativeSource relative, bool allowScriptRoot, bool wildcard)
+    private static string? ResolvePath(Ast operand, string directory, RelativeSource relative, bool allowScriptRoot, bool wildcard,
+        HashSet<string> localCommands)
     {
         var spelling = operand switch
         {
             StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord or StringConstantType.DoubleQuoted or StringConstantType.SingleQuoted } literal => literal.Value,
             ExpandableStringExpressionAst expandable when allowScriptRoot => ScriptRootSuffix(expandable),
-            ParenExpressionAst paren when allowScriptRoot => WorkspaceModuleFolderLoad.ReadJoinedPath(paren)?.Relative,
+            ParenExpressionAst paren when allowScriptRoot => JoinSuffix(WorkspaceModuleFolderLoad.ReadLiteralScriptRootJoin(paren)),
+            CommandAst command when allowScriptRoot => JoinSuffix(WorkspaceModuleFolderLoad.ReadLiteralScriptRootJoinCommand(command)),
             _ => null
         };
         if (spelling is not { Length: > 0 and <= 4096 } || spelling.StartsWith('~') || spelling.Contains("::", StringComparison.Ordinal) ||
@@ -221,6 +258,9 @@ public static class WorkspaceFileReferences
         }
         if (start >= parts.Length || parts.Skip(start).Any(part => part is "" or "." or "..")) return null;
         return DiskSiblingSource.NormalizeLocalPath(Path.Combine(directory, Path.Combine(parts[start..])));
+
+        string? JoinSuffix(WorkspaceModuleFolderLoad.JoinedPath? join) =>
+            join is not null && !localCommands.Contains(join.Command) ? join.Relative.Replace('\\', '/') : null;
     }
 
     private static string? ScriptRootSuffix(ExpandableStringExpressionAst expression)

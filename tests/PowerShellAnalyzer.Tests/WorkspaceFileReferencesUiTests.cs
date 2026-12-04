@@ -13,9 +13,10 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceFileReferencesUiTests
 {
     [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExplorerSearchFindsDraftAndManifestSitesAndRejectsAReplacedTarget(bool replaceTarget)
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task ExplorerSearchFindsDraftAndManifestSitesAndRejectsAReplacedTarget(bool replaceTarget, int destination)
     {
         var token = TestContext.Current.CancellationToken;
         var root = Directory.CreateDirectory(Path.Combine(TestPaths.FindRepoRoot(), "Agentworking", $"file-refs-ui-{Guid.NewGuid():N}"));
@@ -25,7 +26,8 @@ public sealed class WorkspaceFileReferencesUiTests
             var module = Path.Combine(root.FullName, "RelaySurvey.psm1");
             var manifest = Path.Combine(root.FullName, "RelaySurvey.psd1");
             const string original = "# no on-disk call yet";
-            const string draft = "# Report preparation\nImport-Module -Name \"$PSScriptRoot/RelaySurvey.psm1\" -Force\n";
+            const string draft = "# Report preparation\n$modulePath = Join-Path $PSScriptRoot 'RelaySurvey.psm1'\n" +
+                "Import-Module -Name $modulePath -Force\n";
             await File.WriteAllTextAsync(caller, original, token);
             await File.WriteAllTextAsync(module, "throw 'must not load'", token);
             await File.WriteAllTextAsync(manifest, "@{ RootModule = 'RelaySurvey.psm1'; ModuleVersion = '1.0' }", token);
@@ -56,7 +58,7 @@ public sealed class WorkspaceFileReferencesUiTests
             await UiTestHost.WaitForAsync(() => list.ItemCount == 2 && list.IsKeyboardFocusWithin);
             Assert.Equal("Find File References", review.Title);
             Assert.Equal(["Import module", "Manifest root"], list.Items.OfType<WorkspaceReference>().Select(entry => entry.Kind));
-            Assert.Contains("2 literal references", review.FindControl<TextBlock>("ReferenceHeading")!.Text, StringComparison.Ordinal);
+            Assert.Contains("2 references", review.FindControl<TextBlock>("ReferenceHeading")!.Text, StringComparison.Ordinal);
 
             if (replaceTarget)
             {
@@ -70,13 +72,15 @@ public sealed class WorkspaceFileReferencesUiTests
             }
             else
             {
-                Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "explorer-file-references.png", shell.ContentRoot)));
-                Press(review, Key.Down, PhysicalKey.ArrowDown);
+                if (destination == 1)
+                    Press(review, Key.Down, PhysicalKey.ArrowDown);
+                else
+                    Assert.True(File.Exists(await UiTestHost.CaptureAsync(review, "explorer-file-references-assigned-path.png", shell.ContentRoot)));
                 // The modal may dispose before key-up reaches the tree.
                 review.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-                await UiTestHost.WaitForAsync(() => !review.IsVisible && vm.SelectedDocument?.SourcePath == manifest);
+                await UiTestHost.WaitForAsync(() => !review.IsVisible && vm.SelectedDocument?.SourcePath == (destination == 0 ? caller : manifest));
                 var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
-                await UiTestHost.WaitForAsync(() => editor.SelectedText == "'RelaySurvey.psm1'");
+                await UiTestHost.WaitForAsync(() => editor.SelectedText == (destination == 0 ? "$modulePath" : "'RelaySurvey.psm1'"));
             }
             Assert.Equal(draft, document.Text);
             Assert.Equal(original, await File.ReadAllTextAsync(caller, token));

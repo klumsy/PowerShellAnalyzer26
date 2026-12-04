@@ -33,6 +33,50 @@ public sealed class WorkspaceFileReferencesTests
     }
 
     [Fact]
+    public async Task FollowsOnlyAnAdjacentLiteralPathAssignmentInTheSameStatementBlock()
+    {
+        using var fixture = new Files();
+        var target = fixture.Write("Tools/Pulse.ps1", "throw 'do not run'");
+        var caller = fixture.Add("Reports/Run.ps1", """
+            $tool = Join-Path -Path $PSScriptRoot -ChildPath '../Tools/Pulse.ps1'
+            . $TOOL
+
+            function Invoke-Report {
+                if ($true) {
+                    $tool = "${PSScriptRoot}/../Tools/Pulse.ps1"; & ${tool}
+                }
+            }
+
+            $tool = (Join-Path $PSScriptRoot '../Tools/Pulse.ps1')
+            & $tool
+            & $tool
+            $tool = "$PSScriptRoot/../Tools/Pulse.ps1"
+            if ($true) { & $tool }
+            $tool = "$PSScriptRoot/../Tools/Pulse.ps1"
+            $tool += '.different'; & $tool
+            $tool = "$PSScriptRoot/../Tools/Pulse.ps1"
+            & $script:tool
+            $script:tool = "$PSScriptRoot/../Tools/Pulse.ps1"
+            & $tool
+            $tool = '../Tools/Pulse.ps1'; & $tool
+            $tool = Join-Path $PSScriptRoot ('../Tools/' + 'Pulse.ps1'); & $tool
+            $tool = Join-Path -Resolve $PSScriptRoot '../Tools/Pulse.ps1'; & $tool
+            $tool = "$PSScriptRoot/../Tools/Pulse.ps1"
+            & $tool &
+            """);
+        var shadowed = fixture.Add("Shadow.ps1", """
+            function Join-Path { throw 'do not run' }
+            $tool = Join-Path $PSScriptRoot 'Tools/Pulse.ps1'; & $tool
+            $tool = Microsoft.PowerShell.Management\Join-Path $PSScriptRoot 'Tools/Pulse.ps1'; & $tool
+            """);
+        var result = Assert.IsType<WorkspaceReferences>(await fixture.Find(target, caller, shadowed));
+        Assert.Equal(["Dot-source", "Script call", "Script call", "Script call"], result.Entries.Select(site => site.Kind));
+        Assert.Equal(["$TOOL", "${tool}", "$tool", "$tool"], result.Entries.Select(TextOf));
+        Assert.Equal([2, 6, 11, 3], result.Entries.Select(site => site.Line));
+        Assert.Equal(0, result.SkippedSources);
+    }
+
+    [Fact]
     public async Task FindsModuleDirectivesAndManifestEdgesWithoutLoadingModuleCode()
     {
         using var fixture = new Files();
@@ -64,11 +108,14 @@ public sealed class WorkspaceFileReferencesTests
         var target = fixture.Write("Config [West]/Telemetry.json", "{}");
         var reader = fixture.Add("Reports/Read.ps1", "Get-Content -Raw -LiteralPath \"$PSScriptRoot/../Config [West]/Telemetry.json\" | ConvertFrom-Json\n" +
             "Get-Content -Path \"$PSScriptRoot/../Config [West]/Telemetry.json\" -Raw\n" +
+            "$dataPath = Join-Path $PSScriptRoot '../Config [West]/Telemetry.json'\n" +
+            "$report = Get-Content -LiteralPath $dataPath -Raw | ConvertFrom-Json\n" +
+            "$dataPath = Join-Path $PSScriptRoot '../Config [West]/Telemetry.json'\n" +
+            "Get-Content -Path $dataPath -Raw\n" +
             "Write-Output \"Get-Content -LiteralPath $PSScriptRoot/../Config [West]/Telemetry.json\"\n");
         var result = Assert.IsType<WorkspaceReferences>(await fixture.Find(target, reader));
-        var hit = Assert.Single(result.Entries);
-        Assert.Equal("Read file", hit.Kind);
-        Assert.Equal("\"$PSScriptRoot/../Config [West]/Telemetry.json\"", TextOf(hit));
+        Assert.Equal(["Read file", "Read file"], result.Entries.Select(site => site.Kind));
+        Assert.Equal(["\"$PSScriptRoot/../Config [West]/Telemetry.json\"", "$dataPath"], result.Entries.Select(TextOf));
 
         if (!OperatingSystem.IsWindows())
         {
