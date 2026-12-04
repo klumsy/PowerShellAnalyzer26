@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -68,8 +69,24 @@ public sealed partial class MainWindowViewModel
 
     private Task RevealActiveFileInExplorerAsync() => RevealExplorerDocumentAsync(automatic: false);
 
-    private Task RevealExplorerDocumentAsync(bool automatic) =>
-        RevealExplorerPathAsync(SelectedDocument?.SourcePath, automatic);
+    private Task RevealExplorerDocumentAsync(bool automatic)
+    {
+        var document = SelectedDocument;
+        var pathRevision = document?.SourcePathRevision;
+        return RevealExplorerPathAsync(document?.SourcePath, automatic, stillRequested: () =>
+            ReferenceEquals(SelectedDocument, document) && document?.SourcePathRevision == pathRevision);
+    }
+
+    internal bool CanRevealDocumentInExplorer(DocumentTabViewModel document) => !_isDisposing && Documents.Contains(document) &&
+        document.SourcePath is { } source && GetWorkspaceFileSegments(WorkspaceFolderPath, source) is not null;
+
+    internal Task RevealDocumentInExplorerAsync(DocumentTabViewModel document)
+    {
+        if (!CanRevealDocumentInExplorer(document)) return Task.CompletedTask;
+        var pathRevision = document.SourcePathRevision;
+        return RevealExplorerPathAsync(document.SourcePath, automatic: false,
+            stillRequested: () => Documents.Contains(document) && document.SourcePathRevision == pathRevision);
+    }
 
     private async Task<bool> RevealExplorerPathAsync(string? sourcePath, bool automatic,
         Func<bool>? stillRequested = null, Action<string>? reportFailure = null,
@@ -80,6 +97,8 @@ public sealed partial class MainWindowViewModel
         var selectionRevision = _fileExplorerSelectionRevision;
         var workspaceRequest = Volatile.Read(ref _workspaceOpenRequest);
         var treeRevision = _workspaceTreeRevision;
+        var refreshRevision = _explorerRefreshRevision;
+        var fileOperationRevision = _explorerDocumentOperationRevision;
         var workspacePath = WorkspaceFolderPath;
         if (!IsCurrent())
         {
@@ -105,21 +124,24 @@ public sealed partial class MainWindowViewModel
         var ancestors = new List<FileExplorerItemViewModel>();
         IEnumerable<FileExplorerItemViewModel> siblings = FileExplorerItems;
         var path = workspacePath;
+        var validatedFile = false;
         for (var index = 0; index < segments.Length; index++)
         {
+            var parentPath = path;
             path = Path.Combine(path, segments[index]);
             var isDirectory = revealDirectory || index < segments.Length - 1;
-            var item = siblings.FirstOrDefault(candidate => candidate.IsDirectory == isDirectory &&
-                !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, path));
+            var item = FindItem();
             if (item is null)
             {
-                return Fail($"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.");
+                var error = await RecoverMissingRouteAsync(parentPath, index);
+                if (error is not null) return Fail(error);
+                if (!IsCurrent() || (item = FindItem()) is null) return false;
             }
             if (!ExplorerFilterShows(item)) return Fail(ExplorerEntryHiddenMessage);
 
             if (index == segments.Length - 1)
             {
-                if (validateFile is not null && !await validateFile())
+                if (!validatedFile && validateFile is not null && !await validateFile())
                 {
                     return Fail("The file is no longer available in the workspace. Reopen Quick Open to rescan.");
                 }
@@ -173,8 +195,65 @@ public sealed partial class MainWindowViewModel
 
             ancestors.Add(item);
             siblings = item.Children;
+
+            FileExplorerItemViewModel? FindItem() => siblings.FirstOrDefault(candidate => candidate.IsDirectory == isDirectory &&
+                !candidate.IsPlaceholder && PathsEqual(candidate.FullPath, path));
         }
         return false;
+
+        async Task<string?> RecoverMissingRouteAsync(string directory, int firstMissing)
+        {
+            const int depthLimit = 32;
+            var remainingEntries = 4096;
+            var missing = $"Could not find {Path.GetFileName(sourcePath)} in Explorer. Refresh Explorer and try again.";
+            if (segments.Length - firstMissing > depthLimit || !CanRepair()) return missing;
+
+            // Verify the entire missing route before touching any of the cached rows.
+            var listings = new Dictionary<string, IReadOnlyList<WorkspaceFileEntry>>(ExplorerPathComparer);
+            var scanPath = directory;
+            try
+            {
+                for (var index = firstMissing; index < segments.Length; index++)
+                {
+                    if (remainingEntries == 0) return missing;
+                    var entries = await _workspaceFileService.ReadExplorerRestoreEntriesAsync(workspacePath, scanPath,
+                        remainingEntries, cancellationToken);
+                    if (!CanRepair() || entries is null || entries.Count > remainingEntries) return missing;
+
+                    var childPath = Path.Combine(scanPath, segments[index]);
+                    var isDirectory = revealDirectory || index < segments.Length - 1;
+                    var child = entries.FirstOrDefault(entry => entry.IsDirectory == isDirectory && PathsEqual(entry.FullPath, childPath));
+                    if (child is null) return missing;
+                    if (!ExplorerDirectoryItems.Shows(child, _explorerVisibility)) return ExplorerEntryHiddenMessage;
+
+                    listings.Add(scanPath, entries);
+                    remainingEntries -= entries.Count;
+                    scanPath = child.FullPath;
+                }
+                if (validateFile is not null)
+                {
+                    if (!await validateFile()) return "The file is no longer available in the workspace. Reopen Quick Open to rescan.";
+                    validatedFile = true;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return missing;
+            }
+            catch (Exception error) when (IsExplorerListingError(error))
+            {
+                return missing;
+            }
+
+            if (!CanRepair()) return missing;
+            if (ancestors.Count == 0) ReconcileExplorerDirectory(_explorerRootItems, listings[directory], listings);
+            else ReconcileExplorerChildren(ancestors[^1], listings[directory], listings);
+            return null;
+        }
+
+        bool CanRepair() => IsCurrent() && refreshRevision == _explorerRefreshRevision &&
+            fileOperationRevision == _explorerDocumentOperationRevision && !RefreshFileExplorerCommand.IsRunning &&
+            _explorerWatch?.IsRefreshing != true;
 
         bool IsPublished() => !_isDisposing && revision == _fileExplorerRevealRevision && selectionRevision == _fileExplorerSelectionRevision &&
             workspaceRequest == Volatile.Read(ref _workspaceOpenRequest) && workspacePath == WorkspaceFolderPath && treeRevision == _workspaceTreeRevision &&

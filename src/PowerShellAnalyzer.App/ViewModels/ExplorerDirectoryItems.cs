@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using PowerShellAnalyzer.Application.Models;
 
 namespace PowerShellAnalyzer.App.ViewModels;
 
@@ -15,8 +16,14 @@ internal sealed class ExplorerDirectoryItems : ObservableCollection<FileExplorer
     internal ReadOnlyObservableCollection<FileExplorerItemViewModel> Visible { get; }
 
     internal static bool Shows(FileExplorerItemViewModel item, ExplorerVisibility filter) =>
-        item.IsPlaceholder || (!(filter.HasFlag(ExplorerVisibility.HideHidden) && item.IsHidden) &&
-            !(filter.HasFlag(ExplorerVisibility.HideBuild) && item.IsBuildFolder));
+        item.IsPlaceholder || Shows(item.IsHidden, item.IsBuildFolder, filter);
+
+    internal static bool Shows(WorkspaceFileEntry entry, ExplorerVisibility filter) =>
+        Shows(FileExplorerItemViewModel.IsHiddenEntry(entry.Name, entry.IsDirectory, entry.HiddenAttribute),
+            FileExplorerItemViewModel.IsBuildFolderEntry(entry.Name, entry.IsDirectory), filter);
+
+    private static bool Shows(bool hidden, bool buildFolder, ExplorerVisibility filter) =>
+        !(filter.HasFlag(ExplorerVisibility.HideHidden) && hidden) && !(filter.HasFlag(ExplorerVisibility.HideBuild) && buildFolder);
 
     internal void SetFilter(ExplorerVisibility filter)
     {

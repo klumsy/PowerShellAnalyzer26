@@ -35,11 +35,14 @@ public sealed class FileExplorerItemViewModel : ViewModelBase
     public bool IsDirectory { get; }
 
     internal bool HiddenAttribute { get; set; }
-    internal bool IsHidden => HiddenAttribute || Name.StartsWith('.') ||
-        !IsDirectory && (Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
-                         Name.Equals("Desktop.ini", StringComparison.OrdinalIgnoreCase));
-    internal bool IsBuildFolder => IsDirectory && (Name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
-        Name.Equals("obj", StringComparison.OrdinalIgnoreCase) || Name.Equals("TestResults", StringComparison.OrdinalIgnoreCase));
+    internal bool IsHidden => IsHiddenEntry(Name, IsDirectory, HiddenAttribute);
+    internal bool IsBuildFolder => IsBuildFolderEntry(Name, IsDirectory);
+
+    internal static bool IsHiddenEntry(string name, bool isDirectory, bool hiddenAttribute) => hiddenAttribute || name.StartsWith('.') ||
+        !isDirectory && (name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("Desktop.ini", StringComparison.OrdinalIgnoreCase));
+    internal static bool IsBuildFolderEntry(string name, bool isDirectory) => isDirectory && (name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("obj", StringComparison.OrdinalIgnoreCase) || name.Equals("TestResults", StringComparison.OrdinalIgnoreCase));
 
     public bool IsScript => _extension == ".ps1";
     public bool IsModule => _extension == ".psm1";

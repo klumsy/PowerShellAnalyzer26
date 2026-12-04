@@ -225,13 +225,7 @@ public sealed partial class MainWindowViewModel
 
             if (listings.TryGetValue(item.FullPath, out var children))
             {
-                item.ChildrenLoadRevision++;
-                item.ChildrenLoadTask = null;
-                ReconcileExplorerDirectory(item.DirectoryItems, children, listings);
-                item.ChildrenLoaded = true;
-                item.HasChildren = children.Count > 0;
-                item.LoadState = item.HasChildren ? FileExplorerLoadState.Loaded : FileExplorerLoadState.Empty;
-                item.LoadErrorText = null;
+                ReconcileExplorerChildren(item, children, listings);
             }
             else if (!item.ChildrenLoaded && (item.LoadState is FileExplorerLoadState.NotLoaded or FileExplorerLoadState.Empty)
                      && item.HasChildren != entry.HasChildren)
@@ -249,6 +243,18 @@ public sealed partial class MainWindowViewModel
                 }
             }
         }
+    }
+
+    private void ReconcileExplorerChildren(FileExplorerItemViewModel item, IReadOnlyList<WorkspaceFileEntry> children,
+        Dictionary<string, IReadOnlyList<WorkspaceFileEntry>> listings)
+    {
+        item.ChildrenLoadRevision++;
+        item.ChildrenLoadTask = null;
+        ReconcileExplorerDirectory(item.DirectoryItems, children, listings);
+        item.ChildrenLoaded = true;
+        item.HasChildren = children.Count > 0;
+        item.LoadState = item.HasChildren ? FileExplorerLoadState.Loaded : FileExplorerLoadState.Empty;
+        item.LoadErrorText = null;
     }
 
     private static bool IsExplorerListingError(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException;

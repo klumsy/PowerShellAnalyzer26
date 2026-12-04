@@ -212,6 +212,34 @@ public sealed class WorkspaceQuickOpenUiTests
         finally { service.Release.TrySetCanceled(); }
     }
 
+    [AvaloniaFact]
+    public async Task QuickOpenRevealsAPathAddedAfterExplorerLoadedWithoutOpeningIt()
+    {
+        using var fixture = new Workspaces();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var active = vm.SelectedDocument;
+        var additions = fixture.First.CreateSubdirectory("Night shift");
+        var path = Path.Combine(additions.FullName, "night-readings.ps1");
+        await File.WriteAllTextAsync(path, "throw 'never run'", token);
+        Assert.DoesNotContain(vm.FileExplorerItems, item => item.Name == additions.Name);
+
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        model.Query = "night-readings";
+        await UiTestHost.WaitForAsync(() => model.Matches.Any(match => match.FullPath == path) && model.CanOpen);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Alt);
+
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedFileExplorerItem?.FullPath == path);
+        Assert.True(vm.FileExplorerItems.Single(item => item.Name == additions.Name).IsExpanded);
+        Assert.Same(active, vm.SelectedDocument);
+        Assert.Single(vm.Documents);
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

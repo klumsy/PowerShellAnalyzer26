@@ -165,6 +165,18 @@ public partial class DocumentAreaView : UserControl
         }
         if (document.SourcePath is { Length: > 0 } path)
         {
+            var reveal = new MenuItem { Header = "Reveal in Explorer", IsEnabled = viewModel.CanRevealDocumentInExplorer(document) };
+            var pathRevision = document.SourcePathRevision;
+            reveal.Click += async (_, _) =>
+            {
+                if (menu.IsOpen && ReferenceEquals(tab.DataContext, document) && ReferenceEquals(DataContext, viewModel) &&
+                    document.SourcePathRevision == pathRevision)
+                {
+                    await viewModel.RevealDocumentInExplorerAsync(document);
+                }
+            };
+            menu.Items.Add(reveal);
+
             var compare = new MenuItem { Header = "Compare with Disk..." };
             compare.Click += async (_, _) =>
             {
