@@ -22,7 +22,7 @@ internal static partial class SourceOutputCompletion
         if (CalculatedPipelineCompletion.AssignedPipeline(assignment) is { } pipeline &&
             FromPipeline(pipeline, pipeline.PipelineElements.Count) is { } upstream)
             return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
-        if (assignment.Right is IfStatementAst or SwitchStatementAst or TryStatementAst)
+        if (SourceRecordOutput.IsControlFlowAssignment(assignment.Right))
             return writes.Length == 0 ? new(null, stages, receiver.VariablePath, assignment) : null;
         if (LiteralInitializer(assignment) is null || mutations.Count == 0 &&
             (stages.Length == 0 || !allowLiteral && !stages.Any(command => ReadNoteArguments(command) is not null)))
@@ -65,10 +65,11 @@ internal static partial class SourceOutputCompletion
             DraftMethodReceiver.FindBody(assignment) is not { } scope || !ReferenceEquals(scope.Scope, script) ||
             scope.Block.Traps is { Count: > 0 } ||
             !scope.Block.Statements.Take(scope.Index).All(statement => WorkspaceModuleExports.IsLiteralInitializer(statement) ||
-                statement is FunctionDefinitionAst { IsWorkflow: false }))
+                statement is FunctionDefinitionAst { IsWorkflow: false } ||
+                SourceRecordOutput.GetEmittingLoop(assignment.Right) is not null && SourceRecordOutput.IsLoopLiteralInitializer(statement, token)))
             return null;
-        if (assignment.Right is IfStatementAst or SwitchStatementAst or TryStatementAst)
-            return SourceRecordOutput.ReadConditionalAssignment(assignment.Right, token);
+        if (SourceRecordOutput.IsControlFlowAssignment(assignment.Right))
+            return SourceRecordOutput.ReadControlFlowAssignment(assignment.Right, token);
         return SourceRecordOutput.UsesBuiltinRecordCasts(script) && LiteralInitializer(assignment) is { } literal
             ? SourceRecordOutput.ReadLiteralInput(literal, token, allowEmptyRecords: true) : null;
     }

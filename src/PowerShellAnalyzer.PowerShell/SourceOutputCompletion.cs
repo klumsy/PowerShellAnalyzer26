@@ -73,6 +73,13 @@ internal static partial class SourceOutputCompletion
             return null;
         var witness = declaration.Witness;
         var shape = declaration.Shape;
+        var boundedLoopOutput = false;
+        if (shape is Shape.Record { LoopBindings.Count: > 0 } loopOutput)
+        {
+            if (loopOutput.LoopBindings.Any(hasLiveVariable)) return null;
+            witness = new LoopOutputWitness(witness, watchStockProducer([], loopOutput.LoopBindings, null));
+            boundedLoopOutput = true;
+        }
         var groupedOutput = false;
         var projectedOutput = false;
         var mappedOutput = false;
@@ -230,7 +237,7 @@ internal static partial class SourceOutputCompletion
             // A string index addresses a scalar dictionary, not a possible array of dictionaries.
             if (teeCapture && slot.IndexKey && slot.RootIndex is null && slot.Consumer is null && slot.IterationVariable is null &&
                 (teeArray || teeCount is null && maxRecords > 1)) return null;
-            if ((slot.Collection is not null || slot is { Producer: null, LiteralAssignment: not null } ||
+            if ((boundedLoopOutput || slot.Collection is not null || slot is { Producer: null, LiteralAssignment: not null } ||
                     storedList || teeCapture || groupedOutput || projectedOutput || mappedOutput || expandedOutput ||
                     addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
                 slot.RootIndex is { } recordIndex &&
@@ -285,8 +292,9 @@ internal static partial class SourceOutputCompletion
         {
             if (slot is { Producer: null, LiteralAssignment: { } conditional })
                 return (preamble is null && ReadAssignedLiteral(script, conditional, token) is { } conditionalInput
-                    ? StockRecord(conditionalInput, conditional.Right is TryStatementAst
-                        ? "draft try/catch assignment" : "draft conditional assignment") : null, false, ParsedDataKind.None);
+                    ? StockRecord(conditionalInput, conditional.Right is TryStatementAst ? "draft try/catch assignment" :
+                        SourceRecordOutput.GetEmittingLoop(conditional.Right) is not null ? "draft foreach assignment" :
+                        "draft conditional assignment") : null, false, ParsedDataKind.None);
             if (slot.Producer is null)
                 return (preamble is null && slot.Collection is { } inputCollection &&
                     ReadLiteralCollection(script, inputCollection, token) is { } literal ? StockRecord(literal, "literal array") : null,
@@ -332,7 +340,7 @@ internal static partial class SourceOutputCompletion
         }
 
         Declaration StockRecord(SourceRecordOutput.Output value, string origin) =>
-            new(new Shape.Record(value.Record, value.MaxRecords) { ExactRows = value.ExactRows }, origin,
+            new(ReadRecordShape(value), origin,
                 new HashSet<string>(Names), watchStockProducer([], slot.Variables, null));
 
         bool IsSourceCommand(string candidate) => declaration.PossibleShadows.Contains(Unqualified(candidate)) ||
@@ -679,8 +687,17 @@ internal static partial class SourceOutputCompletion
     }
 
     internal static Shape? ReadShape(ScriptBlockAst body, ScriptBlockAst? typeScope, bool allowDeclaredType, CancellationToken token) =>
-        SourceRecordOutput.Read(body, token) is { } output ? new Shape.Record(output.Record, output.MaxRecords) { ExactRows = output.ExactRows } :
+        SourceRecordOutput.Read(body, token) is { } output ? ReadRecordShape(output) :
         allowDeclaredType && GetDeclaredType(body, typeScope) is { } type ? new Shape.Clr(type) : null;
+
+    private static Shape.Record ReadRecordShape(SourceRecordOutput.Output output) =>
+        new(output.Record, output.MaxRecords) { ExactRows = output.ExactRows, LoopBindings = output.LoopBindings };
+
+    private sealed record LoopOutputWitness(IDefinitionDiskWitness Source, IDefinitionDiskWitness Bindings) : IDefinitionDiskWitness
+    {
+        public async Task<bool> IsCurrentAsync(CancellationToken token) =>
+            await Source.IsCurrentAsync(token).ConfigureAwait(false) && await Bindings.IsCurrentAsync(token).ConfigureAwait(false);
+    }
 
     internal abstract record Shape
     {
@@ -688,6 +705,7 @@ internal static partial class SourceOutputCompletion
         internal sealed record Record(SourceRecordOutput.Fields Fields, int MaxRecords) : Shape
         {
             internal IReadOnlyList<SourceRecordOutput.Fields>? ExactRows { get; init; }
+            internal IReadOnlyList<VariablePath> LoopBindings { get; init; } = [];
         }
         internal sealed record GroupLookup(SourceRecordOutput.Fields Fields) : Shape;
     }

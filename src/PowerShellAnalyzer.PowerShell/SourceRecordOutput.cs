@@ -23,6 +23,7 @@ internal static partial class SourceRecordOutput
     internal sealed record Output(Fields Record, int MaxRecords)
     {
         internal IReadOnlyList<Fields>? ExactRows { get; init; }
+        internal IReadOnlyList<VariablePath> LoopBindings { get; init; } = [];
     }
     private sealed record Opaque : Value;
     internal static readonly Value Unknown = new Opaque();
@@ -140,9 +141,11 @@ internal static partial class SourceRecordOutput
         }
     }
 
-    internal static Output? ReadConditionalAssignment(StatementAst conditional, CancellationToken token) =>
-        conditional is IfStatementAst or SwitchStatementAst or TryStatementAst && CanRead(conditional)
-            ? ReadEmissions([[conditional]], allowReturn: false, token) : null;
+    internal static bool IsControlFlowAssignment(StatementAst statement) =>
+        statement is IfStatementAst or SwitchStatementAst or TryStatementAst || GetEmittingLoop(statement) is not null;
+
+    internal static Output? ReadControlFlowAssignment(StatementAst statement, CancellationToken token) =>
+        IsControlFlowAssignment(statement) && CanRead(statement) ? ReadEmissions([[statement]], allowReturn: false, token) : null;
 
     private static bool CanRead(Ast body)
     {
@@ -156,16 +159,18 @@ internal static partial class SourceRecordOutput
     {
         Fields? fields = null;
         var remaining = 32;
-        var reader = new RecordValueReader(token);
+        var activeItems = new Dictionary<string, Value>(Names);
+        var loopBindings = new Dictionary<string, VariablePath>(Names);
+        var reader = new RecordValueReader(token, loopItems: activeItems);
         var maxRecords = 0;
         foreach (var statements in blocks)
         {
             if (ReadStatements(statements, 0) is not { } flow) return null;
             maxRecords = Flow.Add(maxRecords, flow.MaxEmitted);
         }
-        return fields is null ? null : new Output(fields, maxRecords);
+        return fields is null ? null : new Output(fields, maxRecords) { LoopBindings = loopBindings.Values.ToArray() };
 
-        Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth, bool inSwitch = false)
+        Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth, bool inIteration = false)
         {
             if (depth >= 8) return null;
             var flow = Flow.Empty;
@@ -176,7 +181,7 @@ internal static partial class SourceRecordOutput
                 if (--remaining < 0) return null;
                 if (statement is IfStatementAst conditional)
                 {
-                    if (ReadIf(conditional, depth + 1, inSwitch) is not { } branch) return null;
+                    if (ReadIf(conditional, depth + 1, inIteration) is not { } branch) return null;
                     flow = flow.Then(branch);
                     continue;
                 }
@@ -188,24 +193,31 @@ internal static partial class SourceRecordOutput
                 }
                 if (statement is TryStatementAst attempt)
                 {
-                    if (ReadTry(attempt, depth + 1, inSwitch) is not { } branch) return null;
+                    if (ReadTry(attempt, depth + 1, inIteration) is not { } branch) return null;
                     flow = flow.Then(branch);
                     continue;
                 }
-                if (inSwitch && statement is BreakStatementAst { Label: null } or ContinueStatementAst { Label: null })
+                if (GetEmittingLoop(statement) is { } loop)
+                {
+                    if (ReadForEach(loop, depth + 1) is not { } body) return null;
+                    flow = flow.Then(body);
+                    continue;
+                }
+                if (inIteration && statement is BreakStatementAst { Label: null } or ContinueStatementAst { Label: null })
                 {
                     flow = flow.Then(statement is BreakStatementAst ? new(-1, -1, Broken: 0) : new(-1, -1, NextItem: 0));
                     continue;
                 }
                 if (statement is AssignmentStatementAst
                     {
-                        Left: VariableExpressionAst { VariablePath.IsUnqualified: true },
+                        Left: VariableExpressionAst { VariablePath.IsUnqualified: true } assigned,
                         Operator: TokenKind.Equals
                     } assignment && Expression(assignment.Right) is { } value &&
                     (reader.ReadValue(value, 0) is not null ||
                      value is ConvertExpressionAst castValue && ScalarCasts.Contains(castValue.Type.TypeName.FullName) &&
                      reader.ReadValue(castValue.Child, 0) is not null))
                 {
+                    if (activeItems.ContainsKey(assigned.VariablePath.UserPath)) return null;
                     flow = flow.Then(Flow.Empty.Or(Flow.Fault));
                     continue;
                 }
@@ -236,24 +248,36 @@ internal static partial class SourceRecordOutput
             return flow;
         }
 
-        Flow? ReadIf(IfStatementAst conditional, int depth, bool inSwitch)
+        Flow? ReadForEach(ForEachStatementAst loop, int depth)
+        {
+            var path = loop.Variable.VariablePath;
+            if (!IsRecordLoop(loop) || activeItems.ContainsKey(path.UserPath) ||
+                ReadLoopInput(loop, reader, loopBindings, token) is not { } seed) return null;
+            if (seed.Count == 0) return Flow.Empty;
+            loopBindings.TryAdd(path.UserPath, path);
+            activeItems.Add(path.UserPath, seed.Item);
+            try { return ReadBranch(loop.Body, depth, inIteration: true)?.CompleteIteration(seed.Count); }
+            finally { activeItems.Remove(path.UserPath); }
+        }
+
+        Flow? ReadIf(IfStatementAst conditional, int depth, bool inIteration)
         {
             // An if without an else has an additional path that emits nothing and continues.
-            var result = conditional.ElseClause is { } otherwise ? ReadBranch(otherwise, depth, inSwitch) : Flow.Empty;
+            var result = conditional.ElseClause is { } otherwise ? ReadBranch(otherwise, depth, inIteration) : Flow.Empty;
             if (result is null) return null;
             foreach (var (condition, block) in conditional.Clauses)
             {
                 if (Expression(condition) is not { } predicate || !IsPredicate(predicate, 0) ||
-                    ReadBranch(block, depth, inSwitch) is not { } branch)
+                    ReadBranch(block, depth, inIteration) is not { } branch)
                     return null;
                 result = result.Value.Or(branch);
             }
             return result.Value.Or(Flow.Fault);
         }
 
-        Flow? ReadTry(TryStatementAst attempt, int depth, bool inSwitch)
+        Flow? ReadTry(TryStatementAst attempt, int depth, bool inIteration)
         {
-            if (attempt.CatchClauses.Count > 32 || ReadBranch(attempt.Body, depth, inSwitch) is not { } body) return null;
+            if (attempt.CatchClauses.Count > 32 || ReadBranch(attempt.Body, depth, inIteration) is not { } body) return null;
             var result = body with { Faulted = -1 };
             var catchesAll = false;
             foreach (var clause in attempt.CatchClauses)
@@ -261,7 +285,7 @@ internal static partial class SourceRecordOutput
                 if (--remaining < 0) return null;
                 token.ThrowIfCancellationRequested();
                 if (body.Faulted < 0) break;
-                if (ReadBranch(clause.Body, depth, inSwitch) is not { } handler) return null;
+                if (ReadBranch(clause.Body, depth, inIteration) is not { } handler) return null;
                 // A handler sees the original fault, not output or a rethrow from a sibling handler.
                 result = result.Or(new Flow(body.Faulted, -1).Then(handler));
                 if (clause.IsCatchAll)
@@ -273,7 +297,7 @@ internal static partial class SourceRecordOutput
 
             if (!catchesAll) result = result.Or(new(-1, -1, Faulted: body.Faulted));
             if (attempt.Finally is not { } cleanup) return result;
-            return ReadBranch(cleanup, depth, inSwitch: false) is { } final ? result.WithFinally(final) : null;
+            return ReadBranch(cleanup, depth, inIteration: false) is { } final ? result.WithFinally(final) : null;
         }
 
         Flow? ReadSwitch(SwitchStatementAst selection, int depth)
@@ -284,17 +308,17 @@ internal static partial class SourceRecordOutput
                 return null;
             if (iterations == 0) return Flow.Empty;
 
-            var fallback = selection.Default is { } otherwise ? ReadBranch(otherwise, depth, inSwitch: true) : Flow.Empty;
+            var fallback = selection.Default is { } otherwise ? ReadBranch(otherwise, depth, inIteration: true) : Flow.Empty;
             if (fallback is null) return null;
             var matched = new Flow(-1, -1);
             foreach (var (key, block) in selection.Clauses)
             {
-                if (!IsSwitchClause(key) || ReadBranch(block, depth, inSwitch: true) is not { } branch)
+                if (!IsSwitchClause(key) || ReadBranch(block, depth, inIteration: true) is not { } branch)
                     return null;
                 // More than one clause can match. Default runs only if none have matched.
                 matched = matched.Or(matched.Then(branch.Or(Flow.Fault))).Or(branch);
             }
-            var result = matched.Or(fallback.Value).Or(Flow.Fault).CompleteSwitch(iterations);
+            var result = matched.Or(fallback.Value).Or(Flow.Fault).CompleteIteration(iterations);
             return iterations == int.MaxValue ? result.Or(new(-1, -1, Faulted: result.Continuing)) : result;
         }
 
@@ -321,8 +345,8 @@ internal static partial class SourceRecordOutput
                 EndBlock: { Unnamed: true, Traps: null or { Count: 0 }, Statements: [var predicate] } } } &&
             Expression(predicate) is { } condition && IsPredicate(condition, 0);
 
-        Flow? ReadBranch(StatementBlockAst branch, int depth, bool inSwitch) => branch.Traps is { Count: > 0 }
-            ? null : ReadStatements(branch.Statements, depth, inSwitch);
+        Flow? ReadBranch(StatementBlockAst branch, int depth, bool inIteration) => branch.Traps is { Count: > 0 }
+            ? null : ReadStatements(branch.Statements, depth, inIteration);
 
         bool IsPredicate(ExpressionAst expression, int depth)
         {
@@ -332,6 +356,7 @@ internal static partial class SourceRecordOutput
                 ConstantExpressionAst or VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } => true,
                 ParenExpressionAst paren when Expression(paren.Pipeline) is { } inner => IsPredicate(inner, depth + 1),
                 UnaryExpressionAst { TokenKind: TokenKind.Not or TokenKind.Exclaim } not => IsPredicate(not.Child, depth + 1),
+                MemberExpressionAst or IndexExpressionAst when activeItems.Count > 0 => reader.ReadValue(expression, depth + 1) is not null,
                 BinaryExpressionAst { Operator: TokenKind.And or TokenKind.Or or TokenKind.Xor or
                     TokenKind.Ieq or TokenKind.Ceq or TokenKind.Ine or TokenKind.Cne or
                     TokenKind.Ilt or TokenKind.Clt or TokenKind.Ile or TokenKind.Cle or
@@ -343,10 +368,22 @@ internal static partial class SourceRecordOutput
         }
     }
 
-    private sealed class RecordValueReader(CancellationToken token, Fields? mapInput = null, bool literalsOnly = false, bool dataFile = false)
+    private sealed class RecordValueReader(CancellationToken token, Fields? mapInput = null, bool literalsOnly = false,
+        bool dataFile = false, IReadOnlyDictionary<string, Value>? loopItems = null)
     {
         private int _remaining = 1024;
         private bool AllowsOpaqueExpressions => mapInput is null && !literalsOnly;
+        private bool CanReadBoundMember => mapInput is not null || loopItems?.Count > 0;
+
+        internal bool IsLoopReceiver(ExpressionAst expression, int depth) => depth < 12 && expression switch
+        {
+            VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable =>
+                loopItems?.ContainsKey(variable.VariablePath.UserPath) == true,
+            MemberExpressionAst { Static: false } member when member is not InvokeMemberExpressionAst => IsLoopReceiver(member.Expression, depth + 1),
+            IndexExpressionAst index => IsLoopReceiver(index.Target, depth + 1),
+            ParenExpressionAst paren when Expression(paren.Pipeline) is { } inner => IsLoopReceiver(inner, depth + 1),
+            _ => false
+        };
 
         internal bool TrySpend(int depth)
         {
@@ -365,6 +402,9 @@ internal static partial class SourceRecordOutput
                     return Unknown;
                 case VariableExpressionAst variable when mapInput is not null && IsPipelineItem(variable):
                     return mapInput;
+                case VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } item
+                    when loopItems?.TryGetValue(item.VariablePath.UserPath, out var binding) == true:
+                    return binding;
                 case VariableExpressionAst { Splatted: false } variable when AllowsOpaqueExpressions ||
                     variable.VariablePath.IsUnqualified && variable.VariablePath.UserPath is var name &&
                     (Names.Equals(name, "null") || Names.Equals(name, "true") || Names.Equals(name, "false")):
@@ -378,11 +418,11 @@ internal static partial class SourceRecordOutput
                                                      ReadValue(binary.Right, depth + 1) is not null:
                     return Unknown;
                 case MemberExpressionAst { Static: false, Member: StringConstantExpressionAst property } member
-                    when mapInput is not null && member is not InvokeMemberExpressionAst:
+                    when CanReadBoundMember && member is not InvokeMemberExpressionAst:
                     return ReadMember(ReadValue(member.Expression, depth + 1), property.Value);
-                case IndexExpressionAst { Index: StringConstantExpressionAst key } index when mapInput is not null:
+                case IndexExpressionAst { Index: StringConstantExpressionAst key } index when CanReadBoundMember:
                     return ReadMember(ReadValue(index.Target, depth + 1), key.Value, isIndex: true);
-                case IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 and var offset } } index when mapInput is not null:
+                case IndexExpressionAst { Index: ConstantExpressionAst { Value: int and >= 0 and var offset } } index when CanReadBoundMember:
                     return ReadIndex(ReadValue(index.Target, depth + 1), offset);
                 case ConvertExpressionAst { Child: HashtableAst table } cast when !dataFile && Names.Equals(cast.Type.TypeName.FullName, "pscustomobject"):
                     return ReadFields(table, depth, dictionary: false);
@@ -492,10 +532,10 @@ internal static partial class SourceRecordOutput
             Math.Max(Add(NextItem, cleanup.Continuing), Add(MaxEmitted, cleanup.NextItem)),
             Math.Max(Add(Faulted, cleanup.Continuing), Add(MaxEmitted, cleanup.Faulted)));
 
-        internal Flow CompleteSwitch(int iterations)
+        internal Flow CompleteIteration(int iterations)
         {
             var nextItem = Math.Max(Continuing, NextItem);
-            // A break exits the switch; a return bypasses statements after it. Either can follow earlier items.
+            // A break exits the iteration; a return bypasses statements after it. Either can follow earlier items.
             var prefix = Multiply(Math.Max(nextItem, 0), iterations - 1);
             var result = new Flow(Math.Max(Multiply(nextItem, iterations), Add(prefix, Broken)), Add(prefix, Returned),
                 Faulted: Add(prefix, Faulted));
