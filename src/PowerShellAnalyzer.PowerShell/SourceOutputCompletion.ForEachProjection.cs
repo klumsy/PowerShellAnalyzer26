@@ -5,7 +5,7 @@ namespace PowerShellAnalyzer.PowerShell;
 internal static partial class SourceOutputCompletion
 {
     private static Shape.Record? ApplyForEachProjection(Shape.Record input, (ExpressionAst Access, bool IsMemberName) selector,
-        CancellationToken token)
+        CancellationToken token, bool parallel = false)
     {
         if (input.MaxRecords == 0) return null;
         if (input.ExactRows is { } exact)
@@ -40,7 +40,8 @@ internal static partial class SourceOutputCompletion
                 common = common is null ? output : SourceRecordOutput.Common(common, output) as SourceRecordOutput.Fields;
                 if (common is null) return null;
             }
-            return common is null ? null : new(common, results.Count) { ExactRows = results };
+            // Parallel workers have the same input shape but do not emit results in input order.
+            return common is null ? null : new(common, results.Count) { ExactRows = parallel ? null : results };
         }
 
         return Read(input.Fields) switch

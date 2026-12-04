@@ -170,11 +170,13 @@ internal static partial class SourceOutputCompletion
             else if (shape is Shape.Record projectionInput && stock.ImplementingType == typeof(ForEachObjectCommand) &&
                      CalculatedPipelineCompletion.ReadForEachProjection(stage) is { } selector)
             {
-                if (ApplyForEachProjection(projectionInput, selector, token) is not { } expanded) return null;
-                if (selector.IsMemberName)
+                if (ApplyForEachProjection(projectionInput, (selector.Access, selector.IsMemberName), token, selector.IsParallel) is not { } expanded)
+                    return null;
+                if (selector.IsMemberName || selector.IsParallel)
                 {
                     if (HasPromptPreferenceBefore(stage) ||
-                        watchShouldProcess(witness, ConfirmImpact.Low) is not { } preference) return null;
+                        watchShouldProcess(witness, selector.IsParallel ? ConfirmImpact.Medium : ConfirmImpact.Low) is not { } preference)
+                        return null;
                     witness = preference;
                 }
                 shape = expanded;

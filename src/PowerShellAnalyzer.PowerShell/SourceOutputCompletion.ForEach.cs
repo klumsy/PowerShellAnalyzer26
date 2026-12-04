@@ -59,7 +59,7 @@ internal static partial class SourceOutputCompletion
         }
     }
 
-    private static bool IsLeadingRead(Ast parent, Ast current) => parent switch
+    internal static bool IsLeadingRead(Ast parent, Ast current) => parent switch
     {
         CommandExpressionAst { Redirections.Count: 0 } expression => ReferenceEquals(expression.Expression, current),
         PipelineAst { Background: false, PipelineElements: [var first, ..] } => ReferenceEquals(first, current),

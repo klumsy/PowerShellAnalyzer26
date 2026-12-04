@@ -19,6 +19,7 @@ public sealed class CompanionOutputCompletionTests
     [InlineData("$route = " + Call + "\n$route.^", "", "Extension")]
     [InlineData(Call + " | Select-Object -Property Name,Ext^Typo", "ExtTypo", "Extension")]
     [InlineData(Call + " | Where-Object { $_.Ex^Typo -eq '.ps1' }", "ExTypo", "Extension")]
+    [InlineData(Call + " | ForEach-Object -ThrottleLimit 2 -Parallel { $value = $_.Ex^Typo; $value }", "ExTypo", "Extension")]
     [InlineData(Call + " | Group-Object -Property ^", "", "Extension")]
     public async Task CompletesTheCompanionResultBeforeExecutingTheTarget(string marked, string replaced, string expected)
     {

@@ -116,7 +116,7 @@ public sealed class ForEachProjectionCompletionTests
     [InlineData(" | ForEach-Object -MemberName P* | Select-Object Rel^Old")]
     [InlineData(" | ForEach-Object -MemberName Packet -ArgumentList 1 | Select-Object Rel^Old")]
     [InlineData(" | ForEach-Object -WhatIf -MemberName Packet | Select-Object Rel^Old")]
-    [InlineData(" | ForEach-Object -Parallel { $_.Packet } | Select-Object Rel^Old")]
+    [InlineData(" | ForEach-Object -Parallel { $_.Packet } -AsJob | Select-Object Rel^Old")]
     [InlineData(" | ForEach-Object { $_.Packet.ToString() } | Select-Object Rel^Old")]
     [InlineData(" | ForEach-Object { $_.Packet; throw 'must not run' } | Select-Object Rel^Old")]
     [InlineData(" | ForEach-Object { $_.$name } | Select-Object Rel^Old")]
@@ -163,7 +163,7 @@ public sealed class ForEachProjectionCompletionTests
         return (marked.Remove(caret, 1), caret);
     }
 
-    private static async Task<IReadOnlyList<object?>> ExecuteAsync(PowerShellSession session, string script, CancellationToken token)
+    internal static async Task<IReadOnlyList<object?>> ExecuteAsync(PowerShellSession session, string script, CancellationToken token)
     {
         var reader = await session.ExecuteAsync(new ExecutionRequest(script), token);
         IReadOnlyList<object?>? output = null;

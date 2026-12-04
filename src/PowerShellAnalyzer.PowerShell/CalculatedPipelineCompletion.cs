@@ -267,6 +267,7 @@ internal static partial class CalculatedPipelineCompletion
     internal static Consumer? FindPipelineItemUse(VariableExpressionAst variable, ExpressionAst access, bool namedVariable = false)
     {
         if (!namedVariable && !IsPipelineItem(variable)) return null;
+        if (!namedVariable && FindParallelItemUse(access) is { } parallel) return parallel;
         var tracked = namedVariable ? variable.VariablePath.UserPath : null;
 
         // Recognize the whole callback, not just the branch containing the caret.
@@ -389,7 +390,8 @@ internal static partial class CalculatedPipelineCompletion
             if (use.IsSortKey) return type == typeof(SortObjectCommand);
             return (!use.IsRecordMap && type == typeof(WhereObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "FilterScript"))) ||
                 (!use.IsRecordMap && type == typeof(SortObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "Property"))) ||
-                (type == typeof(ForEachObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "Process")));
+                (type == typeof(ForEachObjectCommand) && (use.Parameter is null || Names.Equals(use.Parameter, "Process") ||
+                    Names.Equals(use.Parameter, "Parallel")));
         }
 
         return (Names.Equals(use.Parameter, "Property") && (type == typeof(SortObjectCommand) ||
@@ -447,16 +449,19 @@ internal static partial class CalculatedPipelineCompletion
         return table;
     }
 
-    internal static (ExpressionAst Access, bool IsMemberName)? ReadForEachProjection(CommandAst command)
+    internal static (ExpressionAst Access, bool IsMemberName, bool IsParallel)? ReadForEachProjection(CommandAst command)
     {
         var binding = ReadSingleArgument(command);
         if (binding is { Value: StringConstantExpressionAst name } &&
             (binding.Parameter is null || Names.Equals(binding.Parameter, "MemberName")) &&
             SourceRecordOutput.IsStoredFieldName(name.Value) && !WildcardPattern.ContainsWildcardCharacters(name.Value))
-            return (name, true);
+            return (name, true, false);
         if (binding is { Value: ScriptBlockExpressionAst argument } &&
             (binding.Parameter is null || Names.Equals(binding.Parameter, "Process")) && ReadSingleCallbackExpression(argument) is { } access)
-            return (access, false);
+            return (access, false, false);
+        if (ReadParallelCallback(command) is { IsJob: false } parallel &&
+            ReadSingleCallbackExpression(parallel.Body) is { } projection)
+            return (projection, false, true);
         return null;
     }
 

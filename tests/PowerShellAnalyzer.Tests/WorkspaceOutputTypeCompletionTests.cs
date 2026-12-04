@@ -92,6 +92,7 @@ public sealed class WorkspaceOutputTypeCompletionTests
     [InlineData(Import, "Get-PsaRouteStatus | Select-Object -Property Name,Ex^Typo", "ExTypo", "Extension")]
     [InlineData(Import, "Get-PsaRouteStatus | Group-Object -Property ^", "", "Extension")]
     [InlineData(Import, "Get-PsaRouteStatus | Where-Object { $_.Ex^Typo -eq '.txt' }", "ExTypo", "Extension")]
+    [InlineData(Import, "Get-PsaRouteStatus | ForEach-Object -Parallel { $part = $PSItem.Ex^Typo; $part }", "ExTypo", "Extension")]
     [InlineData("Import-Module (Join-Path $PSScriptRoot 'Route.psm1')\n", "Get-PsaRouteStatus | Select-Object -Property Ex^Typo", "ExTypo", "Extension")]
     [InlineData("using module './Route.psm1'\n", "$route = Route\\Get-PsaRouteStatus; $route.Ex^", "Ex", "Extension")]
     [InlineData(". \"$PSScriptRoot/Route.ps1\"\n", "$route = Get-PsaRouteStatus; $route.Ex^Typo", "ExTypo", "Extension")]
