@@ -285,7 +285,8 @@ internal static partial class SourceOutputCompletion
         {
             if (slot is { Producer: null, LiteralAssignment: { } conditional })
                 return (preamble is null && ReadAssignedLiteral(script, conditional, token) is { } conditionalInput
-                    ? StockRecord(conditionalInput, "draft conditional assignment") : null, false, ParsedDataKind.None);
+                    ? StockRecord(conditionalInput, conditional.Right is TryStatementAst
+                        ? "draft try/catch assignment" : "draft conditional assignment") : null, false, ParsedDataKind.None);
             if (slot.Producer is null)
                 return (preamble is null && slot.Collection is { } inputCollection &&
                     ReadLiteralCollection(script, inputCollection, token) is { } literal ? StockRecord(literal, "literal array") : null,

@@ -22,7 +22,7 @@ internal static partial class SourceOutputCompletion
         if (CalculatedPipelineCompletion.AssignedPipeline(assignment) is { } pipeline &&
             FromPipeline(pipeline, pipeline.PipelineElements.Count) is { } upstream)
             return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
-        if (assignment.Right is IfStatementAst or SwitchStatementAst)
+        if (assignment.Right is IfStatementAst or SwitchStatementAst or TryStatementAst)
             return writes.Length == 0 ? new(null, stages, receiver.VariablePath, assignment) : null;
         if (LiteralInitializer(assignment) is null || mutations.Count == 0 &&
             (stages.Length == 0 || !allowLiteral && !stages.Any(command => ReadNoteArguments(command) is not null)))
@@ -67,7 +67,7 @@ internal static partial class SourceOutputCompletion
             !scope.Block.Statements.Take(scope.Index).All(statement => WorkspaceModuleExports.IsLiteralInitializer(statement) ||
                 statement is FunctionDefinitionAst { IsWorkflow: false }))
             return null;
-        if (assignment.Right is IfStatementAst or SwitchStatementAst)
+        if (assignment.Right is IfStatementAst or SwitchStatementAst or TryStatementAst)
             return SourceRecordOutput.ReadConditionalAssignment(assignment.Right, token);
         return SourceRecordOutput.UsesBuiltinRecordCasts(script) && LiteralInitializer(assignment) is { } literal
             ? SourceRecordOutput.ReadLiteralInput(literal, token, allowEmptyRecords: true) : null;

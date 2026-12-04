@@ -11,6 +11,9 @@ internal static partial class SourceRecordOutput
         ["PSBase", "PSAdapted", "PSExtended", "PSObject", "PSTypeNames", "PSTypeName"], Names);
     private static readonly HashSet<string> AdaptedRecordNames = typeof(PSCustomObject)
         .GetMembers(BindingFlags.Public | BindingFlags.Instance).Select(member => member.Name).ToHashSet(Names);
+    private static readonly HashSet<string> ScalarCasts = new(
+        ["int", "int32", "System.Int32", "long", "int64", "System.Int64", "double", "System.Double",
+            "decimal", "System.Decimal", "datetime", "System.DateTime", "guid", "System.Guid"], Names);
 
     internal abstract record Value;
     internal sealed record Fields(IReadOnlyDictionary<string, Value> Members, bool IsDictionary = false, bool CaseSensitive = false) : Value;
@@ -138,7 +141,7 @@ internal static partial class SourceRecordOutput
     }
 
     internal static Output? ReadConditionalAssignment(StatementAst conditional, CancellationToken token) =>
-        conditional is IfStatementAst or SwitchStatementAst && CanRead(conditional)
+        conditional is IfStatementAst or SwitchStatementAst or TryStatementAst && CanRead(conditional)
             ? ReadEmissions([[conditional]], allowReturn: false, token) : null;
 
     private static bool CanRead(Ast body)
@@ -158,7 +161,7 @@ internal static partial class SourceRecordOutput
         foreach (var statements in blocks)
         {
             if (ReadStatements(statements, 0) is not { } flow) return null;
-            maxRecords = Flow.Add(maxRecords, Math.Max(flow.Continuing, flow.Returned));
+            maxRecords = Flow.Add(maxRecords, flow.MaxEmitted);
         }
         return fields is null ? null : new Output(fields, maxRecords);
 
@@ -183,6 +186,12 @@ internal static partial class SourceRecordOutput
                     flow = flow.Then(branch);
                     continue;
                 }
+                if (statement is TryStatementAst attempt)
+                {
+                    if (ReadTry(attempt, depth + 1, inSwitch) is not { } branch) return null;
+                    flow = flow.Then(branch);
+                    continue;
+                }
                 if (inSwitch && statement is BreakStatementAst { Label: null } or ContinueStatementAst { Label: null })
                 {
                     flow = flow.Then(statement is BreakStatementAst ? new(-1, -1, Broken: 0) : new(-1, -1, NextItem: 0));
@@ -192,8 +201,21 @@ internal static partial class SourceRecordOutput
                     {
                         Left: VariableExpressionAst { VariablePath.IsUnqualified: true },
                         Operator: TokenKind.Equals
-                    } assignment && Expression(assignment.Right) is { } value && reader.ReadValue(value, 0) is not null)
+                    } assignment && Expression(assignment.Right) is { } value &&
+                    (reader.ReadValue(value, 0) is not null ||
+                     value is ConvertExpressionAst castValue && ScalarCasts.Contains(castValue.Type.TypeName.FullName) &&
+                     reader.ReadValue(castValue.Child, 0) is not null))
+                {
+                    flow = flow.Then(Flow.Empty.Or(Flow.Fault));
                     continue;
+                }
+                if (statement is ThrowStatementAst fault)
+                {
+                    if (fault.Pipeline is { } payload && (Expression(payload) is not { } reason || reader.ReadValue(reason, 0) is null))
+                        return null;
+                    flow = flow.Then(Flow.Fault);
+                    continue;
+                }
 
                 var isReturn = statement is ReturnStatementAst;
                 // A return in the right-hand side exits the containing scope, not the assignment.
@@ -209,7 +231,7 @@ internal static partial class SourceRecordOutput
                     return null;
                 fields = fields is null ? record : Common(fields, record) as Fields;
                 if (fields is not { Members.Count: > 0 }) return null;
-                flow = flow.Then(isReturn ? new(-1, 1) : new(1, -1));
+                flow = flow.Then((isReturn ? new Flow(-1, 1) : new Flow(1, -1)).Or(Flow.Fault));
             }
             return flow;
         }
@@ -226,7 +248,32 @@ internal static partial class SourceRecordOutput
                     return null;
                 result = result.Value.Or(branch);
             }
-            return result;
+            return result.Value.Or(Flow.Fault);
+        }
+
+        Flow? ReadTry(TryStatementAst attempt, int depth, bool inSwitch)
+        {
+            if (attempt.CatchClauses.Count > 32 || ReadBranch(attempt.Body, depth, inSwitch) is not { } body) return null;
+            var result = body with { Faulted = -1 };
+            var catchesAll = false;
+            foreach (var clause in attempt.CatchClauses)
+            {
+                if (--remaining < 0) return null;
+                token.ThrowIfCancellationRequested();
+                if (body.Faulted < 0) break;
+                if (ReadBranch(clause.Body, depth, inSwitch) is not { } handler) return null;
+                // A handler sees the original fault, not output or a rethrow from a sibling handler.
+                result = result.Or(new Flow(body.Faulted, -1).Then(handler));
+                if (clause.IsCatchAll)
+                {
+                    catchesAll = true;
+                    break;
+                }
+            }
+
+            if (!catchesAll) result = result.Or(new(-1, -1, Faulted: body.Faulted));
+            if (attempt.Finally is not { } cleanup) return result;
+            return ReadBranch(cleanup, depth, inSwitch: false) is { } final ? result.WithFinally(final) : null;
         }
 
         Flow? ReadSwitch(SwitchStatementAst selection, int depth)
@@ -245,9 +292,10 @@ internal static partial class SourceRecordOutput
                 if (!IsSwitchClause(key) || ReadBranch(block, depth, inSwitch: true) is not { } branch)
                     return null;
                 // More than one clause can match. Default runs only if none have matched.
-                matched = matched.Or(matched.Then(branch)).Or(branch);
+                matched = matched.Or(matched.Then(branch.Or(Flow.Fault))).Or(branch);
             }
-            return matched.Or(fallback.Value).CompleteSwitch(iterations);
+            var result = matched.Or(fallback.Value).Or(Flow.Fault).CompleteSwitch(iterations);
+            return iterations == int.MaxValue ? result.Or(new(-1, -1, Faulted: result.Continuing)) : result;
         }
 
         int? ReadSwitchInputCount(ExpressionAst input, int depth)
@@ -422,25 +470,35 @@ internal static partial class SourceRecordOutput
     };
 
     // Each number is an upper bound for that kind of exit; -1 means no such path.
-    private readonly record struct Flow(int Continuing, int Returned, int Broken = -1, int NextItem = -1)
+    private readonly record struct Flow(int Continuing, int Returned, int Broken = -1, int NextItem = -1, int Faulted = -1)
     {
         internal static Flow Empty => new(0, -1);
+        internal static Flow Fault => new(-1, -1, Faulted: 0);
+        internal int MaxEmitted => Math.Max(Math.Max(Continuing, Returned), Math.Max(Math.Max(Broken, NextItem), Faulted));
 
         internal Flow Then(Flow next) => new(
             Add(Continuing, next.Continuing),
             Math.Max(Returned, Add(Continuing, next.Returned)),
             Math.Max(Broken, Add(Continuing, next.Broken)),
-            Math.Max(NextItem, Add(Continuing, next.NextItem)));
+            Math.Max(NextItem, Add(Continuing, next.NextItem)),
+            Math.Max(Faulted, Add(Continuing, next.Faulted)));
 
         internal Flow Or(Flow other) => new(Math.Max(Continuing, other.Continuing), Math.Max(Returned, other.Returned),
-            Math.Max(Broken, other.Broken), Math.Max(NextItem, other.NextItem));
+            Math.Max(Broken, other.Broken), Math.Max(NextItem, other.NextItem), Math.Max(Faulted, other.Faulted));
+
+        internal Flow WithFinally(Flow cleanup) => new(Add(Continuing, cleanup.Continuing),
+            Math.Max(Add(Returned, cleanup.Continuing), Add(MaxEmitted, cleanup.Returned)),
+            Math.Max(Add(Broken, cleanup.Continuing), Add(MaxEmitted, cleanup.Broken)),
+            Math.Max(Add(NextItem, cleanup.Continuing), Add(MaxEmitted, cleanup.NextItem)),
+            Math.Max(Add(Faulted, cleanup.Continuing), Add(MaxEmitted, cleanup.Faulted)));
 
         internal Flow CompleteSwitch(int iterations)
         {
             var nextItem = Math.Max(Continuing, NextItem);
             // A break exits the switch; a return bypasses statements after it. Either can follow earlier items.
             var prefix = Multiply(Math.Max(nextItem, 0), iterations - 1);
-            var result = new Flow(Math.Max(Multiply(nextItem, iterations), Add(prefix, Broken)), Add(prefix, Returned));
+            var result = new Flow(Math.Max(Multiply(nextItem, iterations), Add(prefix, Broken)), Add(prefix, Returned),
+                Faulted: Add(prefix, Faulted));
             return iterations == int.MaxValue ? result.Or(Empty) : result;
         }
 

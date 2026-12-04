@@ -16,6 +16,7 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
     [InlineData("conditional")]
     [InlineData("foreach")]
     [InlineData("switch")]
+    [InlineData("try-catch")]
     public async Task NestedSourceFieldsCompleteByKeyboardAndRejectAChangedModuleBeforeInserting(string scenario)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -24,6 +25,7 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         {
             "conditional" => SourceRecordOutputCompletionTests.ConditionalProducer,
             "switch" => SourceRecordOutputCompletionTests.SwitchProducer,
+            "try-catch" => ExceptionRecordCompletionTests.WorkspaceProducer,
             _ => SourceRecordOutputCompletionTests.NestedProducer
         };
         await File.WriteAllTextAsync(files.ModulePath, producer, token);
@@ -53,6 +55,10 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
             Get-PsaSwitchReading -Band Ignore,Harbor,Ridge |
                 Where-Object { $_.Survey.Metrics[0].
             """,
+            "try-catch" => """
+            Import-Module -Name "$PSScriptRoot/Route.psm1"
+            $report = Get-PsaRecoveryReading -Sample offline
+            """ + "\n\n$report.Reading.",
             _ => """
             Import-Module -Name "$PSScriptRoot/Route.psm1"
             $report = Get-PsaRelaySurvey | Sort-Object -Property Zone
@@ -134,8 +140,10 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
     }
 
-    [AvaloniaFact]
-    public async Task EditorAndReplCompleteInlineAssignmentsByKeyboardWithoutExecutingEitherOne()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EditorAndReplCompleteInlineAssignmentsByKeyboardWithoutExecutingEitherOne(bool recovery)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
@@ -143,7 +151,9 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         window.Height = 850;
         var document = vm.SelectedDocument!;
         var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
-        var editorPrefix = ConditionalAssignmentCompletionTests.IfAssignment + "\n\n$report.Survey.";
+        var field = recovery ? "Reading" : "Survey";
+        var editorPrefix = (recovery ? ExceptionRecordCompletionTests.DraftAssignment :
+            ConditionalAssignmentCompletionTests.IfAssignment) + $"\n\n$report.{field}.";
         const string editorSuffix = " # shared by both branches";
         document.Text = editorPrefix + "SigTypo" + editorSuffix;
         document.CaretOffset = editorPrefix.Length + 3;
@@ -151,9 +161,10 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
         await UiTestHost.WaitForAsync(() => editor.VisibleCompletionItems.Contains("SignalDb") &&
             window.GetVisualDescendants().OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
-        Assert.Contains("draft conditional assignment",
+        Assert.Contains(recovery ? "draft try/catch assignment" : "draft conditional assignment",
             UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window).FindControl<TextBlock>("CandidateDetails")!.Text);
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "conditional-assignment-intellisense.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, recovery ? "try-catch-assignment-intellisense.png" :
+            "conditional-assignment-intellisense.png", shell.ContentRoot)));
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => document.Text == editorPrefix + "SignalDb" + editorSuffix);
 
@@ -161,8 +172,8 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
         var command = workspace.FindControl<TextBox>("CommandBox")!;
         var popup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
         var runspace = vm.SelectedRunspace!;
-        var replPrefix = ConditionalAssignmentCompletionTests.SwitchAssignment + "\n\n" +
-            "$report | Where-Object { $_.Survey.";
+        var replPrefix = (recovery ? ExceptionRecordCompletionTests.DraftAssignment :
+            ConditionalAssignmentCompletionTests.SwitchAssignment) + $"\n\n$report | Where-Object {{ $_.{field}.";
         const string replSuffix = " -ge 30 } # keep the filter";
         command.Text = replPrefix + replSuffix;
         command.CaretIndex = replPrefix.Length;
