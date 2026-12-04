@@ -1,0 +1,124 @@
+name: Linux release check
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-release-check.yml'
+      - 'eng/linux/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'vendor/**'
+      - 'Directory.Build.props'
+      - 'global.json'
+  push:
+    branches: [main, 'codex/v*']
+    paths:
+      - '.github/workflows/linux-release-check.yml'
+      - 'eng/linux/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'vendor/**'
+      - 'Directory.Build.props'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Install X11, GTK and WebKit prerequisites
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            xvfb openbox wmctrl xdotool xclip scrot x11-utils dbus-x11 \
+            libfontconfig1 fonts-dejavu-core libice6 libsm6 libgl1 libgtk-3-0t64 libwebkit2gtk-4.1-0
+
+      - name: Publish the app and verify its bundled runtime
+        id: app
+        run: |
+          app="$RUNNER_TEMP/psa-linux-x64"
+          dotnet publish src/PowerShellAnalyzer.App -c Release -r linux-x64 --self-contained true -o "$app"
+          install -m 755 eng/linux/launch-psa.sh "$app/launch-psa.sh"
+          mkdir -p TestResults/linux-release
+          env -i PATH=/usr/bin:/bin HOME="$HOME" "$app/launch-psa.sh" --check-runtime | tee TestResults/linux-release/runtime.log
+        shell: bash
+
+      - name: Stage the matching desktop test harness
+        id: desktop
+        run: |
+          app="$RUNNER_TEMP/psa-linux-x64"
+          smoke="$RUNNER_TEMP/psa-linux-smoke"
+          dotnet publish tests/PowerShellAnalyzer.DesktopSmoke -c Release -r linux-x64 --self-contained true -o "$smoke"
+          for name in PowerShellAnalyzer.{App,Application,Infrastructure,PowerShell} Avalonia.Controls.TreeDataGrid; do
+            cmp "$app/$name.dll" "$smoke/$name.dll"
+            sha256sum "$app/$name.dll"
+          done | tee TestResults/linux-release/assemblies.txt
+        shell: bash
+
+      - name: Replay X11 editor, REPL, and region shortcuts
+        if: always() && !cancelled() && steps.app.outcome == 'success'
+        timeout-minutes: 3
+        run: >-
+          bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-x64/launch-psa.sh"
+          TestResults/linux-release/workbench --workbench-only
+
+      - name: Drive GTK workspace pickers and reopen exact saved bytes
+        if: always() && !cancelled() && steps.app.outcome == 'success'
+        timeout-minutes: 3
+        run: >-
+          bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-x64/launch-psa.sh"
+          TestResults/linux-release/pickers --workspace-pickers-only
+
+      - name: Verify large Results and Provider trees with X11 keyboard input
+        if: always() && !cancelled() && steps.desktop.outcome == 'success'
+        timeout-minutes: 3
+        run: |
+          export PSModulePath="$RUNNER_TEMP/psa-linux-x64/Modules"
+          bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-smoke/PowerShellAnalyzer.DesktopSmoke" \
+            TestResults/linux-release/results --large-results-x11
+
+      - name: Verify native WebKit HTML in a private desktop session
+        if: always() && !cancelled() && steps.desktop.outcome == 'success'
+        timeout-minutes: 3
+        run: |
+          export PSModulePath="$RUNNER_TEMP/psa-linux-x64/Modules"
+          bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-smoke/PowerShellAnalyzer.DesktopSmoke" \
+            TestResults/linux-release/html --html-native
+
+      - name: Upload Linux reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: linux-release-evidence
+          if-no-files-found: warn
+          path: |
+            TestResults/linux-release/**/*.log
+            TestResults/linux-release/**/*.json
+            TestResults/linux-release/**/*.png
+            TestResults/linux-release/*.txt
+            !TestResults/linux-release/*/home/**
+            !TestResults/linux-release/*/config/**
+            !TestResults/linux-release/*/cache/**
+            !TestResults/linux-release/*/data/**
+            !TestResults/linux-release/*/runtime/**
+            !TestResults/linux-release/*/profile/**

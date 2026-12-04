@@ -14,6 +14,8 @@ The [Windows release check](../.github/workflows/windows-release-check.yml) exer
 
 The workflow runs on pull requests and pushes to `main` or a `codex/v*` release branch.
 
+The [Linux release check](../.github/workflows/linux-release-check.yml) separately targets Ubuntu 24.04 x64 on relevant changes or manual dispatch. It checks the bundled runtime without relying on an installed .NET or PowerShell, exercises the launcher with X11 keyboard input and GTK file pickers, and uses a byte-matched desktop harness for large Results and Provider grids and the WebKit HTML viewer. Download `linux-release-evidence` for the logs, assembly hashes, reports and screenshots. This gate does not exercise native Wayland, a desktop portal, or the debugger.
+
 Download the `windows-release-evidence` artifact for the TRX, `native/native-smoke.json`, `desktop/desktop-smoke.json`, `keyboard/native-keyboard.json`, and `workspace-pickers/native-workspace-pickers.json`, with package logs and available screenshots. The native input reports only pass if the Windows input events produced the expected results in the published executable. This is OS-level injected input, not a test of a physical keyboard. None of these checks verifies signing or an installer.
 
 ## Run On Windows
