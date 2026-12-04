@@ -16,6 +16,66 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class SplitEditorUiTests
 {
     [AvaloniaFact]
+    public async Task CompactSplitStatusKeepsBothCaretPositionsAndDiagnosticActionsVisible()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var document = Assert.Single(vm.Documents);
+        var area = window.FindControl<DocumentAreaView>("DocumentArea")!;
+        window.Width = 1320;
+        window.SetSidebarPaneWidth(180);
+        vm.AutoParse = false;
+        document.Text = string.Concat(Enumerable.Repeat("# Survey record\n", 44)) + "Write-Output @; Write-Output @";
+        Assert.True(area.SetEditorSplit(true));
+        await UiTestHost.WaitForAsync(() => Editors(window) is [var left, var right] && left.Text == document.Text && right.Text == document.Text);
+        var panes = Editors(window);
+        panes[0].CaretOffset = 0;
+        panes[1].CaretOffset = document.Text.Length;
+        var caretWidths = panes.Select(pane => Part<TextBlock>(pane, "EditorCaretStatus").Bounds.Width).ToArray();
+        Assert.All(caretWidths, width => Assert.True(width > 0));
+
+        window.Width = 940;
+        await UiTestHost.WaitForAsync(() => Math.Abs(window.Bounds.Width - 940) < 1 && panes.All(pane => pane.Bounds.Width < 280));
+        AssertStatusFits();
+
+        await vm.ParseDocumentCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => document.ParseIssues.Count == 2 && panes.All(pane => Part<Button>(pane, "NextParseIssueButton").IsEffectivelyVisible));
+        area.RestoreEditorLayout(true, 0.25);
+        await UiTestHost.WaitForAsync(() => panes[0].Bounds.Width < 190);
+        AssertStatusFits();
+        Assert.False(Part<TextBlock>(panes[0], "EditorFileEncoding").IsEffectivelyVisible);
+        Assert.True(Part<TextBlock>(panes[1], "EditorFileEncoding").IsEffectivelyVisible);
+        foreach (var pane in panes)
+        {
+            var status = Part<Grid>(pane, "EditorStatusBar");
+            var previous = Part<Button>(pane, "PreviousParseIssueButton");
+            var next = Part<Button>(pane, "NextParseIssueButton");
+            var toggle = Part<ToggleButton>(pane, "EditorProblemsToggle");
+            Assert.True(toggle.Bounds.Width >= 18);
+            Assert.InRange(RelativeTo(previous, status).Right, 1, RelativeTo(next, status).Left);
+            Assert.InRange(RelativeTo(next, status).Right, 1, RelativeTo(Part<TextBlock>(pane, "EditorCaretStatus"), status).Left);
+        }
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "split-editor-compact-status.png", shell.ContentRoot)));
+
+        void AssertStatusFits()
+        {
+            for (var index = 0; index < panes.Length; index++)
+            {
+                var status = Part<Grid>(panes[index], "EditorStatusBar");
+                var label = Part<TextBlock>(panes[index], "EditorCaretStatus");
+                var caret = RelativeTo(label, status);
+                Assert.True(caret.Width + 1 >= caretWidths[index]);
+                Assert.InRange(caret.Right, 1, status.Bounds.Width + 0.5);
+            }
+        }
+
+        static T Part<T>(TextEditor editor, string name) where T : Control =>
+            editor.FindAncestorOfType<DocumentEditorView>()!.FindControl<T>(name)!;
+        static Rect RelativeTo(Control control, Visual root) => new(control.TranslatePoint(default, root)!.Value, control.Bounds.Size);
+    }
+
+    [AvaloniaFact]
     public async Task SwitchingTabsRestoresBothViewsWithoutReplacingTheOtherTabsPosition()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

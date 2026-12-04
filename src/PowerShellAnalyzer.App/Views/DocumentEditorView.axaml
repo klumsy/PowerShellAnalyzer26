@@ -143,44 +143,37 @@
         </Grid>
       </Border>
       <Grid x:Name="EditorStatusBar" Grid.Row="4" Margin="4,1" Height="20"
-            ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
-        <TextBlock x:Name="ParseStatusText"
-                   Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
-                   IsVisible="{Binding !HasParseIssues}"
-                   TextTrimming="CharacterEllipsis"
-                   VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
-        <ToggleButton x:Name="EditorProblemsToggle" Classes="workbench toolbar"
-                      IsVisible="{Binding HasParseIssues}" IsChecked="{Binding IsParseIssueListOpen, Mode=TwoWay}"
-                      Height="18" MinHeight="18" Padding="4,0" VerticalAlignment="Center"
-                      ToolTip.Tip="Show or hide parse issues" AutomationProperties.Name="Show or hide parse issues">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <PathIcon Width="10" Height="10" Foreground="#F5AD82"
-                      Data="M5,0 L10,10 H0 Z M4.4,3 V6.5 H5.6 V3 Z M4.4,7.5 V8.7 H5.6 V7.5 Z"/>
-            <TextBlock Text="{Binding ParseSummary}" FontSize="11" VerticalAlignment="Center"/>
-          </StackPanel>
-        </ToggleButton>
-        <TextBlock Grid.Column="1" x:Name="SnippetModeStatus" IsVisible="False"
-                   Text="Snippet: Tab fields" Foreground="#65C9C5" FontSize="10.5"
-                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                   ToolTip.Tip="Tab or Shift+Tab to move between fields. Alt+Down reopens choices. Enter finishes. Esc leaves the snippet as it is."/>
-        <Border Grid.Column="2"
-                Background="#3B1F1F"
-                BorderBrush="#7F1D1D"
-                BorderThickness="1"
-                CornerRadius="999"
-                Padding="5,1"
-                MaxWidth="420"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Center"
-                IsVisible="{Binding HasActiveParseIssue}"
-                ToolTip.Tip="{Binding ActiveParseIssueSummary}">
-          <TextBlock x:Name="ActiveParseIssueText"
-                     Text="{Binding ActiveParseIssueSummary}"
-                     FontSize="10.5"
-                     TextTrimming="CharacterEllipsis"
-                     Foreground="#FDE68A"/>
-        </Border>
-        <Button Grid.Column="3"
+            ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4" SizeChanged="OnEditorStatusSizeChanged">
+        <DockPanel ClipToBounds="True">
+          <ToggleButton DockPanel.Dock="Left" x:Name="EditorProblemsToggle" Classes="workbench toolbar"
+                        IsVisible="{Binding HasParseIssues}" IsChecked="{Binding IsParseIssueListOpen, Mode=TwoWay}"
+                        Height="18" MinHeight="18" Padding="3,0" Margin="0,0,4,0" VerticalAlignment="Center"
+                        ToolTip.Tip="{Binding ParseSummary}" AutomationProperties.Name="Show or hide parse issues"
+                        AutomationProperties.HelpText="{Binding ParseSummary}">
+            <StackPanel Orientation="Horizontal" Spacing="3">
+              <PathIcon Width="10" Height="10" Foreground="#F5AD82"
+                        Data="M5,0 L10,10 H0 Z M4.4,3 V6.5 H5.6 V3 Z M4.4,7.5 V8.7 H5.6 V7.5 Z"/>
+              <TextBlock Text="{Binding ParseIssues.Count}" FontSize="11" VerticalAlignment="Center"/>
+            </StackPanel>
+          </ToggleButton>
+          <TextBlock DockPanel.Dock="Right" x:Name="SnippetModeStatus" IsVisible="False"
+                     Text="Snippet: Tab fields" Foreground="#65C9C5" FontSize="10.5"
+                     Margin="4,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="Tab or Shift+Tab to move between fields. Alt+Down reopens choices. Enter finishes. Esc leaves the snippet as it is."/>
+          <Grid>
+            <TextBlock x:Name="ParseStatusText"
+                       Text="{Binding ParseSummary}" ToolTip.Tip="{Binding ParseSummary}"
+                       IsVisible="{Binding !HasParseIssues}" TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" Foreground="#D5DCE6" FontSize="11"/>
+            <Border Background="#3B1F1F" BorderBrush="#7F1D1D" BorderThickness="1" CornerRadius="999"
+                    Padding="5,1" MaxWidth="420" HorizontalAlignment="Left" VerticalAlignment="Center"
+                    IsVisible="{Binding HasActiveParseIssue}" ToolTip.Tip="{Binding ActiveParseIssueSummary}">
+              <TextBlock x:Name="ActiveParseIssueText" Text="{Binding ActiveParseIssueSummary}"
+                         FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="#FDE68A"/>
+            </Border>
+          </Grid>
+        </DockPanel>
+        <Button Grid.Column="1"
                 x:Name="PreviousParseIssueButton"
                 Classes="workbench icon" Width="24" Height="18" MinHeight="18" Padding="0"
                 AutomationProperties.Name="Previous parse issue"
@@ -189,7 +182,7 @@
                 Click="OnPreviousParseIssueClicked">
           <PathIcon Width="11" Height="10" Data="M1,7 L5.5,2 10,7 8.7,8.2 5.5,4.7 2.3,8.2 Z"/>
         </Button>
-        <Button Grid.Column="4"
+        <Button Grid.Column="2"
                 x:Name="NextParseIssueButton"
                 Classes="workbench icon" Width="24" Height="18" MinHeight="18" Padding="0"
                 AutomationProperties.Name="Next parse issue"
@@ -198,10 +191,10 @@
                 Click="OnNextParseIssueClicked">
           <PathIcon Width="11" Height="10" Data="M1,3 L5.5,8 10,3 8.7,1.8 5.5,5.3 2.3,1.8 Z"/>
         </Button>
-        <TextBlock Grid.Column="5" x:Name="EditorFileEncoding"
+        <TextBlock Grid.Column="3" x:Name="EditorFileEncoding"
                    Text="{Binding FileEncodingLabel}" ToolTip.Tip="Encoding preserved when saving this document"
                    Margin="2,0,5,0" VerticalAlignment="Center" FontSize="10.5" Foreground="#94A3B8"/>
-        <TextBlock Grid.Column="6" x:Name="EditorCaretStatus"
+        <TextBlock Grid.Column="4" x:Name="EditorCaretStatus" ToolTip.Tip="{Binding FileEncodingLabel}"
                    Text="Ln 1, Col 1"
                    VerticalAlignment="Center"
                    FontSize="10.5"

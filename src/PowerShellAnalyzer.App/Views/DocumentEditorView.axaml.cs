@@ -322,6 +322,9 @@ public partial class DocumentEditorView : UserControl
         UpdateCaretMarkerDescription();
     }
 
+    private void OnEditorStatusSizeChanged(object? sender, SizeChangedEventArgs e) =>
+        EditorFileEncoding.IsVisible = e.NewSize.Width >= 206;
+
     private void UpdateCaretMarkerDescription()
     {
         var caret = Editor.TextArea.Caret;
