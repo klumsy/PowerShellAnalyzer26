@@ -227,6 +227,7 @@ public sealed partial class PowerShellSession
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return false;
         if (bindings.NamedModulePath is { } path && WorkspaceNamedModuleLookup.ReadModulePath() != path) return false;
         if (bindings.PendingCommand is { } pending && HasEditorCompletionCommand(commands, pending)) return false;
+        if (bindings.PathVariables?.Any(HasLiveDraftVariable) == true) return false;
         if (bindings.DirectCallers?.Any(name => commands.GetCommands(name, CommandTypes.Alias, nameIsPattern: false)
             .Any(alias => alias.Visibility == SessionStateEntryVisibility.Public)) == true) return false;
         if ((bindings.HasRelativeImport || bindings.DependencyGraph.Count > 0) && !HasNoModuleInvocationDefaults() ||

@@ -9,6 +9,8 @@ public sealed class WorkspaceModuleJoinedImportsTests
     internal const string JoinedImport = "Import-Module (Join-Path $PSScriptRoot 'Network.psd1')\n";
     internal const string QualifiedImport = "Microsoft.PowerShell.Core\\Import-Module -Name " +
         "(Microsoft.PowerShell.Management\\Join-Path -ChildPath 'Network.psd1' -Path ${PSScriptRoot}) -Force\n";
+    internal const string AssignedJoin = "$modulePath = Join-Path $PSScriptRoot 'Network.psd1'\nImport-Module -Name $modulePath\n";
+    private const string AssignedRootPath = "$modulePath = \"${PSScriptRoot}/Network.psd1\"\nImport-Module $modulePath\n";
     private const string Command = WorkspaceModuleHelpersTests.Command;
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -20,6 +22,12 @@ public sealed class WorkspaceModuleJoinedImportsTests
     [InlineData("Import-Module \"$PSScriptRoot/Network.psd1\"\n", "Network", "nested wrapper")]
     [InlineData(JoinedImport, "Network", "import in wrapper")]
     [InlineData("Import-Module './Network.psd1'\n", "Network", "literal arguments")]
+    [InlineData(AssignedJoin, "Network")]
+    [InlineData(AssignedJoin, "Network", "wrapper")]
+    [InlineData(AssignedJoin, "Network", "import in wrapper")]
+    [InlineData(AssignedRootPath, "Network", "nested wrapper")]
+    [InlineData("$modulePath = (Microsoft.PowerShell.Management\\Join-Path -Path ${PSScriptRoot} -ChildPath 'Route.psm1')\nImport-Module $modulePath\n", "Route")]
+    [InlineData("$modulePath = './Network.psd1'\nImport-Module $modulePath\n", "Network", "literal arguments")]
     public async Task EditorProvesTheExactModuleSourceAndPowerShellAgreesOnExecution(string import, string module, string? layout = null)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -154,6 +162,47 @@ public sealed class WorkspaceModuleJoinedImportsTests
         await ExecuteAsync(session, mutation);
         foreach (var witness in witnesses) Assert.False(await witness.IsCurrentAsync(Token));
         await AssertNoStaticSourceAsync(session, files, JoinedImport);
+    }
+
+    [Theory]
+    [InlineData("$modulePath = './Route.psm1'\n" + AssignedJoin)]
+    [InlineData("$modulePath = Join-Path $PSScriptRoot 'Network.psd1' -Resolve\nImport-Module $modulePath\n")]
+    [InlineData("$modulePath = Join-Path $PSScriptRoot $name\nImport-Module $modulePath\n")]
+    [InlineData("$modulePath = \"$PSScriptRoot/$name.psd1\"\nImport-Module $modulePath\n")]
+    [InlineData("$script:modulePath = \"$PSScriptRoot/Network.psd1\"\nImport-Module $script:modulePath\n")]
+    [InlineData("$modulePath = \"$PSScriptRoot/Network.psd1\"\n$modulePath += 'x'\nImport-Module $modulePath\n")]
+    [InlineData("if ($true) { $modulePath = \"$PSScriptRoot/Network.psd1\" }; Import-Module $modulePath\n")]
+    [InlineData("Import-Module $modulePath\n$modulePath = \"$PSScriptRoot/Network.psd1\"\n")]
+    [InlineData("function Join-Path { throw 'not stock' }\n" + AssignedJoin)]
+    public async Task RejectsAnUnprovenAssignedModulePath(string import)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, Token);
+        await using var session = WorkspaceSession("unproven-assigned-module-path");
+        await AssertNoStaticSourceAsync(session, files, import);
+    }
+
+    [Theory]
+    [InlineData("$modulePath = 'another.psm1'")]
+    [InlineData("Set-Alias Join-Path Write-Output")]
+    [InlineData("$PSDefaultParameterValues['Join-Path:Resolve'] = $true")]
+    [InlineData("Set-Location Env:")]
+    public async Task AChangedLiveAssignedPathBindingRetiresAllOfferedMetadata(string mutation)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, Token);
+        await using var session = WorkspaceSession("assigned-path-witnesses");
+        var call = AssignedJoin + $"Network\\{Command}";
+        var item = Assert.Single(await session.CompleteEditorAsync(files.Request(call + " -Station 'North^'"), Token),
+            row => row.CompletionText == "'North Lab'");
+        var signature = Assert.IsType<CommandSignatureHelp>(await GetSignatureAsync(session, files.Request(call + " -Station 'North ^Lab'")));
+        var definition = Assert.IsType<WorkspaceModuleDefinitionLocation>(await session.GetWorkspaceModuleDefinitionAsync(
+            files.Request(AssignedJoin + "Network\\Get-PsaObservatory^Reading"), Token));
+        var witnesses = new[] { item.SourceDiskWitness!, signature.SourceDiskWitness!, definition.DiskWitness };
+        foreach (var witness in witnesses) Assert.True(await witness.IsCurrentAsync(Token));
+        await ExecuteAsync(session, mutation);
+        foreach (var witness in witnesses) Assert.False(await witness.IsCurrentAsync(Token));
+        await AssertNoStaticSourceAsync(session, files, AssignedJoin);
     }
 
     private static async Task AssertNoStaticSourceAsync(PowerShellSession session, WorkspaceModuleCompletionTests.Files files, string import)

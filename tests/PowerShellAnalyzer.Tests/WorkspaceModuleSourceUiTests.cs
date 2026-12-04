@@ -226,8 +226,10 @@ public sealed class WorkspaceModuleSourceUiTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task ShippedRouteSurveyCompletesThroughAJoinedImportAndOpensItsDependency()
+    [AvaloniaTheory]
+    [InlineData("66d-Required-Module-IntelliSense-Demo.ps1", "intellisense-join-caller-import.png")]
+    [InlineData("66zv-Assigned-Module-Path-IntelliSense-Demo.ps1", "intellisense-assigned-module-path.png")]
+    public async Task ShippedRouteSurveyCompletesThroughAJoinedImportAndOpensItsDependency(string demo, string screenshot)
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var vm = shell.ViewModel;
@@ -235,7 +237,7 @@ public sealed class WorkspaceModuleSourceUiTests
         var token = TestContext.Current.CancellationToken;
         var scripts = Path.Combine(shell.ContentRoot, "scripts");
         await vm.OpenFolderAsync(scripts, token);
-        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, "66d-Required-Module-IntelliSense-Demo.ps1"), token);
+        await vm.OpenDocumentFromPathAsync(Path.Combine(scripts, demo), token);
         var caller = vm.SelectedDocument!;
         var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
         var editor = UiTestHost.FindRequiredDescendant<TextEditor>(view);
@@ -252,7 +254,7 @@ public sealed class WorkspaceModuleSourceUiTests
         await UiTestHost.WaitForAsync(() => window.GetVisualDescendants().OfType<CommandSignatureCard>().Any(card =>
             card.FindControl<TextBlock>("SignatureOrigin")?.Text == "Module file | RouteSurveyCore | RouteSurvey/Core/RouteSurveyCore.psm1" &&
             card.FindControl<TextBlock>("SignatureActiveParameter")?.Text == "-Station"));
-        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "intellisense-join-caller-import.png", shell.ContentRoot)));
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, screenshot, shell.ContentRoot)));
 
         editor.CaretOffset = caller.Text.IndexOf("Get-PSASurveyCheckpoint", StringComparison.Ordinal) + 4;
         Press(Key.F12, PhysicalKey.F12, RawInputModifiers.Alt);

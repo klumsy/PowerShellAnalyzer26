@@ -48,7 +48,7 @@ internal static class WorkspaceModuleFolderLoad
     {
         if (statement is not AssignmentStatementAst
             { Operator: TokenKind.Equals, Left: VariableExpressionAst { VariablePath.IsUnqualified: true } target } assignment ||
-            !IsOrdinaryLoopVariable(target.VariablePath.UserPath)) return null;
+            !IsOrdinaryLoaderVariable(target.VariablePath.UserPath)) return null;
 
         var command = assignment.Right switch
         {
@@ -135,7 +135,7 @@ internal static class WorkspaceModuleFolderLoad
 
     private static string? ReadListName(ExpressionAst expression) =>
         expression is VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } variable &&
-        IsOrdinaryLoopVariable(variable.VariablePath.UserPath) ? variable.VariablePath.UserPath : null;
+        IsOrdinaryLoaderVariable(variable.VariablePath.UserPath) ? variable.VariablePath.UserPath : null;
 
     private static (string Variable, PipelineAst Condition)? ReadForEach(StatementAst statement) =>
         statement is ForEachStatementAst
@@ -144,7 +144,7 @@ internal static class WorkspaceModuleFolderLoad
             Variable: { VariablePath.IsUnqualified: true } variable,
             Condition: PipelineAst pipeline,
             Body: { Traps: null or { Count: 0 }, Statements: [var body] }
-        } && IsOrdinaryLoopVariable(variable.VariablePath.UserPath) &&
+        } && IsOrdinaryLoaderVariable(variable.VariablePath.UserPath) &&
         DotsFullName(body, name => Names.Equals(name, variable.VariablePath.UserPath))
             ? (variable.VariablePath.UserPath, pipeline) : null;
 
@@ -275,9 +275,13 @@ internal static class WorkspaceModuleFolderLoad
         return raw[(quote + root.Extent.Text.Length)..(raw.Length - quote)].Replace('\\', '/');
     }
 
-    internal static JoinedPath? ReadJoinedPath(ExpressionAst? expression)
+    internal static JoinedPath? ReadJoinedPath(ExpressionAst? expression) => NormalizeJoin(ReadLiteralScriptRootJoin(expression));
+
+    internal static JoinedPath? ReadJoinedPath(CommandAst command) => NormalizeJoin(ReadLiteralScriptRootJoinCommand(command));
+
+    private static JoinedPath? NormalizeJoin(JoinedPath? literal)
     {
-        if (ReadLiteralScriptRootJoin(expression) is not { } literal) return null;
+        if (literal is null) return null;
         var relative = literal.Relative.Replace('\\', '/');
         var suffix = relative == "*.ps1" ? string.Empty : relative.EndsWith("/*.ps1", StringComparison.Ordinal) ? relative[..^6] : relative;
         return Folder.IsMatch(suffix.Length == 0 ? string.Empty : "/" + suffix) && !relative.StartsWith('/')
@@ -366,7 +370,7 @@ internal static class WorkspaceModuleFolderLoad
         word.Value == word.Extent.Text && (Names.Equals(word.Value, name) || Names.Equals(word.Value, $"{module}\\{name}") ||
             Names.Equals(AliasTarget(word.Value), name));
 
-    private static bool IsOrdinaryLoopVariable(string name) => CommandSignatureContext.IsBareName(name) &&
+    internal static bool IsOrdinaryLoaderVariable(string name) => CommandSignatureContext.IsBareName(name) &&
         !name.StartsWith("PS", StringComparison.OrdinalIgnoreCase) && !name.EndsWith("Preference", StringComparison.OrdinalIgnoreCase) &&
         !new[] { "_", "true", "false", "null", "foreach", "switch", "input", "ExecutionContext", "env", "Host", "HOME", "PID", "Error",
             "Args", "Matches", "MyInvocation", "PWD", "PROFILE", "ShellId", "StackTrace", "IsLinux", "IsMacOS", "IsWindows", "IsCoreCLR" }

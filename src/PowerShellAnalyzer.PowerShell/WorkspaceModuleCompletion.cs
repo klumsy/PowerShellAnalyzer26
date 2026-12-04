@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using System.Management.Automation.Language;
 using PowerShellAnalyzer.Application.Models;
 
@@ -211,7 +212,7 @@ internal static class WorkspaceModuleCompletion
     internal sealed record ModuleBindings(IReadOnlyList<string> Commands, bool UsesFileBaseNames,
         IReadOnlyList<WorkspaceModuleExports.ModuleIdentity> DependencyGraph, string? RequiredDirectory, string? NamedModulePath,
         IReadOnlyList<ModuleTypeBinding>? TypeBindings = null, bool HasRelativeImport = false, string? PendingCommand = null,
-        IReadOnlyList<string>? DirectCallers = null);
+        IReadOnlyList<string>? DirectCallers = null, IReadOnlyList<VariablePath>? PathVariables = null);
 
     internal sealed record ModuleTypeBinding(string ModulePath, IReadOnlyDictionary<string, string> Declarations);
 
@@ -295,6 +296,7 @@ internal static class WorkspaceModuleCompletion
         var importers = new HashSet<string>(Names);
         var localNames = new HashSet<string>(Names);
         var directCallers = new HashSet<string>(Names);
+        var pathVariables = new Dictionary<string, VariablePath>(Names);
         var required = preamble?.Requirements?.Modules ?? [];
         var hasRequirements = required.Length > 0;
         var needsDirectory = required.Any(module => module.UsesCurrentDirectory) || usingImports.Any(module => module.UsingUsesCurrentDirectory);
@@ -315,6 +317,7 @@ internal static class WorkspaceModuleCompletion
                 importers.Clear();
                 directCallers.Clear();
                 localNames.Clear();
+                pathVariables.Clear();
                 hasRelativeImport = hasJoinedImport = false;
             }
         }
@@ -359,19 +362,21 @@ internal static class WorkspaceModuleCompletion
         }
         if (reader.LoaderCommands.Any(name => localNames.Contains(name) ||
                 WorkspaceModuleFolderLoad.AliasTarget(name) is { } target && localNames.Contains(target))) return null;
-        var graph = reader.GetDependencyGraph(hasRequirements || inheritsUsing || inheritsImport || hasRelativeImport || hasJoinedImport ||
+        var hasPathAssignment = pathVariables.Count > 0;
+        var graph = reader.GetDependencyGraph(hasRequirements || inheritsUsing || inheritsImport || hasRelativeImport || hasJoinedImport || hasPathAssignment ||
             hasVersionedUsing || reader.UsesCommandPrefixes);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(export => WorkspaceModuleExports.ShadowsLoader(export) || directCallers.Contains(export.Name)))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        var useVerifiedCompletion = inheritsUsing || inheritsImport || hasRelativeImport || hasJoinedImport || hasVersionedUsing ||
+        var useVerifiedCompletion = inheritsUsing || inheritsImport || hasRelativeImport || hasJoinedImport || hasPathAssignment || hasVersionedUsing ||
             reader.UsedNamedLookup || reader.UsesNestedManifests || reader.UsesCommandPrefixes;
         var usesFolderBindings = importers.Select(WorkspaceModuleFolderLoad.NativeName).Any(native =>
             (Names.Equals(native, WorkspaceModuleFolderLoad.JoinPath) || Names.Equals(native, WorkspaceModuleFolderLoad.Enumerate)));
         return new(reader, exports.Distinct().ToArray(), localNames,
             new(importers.ToArray(), reader.UsesFileBaseNames, graph, hasRelativeImport ? context?.Directory : requiredDirectory,
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport,
-                DirectCallers: inheritsImport ? directCallers.ToArray() : null),
+                DirectCallers: inheritsImport ? directCallers.ToArray() : null,
+                PathVariables: hasPathAssignment ? pathVariables.Values.ToArray() : null),
             hasRequirements || useVerifiedCompletion || usesFolderBindings, useVerifiedCompletion);
 
         bool VerifyEnclosingScope(ScriptBlockAst scope, bool allowImports)
@@ -396,7 +401,8 @@ internal static class WorkspaceModuleCompletion
                 {
                     token.ThrowIfCancellationRequested();
                     if (ReferenceEquals(statement, function)) reached = true;
-                    if (WorkspaceModuleExports.IsLiteralInitializer(statement)) continue;
+                    if (WorkspaceModuleExports.IsLiteralInitializer(statement) ||
+                        allowImports && !invoked && TryScanPathInitializer(statement)) continue;
                     if (statement is FunctionDefinitionAst declaration && CommandSignatureContext.IsDeclarationIn(block, declaration,
                             CommandSignatureContext.GetFunctionNameToken(declaration, tokens), tokens, errors, block.Extent.EndOffset, allowFilter: true))
                     {
@@ -436,6 +442,7 @@ internal static class WorkspaceModuleCompletion
                     continue;
                 }
                 if (WorkspaceModuleExports.IsLiteralInitializer(statement) ||
+                    allowImport && !repeat && TryScanPathInitializer(statement) ||
                     call is not null && SplatKeyCompletion.IsVerifiedSourceInitializer(statement, invocation) ||
                     !block.Unnamed && statement is PipelineAst { PipelineElements: [
                         CommandExpressionAst { Redirections.Count: 0,
@@ -460,16 +467,36 @@ internal static class WorkspaceModuleCompletion
                 Names.Equals(importer.Value, ImportCommand) && (localNames.Contains(ImportCommand) ||
                     !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst fn &&
                         Names.Equals(CommandSignatureContext.UnqualifiedName(fn), ImportCommand), true) is not null) ||
-                !TryAddImportStatement(import, ReferenceEquals(block.Parent, script))) return false;
+                !TryAddImportStatement(import, block)) return false;
             importers.Add(importer.Value);
             return true;
         }
 
-        bool TryAddImportStatement(CommandAst import, bool atScriptScope)
+        bool TryScanPathInitializer(StatementAst statement)
+        {
+            if (context is null || ReadModulePathInitializer(statement) is not { } initializer ||
+                initializer.CurrentDirectoryRelative ||
+                initializer.Join is { } joined && !VerifyJoin(joined)) return false;
+
+            pathVariables.TryAdd(initializer.Variable.UserPath, initializer.Variable);
+            return true;
+        }
+
+        bool TryAddImportStatement(CommandAst import, NamedBlockAst block)
         {
             if (ReadImportArguments(import) is not { } arguments) return false;
+            var atScriptScope = ReferenceEquals(block.Parent, script);
             if (!arguments.FullyQualified)
             {
+                if (arguments.Name is VariableExpressionAst variable && context is not null &&
+                    FindModulePathInitializer(import, block, variable) is { } initializer)
+                {
+                    var added = initializer.Join is { } join ? TryAddJoinedImport(join, arguments.Prefix) :
+                        initializer.CurrentDirectoryRelative ? atScriptScope && TryAddCurrentDirectoryImport(initializer.Relative, arguments.Prefix) :
+                        TryAddImport(initializer.Relative, arguments.Prefix);
+                    if (added) pathVariables.TryAdd(initializer.Variable.UserPath, initializer.Variable);
+                    return added;
+                }
                 if (WorkspaceModuleFolderLoad.ReadJoinedPath(arguments.Name) is { } joined && IsModulePath(joined.Relative))
                     return TryAddJoinedImport(joined, arguments.Prefix);
                 if (GetRelativeImport(arguments.Name) is { } path) return TryAddImport(path, arguments.Prefix);
@@ -480,13 +507,16 @@ internal static class WorkspaceModuleCompletion
             return GetNamedImport(arguments) is { } named && TryAddNamed(named, arguments.Prefix);
         }
 
-        bool TryAddJoinedImport(WorkspaceModuleFolderLoad.JoinedPath joined, string? prefix)
+        bool TryAddJoinedImport(WorkspaceModuleFolderLoad.JoinedPath joined, string? prefix) =>
+            VerifyJoin(joined) && TryAddImport(joined.Relative, prefix, joined: true);
+
+        bool VerifyJoin(WorkspaceModuleFolderLoad.JoinedPath joined)
         {
             // In a nested caller the enclosing script can introduce a shadow before entry.
             if (localNames.Contains(joined.Command) || Names.Equals(joined.Command, WorkspaceModuleFolderLoad.JoinPath) &&
                 !ReferenceEquals(body.Scope, script) && script.Find(node => node is FunctionDefinitionAst function &&
-                    Names.Equals(CommandSignatureContext.UnqualifiedName(function), WorkspaceModuleFolderLoad.JoinPath), true) is not null ||
-                !TryAddImport(joined.Relative, prefix, joined: true)) return false;
+                    Names.Equals(CommandSignatureContext.UnqualifiedName(function), WorkspaceModuleFolderLoad.JoinPath), true) is not null)
+                return false;
             importers.Add(joined.Command);
             hasJoinedImport = true;
             return true;
@@ -532,6 +562,43 @@ internal static class WorkspaceModuleCompletion
 
     private static bool IsModulePath(string path) => path.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase);
+
+    private sealed record ModulePathInitializer(VariablePath Variable, string Relative, bool CurrentDirectoryRelative = false,
+        WorkspaceModuleFolderLoad.JoinedPath? Join = null);
+
+    private static ModulePathInitializer? FindModulePathInitializer(CommandAst import, NamedBlockAst block, VariableExpressionAst variable)
+    {
+        var name = variable.VariablePath.UserPath;
+        if (variable.Splatted || !variable.VariablePath.IsUnqualified ||
+            !WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(name) || block.Parent is not ScriptBlockAst scope ||
+            (scope.ParamBlock?.Parameters ?? (scope.Parent as FunctionDefinitionAst)?.Parameters)?.Any(
+                parameter => CalculatedPipelineCompletion.SameVariableName(parameter.Name, name)) == true)
+            return null;
+
+        // The enclosing scan already rejects unproven calls, branches and member writes.
+        // Bind only a single leading assignment in this block, never a value from another scope.
+        var assignments = block.Statements.TakeWhile(statement => !ReferenceEquals(statement, import.Parent))
+            .OfType<AssignmentStatementAst>().Where(assignment => assignment.Left is VariableExpressionAst target &&
+                CalculatedPipelineCompletion.SameVariableName(target, name)).Take(2).ToArray();
+        return assignments is [var assignment] ? ReadModulePathInitializer(assignment) : null;
+    }
+
+    private static ModulePathInitializer? ReadModulePathInitializer(StatementAst statement)
+    {
+        if (statement is not AssignmentStatementAst { Operator: TokenKind.Equals,
+            Left: VariableExpressionAst { Splatted: false, VariablePath.IsUnqualified: true } target } assignment ||
+            !WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(target.VariablePath.UserPath)) return null;
+
+        var expression = (assignment.Right as CommandExpressionAst) is { Redirections.Count: 0 } value ? value.Expression : null;
+        var join = assignment.Right is PipelineAst { Background: false, PipelineElements: [CommandAst { Redirections.Count: 0 } command] }
+            ? WorkspaceModuleFolderLoad.ReadJoinedPath(command) : WorkspaceModuleFolderLoad.ReadJoinedPath(expression);
+        if (join is not null && IsModulePath(join.Relative)) return new(target.VariablePath, join.Relative, Join: join);
+        if (expression is not null && GetRelativeImport(expression) is { } relative && IsModulePath(relative))
+            return new(target.VariablePath, relative);
+        return expression is StringConstantExpressionAst literal && WorkspaceScriptInvocation.IsOrdinaryPathLiteral(literal) &&
+            WorkspaceRelativePath.IsExplicit(literal.Value) && IsModulePath(literal.Value)
+            ? new(target.VariablePath, literal.Value, CurrentDirectoryRelative: true) : null;
+    }
 
     private sealed record ImportArguments(ExpressionAst Name, bool FullyQualified, string? Prefix);
 

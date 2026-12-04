@@ -16,6 +16,7 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
     [InlineData("import")]
     [InlineData("nested-using")]
     [InlineData("nested-import")]
+    [InlineData("nested-assigned-import")]
     public async Task RelativeModuleBindingRetiresTheOpenCandidateOnLocationChangeAndNavigatesAfterRestore(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -40,6 +41,8 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
                 "function Invoke-Survey {\r\n    ", "\r\n}\r\nInvoke-Survey", "workspace-nested-using"),
             "nested-import" => ("Import-Module './Core/SurveyTelemetry.psd1'\r\n\r\nfunction Invoke-Survey {\r\n    ",
                 "\r\n}\r\nInvoke-Survey", "workspace-inherited-import"),
+            "nested-assigned-import" => ("$modulePath = './Core/SurveyTelemetry.psd1'\r\nImport-Module -Name $modulePath\r\n\r\n" +
+                "function Invoke-Survey {\r\n    ", "\r\n}\r\nInvoke-Survey", "workspace-assigned-relative-import"),
             "import" => ("Import-Module './Core/SurveyTelemetry.psd1'\r\n\r\n", "", "workspace-relative-import"),
             _ => (WorkspaceScriptModuleRequirementsTests.Relative + "\r\n\r\n", "", "workspace-script-requirement")
         };
