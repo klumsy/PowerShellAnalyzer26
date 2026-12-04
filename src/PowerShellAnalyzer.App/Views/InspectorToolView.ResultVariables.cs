@@ -11,15 +11,17 @@ public partial class InspectorToolView
 {
     private ResultVariableWindow? _inspectorVariableWindow;
 
-    private static CapturedInspectionValue? GetReusableInspectorValue(InspectorRowAction action) =>
+    private static CapturedInspectionValue? GetReusableInspectorValue(InspectorRowAction action) => GetInspectorRowValue(action, drill: false);
+
+    private static CapturedInspectionValue? GetInspectorRowValue(InspectorRowAction action, bool drill) =>
         action.Runspace is { IsBusy: false, IsDebuggerStopped: false, IsRetired: false, IsStartingProfile: false,
             CurrentDebuggerStop: null, InspectionRequest: null } &&
         !action.Snapshot.IsPreview && action.Target.DebuggerScope is null
         ? action.Item switch
         {
             PropertyEntryViewModel entry => entry.CapturedValue,
-            PropertyNodeViewModel node => node.CapturedValue,
-            InspectorInlineRowViewModel { IsRootCollectionHeader: false } row => row.Node.CapturedValue,
+            PropertyNodeViewModel node => drill ? node.DrillValue : node.CapturedValue,
+            InspectorInlineRowViewModel { IsRootCollectionHeader: false } row => drill ? row.Node.DrillValue : row.Node.CapturedValue,
             _ => null
         }
         : null;

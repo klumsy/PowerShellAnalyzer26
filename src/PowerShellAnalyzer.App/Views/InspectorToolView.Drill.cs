@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
@@ -14,7 +15,7 @@ public partial class InspectorToolView
         action.Menu.Close();
         Dispatcher.UIThread.Post(() =>
         {
-            if (IsCurrentInspectorRowCapture(action) && ReferenceEquals(GetReusableInspectorValue(action), value))
+            if (IsCurrentInspectorRowCapture(action) && ReferenceEquals(GetInspectorRowValue(action, drill: true), value))
                 action.Owner.DrillInspector(action.Runspace, action.Target, value, action.Capture.Path, fromTree);
         }, DispatcherPriority.Background);
     }
@@ -37,8 +38,13 @@ public partial class InspectorToolView
             (focus?.GetFocusedElement() is { } current && current is not TopLevel && !ReferenceEquals(current, origin))) return;
 
         var trail = runspace.FindInspectorTreeTrail(visit.Path);
-        if (trail.LastOrDefault()?.CapturedValue?.Value is not { } member ||
-            !RunspaceTabViewModel.IsSameInspectorObject(member, visit.Child.RawValue)) return;
+        if (trail.LastOrDefault()?.DrillValue?.Value is not { } member ||
+            !RunspaceTabViewModel.IsSameInspectorObject(member, visit.Child.RawValue))
+        {
+            owner.StatusText = "Returned to parent; the inspected member is no longer at that path.";
+            InspectorPropertyFilter.Focus(NavigationMethod.Tab);
+            return;
+        }
         if (visit.FromTree && HasRoomForInspectorTree() &&
             RevealInspectorTreePath(owner, runspace, trail, selectNode: true, requireCurrentSelection: true)) return;
         RevealInspectorPathInSheet(owner, runspace, trail);

@@ -175,6 +175,8 @@ public sealed partial class MainWindowViewModel
         }
 
         var value = target.RawValue;
+        var returnPages = runspace.ReturningToInspectorParent is { } returning && ReferenceEquals(returning.Target, target)
+            ? returning.Pages : null;
         CancelInspectorInspection(runspace);
         if (!sameTarget)
         {
@@ -219,6 +221,9 @@ public sealed partial class MainWindowViewModel
                 {
                     return;
                 }
+                var displayed = snapshot is { IsPreview: false } && returnPages is not null
+                    ? await Task.Run(() => returnPages.Restore(snapshot, request.Token), request.Token).ConfigureAwait(false)
+                    : null;
                 var confirmedEdit = resultHistoryAtRequest is not null && committingEntry is { Name: var name } &&
                     snapshot is { IsPreview: false }
                     ? snapshot.SummaryEntries.FirstOrDefault(entry => entry.Name == name &&
@@ -248,7 +253,7 @@ public sealed partial class MainWindowViewModel
                         runspace.InspectorEvaluatesDeferred = !snapshot.IsPreview && evaluateDeferred;
                         // The user may select another property while live getters are running.
                         var selection = sameTarget && snapshotAtRequest is not null ? CaptureInspectorSelection(runspace) : null;
-                        ApplyInspectorSnapshot(runspace, snapshot, selection, committingEntry);
+                        ApplyInspectorSnapshot(runspace, snapshot, selection, committingEntry, displaySnapshot: displayed);
                         if (confirmedEdit is not null && resultHistoryAtRequest is not null && !request.IsCancellationRequested &&
                             ReferenceEquals(runspace.InspectionRequest, request) && !runspace.IsWatchResumePending &&
                             ReferenceEquals(runspace.CurrentInspectorSnapshot, snapshot) &&

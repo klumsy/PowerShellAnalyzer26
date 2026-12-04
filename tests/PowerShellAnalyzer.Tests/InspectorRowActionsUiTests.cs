@@ -19,6 +19,93 @@ public sealed class InspectorRowActionsUiTests
     private const string Report = "North relay\n  Status: ready\n  Retry policy: 3 attempts\n  Service: uplink";
     private const string StoreValueAction = "Store Value in Variable...";
 
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ParentDrillRestoresVisitedPagesWithoutSelectingAReplacedItem(bool replace)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        window.Width = 1030;
+        window.Height = 750;
+        window.SetInspectorPaneWidth(244);
+        var owner = shell.ViewModel;
+        var runspace = Assert.Single(owner.Runspaces);
+        var inspector = UiTestHost.FindRequiredDescendant<InspectorToolView>(window);
+        var sheet = inspector.FindControl<ListBox>("InspectorPropertySheetList")!;
+        var back = inspector.FindControl<Button>("InspectorReturnToParent")!;
+        const string key = "node-43";
+        const string path = "$['node-43']";
+        runspace.CommandText = """
+            $global:PageDrillGetterReads = 0
+            $members = [ordered]@{}
+            1..82 | ForEach-Object {
+                $members[('node-{0:d2}' -f $_)] = [pscustomobject]@{ Relay = "Station $_"; Signal = -$_ }
+            }
+            $members['node-43'] | Add-Member ScriptProperty Deferred { $global:PageDrillGetterReads++; 'must not read' }
+            $members
+            """;
+        await owner.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.CurrentInspectorSnapshot is { IsPreview: false } &&
+            runspace.InspectionRequest is null && runspace.PropertyTree is [var root] && root.Children.Any(node => node.IsCollectionPage));
+        var parent = runspace.SelectedInspectorTarget!;
+        var request = runspace.LatestExecutionRequestId;
+        var inputs = runspace.TranscriptBlocks.ToArray();
+        runspace.CommandText = "$unfinished |";
+        Assert.Equal(20, ItemCount());
+        Assert.Null(runspace.FindInspectorTreeNode(path));
+        for (var step = 0; step < 2; step++)
+        {
+            var page = Assert.Single(Assert.Single(runspace.PropertyTree).Children, node => node.IsCollectionPage);
+            Assert.True(await owner.LoadInspectorCollectionPageAsync(runspace, page));
+        }
+        Assert.Equal(60, ItemCount());
+        Assert.NotNull(runspace.FindInspectorTreeNode(path));
+        Assert.Null(runspace.FindInspectorTreeNode("$['node-61']"));
+        runspace.InspectorSearchText = key;
+        var member = await FindInlineRowAsync(sheet, key);
+        Click(member, MouseButton.Right);
+        var drill = await MenuOptionAsync(member, "Inspect as Object");
+        Assert.DoesNotContain(member.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, StoreValueAction));
+        Click(drill);
+        await UiTestHost.WaitForAsync(() => back.IsEffectivelyVisible && runspace.InspectionRequest is null &&
+            runspace.InspectorEntries.Any(entry => entry.Name == "Relay" && entry.DisplayValue == "Station 43"));
+
+        if (replace)
+        {
+            var dictionary = Assert.IsType<System.Collections.Specialized.OrderedDictionary>(PSObject.AsPSObject(parent.RawValue).BaseObject);
+            dictionary[key] = PSObject.AsPSObject(new { Relay = "Replacement" });
+        }
+
+        Click(back);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedInspectorTarget, parent) &&
+            runspace.CurrentInspectorSnapshot is { IsPreview: false } && runspace.InspectionRequest is null);
+        Assert.Equal(key, runspace.InspectorSearchText);
+        Assert.Equal(60, ItemCount());
+        if (replace)
+        {
+            var filter = inspector.FindControl<TextBox>("InspectorPropertyFilter")!;
+            await UiTestHost.WaitForAsync(() => filter.IsFocused && owner.StatusText.Contains("no longer at that path", StringComparison.Ordinal));
+            Assert.NotEqual(path, runspace.SelectedPropertyPath);
+            Assert.NotNull(runspace.FindInspectorTreeNode(path));
+        }
+        else
+        {
+            await UiTestHost.WaitForAsync(() => runspace.SelectedPropertyPath == path);
+            var returned = await FindInlineRowAsync(sheet, key);
+            Click(returned, MouseButton.Right);
+            Click(await MenuOptionAsync(returned, "Copy Path"));
+            Assert.Equal(path, await window.Clipboard!.TryGetTextAsync());
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "inspector-return-to-paged-member.png", shell.ContentRoot)));
+        }
+        Assert.Equal(request, runspace.LatestExecutionRequestId);
+        Assert.Equal(inputs, runspace.TranscriptBlocks.ToArray());
+        Assert.Equal("$unfinished |", runspace.CommandText);
+        Assert.Equal(0, Assert.IsType<PowerShellSession>(runspace.Session).NativeRunspace.SessionStateProxy.PSVariable.GetValue("PageDrillGetterReads"));
+
+        int ItemCount() => Assert.Single(runspace.CurrentInspectorSnapshot!.Tree).Children.Count(node => node.CapturedPath is not null);
+    }
+
     [AvaloniaFact]
     public async Task InspectsTheExactRootCollectionMemberAndReturnsThroughTheDrillTrail()
     {

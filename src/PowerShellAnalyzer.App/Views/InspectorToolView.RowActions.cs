@@ -165,15 +165,15 @@ public partial class InspectorToolView
             pin.Click += (_, _) => ApplyInspectorRowPin(action, property, pinned);
             menu.Items.Add(pin);
         }
+        if (trail.LastOrDefault() is { HasCapturedChildren: true } or { CollectionDrillValue: not null } &&
+            GetInspectorRowValue(action, drill: true) is { Value: { } member } capturedMember && runspace.CanDrillInspector(member))
+        {
+            var inspect = new MenuItem { Header = "Inspect as Object", StaysOpenOnClick = true };
+            inspect.Click += (_, _) => BeginInspectorDrill(action, capturedMember, fromTree: !isSheet);
+            menu.Items.Add(inspect);
+        }
         if (GetReusableInspectorValue(action) is { } reusable)
         {
-            if (trail.LastOrDefault() is { HasCapturedChildren: true } &&
-                reusable.Value is { } member && runspace.CanDrillInspector(member))
-            {
-                var inspect = new MenuItem { Header = "Inspect as Object", StaysOpenOnClick = true };
-                inspect.Click += (_, _) => BeginInspectorDrill(action, reusable, fromTree: !isSheet);
-                menu.Items.Add(inspect);
-            }
             var store = new MenuItem { Header = "Store Value in Variable...", StaysOpenOnClick = true };
             store.Click += async (_, _) => await StoreInspectorValueAsync(action, reusable);
             menu.Items.Add(store);

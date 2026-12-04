@@ -145,6 +145,28 @@ public sealed class InspectorCollectionPagingTests
         Assert.Equal(0, enumerable.Calls);
     }
 
+    [Fact]
+    public void OnlyLiveCollectionPagesRetainDrillIdentityWithoutEditOrStoreAuthority()
+    {
+        var probe = new GetterProbe();
+        var credential = new PSCredential("relay", new System.Security.SecureString());
+        object[] input = ["first", probe, credential];
+        var live = Assert.Single(_service.Inspect(input, maxChildren: 1).Tree);
+        var second = ReadNext(RequireContinuation(live.CollectionContinuation));
+        var drill = Assert.Single(second.Items);
+        Assert.Same(probe, drill.CollectionDrillValue?.Value);
+        Assert.Null(drill.CapturedValue);
+        Assert.False(drill.CanEditNestedNote);
+        Assert.False(drill.CanEditNestedCollection);
+        Assert.Null(Assert.Single(ReadNext(RequireContinuation(second.Continuation)).Items).CollectionDrillValue);
+        Assert.Equal(0, probe.Calls);
+
+        var preview = Assert.Single(_service.Inspect(input, previewOnly: true, maxChildren: 1).Tree);
+        var page = ReadNext(RequireContinuation(preview.CollectionContinuation));
+        Assert.Null(Assert.Single(page.Items).CollectionDrillValue);
+        Assert.Equal(0, probe.Calls);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

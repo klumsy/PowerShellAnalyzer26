@@ -12,6 +12,8 @@ public sealed record ObjectInspectionNode(
     [System.Text.Json.Serialization.JsonIgnore]
     public CapturedInspectionValue? CapturedValue { get; internal init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public CapturedInspectionValue? CollectionDrillValue { get; internal init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool CanEditNestedNote { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool CanEditNestedCollection { get; init; }

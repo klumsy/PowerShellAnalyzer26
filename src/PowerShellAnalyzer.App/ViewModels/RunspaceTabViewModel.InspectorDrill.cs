@@ -7,6 +7,7 @@ public sealed partial class RunspaceTabViewModel
     private readonly Stack<InspectorParent> _inspectorParents = new();
 
     internal Task InspectorTargetRead { get; set; } = Task.CompletedTask;
+    internal InspectorParent? ReturningToInspectorParent { get; private set; }
 
     public bool CanReturnInspectorParent => !IsBusy && !IsDebuggerStopped && !IsRetired &&
         _inspectorParents.TryPeek(out var visit) && ReferenceEquals(SelectedInspectorTarget, visit.Child);
@@ -24,7 +25,8 @@ public sealed partial class RunspaceTabViewModel
     internal void DrillInspector(InspectorTargetViewModel child, string path, bool fromTree)
     {
         if (SelectedInspectorTarget is not { } parent || !CanDrillInspector(child.RawValue)) return;
-        _inspectorParents.Push(new(parent, child, path, InspectorSearchText, fromTree));
+        var pages = InspectorDrillPages.Capture(CurrentInspectorSnapshot, path);
+        _inspectorParents.Push(new(parent, child, path, InspectorSearchText, fromTree, pages));
         SelectedInspectorTarget = child;
         InspectorSearchText = string.Empty;
     }
@@ -39,7 +41,9 @@ public sealed partial class RunspaceTabViewModel
             return null;
         }
 
-        SelectedInspectorTarget = visit.Target;
+        ReturningToInspectorParent = visit;
+        try { SelectedInspectorTarget = visit.Target; }
+        finally { ReturningToInspectorParent = null; }
         InspectorSearchText = visit.Filter;
         return visit;
     }
@@ -60,5 +64,5 @@ public sealed partial class RunspaceTabViewModel
     }
 
     internal sealed record InspectorParent(InspectorTargetViewModel Target, InspectorTargetViewModel Child,
-        string Path, string Filter, bool FromTree);
+        string Path, string Filter, bool FromTree, InspectorDrillPages? Pages);
 }

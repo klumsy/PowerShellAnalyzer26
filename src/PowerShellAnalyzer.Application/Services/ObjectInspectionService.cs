@@ -279,7 +279,8 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         };
     }
 
-    private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken)
+    private sealed class Projection(int maxDepth, int maxChildren, bool previewOnly, bool evaluate, CancellationToken cancellationToken,
+        bool retainCollectionDrillValues = false)
     {
         private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
         private const string Deferred = "Not read (live evaluation)";
@@ -369,11 +370,14 @@ public sealed class ObjectInspectionService : IObjectInspectionService
             var type = raw.GetType();
             var comparisonKind = GetComparisonKind(value);
             var comparisonType = type.FullName ?? type.Name;
-            if (depth >= maxDepth || IsScalar(type))
+            var isScalar = IsScalar(type);
+            var drillValue = retainCollectionDrillValues && !isScalar ? CaptureReusableValue(value) : null;
+            if (depth >= maxDepth || isScalar)
             {
                 return new(name, type.Name, display, [], path)
                 {
-                    CapturedValue = captured, ComparisonKind = comparisonKind, ComparisonType = comparisonType
+                    CapturedValue = captured, CollectionDrillValue = drillValue,
+                    ComparisonKind = comparisonKind, ComparisonType = comparisonType
                 };
             }
 
@@ -474,6 +478,7 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 HasCapturedCollectionItems = capturingItems && children.Any(child => child.CapturedPath is not null),
                 CollectionContinuation = continuation,
                 CapturedValue = captured,
+                CollectionDrillValue = drillValue,
                 ComparisonKind = comparisonKind,
                 ComparisonType = comparisonType,
                 ComparisonChildrenComplete = comparisonComplete
@@ -533,7 +538,8 @@ public sealed class ObjectInspectionService : IObjectInspectionService
                 }
 
                 var next = cursor.Remaining == 0 ? null :
-                    CreateContinuation(cursor, path, depth, maxDepth, maxChildren, ancestors ?? [.. _ancestors]);
+                    CreateContinuation(cursor, path, depth, maxDepth, maxChildren, ancestors ?? [.. _ancestors],
+                        !previewOnly || retainCollectionDrillValues);
                 var page = new ObjectInspectionCollectionPage(items.AsReadOnly(), next);
                 retained = next is not null;
                 return page;
@@ -552,10 +558,10 @@ public sealed class ObjectInspectionService : IObjectInspectionService
         }
 
         private static CollectionContinuation CreateContinuation(CollectionCursor cursor, string path, int depth,
-            int maxDepth, int maxChildren, object[] ancestors) => new(() =>
+            int maxDepth, int maxChildren, object[] ancestors, bool retainDrillValues) => new(() =>
         {
             // No runspace, original inspection token, adapted getters, or user stringification.
-            var projection = new Projection(maxDepth, maxChildren, previewOnly: true, evaluate: false, CancellationToken.None);
+            var projection = new Projection(maxDepth, maxChildren, previewOnly: true, evaluate: false, CancellationToken.None, retainDrillValues);
             projection._ancestors.UnionWith(ancestors);
             return projection.ReadCollectionPage(cursor, path, depth, ancestors);
         });

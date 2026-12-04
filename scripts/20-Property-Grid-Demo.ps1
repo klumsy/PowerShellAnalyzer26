@@ -76,3 +76,19 @@ foreach ($sample in 1..2048) {
 }
 ,([int[]](1..58))
 #endregion
+
+#region @7 Drill into a later collection page
+# Expand Items and choose Load more twice. Filter for station-43.
+# Right-click that row, choose Inspect as Object, then use Back.
+# The filter, the same station, and the already visited pages return.
+$stations = [ordered]@{}
+foreach ($number in 1..82) {
+    $stations[('station-{0:D2}' -f $number)] = [pscustomobject]@{
+        Relay = 'North pier {0:D2}' -f $number
+        SignalDb = -25 - ($number % 37)
+        Channel = (1 + ($number % 16))
+        Status = if ($number % 7 -eq 0) { 'Review' } else { 'Ready' }
+    }
+}
+$stations
+#endregion

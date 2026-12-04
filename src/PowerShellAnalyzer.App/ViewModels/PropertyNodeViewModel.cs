@@ -38,6 +38,8 @@ public sealed class PropertyNodeViewModel : ViewModelBase
 
     public string? CapturedPath { get; }
     internal CapturedInspectionValue? CapturedValue { get; init; }
+    internal CapturedInspectionValue? CollectionDrillValue { get; init; }
+    internal CapturedInspectionValue? DrillValue => CapturedValue ?? CollectionDrillValue;
     internal bool HasCapturedChildren { get; init; }
     internal bool HasCapturedCollectionItems { get; init; }
     public bool CanEditNestedNote { get; init; }
