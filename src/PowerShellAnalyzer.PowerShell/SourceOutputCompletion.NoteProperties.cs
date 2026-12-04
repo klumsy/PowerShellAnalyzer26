@@ -8,7 +8,7 @@ internal static partial class SourceOutputCompletion
     private sealed record NoteArguments(ExpressionAst? Input, bool PassThru, bool Force,
         string? Name, ExpressionAst Value);
 
-    private sealed record AssignedOutput(CommandAst Producer, CommandAst[] Stages, VariablePath Source,
+    private sealed record AssignedOutput(CommandAst? Producer, CommandAst[] Stages, VariablePath Source,
         AssignmentStatementAst? Literal = null, CommandAst[]? Mutations = null, RecordCapture? Capture = null);
 
     private static AssignedOutput? ReadAssignedOutput(Ast use, VariableExpressionAst receiver, CommandAst[] stages,
@@ -22,6 +22,8 @@ internal static partial class SourceOutputCompletion
         if (CalculatedPipelineCompletion.AssignedPipeline(assignment) is { } pipeline &&
             FromPipeline(pipeline, pipeline.PipelineElements.Count) is { } upstream)
             return new(upstream.Producer, [.. upstream.Stages, .. writes, .. stages], receiver.VariablePath, Mutations: writes);
+        if (assignment.Right is IfStatementAst or SwitchStatementAst)
+            return writes.Length == 0 ? new(null, stages, receiver.VariablePath, assignment) : null;
         if (LiteralInitializer(assignment) is null || mutations.Count == 0 &&
             (stages.Length == 0 || !allowLiteral && !stages.Any(command => ReadNoteArguments(command) is not null)))
             return null;
@@ -61,11 +63,14 @@ internal static partial class SourceOutputCompletion
     {
         if (script.UsingStatements.Count != 0 || script.ParamBlock is not null || script.Attributes.Count != 0 ||
             DraftMethodReceiver.FindBody(assignment) is not { } scope || !ReferenceEquals(scope.Scope, script) ||
-            scope.Block.Traps is { Count: > 0 } || !SourceRecordOutput.UsesBuiltinRecordCasts(script) ||
+            scope.Block.Traps is { Count: > 0 } ||
             !scope.Block.Statements.Take(scope.Index).All(statement => WorkspaceModuleExports.IsLiteralInitializer(statement) ||
-                statement is FunctionDefinitionAst { IsWorkflow: false }) || LiteralInitializer(assignment) is not { } literal)
+                statement is FunctionDefinitionAst { IsWorkflow: false }))
             return null;
-        return SourceRecordOutput.ReadLiteralInput(literal, token, allowEmptyRecords: true);
+        if (assignment.Right is IfStatementAst or SwitchStatementAst)
+            return SourceRecordOutput.ReadConditionalAssignment(assignment.Right, token);
+        return SourceRecordOutput.UsesBuiltinRecordCasts(script) && LiteralInitializer(assignment) is { } literal
+            ? SourceRecordOutput.ReadLiteralInput(literal, token, allowEmptyRecords: true) : null;
     }
 
     private static NoteArguments? ReadNoteArguments(CommandAst command)

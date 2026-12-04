@@ -10,7 +10,7 @@ internal static partial class SourceOutputCompletion
         "_", "PSItem", "foreach", "switch", "input", "PSScriptRoot"
     };
 
-    private static (CommandAst Producer, CommandAst[] Stages, VariablePath? SourceVariable,
+    private static (CommandAst? Producer, CommandAst[] Stages, VariablePath? SourceVariable,
         AssignmentStatementAst? Literal, CommandAst[]? Mutations, RecordCapture? Capture)? FindForEachInput(
         MemberExpressionAst access, VariableExpressionAst item, Func<VariablePath, bool> hasLiveVariable)
     {
@@ -28,7 +28,7 @@ internal static partial class SourceOutputCompletion
         }
         return null;
 
-        (CommandAst, CommandAst[], VariablePath?, AssignmentStatementAst?, CommandAst[]?, RecordCapture?)? ReadForEachInput(
+        (CommandAst?, CommandAst[], VariablePath?, AssignmentStatementAst?, CommandAst[]?, RecordCapture?)? ReadForEachInput(
             ForEachStatementAst loop, StatementBlockAst body, StatementAst use)
         {
             if (!IsOrdinaryForEach(loop) || !SameItem(loop.Variable) || hasLiveVariable(item.VariablePath) ||

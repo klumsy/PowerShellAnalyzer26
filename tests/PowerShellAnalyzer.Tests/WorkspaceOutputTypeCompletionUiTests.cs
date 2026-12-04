@@ -135,6 +135,53 @@ public sealed class WorkspaceOutputTypeCompletionUiTests
     }
 
     [AvaloniaFact]
+    public async Task EditorAndReplCompleteInlineAssignmentsByKeyboardWithoutExecutingEitherOne()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 1340;
+        window.Height = 850;
+        var document = vm.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var editorPrefix = ConditionalAssignmentCompletionTests.IfAssignment + "\n\n$report.Survey.";
+        const string editorSuffix = " # shared by both branches";
+        document.Text = editorPrefix + "SigTypo" + editorSuffix;
+        document.CaretOffset = editorPrefix.Length + 3;
+        Assert.True(editor.FocusEditor());
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editor.VisibleCompletionItems.Contains("SignalDb") &&
+            window.GetVisualDescendants().OfType<CompletionCandidateRow>().Any(row => row.Bounds.Width > 0));
+        Assert.Contains("draft conditional assignment",
+            UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window).FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "conditional-assignment-intellisense.png", shell.ContentRoot)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => document.Text == editorPrefix + "SignalDb" + editorSuffix);
+
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var command = workspace.FindControl<TextBox>("CommandBox")!;
+        var popup = workspace.FindControl<Popup>("CommandSuggestionPopup")!;
+        var runspace = vm.SelectedRunspace!;
+        var replPrefix = ConditionalAssignmentCompletionTests.SwitchAssignment + "\n\n" +
+            "$report | Where-Object { $_.Survey.";
+        const string replSuffix = " -ge 30 } # keep the filter";
+        command.Text = replPrefix + replSuffix;
+        command.CaretIndex = replPrefix.Length;
+        Assert.True(command.Focus());
+        Press(Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => popup.IsOpen && runspace.CommandSuggestions.Any(row =>
+            row.Item.CompletionText == "SignalDb" && SourceRecordOutputCompletionTests.IsRecord(row.Item)));
+        Press(Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => !popup.IsOpen && command.Text == replPrefix + "SignalDb" + replSuffix);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            window.KeyPress(key, modifiers, physical, null);
+            window.KeyRelease(key, modifiers, physical, null);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task CompanionOutputRepairsTheExactPropertyAndRetiresWhenTheTargetDraftChanges()
     {
         using var files = new WorkspaceScriptInvocationTests.Files();

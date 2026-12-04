@@ -110,26 +110,14 @@ internal static partial class SourceRecordOutput
 
     internal static Output? Read(ScriptBlockAst body, CancellationToken token)
     {
-        if (!body.Extent.Text.Contains("pscustomobject", StringComparison.OrdinalIgnoreCase) ||
-            body.Extent.EndOffset - body.Extent.StartOffset > 32_768 ||
-            body.DynamicParamBlock is not null || body.CleanBlock is not null)
+        if (body.DynamicParamBlock is not null || body.CleanBlock is not null || !CanRead(body))
             return null;
 
-        Ast source = body;
-        while (source.Parent is { } parent) source = parent;
-        if (!UsesBuiltinRecordCasts(source)) return null;
-
-        Fields? fields = null;
-        var remaining = 32;
-        var reader = new RecordValueReader(token);
-        var maxRecords = 0;
-        foreach (var block in new[] { body.BeginBlock, body.ProcessBlock, body.EndBlock })
-        {
-            if (block is null) continue;
-            if (block.Traps is { Count: > 0 } || ReadStatements(block.Statements, 0) is not { } flow) return null;
-            maxRecords = Flow.Add(maxRecords, Math.Max(flow.Continuing, flow.Returned));
-        }
-        return fields is null ? null : new Output(fields, maxRecords) { ExactRows = ReadExactEmissions() };
+        var blocks = new[] { body.BeginBlock, body.ProcessBlock, body.EndBlock }.OfType<NamedBlockAst>().ToArray();
+        if (blocks.Any(block => block.Traps is { Count: > 0 }) ||
+            ReadEmissions(blocks.Select(block => block.Statements), allowReturn: true, token) is not { } output)
+            return null;
+        return output with { ExactRows = ReadExactEmissions() };
 
         IReadOnlyList<Fields>? ReadExactEmissions()
         {
@@ -147,6 +135,32 @@ internal static partial class SourceRecordOutput
             }
             return result;
         }
+    }
+
+    internal static Output? ReadConditionalAssignment(StatementAst conditional, CancellationToken token) =>
+        conditional is IfStatementAst or SwitchStatementAst && CanRead(conditional)
+            ? ReadEmissions([[conditional]], allowReturn: false, token) : null;
+
+    private static bool CanRead(Ast body)
+    {
+        if (body.Extent.EndOffset - body.Extent.StartOffset > 32_768 ||
+            !body.Extent.Text.Contains("pscustomobject", StringComparison.OrdinalIgnoreCase)) return false;
+        while (body.Parent is { } parent) body = parent;
+        return UsesBuiltinRecordCasts(body);
+    }
+
+    private static Output? ReadEmissions(IEnumerable<IReadOnlyList<StatementAst>> blocks, bool allowReturn, CancellationToken token)
+    {
+        Fields? fields = null;
+        var remaining = 32;
+        var reader = new RecordValueReader(token);
+        var maxRecords = 0;
+        foreach (var statements in blocks)
+        {
+            if (ReadStatements(statements, 0) is not { } flow) return null;
+            maxRecords = Flow.Add(maxRecords, Math.Max(flow.Continuing, flow.Returned));
+        }
+        return fields is null ? null : new Output(fields, maxRecords);
 
         Flow? ReadStatements(IEnumerable<StatementAst> statements, int depth, bool inSwitch = false)
         {
@@ -182,6 +196,8 @@ internal static partial class SourceRecordOutput
                     continue;
 
                 var isReturn = statement is ReturnStatementAst;
+                // A return in the right-hand side exits the containing scope, not the assignment.
+                if (isReturn && !allowReturn) return null;
                 if (statement is ReturnStatementAst { Pipeline: null })
                 {
                     flow = flow.Then(new(-1, 0));

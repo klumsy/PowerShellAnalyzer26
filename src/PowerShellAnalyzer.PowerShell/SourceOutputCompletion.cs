@@ -230,7 +230,9 @@ internal static partial class SourceOutputCompletion
             // A string index addresses a scalar dictionary, not a possible array of dictionaries.
             if (teeCapture && slot.IndexKey && slot.RootIndex is null && slot.Consumer is null && slot.IterationVariable is null &&
                 (teeArray || teeCount is null && maxRecords > 1)) return null;
-            if ((slot.Collection is not null || storedList || teeCapture || groupedOutput || projectedOutput || mappedOutput || expandedOutput || addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
+            if ((slot.Collection is not null || slot is { Producer: null, LiteralAssignment: not null } ||
+                    storedList || teeCapture || groupedOutput || projectedOutput || mappedOutput || expandedOutput ||
+                    addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
                 slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || (record.CaseSensitive || dataKind == ParsedDataKind.KeyedRecord && record.IsDictionary) &&
                     !materialized && (maxRecords == 1 || slot.Stages.Length != 0)))
@@ -281,6 +283,9 @@ internal static partial class SourceOutputCompletion
 
         (Declaration? Declaration, bool Local, ParsedDataKind DataKind) ReadDeclaration(ScriptBlockAst script)
         {
+            if (slot is { Producer: null, LiteralAssignment: { } conditional })
+                return (preamble is null && ReadAssignedLiteral(script, conditional, token) is { } conditionalInput
+                    ? StockRecord(conditionalInput, "draft conditional assignment") : null, false, ParsedDataKind.None);
             if (slot.Producer is null)
                 return (preamble is null && slot.Collection is { } inputCollection &&
                     ReadLiteralCollection(script, inputCollection, token) is { } literal ? StockRecord(literal, "literal array") : null,
