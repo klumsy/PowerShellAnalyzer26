@@ -1,8 +1,10 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
@@ -10,6 +12,8 @@ namespace PowerShellAnalyzer.App.Views;
 
 public partial class RunspaceWorkspaceView
 {
+    private int _resultsPagingRevealRevision;
+
     private void OnResultsPagingKeyDown(object? sender, KeyEventArgs e)
     {
         var page = e is { KeyModifiers: KeyModifiers.None, Key: Key.PageUp or Key.PageDown };
@@ -57,6 +61,7 @@ public partial class RunspaceWorkspaceView
         }
 
         e.Handled = true;
+        var reveal = ++_resultsPagingRevealRevision;
         while ((uint)destination < (uint)rows.Count && !IsSelectable(rows[destination])) destination += step;
         if ((uint)destination >= (uint)rows.Count || destination == start ||
             rows[destination] is not IModelIndexableRow { Model: { } model, ModelIndexPath: var path } target) return;
@@ -76,7 +81,29 @@ public partial class RunspaceWorkspaceView
             var landing = CanFocus(sameColumn) ? sameColumn : row.CellsPresenter?.GetRealizedElements().FirstOrDefault(CanFocus);
             if (landing is not null && landing.Focus(NavigationMethod.Directional) && IsCurrent() && IsLanding(row) &&
                 ReferenceEquals(focus.GetFocusedElement(), landing))
+            {
                 selection.SelectedIndex = path;
+                if (grid.Scroll is { } scroll)
+                {
+                    var offset = scroll.Offset;
+                    // Virtualized rows can settle at a different height after BringIntoView measures them.
+                    // Correct only the vertical reveal, and only while the landing still owns focus and scroll.
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (reveal != _resultsPagingRevealRevision || scroll.Offset != offset ||
+                            !ReferenceEquals(focus.GetFocusedElement(), landing) || !ReferenceEquals(runspace.ResultHistory, history) ||
+                            history.IsCancellationRequested || !IsCurrentResultActionGrid(grid, runspace) ||
+                            !ReferenceEquals(grid.Scroll, scroll) || !ReferenceEquals(grid.Source, source) ||
+                            !ReferenceEquals(grid.Rows, rows) || !ReferenceEquals(grid.RowSelection, selection) ||
+                            selection.SelectedIndex != path || !ReferenceEquals(selection.SelectedItem, model) ||
+                            !IsLanding(row) || presenter.FindAncestorOfType<ScrollContentPresenter>() is not { Bounds.Height: > 0 } viewport ||
+                            row.TranslatePoint(default, viewport) is not { Y: var top }) return;
+                        var delta = top < 0 ? top : top + row.Bounds.Height - viewport.Bounds.Height;
+                        if (top < -0.5 || delta > 0.5)
+                            scroll.Offset = offset.WithY(offset.Y + delta);
+                    }, DispatcherPriority.Loaded);
+                }
+            }
         }
         finally { selection.SelectionChanged -= ObserveSelection; }
 

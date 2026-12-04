@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Management.Automation;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -108,6 +109,7 @@ public sealed class ResultsExplorerMultiSortUiTests
         await ui.WaitForRows(0, 3, 2, 1);
         Assert.Null(runspace.SelectedResultRow);
         Assert.Same(runspace.ResultRows[0], runspace.SelectedInspectorTarget?.RawValue);
+        await ui.RevealRowAsync(2);
         Click(ui.Row(2));
         await UiTestHost.WaitForAsync(() => ui.Row(2)?.IsSelected == true &&
             ReferenceEquals(runspace.CurrentInspectorRawValue, runspace.ResultRows[2]) &&
@@ -485,6 +487,17 @@ public sealed class ResultsExplorerMultiSortUiTests
                 last.TranslatePoint(new Point(0, last.Bounds.Height), Window) is { } bottom &&
                 bottom.Y <= origin.Y + viewer.Viewport.Height + 0.5 &&
                 last.TranslatePoint(default, Window) is { } top && top.Y >= origin.Y);
+        }
+
+        public async Task RevealRowAsync(int outputIndex)
+        {
+            var position = _grid.Rows!.Select((row, index) => (row.Model, index)).Single(item =>
+                item.Model is ResultTreeNodeViewModel { Row.OutputIndex: var actual } && actual == outputIndex).index;
+            _grid.RowsPresenter!.BringIntoView(position);
+            var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(_grid, "PART_ScrollViewer");
+            var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(viewer, "PART_ContentPresenter");
+            await UiTestHost.WaitForAsync(() => Row(outputIndex) is { } row && row.TranslatePoint(default, viewport) is { Y: >= -0.5 } point &&
+                point.Y + row.Bounds.Height <= viewport.Bounds.Height + 0.5);
         }
 
         public async Task RunAsync(RunspaceTabViewModel runspace, string command = Fixture, int count = 4)

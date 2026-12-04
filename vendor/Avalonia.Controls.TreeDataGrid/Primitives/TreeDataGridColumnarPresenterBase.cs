@@ -17,6 +17,16 @@ namespace Avalonia.Controls.Primitives
     {
         protected IColumns? Columns => Items as IColumns;
 
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var result = base.MeasureOverride(availableSize);
+            // A sum of star widths can exceed the viewport by floating-point epsilon.
+            // Snap before layout rounding turns that into a real horizontal scroll pixel.
+            return Viewport.Width > 0 && double.IsFinite(Viewport.Width) && GridMath.AreClose(result.Width, Viewport.Width)
+                ? result.WithWidth(Viewport.Width)
+                : result;
+        }
+
         protected sealed override Size GetInitialConstraint(Control element, int index, Size availableSize)
         {
             var column = (IUpdateColumnLayout)Columns![index];

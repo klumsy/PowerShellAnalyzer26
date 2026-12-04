@@ -106,6 +106,19 @@ The report directory must be new. The replay starts its own X11 display and wind
 
 Run the same replay against the extracted Linux release ZIP to check the packaged app. Logs, proof files, and screenshots stay under the report directory. Record whether the executable ran natively or under translation. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
 
+### Check Large Grouped Results With X11 Input
+
+Use the same Linux tools and the app publish above. Build the smoke executable from the same revision:
+
+```sh
+dotnet publish tests/PowerShellAnalyzer.DesktopSmoke -c Release -r linux-x64 --self-contained true -o artifacts/linux-x64-smoke
+PSModulePath="$PWD/artifacts/linux-x64/Modules" \
+  bash eng/linux/test-native-keyboard.sh artifacts/linux-x64-smoke/PowerShellAnalyzer.DesktopSmoke \
+  TestResults/linux-large-results --large-results-x11
+```
+
+The smoke uses the production workbench and embedded PowerShell to capture 3,600 rows grouped at two levels. It only uses automation for setup. Page Down, Ctrl+End, Right, and Copy Cell are sent as X11 keys only to the verified test window. The replay checks that paging keeps the focused column, endpoint navigation leaves unrelated groups closed, and both the clipboard and Properties identify the last row. A compact hierarchy replay also checks that Ctrl+End reveals the entire focused row beside both scroll tracks. `desktop-smoke.json` records the viewport geometry, realized rows, and grouping and navigation timings. This does not exercise Wayland or qualify physical hardware keyboard input.
+
 ### Check Linux Workspace Files
 
 For the native picker replay, also install `xprop` (from `x11-utils` on Debian) and the GTK 3 runtime (`libgtk-3-0t64` on Debian 13). Run as an unprivileged user and pass the launcher from an extracted archive:

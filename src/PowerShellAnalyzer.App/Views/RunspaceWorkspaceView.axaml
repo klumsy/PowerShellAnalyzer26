@@ -100,6 +100,10 @@
     <Style Selector="TreeDataGrid#ProviderTreeGrid /template/ ScrollViewer#PART_ScrollViewer">
       <Setter Property="AllowAutoHide" Value="False"/>
     </Style>
+    <!-- Reserve space only for visible tracks, so keyboard navigation can expose the whole last row. -->
+    <Style Selector="TreeDataGrid.results-grid /template/ ScrollViewer#PART_ScrollViewer">
+      <Setter Property="AllowAutoHide" Value="False"/>
+    </Style>
     <Style Selector="TreeDataGrid.explorer-grid TreeDataGridColumnHeader">
       <Setter Property="FontSize" Value="11.5"/>
       <Setter Property="FontWeight" Value="SemiBold"/>

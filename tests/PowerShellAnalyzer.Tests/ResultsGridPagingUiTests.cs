@@ -14,6 +14,61 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ResultsGridPagingUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverflowingResultsKeepTheirLastRowAboveTheHorizontalScrollbar(bool hierarchy)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 980;
+        window.Height = window.MinHeight;
+        var runspace = vm.SelectedRunspace!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.SelectedResultGrouping = RunspaceTabViewModel.NoResultGrouping;
+        runspace.IsHierarchicalResultsMode = hierarchy;
+        var view = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var grid = view.FindControl<TreeDataGrid>(hierarchy ? "HierarchicalResultsTreeGrid" : "ResultsTreeGrid")!;
+        runspace.CommandText = "1..60 | ForEach-Object { [pscustomobject]@{ Relay = ('Relay {0:D2}' -f $_); Signal = -$_ } }";
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => !runspace.IsBusy && grid.Rows?.Count == 60 && grid.RowsPresenter is not null);
+        var columns = grid.Source!.Columns;
+        var originalWidth = columns[0].Width;
+        columns.SetColumnWidth(0, new GridLength(700));
+        var scroll = UiTestHost.FindRequiredDescendant<ScrollViewer>(grid, "PART_ScrollViewer");
+        var viewport = UiTestHost.FindRequiredDescendant<ScrollContentPresenter>(scroll, "PART_ContentPresenter");
+        var horizontal = UiTestHost.FindRequiredDescendant<ScrollBar>(scroll, "PART_HorizontalScrollBar");
+        var vertical = UiTestHost.FindRequiredDescendant<ScrollBar>(scroll, "PART_VerticalScrollBar");
+        await UiTestHost.WaitForAsync(() => horizontal.IsEffectivelyVisible && horizontal.Bounds.Height > 0 &&
+            vertical.IsEffectivelyVisible && vertical.Bounds.Width > 0 && grid.TryGetRow(0)?.TryGetCell(0) is { Bounds.Height: > 0 });
+
+        Assert.True(grid.TryGetRow(0)!.TryGetCell(0)!.Focus());
+        window.KeyPress(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
+        window.KeyRelease(Key.End, RawInputModifiers.Control, PhysicalKey.End, null);
+        await UiTestHost.WaitForAsync(() => grid.RowSelection?.SelectedIndex == new IndexPath(59) &&
+            grid.TryGetRow(59) is { Bounds.Height: > 0 } row && row.TranslatePoint(default, viewport) is { Y: >= -0.5 } position &&
+            position.Y + row.Bounds.Height <= viewport.Bounds.Height + 0.5);
+        _ = await UiTestHost.CaptureAsync(window, $"results-scroll-track-{(hierarchy ? "hierarchy" : "grouped")}.png", shell.ContentRoot);
+        var last = grid.TryGetRow(59)!;
+        var viewportBottom = viewport.TranslatePoint(new Point(0, viewport.Bounds.Height), scroll)!.Value.Y;
+        var viewportRight = viewport.TranslatePoint(new Point(viewport.Bounds.Width, 0), scroll)!.Value.X;
+        var trackTop = horizontal.TranslatePoint(default, scroll)!.Value.Y;
+        var trackLeft = vertical.TranslatePoint(default, scroll)!.Value.X;
+        Assert.True(viewportBottom <= trackTop + 0.5, $"Results viewport bottom {viewportBottom} overlaps track top {trackTop}.");
+        Assert.True(viewportRight <= trackLeft + 0.5, $"Results viewport right {viewportRight} overlaps track left {trackLeft}.");
+        var lastBottom = last.TranslatePoint(new Point(0, last.Bounds.Height), scroll)!.Value.Y;
+        Assert.True(lastBottom >= trackTop - 1 && lastBottom <= trackTop + 0.5,
+            $"Last row ends at {lastBottom}, track starts at {trackTop}, offset {scroll.Offset}, extent {scroll.Extent}, viewport {scroll.Viewport}.");
+
+        columns.SetColumnWidth(0, originalWidth);
+        window.Width = 1500;
+        await UiTestHost.WaitForAsync(() => viewport.Bounds.Width > 800);
+        _ = await UiTestHost.CaptureAsync(window, $"results-scroll-track-fit-{(hierarchy ? "hierarchy" : "grouped")}.png", shell.ContentRoot);
+        Assert.False(horizontal.IsEffectivelyVisible, $"A horizontal track appeared for widths " +
+            $"{string.Join(", ", columns.Select(column => $"{column.Width}:{column.ActualWidth}"))}, extent {scroll.Extent}, viewport {scroll.Viewport}.");
+        Assert.True(vertical.IsEffectivelyVisible);
+    }
+
     [AvaloniaFact]
     public async Task HierarchyPagingRespectsSelectionVetoAndDoesNotActivateTheLoadMoreRow()
     {

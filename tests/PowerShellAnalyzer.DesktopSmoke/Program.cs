@@ -33,15 +33,23 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and
-            not [_, "--runspace-tools"] and not [_, "--compact-workbench"] and not [_, "--html-native"] and not [_, "--html-fallback"])
+            not [_, "--runspace-tools"] and not [_, "--compact-workbench"] and not [_, "--html-native"] and not [_, "--html-fallback"] and
+            not [_, "--large-results-x11"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback | --large-results-x11]");
             return 2;
         }
 
         var contentRoot = Directory.GetCurrentDirectory();
         var reportDirectory = Directory.CreateDirectory(args[0]).FullName;
         var scenario = args.ElementAtOrDefault(1);
+        if (scenario == "--large-results-x11" && (!OperatingSystem.IsLinux() ||
+            Environment.GetEnvironmentVariable("DISPLAY") is not { Length: > 1 } display ||
+            Environment.GetEnvironmentVariable("PSA_SMOKE_PRIVATE_X11") != display))
+        {
+            Console.Error.WriteLine("Run --large-results-x11 via eng/linux/test-native-keyboard.sh on a private X11 display.");
+            return 2;
+        }
         using var scratch = new TemporaryProfile();
         Environment.SetEnvironmentVariable("PSA_PROFILE_ROOT", Path.Combine(scratch.Path, "Profile"));
         if (OperatingSystem.IsWindows())
@@ -131,6 +139,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--compact-workbench" => "Compact Explorer, Results and Properties workbench",
                 "--html-native" => "Native HTML preview",
                 "--html-fallback" => "Structured HTML preview without a web view",
+                "--large-results-x11" => "X11 grouped Results keyboard and Properties handoff",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -147,6 +156,7 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 else if (scenario == "--runspace-tools") await VerifyRunspaceToolsAsync(window, vm, runspace);
                 else if (scenario == "--compact-workbench") await VerifyCompactWorkbenchAsync(window, vm, runspace);
                 else if (scenario is "--html-native" or "--html-fallback") await VerifyHtmlPreviewAsync(window, vm, runspace, scenario == "--html-native");
+                else if (scenario == "--large-results-x11") await VerifyLargeResultsX11Async(window, vm, runspace);
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");

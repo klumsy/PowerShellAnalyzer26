@@ -40,7 +40,7 @@ public sealed class ResultsHierarchyShapeUiTests
         await UiTestHost.WaitForAsync(() => !runspace.IsBusy && runspace.HierarchicalResultRoots.Count == 1 &&
             window.ClientSize.Width == 700 && scroll.Viewport.Width is > 240 and < 281);
 
-        var positions = new List<(double ChevronX, double LabelX, double LabelWidth, string? DepthText)>();
+        var positions = new List<(double ChevronX, double LabelX, double LabelWidth, double ColumnWidth, string? DepthText)>();
         for (var depth = 0; depth <= 16; depth++)
         {
             var row = await RevealAsync(depth);
@@ -52,7 +52,7 @@ public sealed class ResultsHierarchyShapeUiTests
             var depthText = row.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(text =>
                 text.Name == "HierarchyDepthText" && text.IsEffectivelyVisible)?.Text;
             positions.Add((chevron.TranslatePoint(default, row)!.Value.X, label.TranslatePoint(default, row)!.Value.X,
-                label.Bounds.Width, depthText));
+                label.Bounds.Width, row.TryGetCell(0)!.Bounds.Width, depthText));
 
             var point = chevron.TranslatePoint(new Rect(chevron.Bounds.Size).Center, window)!.Value;
             window.MouseDown(point, MouseButton.Left);
@@ -87,8 +87,10 @@ public sealed class ResultsHierarchyShapeUiTests
         var root = positions[0];
         Assert.All(positions, position =>
         {
-            Assert.True(position.LabelWidth >= root.LabelWidth - 35);
-            Assert.Equal(root.LabelX + root.LabelWidth, position.LabelX + position.LabelWidth, 1);
+            // Overflow may add a vertical track during expansion. Compare within the actual column.
+            Assert.True(position.LabelWidth - position.ColumnWidth >= root.LabelWidth - root.ColumnWidth - 35);
+            Assert.Equal(root.LabelX + root.LabelWidth - root.ColumnWidth,
+                position.LabelX + position.LabelWidth - position.ColumnWidth, 1);
         });
         Assert.Equal("14", positions[14].DepthText);
         Assert.Equal("15", positions[15].DepthText);

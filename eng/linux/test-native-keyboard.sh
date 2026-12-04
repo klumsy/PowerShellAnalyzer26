@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only && $3 != --workspace-pickers-only) ]]; then
-    printf 'Usage on Linux: bash %s <app executable, launcher or DLL> <new report directory> [--workbench-only | --workspace-pickers-only]\n' "$0" >&2
+if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only && $3 != --workspace-pickers-only && $3 != --large-results-x11) ]]; then
+    printf 'Usage on Linux: bash %s <app or smoke executable, launcher or DLL> <new report directory> [--workbench-only | --workspace-pickers-only | --large-results-x11]\n' "$0" >&2
     exit 2
 fi
 mode=${3:-}
@@ -55,6 +55,12 @@ openbox > "$report/openbox.log" 2>&1 &
 wm_pid=$!
 window_manager_ready() { wmctrl -m >/dev/null 2>&1; }
 wait_for 'Openbox acquired the display' window_manager_ready
+if [[ $mode == --large-results-x11 ]]; then
+    export PSA_SMOKE_PRIVATE_X11="$DISPLAY"
+    timeout -k 5 110 "${app[@]}" "$report" "$mode" > "$report/app.log" 2>&1
+    printf 'PASS X11 large Results paging, disclosure, focused cell copy and Properties handoff.\n'
+    exit 0
+fi
 "${app[@]}" > "$report/app.log" 2>&1 &
 app_pid=$!
 window=$(timeout 18 xdotool search --sync --onlyvisible --limit 1 --name '^PowerShell Analyzer 2026$')

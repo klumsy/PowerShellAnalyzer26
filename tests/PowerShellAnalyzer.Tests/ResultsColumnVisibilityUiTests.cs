@@ -36,7 +36,7 @@ public sealed class ResultsColumnVisibilityUiTests
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         var viewer = UiTestHost.FindRequiredDescendant<ScrollViewer>(grid, "PART_ScrollViewer");
-        await UiTestHost.WaitForAsync(() => viewer.Viewport.Width is > 240 and < 263);
+        await UiTestHost.WaitForAsync(() => grid.Bounds.Width is > 240 and < 263 && viewer.Viewport.Width > 0);
         var header = grid.GetVisualDescendants().OfType<TreeDataGridColumnHeader>().Single(item => Equals(item.Header, "Output class"));
         Click(header);
         await UiTestHost.WaitForAsync(() => header.IsKeyboardFocusWithin);
