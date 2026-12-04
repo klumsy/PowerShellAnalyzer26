@@ -121,6 +121,6 @@ public partial class OutputHistoryComparisonWindow : Window
         var comparison = new OutputHistoryComparisonViewModel(baselineFile, baseline, current);
         var window = new OutputHistoryComparisonWindow { DataContext = comparison };
         window.Closed += (_, _) => comparison.Dispose();
-        window.Show(owner);
+        KeyboardDialog.Show(owner, window);
     }
 }

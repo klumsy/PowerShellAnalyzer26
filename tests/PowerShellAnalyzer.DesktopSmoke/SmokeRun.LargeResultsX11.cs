@@ -21,6 +21,9 @@ internal sealed partial class SmokeRun
         var keys = new X11WorkbenchInput(window);
         await VerifyNativeSourceToolsAsync(window, owner, runspace, "x11", X11WorkbenchInput.WaitForInputAsync,
             X11WorkbenchInput.SendAsync, X11WorkbenchInput.TypeAsync);
+        await VerifyNativeCapturedResultsAsync(window, owner, runspace, SubmitAsync, "x11", X11WorkbenchInput.WaitForInputAsync, X11WorkbenchInput.SendAsync);
+        await VerifyNativeQuickHistoryAsync(window, runspace, SubmitAsync, "x11", X11WorkbenchInput.WaitForInputAsync,
+            X11WorkbenchInput.SendAsync, X11WorkbenchInput.TypeAsync, X11WorkbenchInput.HoldEnterAsync);
         await VerifyNativeWorkbenchMenusAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
         await VerifyLargeResultsPagingAsync(window, owner, runspace, SubmitAsync, keys);
 
@@ -55,6 +58,7 @@ internal sealed partial class SmokeRun
                 (Key.PageDown, KeyModifiers.None) => "Next",
                 (Key.Enter, KeyModifiers.None) => "Return",
                 (Key.Right, KeyModifiers.None) => "Right",
+                (Key.Right, KeyModifiers.Alt) => "alt+Right",
                 (Key.Down, KeyModifiers.None) => "Down",
                 (Key.Escape, KeyModifiers.None) => "Escape",
                 (Key.End, KeyModifiers.Control) => "ctrl+End",
@@ -71,6 +75,7 @@ internal sealed partial class SmokeRun
                 (Key.F4, KeyModifiers.Alt) => "alt+F4",
                 (Key.G, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+g",
                 (Key.P, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+p",
+                (Key.R, KeyModifiers.Control) => "ctrl+r",
                 (Key.OemMinus, KeyModifiers.Control) => "ctrl+minus",
                 _ => throw new ArgumentOutOfRangeException(nameof(key))
             };
@@ -83,6 +88,14 @@ internal sealed partial class SmokeRun
         {
             await RequireFocusAsync(target, "typing into a test window");
             await RunAsync("type", "--clearmodifiers", "--delay", "2", "--", value);
+        }
+
+        internal static async Task HoldEnterAsync(Window target)
+        {
+            await RequireFocusAsync(target, "holding Return for history recall");
+            await RunAsync("keydown", "Return");
+            try { await Task.Delay(800); }
+            finally { await RunAsync("keyup", "Return"); }
         }
 
         private static async Task<string> RequireFocusAsync(Window target, string action)

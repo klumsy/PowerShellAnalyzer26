@@ -78,13 +78,22 @@ public partial class RunspaceWorkspaceView
         }
     }
 
-    private static bool IsQuickHistoryGesture(KeyEventArgs e) =>
-        e.Key == Key.R && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
+    internal bool TryRouteQuickHistoryShortcut()
+    {
+        if (_replHistory is not null && QuickHistorySearch.IsKeyboardFocusWithin)
+        {
+            MoveQuickHistory(1);
+            return true;
+        }
+        if (!CommandBox.IsKeyboardFocusWithin) return false;
+        OpenQuickCommandHistory();
+        return true;
+    }
 
     private void OnQuickHistoryKeyDown(object? sender, KeyEventArgs e)
     {
         if (_replHistory is not { } scope) return;
-        if (IsQuickHistoryGesture(e) || e is { Key: Key.Up, KeyModifiers: KeyModifiers.None })
+        if (e is { Key: Key.Up, KeyModifiers: KeyModifiers.None })
         {
             MoveQuickHistory(1);
             e.Handled = true;

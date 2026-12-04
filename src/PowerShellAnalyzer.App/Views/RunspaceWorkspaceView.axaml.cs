@@ -654,12 +654,6 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        if (IsQuickHistoryGesture(e) && OpenQuickCommandHistory())
-        {
-            e.Handled = true;
-            return;
-        }
-
         if (CommandSuggestionPopup.IsOpen && CommandSuggestionDetails.TryPageDetails(e))
         {
             return;

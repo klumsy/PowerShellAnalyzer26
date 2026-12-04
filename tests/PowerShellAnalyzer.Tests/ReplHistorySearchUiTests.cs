@@ -10,6 +10,46 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class ReplHistorySearchUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(RawInputModifiers.Control)]
+    [InlineData(RawInputModifiers.Meta)]
+    public async Task SharedRefreshChordHonorsReplAndHistoryFocusWithAnOpenFolder(RawInputModifiers modifiers)
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-history-gesture-");
+        try
+        {
+            await using var shell = await UiTestHost.LaunchMainWindowAsync();
+            var window = shell.Window;
+            var vm = shell.ViewModel;
+            await vm.OpenFolderAsync(folder.FullName);
+            vm.AutoRefreshFileExplorer = false;
+            await SubmitAsync(vm, "'older reading'");
+            await SubmitAsync(vm, "'newer reading'");
+            var box = Find<TextBox>(window, "CommandBox");
+            var query = Find<TextBox>(window, "QuickHistoryQuery");
+            var preview = Find<TextBlock>(window, "QuickHistoryPreview");
+            Assert.True(vm.RefreshFileExplorerCommand.CanExecute(null));
+            var refresh = vm.RefreshFileExplorerCommand.ExecutionTask;
+            Assert.True(box.Focus());
+            Press(window, Key.R, PhysicalKey.R, modifiers);
+            Assert.True(query.IsFocused);
+            Assert.Equal("'newer reading'", preview.Text);
+            Press(window, Key.R, PhysicalKey.R, modifiers);
+            Assert.Equal("'older reading'", preview.Text);
+            Assert.Same(refresh, vm.RefreshFileExplorerCommand.ExecutionTask);
+            Press(window, Key.Escape, PhysicalKey.Escape);
+
+            var file = Path.Combine(folder.FullName, "added.ps1");
+            File.WriteAllText(file, "# External addition");
+            Assert.True(Find<AvaloniaEdit.TextEditor>(window, "Editor").TextArea.Focus());
+            Press(window, Key.R, PhysicalKey.R, modifiers);
+            await UiTestHost.WaitForAsync(() => vm.FileExplorerItems.Any(item => item.FullPath == file));
+            Assert.NotSame(refresh, vm.RefreshFileExplorerCommand.ExecutionTask);
+            Assert.False(query.IsEffectivelyVisible);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [AvaloniaFact]
     public async Task QuickHistoryArrowsAndRecallLeaveTheRunspaceIdleAndEscRestoresSelection()
     {

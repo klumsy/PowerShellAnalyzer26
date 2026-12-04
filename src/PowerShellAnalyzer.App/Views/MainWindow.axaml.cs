@@ -619,6 +619,16 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         {
             return;
         }
+        if (e.Key == Key.R)
+        {
+            if (RunspaceWorkspace.TryRouteQuickHistoryShortcut()) e.Handled = true;
+            else if (DataContext is MainWindowViewModel owner && owner.RefreshFileExplorerCommand.CanExecute(null))
+            {
+                e.Handled = true;
+                owner.RefreshFileExplorerCommand.Execute(null);
+            }
+            return;
+        }
         if (e.Key == Key.F && (InspectorPropertiesView.TryHandleFilterShortcut() ||
             InspectorDebuggerView.TryFocusDebuggerLocalFilter() || InspectorDebuggerView.TryFocusWatchFilter() ||
             RunspaceWorkspace.TryFocusTraceFilter() || RunspaceWorkspace.TryFocusResultsFind() ||

@@ -76,8 +76,6 @@
     <Window.KeyBindings>
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDocumentCommand}" />
         <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseSelectedDocumentCommand}" />
-        <KeyBinding Gesture="Ctrl+R" Command="{Binding RefreshFileExplorerCommand}" />
-        <KeyBinding Gesture="Meta+R" Command="{Binding RefreshFileExplorerCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+R" Command="{Binding RevealActiveFileInExplorerCommand}" />
         <KeyBinding Gesture="Meta+Shift+R" Command="{Binding RevealActiveFileInExplorerCommand}" />
         <KeyBinding Gesture="F5" Command="{Binding StartOrContinueDebugCommand}" />

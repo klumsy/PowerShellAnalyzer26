@@ -248,6 +248,30 @@ namespace PowerShellAnalyzer.ReleaseVerification
             Dispatch(window, process, BuildChord(scanCodes, repeat));
         }
 
+        public static void RepeatKeyDown(IntPtr window, int process, ushort scanCode, int count)
+        {
+            var events = BuildRepeatedKeyDown(scanCode, count);
+            try
+            {
+                // Let the recipient drain each key-down before injecting the next repeat.
+                for (var i = 0; i < count; i++)
+                {
+                    Dispatch(window, process, new[] { events[i] });
+                    System.Threading.Thread.Sleep(80);
+                }
+            }
+            finally { Dispatch(window, process, new[] { events[count] }); }
+        }
+
+        private static Input[] BuildRepeatedKeyDown(ushort scanCode, int count)
+        {
+            if (count < 2 || count > 32) throw new ArgumentOutOfRangeException("count");
+            var events = new Input[count + 1];
+            for (var i = 0; i < count; i++) events[i] = Physical(scanCode, false);
+            events[count] = Physical(scanCode, true);
+            return events;
+        }
+
         private static Input[] BuildChord(ushort[] scanCodes, int repeat)
         {
             if (scanCodes == null || scanCodes.Length == 0 || scanCodes.Length > 4 || repeat < 1 || repeat > 512)

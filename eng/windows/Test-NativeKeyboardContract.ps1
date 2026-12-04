@@ -33,6 +33,14 @@ $chord = '1:0:29:8,1:0:77:9,1:0:77:11,1:0:29:10'
 if (($events -join ',') -ne "$chord,$chord") { throw "Unexpected Ctrl+Right wire sequence: $events" }
 Write-Host "PASS Win32 INPUT size and scan-code flags, including key-up ordering ($expectedSize bytes)."
 
+$buildRepeat = $type.GetMethod('BuildRepeatedKeyDown', [Reflection.BindingFlags]'Static,NonPublic')
+$wire = $buildRepeat.Invoke($null, [object[]]@([UInt16]0x1c, 4))
+$events = @($wire | ForEach-Object { "$($_.Type):$($_.Data.Keyboard.VirtualKey):$($_.Data.Keyboard.Scan):$($_.Data.Keyboard.Flags)" })
+if (($events -join ',') -ne '1:0:28:8,1:0:28:8,1:0:28:8,1:0:28:8,1:0:28:10') {
+    throw "Repeated Enter must inject repeated downs and only one release: $events"
+}
+Write-Host 'PASS repeated Enter emits no intermediate key-up.'
+
 $temp = [IO.Directory]::CreateTempSubdirectory('psa-windows-keyboard-contract-').FullName
 try {
     $scenario = New-NativeKeyboardScenario $temp

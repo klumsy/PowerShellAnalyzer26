@@ -23,6 +23,8 @@ internal sealed partial class SmokeRun
         _report["Input"] = "Win32 SendInput scan codes and Unicode text; automation peers for fixture setup";
         _report["RenderScaling"] = window.RenderScaling;
         await VerifyNativeSourceToolsAsync(window, owner, runspace, "win32", WaitForWindowsInputAsync, SendToAsync, TypeAsync);
+        await VerifyNativeCapturedResultsAsync(window, owner, runspace, SubmitAsync, "win32", WaitForWindowsInputAsync, SendToAsync);
+        await VerifyNativeQuickHistoryAsync(window, runspace, SubmitAsync, "win32", WaitForWindowsInputAsync, SendToAsync, TypeAsync, RepeatEnterAsync);
         await VerifyNativeWorkbenchMenusAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyNativeAssignedSurveyAndInspectorAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyWindowsSignalSurveyAsync(window, owner, runspace);
@@ -47,6 +49,12 @@ internal sealed partial class SmokeRun
         {
             NativeWindowsKeyboard.TypeText(ForegroundWindowsHandle(target), Environment.ProcessId, text);
             return Task.CompletedTask;
+        }
+
+        static Task RepeatEnterAsync(Window target)
+        {
+            var handle = ForegroundWindowsHandle(target);
+            return Task.Run(() => NativeWindowsKeyboard.RepeatKeyDown(handle, Environment.ProcessId, 0x1c, 4));
         }
     }
 
