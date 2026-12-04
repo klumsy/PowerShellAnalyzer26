@@ -121,6 +121,8 @@
                 <MenuItem x:Name="OpenFileMenuItem" Header="Open File..." Click="OnOpenFileMenuItemClick" InputGesture="Ctrl+O"/>
                 <MenuItem x:Name="WorkspaceQuickOpenMenuItem" Header="Quick Open..." Click="OnWorkspaceQuickOpenClick"
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}" InputGesture="Ctrl+T"/>
+                <MenuItem x:Name="OpenDocumentsMenuItem" Header="Open Documents..." Click="OnOpenDocumentsClick"
+                          IsEnabled="{Binding !!Documents.Count}" InputGesture="Ctrl+Alt+O"/>
                 <MenuItem Header="Open Containing Folder" Click="OnOpenContainingFolderMenuItemClick"/>
                 <MenuItem x:Name="RevealActiveFileMenuItem" Header="Reveal Active File in Explorer"
                           Command="{Binding RevealActiveFileInExplorerCommand}" InputGesture="Ctrl+Shift+R"/>

@@ -56,11 +56,13 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         Deactivated += OnWorkbenchDeactivated;
         AddHandler(KeyDownEvent, OnSearchShortcutKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnSourceNavigationKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnDocumentSwitcherKeyDown, RoutingStrategies.Tunnel);
         KeyDown += OnMainWindowKeyDown;
         DataContextChanged += OnDataContextChanged;
         WorkbenchSidebar.OpenFolderRequested += OnOpenFolderMenuItemClick;
         WorkbenchSidebar.QuickOpenRequested += OnWorkspaceQuickOpenClick;
         DocumentArea.CompareWithDiskRequested += ShowDiskComparisonAsync;
+        DocumentArea.OpenDocumentsRequested += () => _ = ShowOpenDocumentsAsync();
         DocumentArea.EditorLayoutChanged += NoteWorkbenchLayoutChange;
         RunspaceWorkspace.PropertiesPointerLayoutChange += (_, _) => InspectorPropertiesView.PrepareForLayoutChange();
         SizeChanged += (_, args) =>
@@ -123,6 +125,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         ClearQuickWatchPinReveal();
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
+        CloseOpenDocuments();
         CloseRecentWorkspace();
         CloseCommandHistory();
         CloseCommandBuilder();
@@ -169,6 +172,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
             RetireOwnedScriptDebugger(_trackedViewModel);
         }
         CloseWorkspaceQuickOpen();
+        CloseOpenDocuments();
         CloseRecentWorkspace();
         CloseCommandHistory();
         CloseCommandBuilder();

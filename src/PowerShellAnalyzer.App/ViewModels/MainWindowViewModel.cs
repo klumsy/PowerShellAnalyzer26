@@ -399,6 +399,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var previousDocument = _selectedDocument;
             if (SetProperty(ref _selectedDocument, value))
             {
+                RecordDocumentVisit(value);
                 if (previousDocument is not null)
                 {
                     previousDocument.PropertyChanged -= OnEditorWatchDocumentChanged;

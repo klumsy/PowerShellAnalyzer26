@@ -83,6 +83,7 @@ public partial class MainWindow
         Add(OpenFolderMenuItem, "Workspace", "open project directory");
         Add(RecentWorkspaceMenuItem, "Workspace", "recent project files");
         Add(WorkspaceQuickOpenMenuItem, "Workspace", "go to file goto");
+        Add(OpenDocumentsMenuItem, "File", "open editor tabs switch recent buffers");
         Add(RevealActiveFileMenuItem, "Workspace", "locate script sidebar");
         Add(FocusExplorerMenuItem, "Workspace", "tree sidebar");
         Add(ExplorerViewOptionsMenuItem, "Workspace", "filter hidden dotfiles bin obj build");

@@ -5,7 +5,11 @@ public sealed partial class MainWindowViewModel
     private bool _movingDocumentTab;
     internal long DocumentTabOrderVersion { get; private set; }
 
-    private void TrackDocumentTabOrder() => Documents.CollectionChanged += (_, _) => DocumentTabOrderVersion++;
+    private void TrackDocumentTabOrder() => Documents.CollectionChanged += (_, change) =>
+    {
+        DocumentTabOrderVersion++;
+        RetireDocumentVisits(change);
+    };
 
     internal bool CanArrangeDocumentTabs => !_isDisposing && !_documentFileOperationInProgress && !_movingDocumentTab;
 

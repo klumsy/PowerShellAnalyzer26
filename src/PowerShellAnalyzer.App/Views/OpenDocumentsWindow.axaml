@@ -1,0 +1,46 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        x:Class="PowerShellAnalyzer.App.Views.OpenDocumentsWindow"
+        x:DataType="vm:OpenDocumentsViewModel"
+        Title="Open Documents" Width="550" Height="370" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock Text="Switch to an open document" FontWeight="SemiBold"/>
+      <TextBlock Grid.Column="1" Text="{Binding Summary}" FontSize="11" Foreground="#AEBBCD"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+    </Grid>
+    <TextBox x:Name="OpenDocumentsQuery" Grid.Row="1" Classes="workbench-input"
+             PlaceholderText="File name, folder, or state" Text="{Binding Query, Mode=TwoWay}"
+             AutomationProperties.Name="Search open documents"
+             AutomationProperties.HelpText="Search names, folders or states. Use Up and Down to select, Enter to switch, or Escape to cancel."/>
+    <ListBox x:Name="OpenDocumentsResults" Grid.Row="2" ItemsSource="{Binding Matches}"
+             SelectedItem="{Binding Selected, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
+             Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Matching open documents">
+      <ListBox.Styles>
+        <Style Selector="ListBoxItem">
+          <Setter Property="Padding" Value="8,4"/>
+          <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding Label}"/>
+        </Style>
+      </ListBox.Styles>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:OpenDocumentsViewModel+Row">
+          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" ToolTip.Tip="{Binding Path}">
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="LeadingCharacterEllipsis"/>
+            <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="#9CD2FA" FontSize="10.5" VerticalAlignment="Center"/>
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Location}" Opacity="0.74"
+                       FontSize="11" TextTrimming="LeadingCharacterEllipsis"/>
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+      <TextBlock Text="Most recently used first" FontSize="10.5" Opacity="0.72" VerticalAlignment="Center"/>
+      <Button x:Name="OpenDocumentsSwitch" Grid.Column="1" Classes="workbench toolbar"
+              Content="Switch" IsEnabled="{Binding CanOpen}" Click="OnSwitchClick"/>
+      <Button Grid.Column="2" Classes="workbench toolbar" Content="Cancel" Click="OnCancelClick"/>
+    </Grid>
+  </Grid>
+</Window>

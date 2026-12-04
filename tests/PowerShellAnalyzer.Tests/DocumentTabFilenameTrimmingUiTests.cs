@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
+using PowerShellAnalyzer.App.Views;
 
 namespace PowerShellAnalyzer.Tests;
 
@@ -92,12 +93,19 @@ public sealed class DocumentTabFilenameTrimmingUiTests
 
             await UiTestHost.WaitForAsync(() => overflow.IsEffectivelyVisible);
             Click(window, overflow);
-            var flyout = Assert.IsType<MenuFlyout>(overflow.Flyout);
-            await UiTestHost.WaitForAsync(() => flyout.IsOpen && flyout.Items.OfType<MenuItem>().Any(item => item.Bounds.Width > 0));
-            var devItem = AssertOverflowLabel(devName + " (unsaved)");
-            AssertOverflowLabel(prodName);
-            Click(TopLevel.GetTopLevel(devItem)!, devItem);
-            await UiTestHost.WaitForAsync(() => !flyout.IsOpen && ReferenceEquals(vm.SelectedDocument, dev));
+            await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<OpenDocumentsWindow>().Any(picker => picker.IsVisible));
+            var picker = Assert.Single(window.OwnedWindows.OfType<OpenDocumentsWindow>(), picker => picker.IsVisible);
+            var query = picker.FindControl<TextBox>("OpenDocumentsQuery")!;
+            var results = picker.FindControl<ListBox>("OpenDocumentsResults")!;
+            await UiTestHost.WaitForAsync(() => query.IsFocused);
+            picker.KeyTextInput(commonPrefix);
+            await UiTestHost.WaitForAsync(() => results.ItemCount == 2 && results.GetVisualDescendants().OfType<ListBoxItem>().Count() == 2);
+            AssertOverflowLabel(prodName, "-prod.ps1", prodPath);
+            var devItem = AssertOverflowLabel(devName, "-dev.ps1", devPath);
+            Assert.Contains("Unsaved", Assert.IsType<OpenDocumentsViewModel.Row>(devItem.DataContext).State);
+            Click(picker, devItem);
+            Click(picker, picker.FindControl<Button>("OpenDocumentsSwitch")!);
+            await UiTestHost.WaitForAsync(() => !picker.IsVisible && ReferenceEquals(vm.SelectedDocument, dev));
             await LayoutAsync();
             AssertEditor(dev, devText + " (edited)");
             AssertCompactTab(dev, devName, "-dev.ps1", isDirty: true);
@@ -164,14 +172,14 @@ public sealed class DocumentTabFilenameTrimmingUiTests
                 Assert.Equal(originalEditor.Height, editor.Height, precision: 1);
             }
 
-            MenuItem AssertOverflowLabel(string label)
+            ListBoxItem AssertOverflowLabel(string label, string suffix, string path)
             {
-                var item = Assert.Single(flyout.Items.OfType<MenuItem>(), item => Equals(item.Header, label));
+                var item = Assert.Single(results.GetVisualDescendants().OfType<ListBoxItem>(),
+                    item => item.DataContext is OpenDocumentsViewModel.Row row && row.Path == path);
                 var text = Assert.Single(item.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == label);
                 Assert.True(text.IsEffectivelyVisible);
                 var line = Assert.Single(text.TextLayout.TextLines);
-                Assert.False(line.HasCollapsed);
-                Assert.Equal(label, ShapedText(line));
+                Assert.EndsWith(suffix, ShapedText(line));
                 Assert.InRange(line.Width, 1, text.Bounds.Width + 0.5);
                 return item;
             }

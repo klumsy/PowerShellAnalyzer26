@@ -29,7 +29,8 @@
                 <Button x:Name="DocumentTabOverflow" Grid.Column="1" Classes="workbench icon"
                         Padding="0" Width="24" VerticalAlignment="Center" IsVisible="False"
                         HorizontalContentAlignment="Center" Content="…"
-                        AutomationProperties.Name="Open documents" ToolTip.Tip="Open documents"/>
+                        AutomationProperties.Name="Open documents" ToolTip.Tip="Search open documents (Ctrl+Alt+O)"
+                        Click="OnDocumentOverflowClick"/>
                 <Button x:Name="DocumentSplitButton" Grid.Column="2" Classes="workbench icon"
                         Padding="0" Width="26" Height="22" MinHeight="22" VerticalAlignment="Center"
                         AutomationProperties.Name="Split Editor" ToolTip.Tip="Split Editor (Cmd/Ctrl+Alt+Backslash)"

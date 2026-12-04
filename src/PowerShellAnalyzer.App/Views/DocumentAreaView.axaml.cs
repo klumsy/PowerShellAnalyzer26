@@ -1,5 +1,4 @@
 using Avalonia;
-using Avalonia.Collections;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -25,6 +24,7 @@ public partial class DocumentAreaView : UserControl
 
     internal event Func<DocumentTabViewModel, Task>? CompareWithDiskRequested;
     internal event Action? RevealEditorRequested;
+    internal event Action? OpenDocumentsRequested;
 
     internal void RequestEditorSurface() => RevealEditorRequested?.Invoke();
 
@@ -57,11 +57,6 @@ public partial class DocumentAreaView : UserControl
         _splitButton = e.NameScope.Get<Button>("DocumentSplitButton");
         _tabDropMarker = e.NameScope.Get<Border>("DocumentTabDropMarker");
         UpdateSplitButton();
-        // MenuFlyout's presenter retains the backing list it first sees.
-        var items = new AvaloniaList<MenuItem> { ResetBehavior = ResetBehavior.Remove };
-        var flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight, ItemsSource = items };
-        flyout.Opening += (_, _) => PopulateDocumentOverflow(items);
-        _tabOverflow.Flyout = flyout;
         _tabViewport.ScrollChanged += OnDocumentTabScrollChanged;
         QueueDocumentTabReveal();
     }
@@ -101,12 +96,7 @@ public partial class DocumentAreaView : UserControl
             var active = DocumentTabs.ContainerFromIndex(DocumentTabs.SelectedIndex);
             if (_tabOverflow.IsVisible != needsOverflow)
             {
-                if (!needsOverflow)
-                {
-                    var recoverFocus = _tabOverflow.IsFocused || _tabOverflow.Flyout?.IsOpen == true;
-                    _tabOverflow.Flyout?.Hide();
-                    if (recoverFocus) active?.Focus();
-                }
+                if (!needsOverflow && _tabOverflow.IsFocused) active?.Focus();
                 _tabOverflow.IsVisible = needsOverflow;
                 return; // The resulting viewport change will reveal the tab after layout.
             }
@@ -132,33 +122,7 @@ public partial class DocumentAreaView : UserControl
         }
     }
 
-    private void PopulateDocumentOverflow(AvaloniaList<MenuItem> items)
-    {
-        items.Clear();
-        if (DataContext is not MainWindowViewModel viewModel)
-        {
-            return;
-        }
-
-        foreach (var document in viewModel.Documents)
-        {
-            var item = new MenuItem
-            {
-                Header = document.IsDirty ? $"{document.TabTitleLabel} (unsaved)" : document.TabTitleLabel,
-                ToggleType = MenuItemToggleType.Radio,
-                IsChecked = ReferenceEquals(document, viewModel.SelectedDocument)
-            };
-            item.Click += (_, _) =>
-            {
-                if (viewModel.Documents.Contains(document))
-                {
-                    viewModel.SelectedDocument = document;
-                    QueueDocumentTabReveal();
-                }
-            };
-            items.Add(item);
-        }
-    }
+    private void OnDocumentOverflowClick(object? sender, RoutedEventArgs e) => OpenDocumentsRequested?.Invoke();
 
     private async void OnDocumentCloseClick(object? sender, RoutedEventArgs e)
     {

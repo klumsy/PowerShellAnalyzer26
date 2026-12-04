@@ -4,7 +4,6 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PowerShellAnalyzer.App.ViewModels;
@@ -44,11 +43,9 @@ public sealed class DocumentTabStripUiTests
         Assert.Same(neighbor, vm.SelectedDocument);
 
         Click(window, tabs.Overflow);
-        var flyout = Assert.IsType<MenuFlyout>(tabs.Overflow.Flyout);
-        await UiTestHost.WaitForAsync(() => flyout.IsOpen && flyout.Items.OfType<MenuItem>().Last().Bounds.Width > 0);
-        var entry = flyout.Items.OfType<MenuItem>().Last();
-        Click(TopLevel.GetTopLevel(entry)!, entry);
-        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && tabs.IsRevealed(active) && !clipped.IsHitTestVisible);
+        var picker = await GetOpenDocumentsAsync(window);
+        await PickDocumentAsync(picker, "Coastal relay");
+        await UiTestHost.WaitForAsync(() => !picker.IsVisible && tabs.IsRevealed(active) && !clipped.IsHitTestVisible);
         Assert.True(tabs.Overflow.Focus());
         window.Width = 1040;
         await UiTestHost.WaitForAsync(() => !tabs.Overflow.IsEffectivelyVisible && tabs.IsRevealed(active) && clipped.IsHitTestVisible);
@@ -212,27 +209,20 @@ public sealed class DocumentTabStripUiTests
 
         Assert.True(tabs.Overflow.Focus());
         KeyPress(window, Key.Enter, PhysicalKey.Enter);
-        var flyout = Assert.IsType<MenuFlyout>(tabs.Overflow.Flyout);
-        Assert.True(flyout.IsOpen);
-        Assert.Equal(vm.Documents.Count, flyout.Items.Count);
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Loaded);
-        var menu = Assert.IsType<MenuFlyoutPresenter>(flyout.Popup.Child);
-        Assert.True(flyout.Items.OfType<MenuItem>().First().Bounds.Width > 0,
-            $"Menu bounds {menu.Bounds}; desired {menu.DesiredSize}; presenter item count {menu.ItemCount}.");
-        var items = flyout.Items.OfType<MenuItem>().ToArray();
-        Assert.Equal(vm.Documents.Count, items.Length);
-        var checkedItem = Assert.Single(items, item => item.IsChecked);
-        Assert.Equal($"{dirty.Title} (unsaved)", checkedItem.Header);
-        Click(TopLevel.GetTopLevel(items[0])!, items[0]);
-        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && tabs.IsRevealed(first));
+        var picker = await GetOpenDocumentsAsync(window);
+        var model = Assert.IsType<OpenDocumentsViewModel>(picker.DataContext);
+        Assert.Equal(vm.Documents.Count, model.Matches.Count);
+        Assert.Same(dirty, model.Selected!.Document);
+        Assert.Contains("Unsaved", model.Selected.State);
+        await PickDocumentAsync(picker, first.Title);
+        await UiTestHost.WaitForAsync(() => !picker.IsVisible && tabs.IsRevealed(first));
         Assert.Equal(0, tabs.Viewport.Offset.X);
 
         Click(window, tabs.Overflow);
-        await UiTestHost.WaitForAsync(() => flyout.IsOpen && flyout.Items.OfType<MenuItem>().Last().Bounds.Width > 0);
+        picker = await GetOpenDocumentsAsync(window);
         Assert.Same(first, vm.SelectedDocument);
-        var lastItem = flyout.Items.OfType<MenuItem>().Last();
-        Click(TopLevel.GetTopLevel(lastItem)!, lastItem);
-        await UiTestHost.WaitForAsync(() => !flyout.IsOpen && tabs.IsRevealed(last));
+        await PickDocumentAsync(picker, last.Title);
+        await UiTestHost.WaitForAsync(() => !picker.IsVisible && tabs.IsRevealed(last));
 
         await CloseAsync(dirty, "CancelChangesButton");
         Assert.Contains(dirty, vm.Documents);
@@ -418,6 +408,22 @@ public sealed class DocumentTabStripUiTests
     {
         window.KeyPress(key, modifiers, physicalKey, null);
         window.KeyRelease(key, modifiers, physicalKey, null);
+    }
+
+    private static async Task<OpenDocumentsWindow> GetOpenDocumentsAsync(Window owner)
+    {
+        await UiTestHost.WaitForAsync(() => owner.OwnedWindows.OfType<OpenDocumentsWindow>().Any(picker => picker.IsVisible));
+        return Assert.Single(owner.OwnedWindows.OfType<OpenDocumentsWindow>(), picker => picker.IsVisible);
+    }
+
+    private static async Task PickDocumentAsync(OpenDocumentsWindow picker, string query)
+    {
+        var input = Find<TextBox>(picker, "OpenDocumentsQuery");
+        var results = Find<ListBox>(picker, "OpenDocumentsResults");
+        await UiTestHost.WaitForAsync(() => input.IsFocused);
+        picker.KeyTextInput(query);
+        await UiTestHost.WaitForAsync(() => results.ItemCount == 1);
+        picker.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
     }
 
     private sealed class TabStrip(Window window)
