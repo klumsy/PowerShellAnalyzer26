@@ -283,14 +283,15 @@ internal static class WorkspaceModuleCompletion
         var directory = Path.GetDirectoryName(callerPath)!;
         var imports = new List<(string Path, string? Prefix)>();
         var namedImports = new List<(WorkspaceModuleExports.Requirement Requirement, string? Prefix)>();
-        IReadOnlyList<WorkspaceModuleExports.Requirement> usingImports = ReferenceEquals(body.Scope, script) ? preamble?.Imports ?? [] : [];
+        IReadOnlyList<WorkspaceModuleExports.Requirement> usingImports = preamble?.Imports ?? [];
         if (usingImports.Count > MaxImports || usingImports.Any(module => module.IsName) && context?.ModulePath is null) return null;
+        var inheritsUsing = usingImports.Count > 0 && !ReferenceEquals(body.Scope, script);
         var hasVersionedUsing = usingImports.Any(module => module.HasModuleSpecification);
         var importers = new HashSet<string>(Names);
         var localNames = new HashSet<string>(Names);
         var required = preamble?.Requirements?.Modules ?? [];
         var hasRequirements = required.Length > 0;
-        if (hasRequirements && (context is null || !VerifyRequirementScope(body.Scope))) return null;
+        if ((hasRequirements || inheritsUsing) && (context is null || !VerifyPreambleScope(body.Scope))) return null;
         var needsDirectory = required.Any(module => module.UsesCurrentDirectory) || usingImports.Any(module => module.UsingUsesCurrentDirectory);
         var requiredDirectory = needsDirectory ? context?.Directory : null;
         var hasRelativeImport = false;
@@ -334,12 +335,13 @@ internal static class WorkspaceModuleCompletion
         }
         if (reader.LoaderCommands.Any(name => localNames.Contains(name) ||
                 WorkspaceModuleFolderLoad.AliasTarget(name) is { } target && localNames.Contains(target))) return null;
-        var graph = reader.GetDependencyGraph(hasRequirements || hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsesCommandPrefixes);
+        var graph = reader.GetDependencyGraph(hasRequirements || inheritsUsing || hasRelativeImport || hasJoinedImport ||
+            hasVersionedUsing || reader.UsesCommandPrefixes);
         if (graph.Count != 0 && (graph.Select(node => node.Name).Distinct(Names).Count() != graph.Count ||
             exports.Any(WorkspaceModuleExports.ShadowsLoader))) return null;
         importers.UnionWith(reader.LoaderCommands);
-        var useVerifiedCompletion = hasRelativeImport || hasJoinedImport || hasVersionedUsing || reader.UsedNamedLookup || reader.UsesNestedManifests ||
-            reader.UsesCommandPrefixes;
+        var useVerifiedCompletion = inheritsUsing || hasRelativeImport || hasJoinedImport || hasVersionedUsing ||
+            reader.UsedNamedLookup || reader.UsesNestedManifests || reader.UsesCommandPrefixes;
         var usesFolderBindings = importers.Select(WorkspaceModuleFolderLoad.NativeName).Any(native =>
             (Names.Equals(native, WorkspaceModuleFolderLoad.JoinPath) || Names.Equals(native, WorkspaceModuleFolderLoad.Enumerate)));
         return new(reader, exports.Distinct().ToArray(), localNames,
@@ -347,14 +349,16 @@ internal static class WorkspaceModuleCompletion
                 reader.UsedNamedLookup ? context?.ModulePath : null, HasRelativeImport: hasRelativeImport),
             hasRequirements || useVerifiedCompletion || usesFolderBindings, useVerifiedCompletion);
 
-        bool VerifyRequirementScope(ScriptBlockAst scope)
+        bool VerifyPreambleScope(ScriptBlockAst scope)
         {
-            // #requires is enforced before the script runs. For a nested call, a caller that can
-            // mutate command bindings before entry is not evidence of the original import.
+            // Module directives run before the script body. Only a proved caller path carries
+            // those bindings into a nested function.
             for (var current = scope; !ReferenceEquals(current, script);)
             {
                 if (current.Parent is not FunctionDefinitionAst { Parent: NamedBlockAst { Unnamed: true,
-                    Traps: null or { Count: 0 }, Parent: ScriptBlockAst enclosing } block } function) return false;
+                    Traps: null or { Count: 0 }, Parent: ScriptBlockAst enclosing } block } function ||
+                    (current.ParamBlock?.Parameters ?? function.Parameters)?.Any(IsUnsafeCallerParameter) == true ||
+                    DraftFunctionSignature.Read(function, token) is null) return false;
                 var reached = false;
                 var invoked = false;
                 foreach (var statement in block.Statements)

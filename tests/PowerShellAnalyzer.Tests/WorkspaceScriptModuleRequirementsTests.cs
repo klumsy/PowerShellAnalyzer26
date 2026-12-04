@@ -18,6 +18,9 @@ public sealed class WorkspaceScriptModuleRequirementsTests
     [InlineData("version and GUID")]
     [InlineData("literal list")]
     [InlineData("using and requires")]
+    [InlineData("using in function")]
+    [InlineData("using in nested function")]
+    [InlineData("versioned using in function")]
     public async Task SameExportsAndLiteralArgumentAsTheNativeRequiredScript(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -34,6 +37,7 @@ public sealed class WorkspaceScriptModuleRequirementsTests
             "literal list" => Relative + ", './Core/SurveyTelemetry.psd1'",
             _ => Relative
         };
+        string Function(string name, string code) => $"function {name} {{\n{code}\n}}\n{name}";
         WorkspaceCompletionRequest Request(string call)
         {
             var code = layout switch
@@ -42,6 +46,11 @@ public sealed class WorkspaceScriptModuleRequirementsTests
                 "later" => call + "\n" + relative,
                 "function" => "function Invoke-PSASurvey {\n    " + call + "\n    " + relative + "\n}\nInvoke-PSASurvey",
                 "using and requires" => "using module '../Network.psd1'\n" + relative + "\n" + call,
+                "using in function" => "using module '../Network.psd1'\n" + Function("Invoke-PSASurvey", call),
+                "using in nested function" => "using module '../Network.psd1'\n" +
+                    Function("Invoke-PSASurvey", Function("Invoke-PSASurveyCore", call)),
+                "versioned using in function" => "using module @{ ModuleName = './Network.psd1'; RequiredVersion = '1.0.0' }\n" +
+                    Function("Invoke-PSASurvey", call),
                 _ => relative + "\n" + call
             };
             var request = files.Request(code);
@@ -131,15 +140,33 @@ public sealed class WorkspaceScriptModuleRequirementsTests
         Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(Command, CommandTypes.Function, false));
     }
 
-    [Fact]
-    public async Task NestedScopeDoesNotInheritARequirementPastUnverifiedCallerCode()
+    [Theory]
+    [InlineData(Relative, "Remove-Module SurveyTelemetry")]
+    [InlineData("using module './Network.psd1'", "Remove-Module SurveyTelemetry")]
+    [InlineData("using module './Network.psd1'", "& $changeCommands")]
+    [InlineData("using module './Network.psd1'", "if ($enabled) { Invoke-Local }")]
+    public async Task NestedScopeDoesNotInheritARequirementPastUnverifiedCallerCode(string dependency, string outerCode)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         await WorkspaceModuleRequirementsTests.WriteFixtureAsync(files, Token);
         await using var session = new PowerShellSession("script-requirements-outer-scope");
         await SetLocationAsync(session, files.Root);
-        var text = Relative + $"\nfunction Invoke-Local {{ {Module}\\Get-Psa^RequiredCheckpoint }}\nRemove-Module {Module}\nInvoke-Local";
+        var text = dependency + $"\nfunction Invoke-Local {{ {Module}\\Get-Psa^RequiredCheckpoint }}\n{outerCode}\nInvoke-Local";
         Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(text), Token));
+    }
+
+    [Fact]
+    public async Task NestedUsingDoesNotCrossAnOuterParameterDefault()
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WorkspaceModuleRequirementsTests.WriteFixtureAsync(files, Token);
+        await using var session = new PowerShellSession("nested-using-outer-default");
+        var text = "using module './Network.psd1'\n" +
+            "function Invoke-Outer {\n    param($Value = (Remove-Module SurveyTelemetry))\n" +
+            $"    function Invoke-Inner {{ {Module}\\Get-Psa^RequiredCheckpoint }}\n    Invoke-Inner\n}}\nInvoke-Outer";
+
+        Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(text), Token));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(Command, CommandTypes.Function, false));
     }
 
     internal static async Task SetLocationAsync(PowerShellSession session, string path) =>
