@@ -71,6 +71,15 @@ public partial class WorkspaceReferencesWindow : Window
                     ? $"{result.OmittedVariableSites} same-name site(s) outside this local binding were not included."
                     : "Searched this script or function scope without running PowerShell commands.";
             }
+            else if (result.IsSourceType)
+            {
+                ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "reference" : "references")}";
+                ReferenceScope.Text = "PowerShell type and member references with verified source bindings. The declaration is first.";
+                ReferenceStatus.Text = result.LimitReached || result.SkippedSources > 0
+                    ? "Partial results: some sources were unreadable, unsupported, or outside scan limits."
+                    : result.UnresolvedTypeSites > 0 ? $"{result.UnresolvedTypeSites:N0} same-name site(s) could not be linked."
+                    : "Searched open drafts and workspace files without loading modules or executing source.";
+            }
             else if (result.IsSourceParameter)
             {
                 ReferenceHeading.Text = $"{result.Name}  |  {calls} verified {(calls == 1 ? "argument site" : "argument sites")}";

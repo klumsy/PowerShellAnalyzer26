@@ -66,7 +66,12 @@ public sealed partial class MainWindowViewModel
             if (await CaptureRequestAsync(token) is not { } request) return null;
             var result = await runspace.Session.FindWorkspaceParameterReferencesAsync(request, token);
             if (!IsCurrent()) return null;
-            if (!parameterOnly) result ??= await runspace.Session.FindWorkspaceReferencesAsync(request, token);
+            if (!parameterOnly && result is null)
+            {
+                result = await runspace.Session.FindWorkspaceTypeReferencesAsync(request, token);
+                if (!IsCurrent()) return null;
+                result ??= await runspace.Session.FindWorkspaceReferencesAsync(request, token);
+            }
             return IsCurrent() ? result : null;
         }
 

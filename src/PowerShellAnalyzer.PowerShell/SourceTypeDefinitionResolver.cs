@@ -9,80 +9,114 @@ internal static class SourceTypeDefinitionResolver
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private const int MaxLineage = 8;
 
-    internal sealed record Syntax(ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors, Use Reference);
+    internal sealed record Document(ScriptBlockAst Script, Token[] Tokens, ParseError[] Errors);
     internal sealed record Use(string? TypeName, MemberExpressionAst? Member, VariablePath? UnboundReceiver = null);
-    private sealed record Declaration(TypeDefinitionAst Ast, Token[] Tokens, WorkspaceModuleTypeCompletion.SourceType? Imported);
+    internal sealed record Site(Use Reference, IScriptExtent Extent);
+    internal sealed record Symbol(SourceTypeDefinitionLocation Location, IScriptExtent Extent);
+    internal sealed record Declaration(TypeDefinitionAst Ast, Token[] Tokens, WorkspaceModuleTypeCompletion.SourceType? Imported);
 
-    internal static Syntax? ReadSyntax(string source, int caret, CancellationToken token)
+    internal static Document? ReadDocument(string source)
     {
-        if (source.Length is 0 or > 131_072 || (!source.Contains('[') && !source.Contains("class", StringComparison.OrdinalIgnoreCase)) ||
-            caret < 0 || caret > source.Length ||
+        if (source.Length is 0 or > 131_072 || (!source.Contains('[') && !source.Contains('.') &&
+                !source.Contains("class", StringComparison.OrdinalIgnoreCase) && !source.Contains("enum", StringComparison.OrdinalIgnoreCase)) ||
             PowerShellScriptParseService.ParseGuardedEditorSource(source, out var tokens, out var errors) is not { } script ||
             errors.Length > 64)
             return null;
+        return new(script, tokens, errors);
+    }
 
-        foreach (var ast in script.FindAll(node => node.Extent.StartOffset <= caret && caret <= node.Extent.EndOffset &&
-            node is TypeExpressionAst or TypeConstraintAst or MemberExpressionAst, searchNestedScriptBlocks: true))
+    internal static IEnumerable<Site> ReadSites(Document source, CancellationToken token, int? caret = null,
+        string? name = null, bool membersOnly = false)
+    {
+        foreach (var ast in source.Script.FindAll(node =>
+            (caret is null || Contains(node.Extent, caret.Value)) && node is TypeExpressionAst or TypeConstraintAst or MemberExpressionAst,
+            searchNestedScriptBlocks: true))
         {
             token.ThrowIfCancellationRequested();
             var type = ast switch { TypeExpressionAst value => value.TypeName, TypeConstraintAst constraint => constraint.TypeName, _ => null };
-            if (type is not null && FindNameAt(type, caret, 0) is { } name)
-                return new(script, tokens, errors, new(WorkspaceModuleMethodSignature.SimpleName(name), null));
+            if (!membersOnly && type is not null)
+                foreach (var part in ReadTypeParts(type, 0).Where(part => caret is null || Contains(part.Extent, caret.Value)))
+                {
+                    var simple = WorkspaceModuleMethodSignature.SimpleName(part);
+                    if (name is null || Names.Equals(simple, name)) yield return new(new(simple, null), part.Extent);
+                }
             if (ast is not MemberExpressionAst { Member: StringConstantExpressionAst word } member ||
-                word.Extent.StartOffset > caret || word.Extent.EndOffset < caret)
+                caret is not null && !Contains(word.Extent, caret.Value) || name is not null && !Names.Equals(word.Value, name))
                 continue;
             if (word.StringConstantType != StringConstantType.BareWord || word.Value != word.Extent.Text ||
-                !CommandSignatureContext.IsBareName(word.Value) || HasError(errors, word.Extent))
-                return new(script, tokens, errors, new(null, member));
-            return new(script, tokens, errors, ReadReceiver(member, errors));
+                !CommandSignatureContext.IsBareName(word.Value) || HasError(source.Errors, word.Extent))
+                yield return new(new(null, member), word.Extent);
+            else yield return new(ReadReceiver(member, source.Errors), word.Extent);
         }
-        return null;
     }
 
-    internal static SourceTypeDefinitionLocation? Resolve(Syntax syntax, WorkspaceModuleTypeCompletion.Imports? imports,
+    internal static Dictionary<string, Declaration>? Bind(Document source, WorkspaceModuleTypeCompletion.Imports? imports,
         CancellationToken token)
     {
-        var use = syntax.Reference;
-        if (use.TypeName is not { } name || syntax.Script.EndBlock is not { Unnamed: true } body) return null;
+        if (source.Script.EndBlock is not { Unnamed: true } body) return null;
         var types = new Dictionary<string, Declaration>(Names);
-        var ambiguous = syntax.Script.FindAll(node => node is TypeDefinitionAst, searchNestedScriptBlocks: true)
+        var ambiguous = source.Script.FindAll(node => node is TypeDefinitionAst, searchNestedScriptBlocks: true)
             .Cast<TypeDefinitionAst>().GroupBy(type => type.Name, Names)
             .Where(group => group.Skip(1).Any() || !ReferenceEquals(group.First().Parent, body))
             .Select(group => group.Key).ToHashSet(Names);
         foreach (var type in body.Statements.OfType<TypeDefinitionAst>())
         {
             token.ThrowIfCancellationRequested();
-            if (ambiguous.Contains(type.Name) || HasError(syntax.Errors, type.Extent)) continue;
-            if (!types.TryAdd(type.Name, new(type, syntax.Tokens, null))) return null;
+            if (ambiguous.Contains(type.Name) || HasError(source.Errors, type.Extent)) continue;
+            if (!types.TryAdd(type.Name, new(type, source.Tokens, null))) return null;
         }
         if (imports is not null)
             foreach (var (importedName, imported) in imports.Types)
                 if (!types.TryAdd(importedName, new(imported.Declaration, imported.Tokens, imported))) return null;
-        if (!types.TryGetValue(name, out var owner)) return null;
+        return types;
+    }
+
+    internal static Symbol? Resolve(Document source, Use use, Dictionary<string, Declaration> types, CancellationToken token)
+    {
+        if (use.TypeName is not { } name || !types.TryGetValue(name, out var owner)) return null;
         if (use.Member is { } access)
         {
-            if (FindMember(owner, access, types, syntax.Errors, token) is not { } member) return null;
-            return MakeLocation(member.Owner, member.Label, member.Token);
+            if (FindMember(owner, access, types, source.Errors, token) is not { } member) return null;
+            return MakeSymbol(member.Owner, member.Label, member.Token);
         }
         var declaration = FindTypeToken(owner);
-        return declaration is null ? null : MakeLocation(owner, owner.Ast.Name, declaration);
+        return declaration is null ? null : MakeSymbol(owner, owner.Ast.Name, declaration);
     }
 
-    private static SourceTypeDefinitionLocation MakeLocation(Declaration owner, string name, Token token) =>
-        new(name, token.Extent.StartOffset, owner.Imported?.Source, owner.Imported?.FromDraft ?? false, owner.Imported?.Module, null);
-
-    private static ITypeName? FindNameAt(ITypeName type, int caret, int depth)
+    internal static Symbol? DeclarationAt(Dictionary<string, Declaration> types, int caret)
     {
-        if (depth >= 8 || caret < type.Extent.StartOffset || caret > type.Extent.EndOffset) return null;
+        foreach (var type in types.Values.Where(type => type.Imported is null && Contains(type.Ast.Extent, caret)))
+        {
+            if (FindTypeToken(type) is { } declaration && Contains(declaration.Extent, caret))
+                return MakeSymbol(type, type.Ast.Name, declaration);
+            foreach (var member in type.Ast.Members.Where(member => Contains(member.Extent, caret)))
+            {
+                if (member is FunctionMemberAst method && FindMethodToken(type, method) is { } methodName && Contains(methodName.Extent, caret))
+                    return MakeSymbol(type, type.Ast.Name + "." + (method.IsConstructor ? "new" : method.Name), methodName);
+                if (member is PropertyMemberAst property && FindPropertyToken(type, property) is { } propertyName && Contains(propertyName.Extent, caret))
+                    return MakeSymbol(type, type.Ast.Name + "." + property.Name, propertyName);
+            }
+        }
+        return null;
+    }
+
+    private static Symbol MakeSymbol(Declaration owner, string name, Token token) =>
+        new(new(name, token.Extent.StartOffset, owner.Imported?.Source, owner.Imported?.FromDraft ?? false, owner.Imported?.Module, null), token.Extent);
+
+    private static IEnumerable<ITypeName> ReadTypeParts(ITypeName type, int depth)
+    {
+        if (depth >= 8) return [];
         return type switch
         {
-            TypeName => type,
-            ArrayTypeName array => FindNameAt(array.ElementType, caret, depth + 1),
+            TypeName => [type],
+            ArrayTypeName array => ReadTypeParts(array.ElementType, depth + 1),
             GenericTypeName generic => generic.GenericArguments.Prepend(generic.TypeName)
-                .Select(argument => FindNameAt(argument, caret, depth + 1)).FirstOrDefault(name => name is not null),
-            _ => null
+                .SelectMany(argument => ReadTypeParts(argument, depth + 1)),
+            _ => []
         };
     }
+
+    private static bool Contains(IScriptExtent extent, int offset) => extent.StartOffset <= offset && offset <= extent.EndOffset;
 
     private static Use ReadReceiver(MemberExpressionAst member, ParseError[] errors)
     {

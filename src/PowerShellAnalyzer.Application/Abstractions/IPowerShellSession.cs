@@ -86,6 +86,9 @@ public interface IPowerShellSession : IAsyncDisposable
     Task<WorkspaceReferences?> FindWorkspaceParameterReferencesAsync(WorkspaceReferenceRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceReferences?>(null);
 
+    Task<WorkspaceReferences?> FindWorkspaceTypeReferencesAsync(WorkspaceReferenceRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceReferences?>(null);
+
     Task<WorkspaceCallHierarchy?> GetWorkspaceCallHierarchyAsync(WorkspaceReferenceRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult<WorkspaceCallHierarchy?>(null);
 
