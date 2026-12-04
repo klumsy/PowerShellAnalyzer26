@@ -247,7 +247,7 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
     }
 
     internal void SetOutline(ScriptParseResult result) => SetProperty(ref _outline,
-        new DocumentOutline(TextRevision, result.Folds, result.HasIncompleteInput, result.ParagraphLayout), nameof(Outline));
+        new DocumentOutline(TextRevision, result.Folds, result.HasIncompleteInput, result.ParagraphLayout, result.DocumentSymbols), nameof(Outline));
 
     internal void SetParseFeedback(string summary, IReadOnlyList<ParseIssueViewModel> issues)
     {
@@ -570,7 +570,7 @@ internal sealed record DocumentDiskBaseline(string Text, WorkspaceTextEncoding? 
 }
 
 internal sealed record DocumentOutline(long Revision, IReadOnlyList<ScriptFold> Folds, bool HasIncompleteInput,
-    ScriptParagraphLayout? ParagraphLayout);
+    ScriptParagraphLayout? ParagraphLayout, IReadOnlyList<SourceSymbol> Symbols);
 
 internal sealed record DocumentOutlineViewState(long Revision, IReadOnlySet<(int Offset, ScriptFoldKind Kind)> Collapsed);
 

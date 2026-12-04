@@ -21,6 +21,7 @@
           </Grid>
           <CheckBox x:Name="AppearanceLineNumbers" Content="Show line numbers"/>
           <CheckBox x:Name="AppearanceWordWrap" Content="Wrap long lines"/>
+          <CheckBox x:Name="AppearanceStickyScopes" Content="Show sticky scope trail"/>
           <Border Height="1" Background="#2A3446" Margin="0,3"/>
           <TextBlock Text="Syntax foreground" FontWeight="SemiBold"/>
           <ComboBox x:Name="AppearanceElement" AutomationProperties.Name="Syntax category" HorizontalAlignment="Stretch"/>

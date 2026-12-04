@@ -21,6 +21,12 @@ public sealed class WorkspaceSymbolParser : IWorkspaceSymbolParser
             CommandSignatureContext.ParseWithIsolatedDynamicKeywords(masked, out var tokens, out var errors) is not { } script)
             return null;
 
+        return Project(source, script, tokens, errors, cancellationToken);
+    }
+
+    internal static IReadOnlyList<SourceSymbol> Project(string source, ScriptBlockAst script, Token[] tokens,
+        ParseError[] errors, CancellationToken cancellationToken)
+    {
         var symbols = new List<SourceSymbol>();
         var regions = new Stack<int>();
         var tokenByOffset = new Dictionary<int, int>();

@@ -40,6 +40,7 @@ public sealed class EditorAppearanceUiTests
                 dialog.FindControl<NumericUpDown>("AppearanceFontSize")!.Value = 18;
                 dialog.FindControl<CheckBox>("AppearanceLineNumbers")!.IsChecked = false;
                 dialog.FindControl<CheckBox>("AppearanceWordWrap")!.IsChecked = true;
+                dialog.FindControl<CheckBox>("AppearanceStickyScopes")!.IsChecked = false;
                 await ClickAsync(dialog, "ContrastSyntaxColors");
                 var field = dialog.FindControl<TextBox>("AppearanceColor")!;
                 Assert.True(field.Focus());
@@ -61,6 +62,7 @@ public sealed class EditorAppearanceUiTests
                 await ClickAsync(dialog, "ApplyEditorAppearance");
                 await UiTestHost.WaitForAsync(() => !dialog.IsVisible && editors.All(editor => editor.FontSize == 18));
                 Assert.All(editors, AssertAppearance);
+                Assert.False(owner.EditorAppearance.ShowStickyScopes);
                 Assert.All(editors, editor => Assert.Same(buffer, editor.Document));
                 Assert.Equal(selections, editors.Select(editor => editor.SelectedText));
                 Assert.Equal((text, revision, dirty), (document.Text, document.TextRevision, document.IsDirty));
@@ -72,12 +74,14 @@ public sealed class EditorAppearanceUiTests
 
             await using var reopened = await UiTestHost.LaunchMainWindowAsync(profile.FullName);
             AssertAppearance(Assert.Single(LiveEditors(reopened)));
+            Assert.False(reopened.ViewModel.EditorAppearance.ShowStickyScopes);
             var settings = await OpenAsync(reopened);
             await ClickAsync(settings, "ResetEditorAppearance");
             Assert.Equal(13, settings.FindControl<TextEditor>("AppearancePreview")!.FontSize);
             await ClickAsync(settings, "ApplyEditorAppearance");
             await UiTestHost.WaitForAsync(() => !settings.IsVisible && Assert.Single(LiveEditors(reopened)).FontSize == 13);
             Assert.Empty(reopened.ViewModel.EditorAppearance.SyntaxColors);
+            Assert.True(reopened.ViewModel.EditorAppearance.ShowStickyScopes);
         }
         finally { profile.Delete(recursive: true); }
     }

@@ -217,6 +217,8 @@ public partial class DocumentAreaView : UserControl
 
     public bool ActiveEditorHasFocus() => GetActiveEditorView()?.IsEditorFocused == true;
 
+    internal bool FocusActiveStickyScopeTrail() => GetActiveEditorView()?.FocusStickyScopeTrail() == true;
+
     internal Task DebugActiveSelectionAsync(MainWindowViewModel owner) =>
         GetActiveEditorView()?.DebugSelectionAsync(owner) ?? Task.CompletedTask;
 

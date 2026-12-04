@@ -15,12 +15,13 @@ public sealed class EditorAppearanceStoreTests : IDisposable
         Assert.Equal(EditorAppearance.Default, await _store.LoadAsync(_profile.FullName));
         await new JsonEditorAliasPreferenceStore().SaveAsync(_profile.FullName, true);
         var edited = new EditorAppearance(22, true, false,
-            EditorAppearance.Default.SyntaxColors.Add(EditorSyntaxElement.Command, "#FFE088"));
+            EditorAppearance.Default.SyntaxColors.Add(EditorSyntaxElement.Command, "#FFE088")) { ShowStickyScopes = false };
         await _store.SaveAsync(_profile.FullName, edited);
         var loaded = await new JsonEditorAppearanceStore().LoadAsync(_profile.FullName);
         Assert.Equal(22, loaded.FontSize);
         Assert.True(loaded.WordWrap);
         Assert.False(loaded.ShowLineNumbers);
+        Assert.False(loaded.ShowStickyScopes);
         Assert.Equal("#FFE088", loaded.SyntaxColors[EditorSyntaxElement.Command]);
 
         using var canceled = new CancellationTokenSource();
@@ -34,6 +35,16 @@ public sealed class EditorAppearanceStoreTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(FilePath)!, "*.tmp"));
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(FilePath));
+    }
+
+    [Fact]
+    public async Task ExistingSettingsDefaultToShowingStickyScopes()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        await File.WriteAllTextAsync(FilePath, """{"FontSize":17,"WordWrap":true,"ShowLineNumbers":false,"SyntaxColors":{}}""");
+        var settings = await _store.LoadAsync(_profile.FullName);
+        Assert.Equal(17, settings.FontSize);
+        Assert.True(settings.ShowStickyScopes);
     }
 
     [Theory]

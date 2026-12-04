@@ -344,6 +344,8 @@
                           InputGesture="Ctrl+Shift+OemMinus"/>
                 <MenuItem x:Name="NavigateLastEditMenuItem" Header="Go to Last Edit" Command="{Binding NavigateToLastEditCommand}"
                           InputGesture="{x:Static views:MainWindow.LastEditGesture}"/>
+                <MenuItem x:Name="FocusScopeTrailMenuItem" Header="Focus Scope Trail" Click="OnFocusScopeTrailClick"
+                          IsEnabled="{Binding !!SelectedDocument}"/>
             </MenuItem>
             <MenuItem x:Name="DebugMenu" Header="_Debug">
                 <MenuItem x:Name="DebuggerSessionsMenuItem" Header="Debug Sessions..." Click="OnDebuggerSessionsClick"/>

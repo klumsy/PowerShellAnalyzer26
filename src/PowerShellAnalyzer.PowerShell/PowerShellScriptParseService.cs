@@ -107,7 +107,11 @@ public sealed class PowerShellScriptParseService : IScriptParseService
             // Imported types are intentionally absent. Never pass the masked AST to Run Paragraph.
             errors = scan.Errors.Where(error => error.ErrorId != "TypeNotFound").ToArray();
             return new ScriptParseResult(ProjectIssues(errors, scriptText), FindFolds(scriptText, scan.Tokens, cancellationToken),
-                errors.Any(error => error.IncompleteInput)) { IsSyntaxOnly = true };
+                errors.Any(error => error.IncompleteInput))
+            {
+                IsSyntaxOnly = true,
+                DocumentSymbols = ProjectDocumentSymbols(scriptText, scan.Script, scan.Tokens, errors, cancellationToken)
+            };
         }, cancellationToken);
 
     internal static ScriptBlockAst? ParsePassiveEditorText(string text, out Token[] tokens, out ParseError[] errors)
@@ -129,9 +133,16 @@ public sealed class PowerShellScriptParseService : IScriptParseService
         return new ScriptParseResult(ProjectIssues(errors), FindFolds(text, tokens, cancellationToken),
             errors.Any(error => error.IncompleteInput))
         {
-            ParagraphLayout = ParagraphExecutionService.ProjectLayout(script, tokens, errors)
+            ParagraphLayout = ParagraphExecutionService.ProjectLayout(script, tokens, errors),
+            DocumentSymbols = ProjectDocumentSymbols(text, script, tokens, errors, cancellationToken)
         };
     }
+
+    private static IReadOnlyList<SourceSymbol> ProjectDocumentSymbols(string text, ScriptBlockAst script, Token[] tokens,
+        ParseError[] errors, CancellationToken token) => text.Length <= 512 * 1024
+        ? WorkspaceSymbolParser.Project(text, script, tokens, errors, token)
+            .OrderBy(symbol => symbol.ScopeStart).ThenByDescending(symbol => symbol.ScopeEnd).Take(5_000).ToArray()
+        : [];
 
     public Task<ScriptDelimiterMatch?> FindDelimiterMatchAsync(string scriptText, int caretOffset, CancellationToken cancellationToken = default) =>
         Task.Run(() => DelimiterMatching.Find(scriptText, caretOffset, cancellationToken), cancellationToken);

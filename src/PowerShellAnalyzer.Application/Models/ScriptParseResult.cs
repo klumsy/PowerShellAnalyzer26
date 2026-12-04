@@ -7,6 +7,7 @@ public sealed record ScriptParseResult(
 {
     public bool IsSyntaxOnly { get; init; }
     public ScriptParagraphLayout? ParagraphLayout { get; init; }
+    public IReadOnlyList<SourceSymbol> DocumentSymbols { get; init; } = [];
 }
 
 public enum ScriptFoldKind { Region, Block, Hashtable }

@@ -27,6 +27,11 @@ public sealed class ScriptParseServiceIntegrationTests
         var region = Assert.Single(result.Folds, fold => fold.Kind == ScriptFoldKind.Region);
         Assert.Equal(header.Length, region.StartOffset);
         Assert.Equal(script.Length, region.EndOffset);
+        Assert.Collection(result.DocumentSymbols,
+            symbol => Assert.Equal((SourceSymbolKind.Region, header.Length, script.Length),
+                (symbol.Kind, symbol.ScopeStart, symbol.ScopeEnd)),
+            symbol => Assert.Equal((SourceSymbolKind.Function, script.IndexOf("Invoke-Local", StringComparison.Ordinal)),
+                (symbol.Kind, symbol.Offset)));
     }
 
     [Fact]

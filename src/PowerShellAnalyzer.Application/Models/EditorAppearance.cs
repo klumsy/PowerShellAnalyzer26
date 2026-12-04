@@ -10,6 +10,8 @@ public enum EditorSyntaxElement
 public sealed record EditorAppearance(int FontSize, bool WordWrap, bool ShowLineNumbers,
     ImmutableDictionary<EditorSyntaxElement, string> SyntaxColors)
 {
+    public bool ShowStickyScopes { get; init; } = true;
+
     public const int MinFontSize = 10;
     public const int MaxFontSize = 28;
     public static EditorAppearance Default { get; } = new(13, false, true,

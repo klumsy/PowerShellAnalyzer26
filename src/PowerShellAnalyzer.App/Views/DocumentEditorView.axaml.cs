@@ -62,6 +62,7 @@ public partial class DocumentEditorView : UserControl
         WireSignatureHelp();
         WireSnippetChoices();
         WireEditorViewState();
+        WireStickyScopes();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         FindReplacePanel.AddHandler(KeyDownEvent, OnFindPanelKeyDown, RoutingStrategies.Tunnel);
@@ -71,6 +72,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        ClearStickyScopes();
         CancelViewportRestore();
         CancelFormatting();
         RetireBackspaceCompletion();
@@ -87,12 +89,14 @@ public partial class DocumentEditorView : UserControl
         SyncFromViewModel(resetSelection: true, viewState: viewState);
         InvalidateEditorWatchPins();
         ApplyOutline();
+        QueueStickyScopes();
         QueueViewportRestore(viewState);
         UpdateActiveParseIssueFromCaret();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        ClearStickyScopes();
         StashEditorViewState();
         CancelViewportRestore();
         CancelFormatting();
@@ -162,7 +166,13 @@ public partial class DocumentEditorView : UserControl
         Editor.TextArea.KeyDown += OnEditorKeyDown;
     }
 
-    internal void ApplyAppearance(EditorAppearance appearance) => ConfigureAppearance(Editor, appearance);
+    internal void ApplyAppearance(EditorAppearance appearance)
+    {
+        ConfigureAppearance(Editor, appearance);
+        _showStickyScopes = appearance.ShowStickyScopes;
+        if (_showStickyScopes) QueueStickyScopes();
+        else ClearStickyScopes();
+    }
 
     internal static void ConfigureAppearance(TextEditor editor, EditorAppearance appearance)
     {
@@ -243,6 +253,7 @@ public partial class DocumentEditorView : UserControl
         if (e.PropertyName == nameof(DocumentTabViewModel.Outline))
         {
             ApplyOutline();
+            QueueStickyScopes();
             return;
         }
 
@@ -563,6 +574,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
+        RetireStickyScopesForEdit();
         CloseSnippetChoices();
         CancelFormatting();
         CancelCommentHelpScaffold();

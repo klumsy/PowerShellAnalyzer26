@@ -48,6 +48,7 @@ public partial class EditorAppearanceWindow : Window
         AppearanceFontSize.ValueChanged += (_, _) => UpdatePreview();
         AppearanceLineNumbers.IsCheckedChanged += (_, _) => UpdatePreview();
         AppearanceWordWrap.IsCheckedChanged += (_, _) => UpdatePreview();
+        AppearanceStickyScopes.IsCheckedChanged += (_, _) => UpdatePreview();
         AppearanceColor.TextChanged += (_, _) => UpdatePreview();
         Opened += (_, _) => AppearanceFontSize.Focus();
     }
@@ -59,6 +60,7 @@ public partial class EditorAppearanceWindow : Window
         AppearanceFontSize.Value = appearance.FontSize;
         AppearanceLineNumbers.IsChecked = appearance.ShowLineNumbers;
         AppearanceWordWrap.IsChecked = appearance.WordWrap;
+        AppearanceStickyScopes.IsChecked = appearance.ShowStickyScopes;
         _syncing = false;
         SyncColor();
     }
@@ -98,7 +100,8 @@ public partial class EditorAppearanceWindow : Window
         {
             FontSize = validSize ? (int)Math.Round(fontSize!.Value) : _draft.FontSize,
             ShowLineNumbers = AppearanceLineNumbers.IsChecked == true,
-            WordWrap = AppearanceWordWrap.IsChecked == true
+            WordWrap = AppearanceWordWrap.IsChecked == true,
+            ShowStickyScopes = AppearanceStickyScopes.IsChecked == true
         };
         ApplyEditorAppearance.IsEnabled = validColor && validSize;
         AppearanceColorFeedback.IsVisible = AppearanceColorFeedback.Text is not null;
