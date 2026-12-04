@@ -102,7 +102,7 @@ mkdir -p TestResults
 bash eng/linux/test-native-keyboard.sh artifacts/linux-x64/PowerShellAnalyzer.App TestResults/linux-keyboard
 ```
 
-The report directory must be new. The replay starts its own X11 display and window manager, with a disposable app profile and clipboard. It sends OS-level input through X11 and checks IntelliSense insertion, F6/F7, all nine region shortcuts, exact selection execution, editor and command focus, and Quick Command History. History checks Escape restores the selection and draft, and holding Enter recalls a command without running it. By default it also checks F9/F5/F10/Continue; append `--workbench-only` to skip the debugger stages.
+The report directory must be new. The replay starts its own X11 display and window manager, with a disposable app profile and clipboard. It sends OS-level input through X11 and checks IntelliSense insertion, F6/F7, all nine region shortcuts, exact selection execution, editor and command focus, and Quick Command History. A separate multiline REPL stage composes a here-string with Shift+Enter, completes a command on an interior line, and verifies one execution and the exact PowerShell history entry. Quick Command History checks that Escape restores the selection and draft, and holding Enter recalls a command without running it. By default the replay also checks F9/F5/F10/Continue; append `--workbench-only` to skip the debugger stages.
 
 Run the same replay against the extracted Linux release ZIP to check the packaged app. Logs, proof files, and screenshots stay under the report directory. Record whether the executable ran natively or under translation. This verifies X11 delivery, not Wayland, Windows, or native HTML rendering.
 
@@ -114,7 +114,7 @@ For the native picker replay, also install `xprop` (from `x11-utils` on Debian) 
 bash eng/linux/test-native-keyboard.sh /path/to/extracted/launch-psa.sh TestResults/linux-pickers --workspace-pickers-only
 ```
 
-The replay drives the real X11 Open Folder, Save As and Open File dialogs. It checks the selected workspace, Save As cancellation, exact file bytes, and the reopened buffer. This tests the GTK picker path, not a desktop portal.
+The replay drives the real X11 Open Folder, Save As and Open File dialogs. It checks the selected workspace, Save As cancellation, exact file bytes, and the reopened buffer. It then verifies that Quick Open accepts a literal `path:line:column` and places the caret at the requested position without changing those bytes. This tests the GTK picker path, not a desktop portal.
 
 To check external save conflicts and draft recovery separately, run the native smoke harness with `--workspace-files` in an isolated Linux X11 session using the matching packaged `Modules` directory. It checks exact UTF-16/CRLF merge output and that switching folders leaves an unsaved draft intact. That scenario uses Avalonia-routed input and does not exercise system pickers.
 

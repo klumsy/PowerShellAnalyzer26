@@ -249,6 +249,52 @@ key ctrl+e
 assert_editor "$source"
 printf 'PASS Ctrl+P, Enter and Ctrl+E transferred focus without modifying the source.\n'
 
+printf 'Native multiline command composition, completion and engine history\n'
+repl_report=$(ps_path "$report/multiline-report.txt")
+repl_history=$(ps_path "$report/multiline-history.txt")
+repl_lines=("\$replReport = @'" 'North relay ready' 'South relay staged' "'@" 'Write-Out $replReport'
+    "[IO.File]::AppendAllText($repl_report, \$replReport)")
+printf -v repl_draft '%s\n' "${repl_lines[@]}"
+repl_draft=${repl_draft%$'\n'}
+key ctrl+p ctrl+a
+for index in "${!repl_lines[@]}"; do
+    if (( index > 0 )); then key shift+Return; fi
+    xdotool type --clearmodifiers --delay 2 "${repl_lines[index]}"
+done
+assert_input "$repl_draft"
+is_absent "$report/multiline-report.txt"
+
+key Escape ctrl+Home Down End
+xdotool type --clearmodifiers --delay 12 ' (reviewed)'
+repl_draft=${repl_draft/North relay ready/North relay ready (reviewed)}
+assert_input "$repl_draft"
+key Escape ctrl+Home Down Down Down Down
+xdotool key --clearmodifiers --repeat 9 Right
+key Escape ctrl+space
+sleep 3
+shot native-multiline-completion
+key Tab
+repl_draft=${repl_draft/Write-Out /Write-Output }
+assert_input "$repl_draft"
+is_absent "$report/multiline-report.txt"
+
+printf '%s' $'North relay ready (reviewed)\nSouth relay staged' > "$report/multiline-report.expected"
+printf '%s' "$repl_draft" > "$report/multiline-history.expected"
+key ctrl+End Return
+wait_for 'Enter ran the exact reviewed here-string once' cmp -s "$report/multiline-report.expected" "$report/multiline-report.txt"
+key Up
+assert_input "$repl_draft"
+# Copying selected the whole draft. Start a fresh recall so Down sees the native end caret.
+key BackSpace Up Down
+history_query="[IO.File]::WriteAllText($repl_history, (Get-History -Count 1).CommandLine)"
+paste "$history_query"
+assert_input "$history_query"
+key ctrl+End Return
+wait_for 'PowerShell recorded the verbatim multiline command' cmp -s "$report/multiline-history.expected" "$report/multiline-history.txt"
+cmp "$report/multiline-report.expected" "$report/multiline-report.txt"
+key ctrl+e
+printf 'PASS Shift+Enter, vertical editing, Ctrl+Space/Tab, submission and verbatim PowerShell history.\n'
+
 printf 'Native exact selection\n'
 selection="[IO.File]::AppendAllText($proof, 'S')"
 key ctrl+a
