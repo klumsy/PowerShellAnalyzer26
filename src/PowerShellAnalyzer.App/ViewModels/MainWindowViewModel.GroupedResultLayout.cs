@@ -15,7 +15,7 @@ public sealed partial class MainWindowViewModel
         EnsureResultPresentationOptions(runspace, table);
         var input = CaptureGroupedLayout(runspace, table, runspace.GroupedFilter);
         var queue = _groupedLayoutQueues.GetOrCreateValue(runspace);
-        if (queue.Active is null && table.Rows.Count <= InlineGroupedLayoutLimit)
+        if (queue.Active is null && table.Rows.Count <= InlineGroupedLayoutLimit && input.Filter is not { HasPreparedMatches: false })
         {
             ApplyGroupedLayout(runspace, table, _groupedResultLayout.Build(input, runspace.ResultHistory.Token));
             return;

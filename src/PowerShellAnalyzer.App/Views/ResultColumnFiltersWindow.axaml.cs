@@ -63,6 +63,13 @@ public partial class ResultColumnFiltersWindow : Window
                 return;
             }
 
+            if (column.IsMissing)
+            {
+                model.UpdateNotice();
+                FacetValues.SelectedIndex = -1;
+                return;
+            }
+
             using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             _load = request;
             model.Notice = "Counting captured values...";

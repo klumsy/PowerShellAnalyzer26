@@ -1267,7 +1267,10 @@
                     <Binding Path="!SelectedRunspace.IsBusy"/>
                     <Binding Path="!SelectedRunspace.IsDebuggerStopped"/>
                     <Binding Path="!SelectedRunspace.IsGroupedResultsUpdating"/>
-                    <Binding Path="!!SelectedRunspace.ResultRows.Count"/>
+                    <MultiBinding Converter="{x:Static converters:BoolConverters.Or}">
+                      <Binding Path="!!SelectedRunspace.ResultRows.Count"/>
+                      <Binding Path="SelectedRunspace.HasGroupedResultFilter"/>
+                    </MultiBinding>
                   </MultiBinding>
                 </Button.IsEnabled>
                 <Panel>
@@ -1287,6 +1290,9 @@
                                TextChanged="OnResultFilterTextChanged"/>
                       <TextBlock x:Name="ResultFilterStatus" Classes="explorer-meta" TextWrapping="Wrap"
                                  AutomationProperties.LiveSetting="Polite"/>
+                      <CheckBox x:Name="ResultFilterKeep" Classes="compact" Content="Keep filter across runs"
+                                IsCheckedChanged="OnResultFilterKeepChanged"
+                                ToolTip.Tip="Apply the same criteria to future output in this runspace. Does not save any values or settings to disk."/>
                       <Button x:Name="ResultColumnFiltersButton" Classes="compact" Content="Column filters..."
                               HorizontalAlignment="Left" Click="OnResultColumnFiltersClick"
                               ToolTip.Tip="Filter individual columns by captured value. Apply any pending text filter first."/>

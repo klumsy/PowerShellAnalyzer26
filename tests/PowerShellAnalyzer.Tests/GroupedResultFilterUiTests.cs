@@ -13,6 +13,99 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class GroupedResultFilterUiTests
 {
     [AvaloniaFact]
+    public async Task KeptFilterUsesOnlyNewCapturesAndCanBeClearedAfterAnEmptyRun()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = window.MinWidth;
+        window.Height = 770;
+        var first = Assert.Single(vm.Runspaces);
+        var workspace = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+        var (button, flyout, input, apply, clear) = Controls(workspace);
+        var keep = workspace.FindControl<CheckBox>("ResultFilterKeep")!;
+        var status = workspace.FindControl<TextBlock>("ResultFilterStatus")!;
+        await PopulateAsync(shell, first);
+        var initial = first.CachedResultProjection!;
+        var reading = ResultFacetKey.Read(initial.Rows[0], "Reading");
+        Assert.True(await vm.SetGroupedResultFilterAsync(first, "", [ResultColumnPredicate.Keep("Reading", reading)],
+            () => true, TestContext.Current.CancellationToken));
+        await OpenFilterAsync(button, flyout, input);
+        input.Text = "Harbor";
+        Assert.False(keep.IsChecked);
+        Click(keep);
+        Assert.True(keep.IsChecked);
+        Assert.False(first.KeepGroupedResultFilter);
+        Click(apply);
+        await UiTestHost.WaitForAsync(() => first.KeepGroupedResultFilter && !flyout.IsOpen);
+        var previous = first.GroupedFilter;
+        var originalHistory = first.ResultHistory;
+
+        await RunAsync(first, """
+            [pscustomobject]@{ Name='Harbor North'; Reading=42 }
+            [pscustomobject]@{ Name='Harbor text'; Reading='42' }
+            [pscustomobject]@{ Name='Other'; Reading=42 }
+            """, 3);
+        Assert.NotSame(originalHistory, first.ResultHistory);
+        Assert.NotSame(previous, first.GroupedFilter);
+        Assert.Equal("Harbor North", Assert.Single(first.VisibleResultRows)["Name"]);
+        Assert.Equal(3, first.HierarchicalResultRoots.Count);
+        Assert.Contains("Filter kept.", first.GroupedResultSummaryText);
+
+        await vm.NewRunspaceCommand.ExecuteAsync(null);
+        var peer = Assert.IsType<RunspaceTabViewModel>(vm.SelectedRunspace);
+        await PopulateAsync(shell, peer);
+        Assert.False(peer.HasGroupedResultFilter);
+        vm.SelectedRunspace = first;
+        await RunAsync(first, "[pscustomobject]@{ Name='Harbor without a reading' }", 1);
+        Assert.Empty(first.VisibleResultRows);
+        await OpenFilterAsync(button, flyout, input);
+        Assert.Equal("Harbor", input.Text);
+        Assert.True(keep.IsChecked);
+        Assert.Contains("Columns not captured: Reading", status.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "results-filter-kept-across-runs.png", shell.ContentRoot)));
+        Click(keep);
+        Assert.True(apply.IsEnabled);
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await UiTestHost.WaitForAsync(() => !flyout.IsOpen);
+        Assert.True(first.KeepGroupedResultFilter);
+
+        await OpenFilterAsync(button, flyout, input);
+        Click(workspace.FindControl<Button>("ResultColumnFiltersButton")!);
+        await UiTestHost.WaitForAsync(() => window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Any(dialog => dialog.IsVisible));
+        var editor = window.OwnedWindows.OfType<ResultColumnFiltersWindow>().Single(dialog => dialog.IsVisible);
+        var facet = Assert.IsType<ResultColumnFiltersViewModel>(editor.DataContext);
+        Assert.Equal("Reading (not captured)", facet.SelectedColumn!.Label);
+        Assert.True(facet.CanResetColumn);
+        Assert.False(facet.CanSelectValues);
+        Click(editor.FindControl<Button>("FacetResetColumn")!);
+        Click(editor.FindControl<Button>("FacetApply")!);
+        await UiTestHost.WaitForAsync(() => !editor.IsVisible && first.VisibleResultRows.Count == 1);
+        Assert.True(first.KeepGroupedResultFilter);
+        Assert.Empty(first.GroupedFilter!.Columns);
+        Assert.Equal("Harbor", first.GroupedFilter.Query);
+
+        await RunAsync(first, "if ($false) { [pscustomobject]@{ Name='Nothing' } }", 0);
+        Assert.True(first.KeepGroupedResultFilter);
+        await OpenFilterAsync(button, flyout, input);
+        Assert.Contains("No rows in this run", status.Text);
+        Assert.False(workspace.FindControl<Button>("ResultColumnFiltersButton")!.IsEnabled);
+        Click(clear);
+        await UiTestHost.WaitForAsync(() => !first.HasGroupedResultFilter && !flyout.IsOpen);
+        Assert.False(first.KeepGroupedResultFilter);
+        await PopulateAsync(shell, first);
+        Assert.Equal(3, first.VisibleResultRows.Count);
+
+        async Task RunAsync(RunspaceTabViewModel runspace, string command, int rows)
+        {
+            runspace.CommandText = command;
+            await vm.RunCommandCommand.ExecuteAsync(null);
+            runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+            await UiTestHost.WaitForAsync(() => vm.CanEditGroupedResultFilter(runspace) && runspace.ResultRows.Count == rows);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task RangesStageAcrossHighCardinalityAndDateColumnsInTheCompactDialog()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

@@ -516,7 +516,7 @@ public sealed partial class MainWindowViewModel
         runspace.ResultsPresentationDirty = false;
         runspace.ChartPresentationDirty = false;
         runspace.CachedResultProjection = null;
-        runspace.GroupedFilter = null;
+        runspace.GroupedFilter = runspace.KeepGroupedResultFilter ? runspace.GroupedFilter?.ForNextCapture() : null;
         runspace.GroupedFilterExpansion = null;
         runspace.LastRichOutputPresentationAt = 0;
         _resultPresentationSync.Add(runspace);

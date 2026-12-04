@@ -3952,7 +3952,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
         else if (runspace.GroupedFilter is not null)
         {
-            runspace.ResultSummaryText = $"{visibleCount} of {totalCount} rows visible. Filtered.";
+            runspace.ResultSummaryText = runspace.KeepGroupedResultFilter
+                ? $"{visibleCount:N0} of {totalCount:N0} rows. Filter kept."
+                : $"{visibleCount} of {totalCount} rows visible. Filtered.";
         }
         else if (runspace.SelectedResultGrouping == RunspaceTabViewModel.NoResultGrouping)
         {

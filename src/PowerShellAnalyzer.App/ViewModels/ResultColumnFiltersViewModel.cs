@@ -32,7 +32,9 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
         {
             if (rule.Range is { } range) _rangeEdits.Add(rule.Column, new(ModeFor(range.Kind), range.Lower, range.Upper, ""));
         }
-        Columns = columns.Select(key => new Column(key, _draft.ContainsKey(key))).ToArray();
+        var captured = columns.Distinct(StringComparer.Ordinal).ToArray();
+        Columns = [.. captured.Select(key => new Column(key, _draft.ContainsKey(key))),
+            .. _draft.Keys.Where(key => !captured.Contains(key, StringComparer.Ordinal)).Select(key => new Column(key, true, isMissing: true))];
         SelectedColumn = Columns.FirstOrDefault(column => column.IsFiltered) ?? Columns.FirstOrDefault();
     }
 
@@ -193,8 +195,13 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
         if (SetProperty(ref _rangeError, error, nameof(RangeError))) OnPropertyChanged(nameof(HasRangeError));
     }
 
-    private void UpdateNotice()
+    internal void UpdateNotice()
     {
+        if (SelectedColumn is { IsMissing: true })
+        {
+            Notice = "This column was not captured in the current run. You can reset its rule without changing other filters.";
+            return;
+        }
         var rule = SelectedColumn is { } column ? _draft.GetValueOrDefault(column.Key) : null;
         var excluded = rule?.Excluded.Count ?? 0;
         Notice = IsRangeMode
@@ -267,9 +274,10 @@ public sealed class ResultColumnFiltersViewModel : ViewModelBase
     {
         private bool _isFiltered;
         private bool _hasRangeError;
-        internal Column(string key, bool isFiltered) => (Key, _isFiltered) = (key, isFiltered);
+        internal Column(string key, bool isFiltered, bool isMissing = false) => (Key, _isFiltered, IsMissing) = (key, isFiltered, isMissing);
         internal string Key { get; }
-        public string Label => ResultTableColumn.Label(Key);
+        internal bool IsMissing { get; }
+        public string Label => IsMissing ? $"{ResultTableColumn.Label(Key)} (not captured)" : ResultTableColumn.Label(Key);
         public bool IsFiltered { get => _isFiltered; internal set => SetProperty(ref _isFiltered, value); }
         public bool HasRangeError { get => _hasRangeError; internal set => SetProperty(ref _hasRangeError, value); }
     }

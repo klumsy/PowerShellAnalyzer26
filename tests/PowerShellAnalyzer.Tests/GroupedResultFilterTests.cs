@@ -24,6 +24,24 @@ public sealed class GroupedResultFilterTests
     }
 
     [Fact]
+    public void KeptCriteriaReevaluateRowsSharingAnOrdinalAndPreserveTypedMatching()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var projection = new ResultTableProjectionService();
+        var old = projection.Project([AsOutput("North", 1)]);
+        var original = GroupedResultFilter.Create("north", old, token,
+            [ResultColumnPredicate.Keep("Signal", ResultFacetKey.Read(old.Rows[0], "Signal"))]);
+        Assert.True(original.HasPreparedMatches);
+        var kept = original.ForNextCapture();
+        Assert.False(kept.HasPreparedMatches);
+        Assert.Equal(original.Query, kept.Query);
+        Assert.Equal(original.Columns, kept.Columns);
+        var next = projection.Project([AsOutput("North", "1"), AsOutput("North next", 1), AsOutput("North", 1, false)]);
+        Assert.Same(next.Rows[1], Assert.Single(kept.Match(next, token)));
+        Assert.Same(next.Rows[1], Assert.Single(kept.Match(next, token)));
+    }
+
+    [Fact]
     public void FacetsUseTypedIdentityIncludeMissingAndDoNotReadDeferredProperties()
     {
         var token = TestContext.Current.CancellationToken;
