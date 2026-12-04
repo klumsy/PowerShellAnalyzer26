@@ -71,8 +71,11 @@ public static class ResultSnapshotProjection
                 _ancestors.Remove(identity);
             }
 
-            ResultSnapshotNode Branch(ResultSnapshotKind kind, List<ResultSnapshotNode> children) =>
-                new(name, typeName, Limit($"[{children.Count} captured]"), kind, children);
+            ResultSnapshotNode Branch(ResultSnapshotKind kind, (List<ResultSnapshotNode> Children, bool Complete) result) =>
+                new(name, typeName, Limit($"[{result.Children.Count} captured]"), kind, result.Children)
+                {
+                    ChildrenComplete = result.Complete
+                };
             ResultSnapshotNode Leaf(ResultSnapshotKind kind, string label) =>
                 new(name, typeName, Limit(label), kind, []);
             ResultSnapshotNode Omit(ResultSnapshotKind kind, string label)
@@ -82,16 +85,13 @@ public static class ResultSnapshotProjection
             }
         }
 
-        private List<ResultSnapshotNode> ReadMap(IDictionary dictionary, int depth)
+        private (List<ResultSnapshotNode>, bool) ReadMap(IDictionary dictionary, int depth)
         {
             var children = new List<ResultSnapshotNode>();
             foreach (DictionaryEntry entry in dictionary)
             {
                 if (!CanReadMore)
-                {
-                    HasOmissions = true;
-                    break;
-                }
+                    return Incomplete(children);
                 var key = entry.Key is PSObject wrapper ? wrapper.BaseObject : entry.Key;
                 var redaction = SensitiveOutputDisplay.GetMarker(key);
                 var caption = key is null ? "<null>" : redaction ?? GetScalarText(key);
@@ -101,35 +101,29 @@ public static class ResultSnapshotProjection
                 children.Add(Read(caption ?? $"<key {children.Count}: {key?.GetType().Name}>", entry.Value, depth + 1)
                     with { KeyTypeName = keyType });
             }
-            return children;
+            return (children, true);
         }
 
-        private List<ResultSnapshotNode> ReadSequence(IEnumerable sequence, int depth)
+        private (List<ResultSnapshotNode>, bool) ReadSequence(IEnumerable sequence, int depth)
         {
             var children = new List<ResultSnapshotNode>();
             foreach (var item in sequence)
             {
                 if (!CanReadMore)
-                {
-                    HasOmissions = true;
-                    break;
-                }
+                    return Incomplete(children);
                 children.Add(Read(Index(children.Count), item, depth + 1));
             }
-            return children;
+            return (children, true);
         }
 
-        private List<ResultSnapshotNode> ReadNotes(PSObject bag, int depth)
+        private (List<ResultSnapshotNode>, bool) ReadNotes(PSObject bag, int depth)
         {
             var children = new List<ResultSnapshotNode>();
             foreach (var property in bag.Properties)
             {
                 token.ThrowIfCancellationRequested();
                 if (!CanReadMore)
-                {
-                    HasOmissions = true;
-                    break;
-                }
+                    return Incomplete(children);
                 if (property.GetType() == typeof(PSNoteProperty))
                     children.Add(Read(property.Name, property.Value, depth + 1));
                 else
@@ -140,7 +134,13 @@ public static class ResultSnapshotProjection
                         Limit("<not evaluated>"), ResultSnapshotKind.Deferred, []));
                 }
             }
-            return children;
+            return (children, true);
+        }
+
+        private (List<ResultSnapshotNode>, bool) Incomplete(List<ResultSnapshotNode> children)
+        {
+            HasOmissions = true;
+            return (children, false);
         }
 
         private string Limit(string text)

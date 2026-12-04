@@ -208,7 +208,7 @@ public sealed class OutputHistoryComparisonViewModel : ViewModelBase, IDisposabl
                     var coverage = old.OutputIncomplete || next.OutputIncomplete
                         ? "Incomplete pipeline. Unobserved rows do not prove addition or removal. Only captured values are compared."
                         : old.HasOmissions || next.HasOmissions
-                            ? "Partial snapshot: clipped and unavailable values are not compared. Missing nested data does not prove addition or removal."
+                            ? "Partial snapshot. Additions and removals require known coverage; clipped and unavailable values are not compared."
                             : "Captured data only. Records match by property name; dictionary keys use stored type and spelling; sequences use position.";
                     return (choices: options, match: choice, rows: SavedResultsComparison.Compare(old, next, choice.PropertyName, token), coverage);
                 }

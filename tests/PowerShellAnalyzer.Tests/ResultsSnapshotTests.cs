@@ -55,6 +55,7 @@ public sealed class ResultsSnapshotTests
         var root = Assert.Single(snapshot.Roots);
         Assert.Equal(ResultSnapshotKind.Record, root.Kind);
         var map = Assert.Single(root.Children, child => child.Name == "Map");
+        Assert.True(root.ChildrenComplete);
         Assert.Equal(new[] { "name", "17", "<key 2: LiveProbe>" }, map.Children.Select(child => child.Name));
         Assert.Equal("North Ridge", map.Children[0].Text);
         Assert.Equal("Int32", map.Children[1].KeyTypeName);
@@ -88,9 +89,11 @@ public sealed class ResultsSnapshotTests
         for (var i = 0; i < ResultSnapshot.MaxDepth; i++)
             tail = Assert.Single(tail.Children);
         Assert.Equal(ResultSnapshotKind.Truncated, tail.Kind);
+        Assert.Null(tail.ChildrenComplete);
 
         var many = ResultSnapshotProjection.Capture([Enumerable.Repeat(0, 20_000).ToArray()], 1, Token);
         Assert.Equal(ResultSnapshot.MaxNodes - 1, Assert.Single(many.Roots).Children.Count);
+        Assert.False(Assert.Single(many.Roots).ChildrenComplete);
         Assert.True(many.HasOmissions);
     }
 
@@ -109,6 +112,8 @@ public sealed class ResultsSnapshotTests
             Assert.Equal(original.CapturedAt, reopened.CapturedAt);
             Assert.False(reopened.HasOmissions);
             Assert.False(reopened.OutputIncomplete);
+            Assert.True(Assert.Single(reopened.Roots).ChildrenComplete);
+            Assert.True(reopened.Roots[0].Children[1].ChildrenComplete);
             Assert.Equal("North Ridge", Assert.Single(reopened.Roots).Children[0].Text);
             Assert.Equal(["true", "false"], reopened.Roots[0].Children[1].Children.Select(child => child.Text));
             var bytes = await File.ReadAllBytesAsync(path, Token);
@@ -126,10 +131,36 @@ public sealed class ResultsSnapshotTests
         finally { folder.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task OpensVersionOneWithoutAssumingCoverageForAContainerInAPartialCapture()
+    {
+        var folder = Directory.CreateTempSubdirectory("psa-results-v1-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "legacy.psa-results.json");
+            await File.WriteAllTextAsync(path, """
+                {"format":"PowerShellAnalyzer.Results","version":1,"snapshot":{
+                "capturedAt":"2026-11-01T00:00:00Z","outputCount":1,"hasOmissions":true,"roots":[
+                {"name":"0","typeName":"OrderedDictionary","text":"[0 captured]","kind":"dictionary","children":[]}]}}
+                """, Token);
+            var old = await new JsonResultsSnapshotStore().ReadAsync(path, Token);
+            Assert.Null(Assert.Single(old.Roots).ChildrenComplete);
+            var current = ResultSnapshotProjection.Capture([new OrderedDictionary { ["Ready"] = true }], 1, Token);
+            var row = Assert.Single(SavedResultsComparison.Compare(old, current, null, Token));
+            Assert.True(row.IsUnavailable);
+            Assert.Contains(row.Fields, field => field.Name == "$[\"Ready\"]" &&
+                field.Difference == CapturedOutputComparison.Status.Unavailable);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData("""{"format":"PowerShellAnalyzer.Results","version":99,"snapshot":null}""", false)]
     [InlineData("""{"format":"PowerShellAnalyzer.Results","version":1,"version":2,"snapshot":null}""", true)]
     [InlineData("""{"format":"PowerShellAnalyzer.Results","version":1,"snapshot":{"capturedAt":"2026-11-01T00:00:00Z","outputCount":1,"roots":[{"name":"0","typeName":"String","text":"abc","kind":"scalar","children":[null]}],"hasOmissions":false}}""", false)]
+    [InlineData("""{"format":"PowerShellAnalyzer.Results","version":1,"snapshot":{"capturedAt":"2026-11-01T00:00:00Z","outputCount":1,"roots":[{"name":"0","typeName":"Object[]","text":"[0 captured]","kind":"sequence","children":[],"childrenComplete":true}],"hasOmissions":true}}""", false)]
+    [InlineData("""{"format":"PowerShellAnalyzer.Results","version":2,"snapshot":{"capturedAt":"2026-11-01T00:00:00Z","outputCount":1,"roots":[{"name":"0","typeName":"String","text":"abc","kind":"scalar","children":[],"childrenComplete":true}],"hasOmissions":false}}""", false)]
+    [InlineData("""{"format":"PowerShellAnalyzer.Results","version":2,"snapshot":{"capturedAt":"2026-11-01T00:00:00Z","outputCount":1,"roots":[{"name":"0","typeName":"Object[]","text":"[0 captured]","kind":"sequence","children":[],"childrenComplete":false}],"hasOmissions":false}}""", false)]
     public async Task RejectsUnsupportedOrMalformedSnapshots(string text, bool malformedJson)
     {
         var folder = Directory.CreateTempSubdirectory("psa-results-invalid-");

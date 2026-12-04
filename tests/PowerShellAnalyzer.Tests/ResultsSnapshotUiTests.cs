@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 using PowerShellAnalyzer.Application.Models;
+using PowerShellAnalyzer.Application.Services;
 using PowerShellAnalyzer.Infrastructure;
 using PowerShellAnalyzer.PowerShell;
 
@@ -229,14 +230,14 @@ public sealed class ResultsSnapshotUiTests
             await using (var shell = await UiTestHost.LaunchMainWindowAsync(workspacePicker: picker))
             {
                 await SaveAsync(shell.ViewModel, """
-                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 24); State = 'Scheduled' } }
+                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 24); State = 'Scheduled'; LegacyBand = 'VHF' }; Calibration = [object]::new() }
                     [pscustomobject]@{ Station = 'Harbor'; Survey = [ordered]@{ Readings = @(20); State = 'Ready' } }
                     [pscustomobject]@{ Station = 'Retired'; Survey = [ordered]@{ Readings = @(7); State = 'Closed' } }
                     """);
                 savePath = afterPath;
                 await SaveAsync(shell.ViewModel, """
                     [pscustomobject]@{ Station = 'Harbor'; Survey = [ordered]@{ State = 'Ready'; Readings = @(20) } }
-                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ State = 'Ready'; Readings = @(18, 31) } }
+                    [pscustomobject]@{ Station = 'Ridge'; Survey = [ordered]@{ State = 'Ready'; Readings = @(18, 31); Channel = 'UHF-04' }; Calibration = [object]::new() }
                     [pscustomobject]@{ Station = 'Orchard'; Survey = [ordered]@{ Readings = @(9); State = 'New' } }
                     """);
             }
@@ -262,6 +263,7 @@ public sealed class ResultsSnapshotUiTests
             Click(compare);
             await UiTestHost.WaitForAsync(() => viewer.OwnedWindows.OfType<OutputHistoryComparisonWindow>().Any(dialog => dialog.IsVisible));
             var dialog = Assert.Single(viewer.OwnedWindows.OfType<OutputHistoryComparisonWindow>());
+            dialog.Height = 675;
             var view = Assert.IsType<OutputHistoryComparisonViewModel>(dialog.DataContext);
             Assert.Equal("Compare Results Snapshots", dialog.Title);
             Assert.Equal(Path.GetFileName(beforePath), view.Baseline!.Label);
@@ -273,13 +275,21 @@ public sealed class ResultsSnapshotUiTests
             var ridge = Assert.Single(view.Rows, row => row.IsChanged);
             var grid = dialog.FindControl<DataGrid>("CompareRows")!;
             grid.SelectedItem = ridge;
-            await UiTestHost.WaitForAsync(() => ReferenceEquals(view.SelectedRow, ridge) && view.SelectedFields.Count == 2);
+            await UiTestHost.WaitForAsync(() => ReferenceEquals(view.SelectedRow, ridge) && view.SelectedFields.Count == 5);
             const string readingPath = "$.Survey[\"Readings\"][1]";
             var reading = Assert.Single(view.SelectedFields, detail => detail.Name == readingPath);
             Assert.Equal(("24", "31"), (reading.BeforeText, reading.AfterText));
+            Assert.Contains(view.SelectedFields, field => field.Name == "$.Survey[\"Channel\"]" &&
+                field.Difference == CapturedOutputComparison.Status.Added && field.AfterText == "UHF-04");
+            Assert.Contains(view.SelectedFields, field => field.Name == "$.Survey[\"LegacyBand\"]" &&
+                field.Difference == CapturedOutputComparison.Status.Removed && field.BeforeText == "VHF");
+            Assert.Contains(view.SelectedFields, field => field.Name == "$.Calibration" &&
+                field.Difference == CapturedOutputComparison.Status.Unavailable);
+            Assert.Contains("Partial snapshot", view.Coverage);
             Assert.DoesNotContain(view.Rows, row => row.Identity == "Harbor  [String]");
             Assert.Equal(("#1", "#2"), (ridge.BeforeRow, ridge.AfterRow));
-            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-snapshot-comparison.png", reopened.ContentRoot)));
+            await UiTestHost.WaitForAsync(() => dialog.ClientSize.Height >= 650);
+            Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "results-snapshot-branch-coverage.png", reopened.ContentRoot)));
 
             var currentRowButton = dialog.FindControl<Button>("CompareInspectCurrent")!;
             await UiTestHost.WaitForAsync(() => currentRowButton.IsEnabled);
@@ -327,7 +337,7 @@ public sealed class ResultsSnapshotUiTests
             }
 
             Click(dialog.FindControl<CheckBox>("CompareShowSame")!);
-            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Harbor  [String]") && view.SelectedFields.Count > 2);
+            await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.Identity == "Harbor  [String]") && view.SelectedFields.Count > 5);
             Click(dialog.FindControl<Button>("CompareSwap")!);
             await UiTestHost.WaitForAsync(() => view.Rows.Any(row => row.IsRemoved && row.Identity == "Orchard  [String]"));
             Assert.Equal([main, viewer, viewer], openedFrom);

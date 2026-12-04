@@ -20,6 +20,9 @@ public sealed record ResultSnapshotNode(string Name, string TypeName, string Tex
     IReadOnlyList<ResultSnapshotNode> Children)
 {
     public string? KeyTypeName { get; init; }
+
+    // Coverage of direct children, independent of whether their values or descendants were captured.
+    public bool? ChildrenComplete { get; init; }
 }
 
 public sealed record ResultSnapshot(DateTimeOffset CapturedAt, int OutputCount,

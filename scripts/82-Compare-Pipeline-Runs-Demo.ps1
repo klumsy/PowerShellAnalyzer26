@@ -8,7 +8,9 @@
 # Run @4, then choose File > Compare Results with Saved Baseline and pick
 # the @3 file. Match by StationId and inspect Ridge's samples. You can also
 # open the baseline and choose Compare Current. Neither path needs a second file.
-# Use Find for Survey.Readings[1] to jump to the changed nested reading.
+# Find Readings to jump to the changed sample. Ridge also gains Channel and
+# loses LegacyBand. The live Calibration object is unavailable in snapshots,
+# but it does not hide changes in the fully captured Survey collection.
 # For an offscreen match, run @5 and @6, match by StationId, and find
 # "Validate antenna". The two matches are near the end of the capture.
 
@@ -25,14 +27,22 @@
 #endregion
 
 #region @3 Baseline nested survey
-[pscustomobject]@{ StationId = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 24); State = 'Scheduled' } }
+[pscustomobject]@{
+    StationId = 'Ridge'
+    Survey = [ordered]@{ Readings = @(18, 24); State = 'Scheduled'; LegacyBand = 'VHF' }
+    Calibration = [object]::new()
+}
 [pscustomobject]@{ StationId = 'Harbor'; Survey = [ordered]@{ Readings = @(20); State = 'Ready' } }
 [pscustomobject]@{ StationId = 'Retired'; Survey = [ordered]@{ Readings = @(7); State = 'Closed' } }
 #endregion
 
 #region @4 Current nested survey
 [pscustomobject]@{ StationId = 'Harbor'; Survey = [ordered]@{ State = 'Ready'; Readings = @(20) } }
-[pscustomobject]@{ StationId = 'Ridge'; Survey = [ordered]@{ Readings = @(18, 31); State = 'Ready' } }
+[pscustomobject]@{
+    StationId = 'Ridge'
+    Survey = [ordered]@{ State = 'Ready'; Readings = @(18, 31); Channel = 'UHF-04' }
+    Calibration = [object]::new()
+}
 [pscustomobject]@{ StationId = 'Orchard'; Survey = [ordered]@{ Readings = @(9); State = 'New' } }
 #endregion
 

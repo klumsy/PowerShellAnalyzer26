@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using PowerShellAnalyzer.Application.Models;
 using PowerShellAnalyzer.Application.Services;
 using static PowerShellAnalyzer.Application.Services.CapturedOutputComparison;
@@ -76,6 +77,51 @@ public sealed class SavedResultsComparisonTests
         var reordered = SavedResultsComparison.Compare(after, before, "Station", Token);
         Assert.DoesNotContain(reordered, row => row.IsRemoved);
         Assert.DoesNotContain(reordered.SelectMany(row => row.Fields), field => field.Difference == Status.Removed);
+    }
+
+    [Fact]
+    public void AnOmissionDoesNotHideChangesInCompleteCapturedCollections()
+    {
+        var old = CaptureReading(new() { ["Retired"] = 18 }, [1]);
+        var current = CaptureReading(new() { ["Ready"] = 24 }, [1, 2]);
+        Assert.True(old.HasOmissions);
+        Assert.True(current.HasOmissions);
+
+        var row = Assert.Single(SavedResultsComparison.Compare(old, current, null, Token));
+        Assert.True(row.IsChanged);
+        Assert.Contains(row.Fields, field => field.Name == "$[\"Readings\"][\"Ready\"]" && field.Difference == Status.Added);
+        Assert.Contains(row.Fields, field => field.Name == "$[\"Readings\"][\"Retired\"]" && field.Difference == Status.Removed);
+        Assert.Contains(row.Fields, field => field.Name == "$[\"Samples\"][1]" && field.Difference == Status.Added);
+        Assert.Contains(row.Fields, field => field.Name == "$[\"Deferred\"]" && field.Difference == Status.Unavailable);
+        Assert.Contains("coverage is partial", row.Detail);
+
+        static ResultSnapshot CaptureReading(OrderedDictionary readings, int[] samples) =>
+            ResultSnapshotProjection.Capture([new OrderedDictionary
+            {
+                ["Readings"] = readings,
+                ["Samples"] = samples,
+                ["Deferred"] = new object()
+            }], 1, Token);
+    }
+
+    [Fact]
+    public void ExhaustingTheBudgetDoesNotProveAbsenceOrEqualityInAnIncompleteCollection()
+    {
+        var before = CaptureReadings([.. Enumerable.Repeat(1, ResultSnapshot.MaxNodes)]);
+        var after = CaptureReadings([1]);
+        var root = Assert.Single(before.Roots);
+        Assert.False(root.ChildrenComplete);
+        Assert.False(root.Children.Single(branch => branch.Name == "Samples").ChildrenComplete);
+        Assert.True(Assert.Single(after.Roots).ChildrenComplete);
+
+        var row = Assert.Single(SavedResultsComparison.Compare(before, after, null, Token));
+        Assert.Contains(row.Fields, field => field.Name == "$[\"Notes\"]" && field.Difference == Status.Unavailable);
+        Assert.Contains(row.Fields, field => field.Name == "$[\"Samples\"][1]" && field.Difference == Status.Removed);
+        Assert.DoesNotContain(row.Fields, field => field.Difference == Status.Added);
+        Assert.True(Assert.Single(SavedResultsComparison.Compare(before, before, null, Token)).IsUnavailable);
+
+        static ResultSnapshot CaptureReadings(int[] samples) =>
+            ResultSnapshotProjection.Capture([new OrderedDictionary { ["Samples"] = samples, ["Notes"] = "On site" }], 1, Token);
     }
 
     [Theory]

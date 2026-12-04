@@ -62,8 +62,7 @@ public static class SavedResultsComparison
         CompareNode("$", before?.Node, after?.Node, before?.Partial == true, after?.Partial == true,
             knowsBefore: true, knowsAfter: true, [], [], fields, token);
         var changes = fields.Count(field => field.Difference is Status.Added or Status.Removed or Status.Changed);
-        var partial = fields.Any(field => field.Difference == Status.Unavailable) ||
-            before is { Partial: true } old && IsBranch(old.Node) || after is { Partial: true } next && IsBranch(next.Node);
+        var partial = fields.Any(field => field.Difference == Status.Unavailable);
         var state = before is null ? Status.Added : after is null ? Status.Removed :
             changes > 0 ? Status.Changed : partial ? Status.Unavailable : Status.SameCaptured;
         var detail = state switch
@@ -107,7 +106,11 @@ public static class SavedResultsComparison
             if (before.TypeName != after.TypeName)
                 AddField(Status.Changed);
             else if (before.Children.Count == 0 && after.Children.Count == 0)
-                AddField(partialBefore || partialAfter ? Status.Unavailable : Status.SameCaptured);
+            {
+                AddField(KnowsChildren(before, partialBefore) && KnowsChildren(after, partialAfter)
+                    ? Status.SameCaptured : Status.Unavailable);
+                return;
+            }
             CompareChildren(path, before.Kind, before, after, partialBefore, partialAfter, beforePath, afterPath, fields, token);
             return;
         }
@@ -126,6 +129,9 @@ public static class SavedResultsComparison
     {
         var left = Index(kind, before, partialBefore, token);
         var right = Index(kind, after, partialAfter, token);
+        var knowsBefore = KnowsChildren(before, partialBefore) && !left.Unknown;
+        var knowsAfter = KnowsChildren(after, partialAfter) && !right.Unknown;
+        var firstField = fields.Count;
         if (left.Unknown || right.Unknown)
             fields.Add(new(parent + " [unmatched child]", Status.Unavailable, null, null));
         foreach (var key in left.Children.Keys.Union(right.Children.Keys))
@@ -141,11 +147,17 @@ public static class SavedResultsComparison
                 fields.Add(new(path ?? parent + " [path limit]", Status.Unavailable, null, null));
                 continue;
             }
-            // Version 1 has a global omission flag, not a completeness flag per container.
             CompareNode(path, old?.Node, next?.Node, partialBefore, partialAfter,
-                before is null || !partialBefore && !left.Unknown, after is null || !partialAfter && !right.Unknown,
+                knowsBefore, knowsAfter,
                 old is null ? beforePath : beforePath.Add(old.Index), next is null ? afterPath : afterPath.Add(next.Index), fields, token);
         }
+        if (before is not null && after is not null && (!knowsBefore || !knowsAfter) &&
+            fields.FindIndex(firstField, field => field.Difference == Status.Unavailable) < 0)
+            fields.Add(new(parent + " [partial children]", Status.Unavailable, Value(before), Value(after))
+            {
+                BeforeIndexes = beforePath,
+                AfterIndexes = afterPath
+            });
     }
 
     private static (Dictionary<ChildKey, List<ChildSlot>> Children, bool Unknown) Index(
@@ -202,6 +214,9 @@ public static class SavedResultsComparison
 
     private static bool HasIdentity(string text, bool partial) => !partial || !MayBeClipped(text);
     private static bool MayBeClipped(string text) => text.Length == 0 || text[^1] == '\u2026';
+    private static bool KnowsChildren(ResultSnapshotNode? node, bool partial) =>
+        node is null || (node.ChildrenComplete ?? !partial);
+
     private static bool IsBranch(ResultSnapshotNode node) =>
         node.Kind is ResultSnapshotKind.Record or ResultSnapshotKind.Dictionary or ResultSnapshotKind.Sequence;
 

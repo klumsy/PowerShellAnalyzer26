@@ -8,7 +8,7 @@ namespace PowerShellAnalyzer.Infrastructure;
 public sealed class JsonResultsSnapshotStore : IResultsSnapshotStore
 {
     private const string Format = "PowerShellAnalyzer.Results";
-    private const int Version = 1;
+    private const int Version = 2;
     private const int MaxBytes = 8 * 1024 * 1024;
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -37,15 +37,15 @@ public sealed class JsonResultsSnapshotStore : IResultsSnapshotStore
         if (count != length)
             throw new IOException("The snapshot changed while it was being read.");
         var envelope = JsonSerializer.Deserialize<Envelope>(bytes.AsSpan(0, count), Options);
-        if (envelope is not { Format: Format, Version: Version, Snapshot: { } snapshot })
+        if (envelope is not { Format: Format, Version: 1 or Version, Snapshot: { } snapshot })
             throw new InvalidDataException("Unknown results snapshot format or version.");
-        Validate(snapshot, cancellationToken);
+        Validate(snapshot, envelope.Version, cancellationToken);
         return snapshot;
     }, cancellationToken);
 
     public Task WriteNewAsync(string path, ResultSnapshot snapshot, CancellationToken cancellationToken) => Task.Run(async () =>
     {
-        Validate(snapshot, cancellationToken);
+        Validate(snapshot, Version, cancellationToken);
         var destination = FullyQualifiedPath(path);
         var contents = JsonSerializer.SerializeToUtf8Bytes(new Envelope(Format, Version, snapshot), Options);
         if (contents.Length > MaxBytes)
@@ -81,7 +81,7 @@ public sealed class JsonResultsSnapshotStore : IResultsSnapshotStore
     private static string FullyQualifiedPath(string path) =>
         Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : throw new IOException("Choose a local file path.");
 
-    private static void Validate(ResultSnapshot snapshot, CancellationToken token)
+    private static void Validate(ResultSnapshot snapshot, int version, CancellationToken token)
     {
         int nodes = 0, textLength = 0;
         if (snapshot.CapturedAt == default || snapshot.Roots is not { Count: > 0 and <= ResultSnapshot.MaxRoots } ||
@@ -97,6 +97,9 @@ public sealed class JsonResultsSnapshotStore : IResultsSnapshotStore
                 !Enum.IsDefined(node.Kind) || node.Children is null || (node.KeyTypeName is not null) != hasKey)
                 throw new InvalidDataException("Invalid or oversized results tree.");
             var isBranch = node.Kind is ResultSnapshotKind.Dictionary or ResultSnapshotKind.Sequence or ResultSnapshotKind.Record;
+            if (node.ChildrenComplete is not null &&
+                (version == 1 || !isBranch || node.ChildrenComplete == false && !snapshot.HasOmissions))
+                throw new InvalidDataException("Invalid child coverage in results tree.");
             if (!isBranch && node.Children.Count > 0 || !snapshot.HasOmissions && node.Kind is
                 ResultSnapshotKind.Cycle or ResultSnapshotKind.Deferred or ResultSnapshotKind.Opaque or
                 ResultSnapshotKind.Redacted or ResultSnapshotKind.Truncated)
