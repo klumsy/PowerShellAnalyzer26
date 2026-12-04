@@ -84,6 +84,7 @@ internal static partial class SourceOutputCompletion
         var projectedOutput = false;
         var sampledOutput = false;
         var rankedOutput = false;
+        var filteredOutput = false;
         var mappedOutput = false;
         var expandedOutput = false;
         var teeCapture = slot.Capture is { Kind: CaptureKind.Tee };
@@ -149,6 +150,13 @@ internal static partial class SourceOutputCompletion
                 shape = ranked;
                 possibleNoteInputs = ranked.ExactRows;
                 rankedOutput = true;
+            }
+            else if (shape is Shape.Record filterInput && stock.ImplementingType == typeof(WhereObjectCommand) &&
+                     ApplyLiteralFilter(filterInput, stage, token) is { } filtered)
+            {
+                shape = filtered;
+                possibleNoteInputs = filtered.ExactRows;
+                filteredOutput = true;
             }
             else if (shape is Shape.Record mapInput && stock.ImplementingType == typeof(ForEachObjectCommand) &&
                      CalculatedPipelineCompletion.ReadRecordMapTable(stage) is { } map)
@@ -242,6 +250,7 @@ internal static partial class SourceOutputCompletion
         {
             if (maxRecords <= 0) return null;
             var exactRank = rankedOutput && output.ExactRows is { Count: > 0 };
+            var exactFilter = filteredOutput && output.ExactRows is { Count: > 0 };
             var storedList = slot.Collection is null && slot.Capture is { StoredList: true };
             var teeArray = teeCapture && teeCount > 1;
             var materialized = slot.Collection is { } collectionRead ? !collectionRead.AtCallback :
@@ -250,7 +259,7 @@ internal static partial class SourceOutputCompletion
             if (teeCapture && slot.IndexKey && slot.RootIndex is null && slot.Consumer is null && slot.IterationVariable is null &&
                 (teeArray || teeCount is null && maxRecords > 1)) return null;
             if ((boundedLoopOutput || slot.Collection is not null || slot is { Producer: null, LiteralAssignment: not null } ||
-                    storedList || teeCapture || groupedOutput || projectedOutput || sampledOutput || exactRank || mappedOutput || expandedOutput ||
+                    storedList || teeCapture || groupedOutput || projectedOutput || sampledOutput || exactRank || exactFilter || mappedOutput || expandedOutput ||
                     addedNotes.Count > 0 || dataKind != ParsedDataKind.None) &&
                 slot.RootIndex is { } recordIndex &&
                 (recordIndex >= maxRecords || (record.CaseSensitive || dataKind == ParsedDataKind.KeyedRecord && record.IsDictionary) &&
@@ -262,7 +271,7 @@ internal static partial class SourceOutputCompletion
                 (slot.RootIndex is { } rootIndex ? rootIndex >= maxRecords :
                     materialized || maxRecords != 1))
                 return null;
-            if ((storedList || teeArray || (sampledOutput || exactRank) && !record.IsDictionary ||
+            if ((storedList || teeArray || (sampledOutput || exactRank || exactFilter) && !record.IsDictionary ||
                     (expandedOutput || sampledOutput || slot.Collection is not null) && materialized) &&
                 slot.RootIndex is { } position &&
                 shape is Shape.Record { ExactRows: { } exactRows } &&
@@ -272,7 +281,7 @@ internal static partial class SourceOutputCompletion
                 storedList ? "OutVariable rows" : teeCapture ? "Tee-Object capture" : slot.Capture is not null ? "Pipeline variable output" :
                 addedNotes.Count > 0 ? "Note property output" : expandedOutput ? "Expanded record output" :
                 mappedOutput ? "Mapped record output" : groupedOutput ? "Grouped record output" :
-                exactRank ? "Ranked record output" : projectedOutput ? "Projected record output" :
+                exactRank ? "Ranked record output" : exactFilter ? "Filtered record output" : projectedOutput ? "Projected record output" :
                 sampledOutput ? "Selected row output" : "Source record output";
             var collectionMembers = slot.RootIndex is null && slot.Path is null && !slot.IndexKey && slot.Consumer is null &&
                 slot.IterationVariable is null && teeArray ? ReadClrCandidates(typeof(object[]), "Tee-Object capture array") :
@@ -490,7 +499,7 @@ internal static partial class SourceOutputCompletion
                 return new(output.Producer, start, length, prefix, null, output.Stages, quoted,
                     Path: RootPath(), RootIndex: ResultIndex(current));
             if (expression is not null && FromAssignedInput(expression, expression.PipelineElements.Count, hasLiveVariable, scopeProbe,
-                allowLiteral: expression.PipelineElements.Skip(1).OfType<CommandAst>().Any(IsRankedRowSortOrSimpleSelection)) is { } stored)
+                allowLiteral: expression.PipelineElements.Skip(1).OfType<CommandAst>().Any(CanFollowStoredRowStage)) is { } stored)
                 return FromAssignment(stored, start, length, prefix, null, quoted, RootPath(), ResultIndex(current));
 
             switch (current)

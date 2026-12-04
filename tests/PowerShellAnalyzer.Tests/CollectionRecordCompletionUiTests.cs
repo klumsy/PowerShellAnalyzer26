@@ -10,6 +10,46 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CollectionRecordCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task FilteredRowsCompleteThroughTabInTheEditorAndReplWithoutExecution()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        window.Width = 1160;
+        window.Height = 800;
+        owner.AutoParse = false;
+        var doc = owner.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var path = Path.Combine(shell.ContentRoot, "scripts", "67f-Filtered-Record-IntelliSense-Demo.ps1");
+        var source = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+        const string candidate = "'Signal dB'";
+        var offset = source.LastIndexOf(candidate, StringComparison.Ordinal);
+        doc.Text = source.Remove(offset, candidate.Length).Insert(offset, "SigOld");
+        doc.CaretOffset = offset + 3;
+        Assert.True(editor.FocusEditor());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editor.IsCompletionWindowOpen && editor.VisibleCompletionItems.Contains(candidate));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("Filtered record output", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "filtered-record-intellisense.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => doc.Text == source);
+
+        var command = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!.FindControl<TextBox>("CommandBox")!;
+        var runspace = owner.SelectedRunspace!;
+        var before = FilteredRecordCompletionTests.Source + "($readings | Where-Object Kind -ceq 'Link').Packet.";
+        const string after = " # preserve this comment";
+        command.Text = before + "SigOld" + after;
+        command.CaretIndex = before.Length + 3;
+        Assert.True(command.Focus());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => runspace.CommandSuggestions.Any(row =>
+            FilteredRecordCompletionTests.IsFiltered(row.Item) && row.Item.CompletionText == candidate));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => command.Text == before + candidate + after);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task RankedRowCompletionReplacesTheExactNestedFieldInEditorAndCommandBar()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
