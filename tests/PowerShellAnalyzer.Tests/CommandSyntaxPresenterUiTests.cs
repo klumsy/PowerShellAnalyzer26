@@ -89,8 +89,13 @@ public sealed class CommandSyntaxPresenterUiTests
         var oneLineHeight = box.Bounds.Height;
         box.Text = "$relay = 'North Pier'\nWrite-Output $relay\nGet-Process";
         box.CaretIndex = box.Text.Length;
+        await UiTestHost.WaitForAsync(() => box.Bounds.Height > oneLineHeight && scroll.Offset.Y == 0);
+        AssertColor(presenter, "Get-Process", "#DCDCAA");
+
+        box.Text = string.Concat(Enumerable.Repeat("# Keep this line\n", 12)) + "Get-Process";
+        box.CaretIndex = box.Text.Length;
         await UiTestHost.WaitForAsync(() => scroll.Offset.Y > 0);
-        Assert.Equal(oneLineHeight, box.Bounds.Height);
+        Assert.InRange(box.Bounds.Height, oneLineHeight * 2, oneLineHeight * 5);
         AssertColor(presenter, "Get-Process", "#DCDCAA");
     }
 

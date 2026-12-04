@@ -674,7 +674,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
     public string CommandInputWatermark =>
         IsDebuggerStopped
             ? "Type a debugger command or watch expression and press the button"
-            : "Type a command or debugger expression and press the button";
+            : "Enter runs the command. Shift+Enter adds a line without running it.";
 
     public string CommandInputModeLabel => IsDebuggerStopped ? "Debug Console" : "Command";
 
@@ -1207,6 +1207,7 @@ public sealed partial class RunspaceTabViewModel : ViewModelBase
                 OnPropertyChanged(nameof(CanBrowseDebuggerStopHistory));
                 OnPropertyChanged(nameof(CommandInputWatermark));
                 OnPropertyChanged(nameof(CommandInputModeLabel));
+                OnPropertyChanged(nameof(ConsoleInputMaximumHeight));
                 OnPropertyChanged(nameof(CommandRunButtonText));
                 OnPropertyChanged(nameof(CommandDebugButtonText));
                 OnPropertyChanged(nameof(DebuggerStateSummary));

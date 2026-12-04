@@ -68,6 +68,8 @@
     <Style Selector="Button.command-action">
       <Setter Property="MinWidth" Value="34"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalAlignment" Value="Bottom"/>
+      <Setter Property="Height" Value="{ReflectionBinding SelectedRunspace.ConsoleInputHeight, FallbackValue=24}"/>
     </Style>
     <Style Selector="Button#CommandDebugButton.paused-command">
       <Setter Property="MinWidth" Value="66"/>
@@ -2215,13 +2217,16 @@
                  Classes="workbench-input"
                  FontFamily="{x:Static views:RunspaceWorkspaceView.ConsoleFontFamily}" VerticalContentAlignment="Center"
                  FontSize="{Binding SelectedRunspace.ConsoleInputFontSize, FallbackValue=11.5}"
-                 Height="{Binding SelectedRunspace.ConsoleInputHeight, FallbackValue=24}" Padding="8,2"
+                 LineHeight="{Binding SelectedRunspace.ConsoleInputLineHeight, FallbackValue=15}"
+                 MinHeight="{Binding SelectedRunspace.ConsoleInputHeight, FallbackValue=24}"
+                 MaxHeight="{Binding SelectedRunspace.ConsoleInputMaximumHeight, FallbackValue=84}"
+                 AcceptsReturn="{Binding !SelectedRunspace.IsDebuggerStopped}" Padding="8,2"
                  IsVisible="{Binding !#QuickHistorySearch.IsVisible}"
                  AutomationProperties.AutomationId="PsaConsoleInput"
                  AutomationProperties.Name="{Binding SelectedRunspace.CommandInputModeLabel}"
                  AutomationProperties.HelpText="{Binding SelectedRunspace.CommandInputWatermark}"
                  PlaceholderText="{Binding SelectedRunspace.CommandInputModeLabel}"
-                 ToolTip.Tip="Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Ctrl+R quick history when idle. Cmd/Ctrl+Alt+R full history."
+                 ToolTip.Tip="Shift+Enter adds a line in the REPL. Ctrl+Space completion (stored values only in a verified caller). Ctrl+Shift+Space signature help (stopped frame only when paused). Ctrl+R quick history when idle. Cmd/Ctrl+Alt+R full history."
                  Text="{Binding SelectedRunspace.CommandText}">
           <TextBox.Template>
             <ControlTemplate TargetType="TextBox">
@@ -2229,7 +2234,7 @@
                       BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
                       CornerRadius="{TemplateBinding CornerRadius}">
                 <ScrollViewer Name="PART_ScrollViewer" Margin="{TemplateBinding Padding}"
-                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden">
+                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Auto">
                   <Panel Cursor="IBeam">
                     <TextBlock Text="{TemplateBinding PlaceholderText}" Foreground="{TemplateBinding PlaceholderForeground}"
                                Opacity="{DynamicResource TextControlPlaceholderOpacity}" IsHitTestVisible="False"

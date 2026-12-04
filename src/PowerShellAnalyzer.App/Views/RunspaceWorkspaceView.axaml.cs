@@ -661,6 +661,19 @@ public partial class RunspaceWorkspaceView : UserControl
 
         if (e.KeyModifiers != KeyModifiers.None)
         {
+            if (e.Key == Key.Enter && CommandBox.AcceptsReturn)
+            {
+                if (e.KeyModifiers == KeyModifiers.Shift)
+                {
+                    // Let TextBox insert its native newline as an undoable edit.
+                    DismissCommandSuggestions();
+                    DismissCommandSignatureHelp();
+                }
+                else
+                {
+                    e.Handled = true;
+                }
+            }
             return;
         }
 
@@ -705,11 +718,37 @@ public partial class RunspaceWorkspaceView : UserControl
                 await viewModel.RunCommandCommand.ExecuteAsync(null);
             }
         }
-        else if (e.Key is Key.Up or Key.Down && viewModel.TryMoveCommandHistory(e.Key == Key.Up ? -1 : 1))
+        else if (e.Key is Key.Up or Key.Down && ShouldUseCommandArrowsForHistory(viewModel.SelectedRunspace) &&
+                 viewModel.TryMoveCommandHistory(e.Key == Key.Up ? -1 : 1))
         {
             e.Handled = true;
             ApplyCommandHistoryCaret();
         }
+    }
+
+    private bool ShouldUseCommandArrowsForHistory(RunspaceTabViewModel? runspace) =>
+        !CommandBox.AcceptsReturn || CommandBox.GetLineCount() <= 1 ||
+        runspace?.IsNavigatingCommandHistory == true && CommandBox.CaretIndex == CommandBox.Text?.Length &&
+            CommandBox.SelectionStart == CommandBox.SelectionEnd;
+
+    private Rect GetCommandCaretPlacement()
+    {
+        var box = CommandBox.Bounds;
+        if (CommandBox.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault() is not { } presenter)
+            return new(0, 0, 1, box.Height);
+
+        var layout = presenter.TextLayout;
+        var hit = layout.HitTestTextPosition(CommandBox.CaretIndex);
+        if (presenter.TranslatePoint(hit.TopLeft, CommandBox) is not { } point)
+            return new(0, 0, 1, box.Height);
+
+        var x = Math.Clamp(point.X, 0, Math.Max(0, box.Width - 1));
+        if (!CommandBox.AcceptsReturn || layout.TextLines.Count <= 1 || box.Height <= 1)
+            return new(x, 0, 1, box.Height);
+
+        var top = Math.Clamp(point.Y, 0, box.Height - 1);
+        var bottom = Math.Clamp(point.Y + hit.Height, top + 1, box.Height);
+        return new(x, top, 1, bottom - top);
     }
 
     private void UpdateCommandSuggestionPopup()
@@ -730,15 +769,13 @@ public partial class RunspaceWorkspaceView : UserControl
             return;
         }
 
-        var presenter = CommandBox.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
-        var caretX = presenter?.TranslatePoint(presenter.TextLayout.HitTestTextPosition(CommandBox.CaretIndex).TopLeft, CommandBox)?.X;
-        var anchorX = Math.Clamp(caretX ?? 0, 0, Math.Max(0, CommandBox.Bounds.Width - 1));
+        var caret = GetCommandCaretPlacement();
         var width = Math.Min(CompletionPopupPlacement.PreferredWidth, topLevel.ClientSize.Width);
-        anchorX = CompletionPopupPlacement.ConstrainAnchorX(anchorX, CommandBox.Bounds.Width, width);
-        var spaceAbove = origin.Y;
-        var spaceBelow = topLevel.ClientSize.Height - origin.Y - CommandBox.Bounds.Height;
+        var anchorX = CompletionPopupPlacement.ConstrainAnchorX(caret.X, CommandBox.Bounds.Width, width);
+        var spaceAbove = origin.Y + caret.Y;
+        var spaceBelow = topLevel.ClientSize.Height - origin.Y - caret.Bottom;
 
-        CommandSuggestionPopup.PlacementRect = new Rect(anchorX, 0, 1, CommandBox.Bounds.Height);
+        CommandSuggestionPopup.PlacementRect = new Rect(anchorX, caret.Y, 1, caret.Height);
         CommandSuggestionPopup.Width = width;
         CommandSuggestionPopup.MaxHeight = Math.Clamp(Math.Max(spaceAbove, spaceBelow), 0, 168);
         CommandSuggestionDetails.IsVisible = CommandSuggestionPopup.MaxHeight >= CommandSuggestionDetails.MaxHeight + 24;

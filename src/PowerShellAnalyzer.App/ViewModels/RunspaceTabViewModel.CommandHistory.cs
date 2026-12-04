@@ -13,6 +13,8 @@ public sealed partial class RunspaceTabViewModel
     private int _historyDraftCaret;
     private bool _applyingHistory;
 
+    internal bool IsNavigatingCommandHistory => _historyIndex >= 0;
+
     public void AddCommandToHistory(string commandText) => AddCommandToHistory(commandText, isDebugger: false);
 
     internal void AddCommandToHistory(string commandText, bool isDebugger)

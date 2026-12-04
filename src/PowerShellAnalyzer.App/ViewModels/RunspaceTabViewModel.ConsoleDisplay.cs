@@ -24,13 +24,17 @@ public sealed partial class RunspaceTabViewModel
             if (!SetProperty(ref _consoleDisplay, value)) return;
             OnPropertyChanged(nameof(ConsoleFontSize));
             OnPropertyChanged(nameof(ConsoleInputFontSize));
+            OnPropertyChanged(nameof(ConsoleInputLineHeight));
             OnPropertyChanged(nameof(ConsoleInputHeight));
+            OnPropertyChanged(nameof(ConsoleInputMaximumHeight));
         }
     }
 
     public int ConsoleFontSize => _consoleDisplay.FontSize;
     public double ConsoleInputFontSize => ConsoleFontSize == ConsoleDisplay.Default.FontSize ? 11.5 : ConsoleFontSize;
-    public double ConsoleInputHeight => Math.Max(24, Math.Ceiling(ConsoleInputFontSize * 1.3 + 6));
+    public double ConsoleInputLineHeight => Math.Ceiling(ConsoleInputFontSize * 1.3);
+    public double ConsoleInputHeight => Math.Max(24, ConsoleInputLineHeight + 6);
+    public double ConsoleInputMaximumHeight => IsDebuggerStopped ? ConsoleInputHeight : ConsoleInputHeight + 4 * ConsoleInputLineHeight;
 
     internal void UpdateFittedConsoleColumns(int columns) => _fittedConsoleColumns = ConsoleOutputWidth.Clamp(columns);
 
