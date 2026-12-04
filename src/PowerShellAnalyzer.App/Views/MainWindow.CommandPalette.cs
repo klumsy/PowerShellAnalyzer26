@@ -89,6 +89,7 @@ public partial class MainWindow
         Add(FocusExplorerMenuItem, "Workspace", "tree sidebar");
         Add(ExplorerViewOptionsMenuItem, "Workspace", "filter hidden dotfiles bin obj build");
         Add(RefreshExplorerMenuItem, "Workspace", "reload files tree");
+        Add(ExplorerGitChangesMenuItem, "Workspace", "source control review staged working tree changes");
         Add(CloseFileMenuItem, "File", "close tab");
         Add(ReopenClosedEditorMenuItem, "File", "undo close tab");
         Add(SaveFileMenuItem, "File", "write script");

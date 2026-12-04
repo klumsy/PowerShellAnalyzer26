@@ -239,6 +239,8 @@
                                  FontSize="11" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                       <Button x:Name="EnableExplorerGitButton" Classes="workbench accent" Content="Enable for This Folder"
                               IsVisible="{Binding !ExplorerGitEnabled}" Click="OnEnableExplorerGitClick"/>
+                      <Button x:Name="ReviewExplorerGitChanges" Classes="workbench accent" Content="Review Changes..."
+                              IsVisible="{Binding ExplorerGitEnabled}" Click="OnExplorerGitChangesClick"/>
                       <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ExplorerGitEnabled}">
                         <Button x:Name="RefreshExplorerGitButton" Classes="workbench toolbar" Content="Refresh Git"
                                 Click="OnRefreshExplorerGitClick"/>

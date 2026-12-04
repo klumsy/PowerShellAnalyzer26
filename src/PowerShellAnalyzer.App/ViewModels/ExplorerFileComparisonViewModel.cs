@@ -6,7 +6,7 @@ namespace PowerShellAnalyzer.App.ViewModels;
 internal sealed class ExplorerFileComparisonViewModel : DocumentComparisonViewModel
 {
     internal sealed record Input(string RelativePath, bool IsDraft, Func<CancellationToken, Task<WorkspaceDocumentText?>> Read,
-        Func<bool> IsCurrent);
+        Func<bool> IsCurrent, string? Label = null);
 
     private readonly Input _baseline;
     private readonly Input _current;
@@ -22,7 +22,7 @@ internal sealed class ExplorerFileComparisonViewModel : DocumentComparisonViewMo
         BaselinePath = baseline.RelativePath;
         FilePath = current.RelativePath;
         BaselineLabel = gitCommit is not null ? $"HEAD at {gitCommit}" : Label("Baseline", baseline.IsDraft);
-        CurrentLabel = Label("Current", current.IsDraft);
+        CurrentLabel = current.Label ?? Label("Current", current.IsDraft);
     }
 
     public override string WindowTitle => _gitCommit is null ? "Compare Explorer Files" : "Compare with Git HEAD";

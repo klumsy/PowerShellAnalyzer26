@@ -4,6 +4,12 @@ public sealed record WorkspaceGitEntry(string Path, char IndexStatus, char Workt
 {
     public bool IsConflict => $"{IndexStatus}{WorktreeStatus}" is "DD" or "AU" or "UD" or "UA" or "DU" or "AA" or "UU";
     public bool IsUntracked => IndexStatus == '?' && WorktreeStatus == '?';
+    public bool IsDeleted => !IsConflict && (WorktreeStatus == 'D' || IndexStatus == 'D' && WorktreeStatus == ' ');
+    public bool HasStagedChange => !IsUntracked && !IsConflict && IndexStatus != ' ';
+    public bool HasWorkingTreeChange => IsUntracked || !IsConflict && WorktreeStatus != ' ';
+    public string StagedState => IsConflict || IsUntracked || IndexStatus == ' ' ? "" : Describe(IndexStatus);
+    public string WorkingTreeState => IsConflict ? "conflict" : IsUntracked ? "untracked" :
+        WorktreeStatus == ' ' ? "" : Describe(WorktreeStatus);
     public string Badge => IsConflict ? "!" : IsUntracked ? "U" :
         IndexStatus is 'R' or 'C' ? IndexStatus.ToString() : (WorktreeStatus == ' ' ? IndexStatus : WorktreeStatus).ToString();
     public string Description => IsConflict ? "Git: unresolved conflict" : IsUntracked ? "Git: untracked" :

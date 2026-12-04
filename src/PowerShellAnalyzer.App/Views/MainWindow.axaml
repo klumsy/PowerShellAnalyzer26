@@ -132,6 +132,8 @@
                           IsEnabled="{Binding CanOpenWorkspaceQuickOpen}"/>
                 <MenuItem x:Name="RefreshExplorerMenuItem" Header="Refresh Explorer"
                           Command="{Binding RefreshFileExplorerCommand}" InputGesture="Ctrl+R"/>
+                <MenuItem x:Name="ExplorerGitChangesMenuItem" Header="Git Changes..." Click="OnExplorerGitChangesClick"
+                          IsEnabled="{Binding ExplorerGitEnabled}"/>
                 <MenuItem x:Name="AutoRefreshExplorerMenuItem" Header="Auto-Refresh Explorer"
                           ToggleType="CheckBox" IsChecked="{Binding AutoRefreshFileExplorer, Mode=TwoWay}"/>
                 <MenuItem x:Name="OpenFolderMenuItem" Header="Open Folder..." Click="OnOpenFolderMenuItemClick" InputGesture="Ctrl+Shift+O"/>

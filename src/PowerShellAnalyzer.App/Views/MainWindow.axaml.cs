@@ -126,6 +126,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
         CloseOwnedScriptDebuggerWindow();
         CloseWorkspaceQuickOpen();
         CloseOpenDocuments();
+        _explorerGitChangesWindow?.Close();
         CloseRecentWorkspace();
         CloseCommandHistory();
         CloseCommandBuilder();
@@ -155,6 +156,7 @@ public partial class MainWindow : Window, IDocumentFileInteraction, IResultsExpo
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        _explorerGitChangesWindow?.Close();
         CloseBookmarks();
         CloseCommandPalette();
         CloseEditorAppearance();

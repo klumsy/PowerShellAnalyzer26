@@ -14,6 +14,7 @@ public sealed partial class MainWindowViewModel
     public bool ExplorerGitEnabled => _explorerGitEnabled;
     public bool ExplorerGitAvailable => _workspaceGit is not null;
     public string ExplorerGitMessage => _explorerGitMessage;
+    internal WorkspaceGitStatus? ExplorerGitStatus => _explorerGitStatus;
 
     internal async Task EnableExplorerGitAsync(string reviewedFolder)
     {
@@ -30,6 +31,7 @@ public sealed partial class MainWindowViewModel
         var wasEnabled = ExplorerGitEnabled;
         SetProperty(ref _explorerGitEnabled, false, nameof(ExplorerGitEnabled));
         _explorerGitStatus = null;
+        OnPropertyChanged(nameof(ExplorerGitStatus));
         _gitDecorations = new Dictionary<string, GitDecoration>();
         if (wasEnabled) UpdateExplorerGitDecorations();
         SetProperty(ref _explorerGitMessage, "Enable for this folder only if you trust its Git configuration. Git can use configured filters.",
@@ -81,6 +83,7 @@ public sealed partial class MainWindowViewModel
             var message = status.Error ?? (status.Entries.Count == 0 ? "No Git changes in this folder." :
                 $"{status.Entries.Count:N0} changed {(status.Entries.Count == 1 ? "path" : "paths")} in this folder.");
             SetProperty(ref _explorerGitMessage, message, nameof(ExplorerGitMessage));
+            OnPropertyChanged(nameof(ExplorerGitStatus));
         }
     }
 
@@ -140,6 +143,57 @@ public sealed partial class MainWindowViewModel
         bool IsCurrent() => !_isDisposing && ExplorerGitEnabled && ReferenceEquals(_folderSearchRoot, anchor) &&
             _explorerGitStatus?.Head == head && WorkspaceFolderPath == status.WorkspacePath &&
             selectionRevision == _fileExplorerSelectionRevision && selectionIsCurrent();
+    }
+
+    internal async Task<bool> RevealExplorerGitChangeAsync(WorkspaceGitStatus status, WorkspaceGitEntry entry,
+        Func<bool> stillSelected, Action<string> reportFailure, CancellationToken token)
+    {
+        if (entry.IsDeleted || !IsCurrentGitChange(status, entry) || GetGitChangePath(status, entry) is not { } path) return false;
+        return await RevealExplorerPathAsync(path, automatic: false,
+            stillRequested: () => IsCurrentGitChange(status, entry) && stillSelected(), reportFailure, token);
+    }
+
+    internal ExplorerFileComparisonViewModel? CaptureGitChangeComparison(WorkspaceGitStatus status,
+        WorkspaceGitEntry entry, Func<bool> stillSelected)
+    {
+        if (status.Head is not { } head || _folderSearchRoot is not { } anchor || _workspaceGit is not { } git ||
+            !IsCurrent() || GetGitChangePath(status, entry) is not { } path || !HasGitBaselinePath(entry) || HasRecreatedGitPath(status, entry))
+            return null;
+
+        var baseline = new ExplorerFileComparisonViewModel.Input(entry.OriginalPath ?? entry.Path, false,
+            token => Task.Run(() => git.ReadBaselineAsync(status, entry.Path, token), token), IsCurrent);
+        var current = ReadExplorerComparisonInput(path, entry.Path, IsCurrent, anchor,
+            entry.IsDeleted ? ReadDeletionAsync : null, entry.IsDeleted ? "Current (deleted at Git scan)" : null);
+        return new(baseline, current, IsCurrent, gitCommit: head[..Math.Min(12, head.Length)]);
+
+        bool IsCurrent() => ReferenceEquals(anchor, _folderSearchRoot) && IsCurrentGitChange(status, entry) && stillSelected();
+
+        async Task<WorkspaceDocumentText?> ReadDeletionAsync(CancellationToken token)
+        {
+            // An unreadable file is not proof of deletion. Verify the recorded status with Git again.
+            var latest = await Task.Run(() => git.ReadStatusAsync(status.WorkspacePath, token), token).ConfigureAwait(false);
+            return latest is { Error: null } && latest.Head == head && latest.WorkspacePath == status.WorkspacePath &&
+                latest.Entries.Contains(entry) && !HasRecreatedGitPath(latest, entry) ? new(string.Empty, null) : null;
+        }
+    }
+
+    internal static bool HasGitBaselinePath(WorkspaceGitEntry entry) =>
+        entry.OriginalPath is not null || entry.IndexStatus is not ('R' or 'C') && entry.WorktreeStatus is not ('R' or 'C');
+
+    internal static bool HasRecreatedGitPath(WorkspaceGitStatus status, WorkspaceGitEntry entry) =>
+        entry.IsDeleted && status.Entries.Any(other => !other.IsDeleted && ExplorerPathComparer.Equals(entry.Path, other.Path));
+
+    private bool IsCurrentGitChange(WorkspaceGitStatus status, WorkspaceGitEntry entry) =>
+        !_isDisposing && ExplorerGitEnabled && ReferenceEquals(_explorerGitStatus, status) && status.Error is null &&
+        status.WorkspacePath == WorkspaceFolderPath && status.Entries.Contains(entry);
+
+    private static string? GetGitChangePath(WorkspaceGitStatus status, WorkspaceGitEntry entry)
+    {
+        if (entry.Path.Contains('\0') || entry.Path.Split('/').Any(segment => segment is "" or "." or ".." ||
+            segment.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+            OperatingSystem.IsWindows() && segment.AsSpan().ContainsAny('\\', ':'))) return null;
+        var path = Path.Combine(status.WorkspacePath, entry.Path.Replace('/', Path.DirectorySeparatorChar));
+        return GetWorkspaceFileSegments(status.WorkspacePath, path) is { Length: > 0 } ? path : null;
     }
 
     private sealed record GitDecoration(string Badge, string Description, int Count);

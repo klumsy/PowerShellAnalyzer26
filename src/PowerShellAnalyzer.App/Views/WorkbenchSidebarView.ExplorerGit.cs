@@ -1,4 +1,5 @@
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 
 namespace PowerShellAnalyzer.App.Views;
@@ -26,6 +27,15 @@ public partial class WorkbenchSidebarView
     private void OnDisableExplorerGitClick(object? sender, RoutedEventArgs e)
     {
         if (CurrentGitContext() is { } context) context.Owner.DisableExplorerGit();
+    }
+
+    private void OnExplorerGitChangesClick(object? sender, RoutedEventArgs e)
+    {
+        if (CurrentGitContext() is { } context && this.FindAncestorOfType<MainWindow>() is { } window)
+        {
+            ExplorerGitButton.Flyout?.Hide();
+            window.ShowExplorerGitChanges(context.Owner);
+        }
     }
 
     private (MainWindowViewModel Owner, string Folder)? CurrentGitContext() => _gitFlyoutContext is { } context &&

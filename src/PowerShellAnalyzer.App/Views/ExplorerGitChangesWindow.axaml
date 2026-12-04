@@ -1,0 +1,79 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PowerShellAnalyzer.App.ViewModels"
+        xmlns:model="using:PowerShellAnalyzer.Application.Models"
+        xmlns:converters="using:Avalonia.Data.Converters"
+        x:Class="PowerShellAnalyzer.App.Views.ExplorerGitChangesWindow"
+        x:DataType="vm:ExplorerGitChangesViewModel"
+        Title="Git Changes" Width="760" Height="500" MinWidth="550" MinHeight="330"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="7">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Spacing="3">
+        <TextBlock Text="WORKSPACE / GIT" FontWeight="SemiBold" FontSize="10" Foreground="#91B6D3"/>
+        <TextBlock Text="{Binding FolderName}" FontWeight="SemiBold" TextTrimming="LeadingCharacterEllipsis"
+                   ToolTip.Tip="{Binding Folder}"/>
+      </StackPanel>
+      <TextBlock Grid.Column="1" Text="{Binding HeadLabel}" VerticalAlignment="Center" Foreground="#ADBBCD"
+                 FontFamily="Cascadia Code, Menlo, Consolas, monospace" FontSize="11"/>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,145,Auto" ColumnSpacing="6">
+      <TextBox x:Name="GitChangesQuery" Classes="workbench-input" PlaceholderText="Filter by path"
+               Text="{Binding Query, Mode=TwoWay}" AutomationProperties.Name="Filter Git changes by path"/>
+      <ComboBox x:Name="GitChangesFilter" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}"
+                SelectedItem="{Binding Filter, Mode=TwoWay}" AutomationProperties.Name="Git change state">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:ExplorerGitChangesViewModel+ChangeFilter">
+            <TextBlock Text="{Binding Title}"/>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <Button x:Name="GitChangesRefresh" Grid.Column="2" Content="Refresh" Classes="workbench toolbar" Click="OnRefreshClick"/>
+    </Grid>
+    <TextBlock Grid.Row="2" Text="{Binding Summary}" Foreground="#ADBBCD" FontSize="11"
+               AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis"/>
+    <Border Grid.Row="3" Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446" CornerRadius="4" ClipToBounds="True">
+      <Grid RowDefinitions="Auto,*">
+        <Border Background="#1A2431" Padding="8,4">
+          <Grid ColumnDefinitions="*,105,108" ColumnSpacing="8">
+            <TextBlock Text="Path" FontWeight="SemiBold"/>
+            <TextBlock x:Name="GitChangesStagedHeader" Grid.Column="1" Text="Staged" FontWeight="SemiBold"/>
+            <TextBlock Grid.Column="2" Text="Working tree" FontWeight="SemiBold"/>
+          </Grid>
+        </Border>
+        <ListBox x:Name="GitChangesList" Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                 Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Visible" DoubleTapped="OnChangeDoubleTapped"
+                 AutomationProperties.Name="Git changes">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="8,4"/>
+              <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="model:WorkspaceGitEntry">
+              <Grid ColumnDefinitions="*,105,108" ColumnSpacing="8" ToolTip.Tip="{Binding Description}">
+                <TextBlock Text="{Binding Path}" TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                <TextBlock Name="GitChangeStagedValue" Grid.Column="1" Text="{Binding StagedState}" Foreground="#97CFC2"/>
+                <TextBlock Grid.Column="2" Text="{Binding WorkingTreeState}" Foreground="#DFC08B"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+    <TextBlock x:Name="GitChangeDetails" Grid.Row="4" Text="{Binding SelectedDetail}" TextTrimming="LeadingCharacterEllipsis"
+               IsVisible="{Binding SelectedDetail, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+               Foreground="#ADBBCD" FontSize="11" ToolTip.Tip="{Binding SelectedDetail}"/>
+    <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+      <TextBlock x:Name="GitChangesNotice" Text="Read-only review" FontSize="11" Foreground="#ADBBCD"
+                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding $self.Text}" VerticalAlignment="Center"/>
+      <Button x:Name="GitChangesReveal" Grid.Column="1" Content="Reveal in Explorer" Classes="workbench toolbar"
+              IsEnabled="{Binding CanReveal}" Click="OnRevealClick"/>
+      <Button x:Name="GitChangesCompare" Grid.Column="2" Content="Compare with HEAD" Classes="workbench toolbar"
+              IsEnabled="{Binding CanCompare}" Click="OnCompareClick"/>
+      <Button Grid.Column="3" Content="Close" Classes="workbench toolbar" Click="OnCloseClick"/>
+    </Grid>
+  </Grid>
+</Window>

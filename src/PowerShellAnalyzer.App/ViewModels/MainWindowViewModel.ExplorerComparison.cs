@@ -21,17 +21,25 @@ public sealed partial class MainWindowViewModel
     private ExplorerFileComparisonViewModel.Input? ReadExplorerComparisonInput(FileExplorerItemViewModel item, IWorkspaceFolderSearchRoot anchor)
     {
         if (item.IsDirectory || CaptureExplorerRow(item) is not { } row) return null;
+        return ReadExplorerComparisonInput(item.FullPath, row.RelativePath, row.IsCurrent, anchor);
+    }
+
+    private ExplorerFileComparisonViewModel.Input ReadExplorerComparisonInput(string path, string relativePath,
+        Func<bool> isCurrent, IWorkspaceFolderSearchRoot anchor,
+        Func<CancellationToken, Task<WorkspaceDocumentText?>>? readDisk = null, string? diskLabel = null)
+    {
         var draft = FindDraft();
         var revision = draft?.TextRevision;
         var pathRevision = draft?.SourcePathRevision;
         var snapshot = draft is null ? null : new WorkspaceDocumentText(draft.Text, draft.DiskBaseline.Encoding);
-        return new(row.RelativePath, draft is not null, snapshot is null
-            ? token => anchor.ReadExplicitFileAsync(item.FullPath, token)
+        return new(relativePath, draft is not null, snapshot is null
+            ? readDisk ?? (token => anchor.ReadExplicitFileAsync(path, token))
             : _ => Task.FromResult<WorkspaceDocumentText?>(snapshot),
-            () => row.IsCurrent() && ReferenceEquals(FindDraft(), draft) && draft?.TextRevision == revision &&
-                draft?.SourcePathRevision == pathRevision && draft?.DiskBaseline.Encoding == snapshot?.Encoding);
+            () => isCurrent() && ReferenceEquals(FindDraft(), draft) && draft?.TextRevision == revision &&
+                draft?.SourcePathRevision == pathRevision && draft?.DiskBaseline.Encoding == snapshot?.Encoding,
+            draft is null ? diskLabel : null);
 
         DocumentTabViewModel? FindDraft() => Documents.FirstOrDefault(document => document.IsDirty &&
-            PathsEqual(document.SourcePath, item.FullPath));
+            PathsEqual(document.SourcePath, path));
     }
 }
