@@ -372,6 +372,118 @@ public sealed class SnippetExchangeUiTests
     }
 
     [AvaloniaFact]
+    public async Task ImportedNestedDefaultsUpdateAncestorMirrorsAndUndoTogether()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("psa-nested-snippet-");
+        try
+        {
+            var import = Path.Combine(TestPaths.FindRepoRoot(), "scripts", "Relay-Probe.code-snippets");
+            var export = Path.Combine(folder.FullName, "export.code-snippets");
+            await using var shell = await UiTestHost.LaunchMainWindowAsync(Path.Combine(folder.FullName, "Profile"),
+                workspacePicker: new ExchangePicker(import, export));
+            var window = shell.Window;
+            window.Width = 1120;
+            window.Height = 800;
+            var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+            var editor = view.FindControl<TextEditor>("Editor")!;
+            shell.ViewModel.SelectedDocument!.Text = "";
+            await UiTestHost.WaitForAsync(() => editor.Text == "");
+            var library = await OpenLibraryAsync(window);
+            Raise(library, "ImportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => library.OwnedWindows.OfType<SnippetImportReviewWindow>().Any());
+            var review = Assert.Single(library.OwnedWindows.OfType<SnippetImportReviewWindow>());
+            Assert.True(Assert.Single(Assert.IsType<SnippetImportReview>(review.DataContext).Rows).CanImport);
+            Assert.Contains("function Get-RelayHealth", review.FindControl<TextEditor>("SnippetImportPreview")!.Text);
+            Raise(review, "ConfirmSnippetImport");
+            var model = Assert.IsType<SnippetLibraryViewModel>(library.DataContext);
+            await UiTestHost.WaitForAsync(() => !review.IsVisible && model.CanInsert && model.CanExport);
+            Raise(library, "ExportSnippetsButton");
+            await UiTestHost.WaitForAsync(() => model.Status.StartsWith("Exported", StringComparison.Ordinal));
+            var exchange = new VsCodeSnippetExchange();
+            Assert.Equal(Assert.Single(await exchange.ReadAsync(import, token)).Definition!.ScriptText,
+                Assert.Single(await exchange.ReadAsync(export, token)).Definition!.ScriptText);
+
+            Raise(library, "InsertLibrarySnippetButton");
+            await UiTestHost.WaitForAsync(() => !library.IsVisible && editor.TextArea.IsFocused && editor.SelectedText == "Get-RelayHealth");
+            var original = editor.Text;
+            PressTab(window);
+            Assert.Equal("RelayHealth", editor.SelectedText);
+            PressTab(window);
+            Assert.Equal("Relay", editor.SelectedText);
+            window.KeyTextInput("Beacon");
+            Assert.StartsWith("# GET-BEACONHEALTH\nfunction Get-BeaconHealth", editor.Text);
+            Assert.Contains("Probe = 'BeaconHealth'", editor.Text);
+            Assert.EndsWith("Get-BeaconHealth", editor.Text);
+            await UiTestHost.CaptureAsync(window, "snippet-nested-relay-probe.png", shell.ContentRoot);
+            Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+            Assert.Equal(original, editor.Text);
+            Assert.DoesNotContain(shell.ViewModel.SelectedRunspace!.TranscriptBlocks, block => block.HasCommandText);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ReplacingAParentSkipsRetiredChildrenAndMovesAnEnclosedFinalCaret()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = view.FindControl<TextEditor>("Editor")!;
+        shell.ViewModel.SelectedDocument!.Text = "";
+        await UiTestHost.WaitForAsync(() => editor.Text == "");
+        view.InsertSnippet(new("Nested", "", "${1:Get-${2:Relay}$0Health} # $1 $2 ${3:Next}", UsesTabStops: true));
+        Assert.Equal("Get-RelayHealth", editor.SelectedText);
+        shell.Window.KeyTextInput("Read-Site");
+        Assert.Equal("Read-Site # Read-Site Relay Next", editor.Text);
+        PressTab(shell.Window);
+        Assert.Equal("Next", editor.SelectedText);
+        PressTab(shell.Window);
+        Assert.Equal("Read-Site".Length, editor.CaretOffset);
+        Assert.Empty(editor.SelectedText);
+        Assert.False(UiTestHost.FindRequiredDescendant<TextBlock>(view, "SnippetModeStatus").IsEffectivelyVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task NestedRangesTrackCrLfAndIndentationAndAnEmptyChildCanGrowAtTheParentEnd()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = view.FindControl<TextEditor>("Editor")!;
+        const string source = "# Head\r\n    \r\n# Tail";
+        shell.ViewModel.SelectedDocument!.Text = source;
+        await UiTestHost.WaitForAsync(() => editor.Text == source);
+        editor.CaretOffset = source.IndexOf("\r\n# Tail", StringComparison.Ordinal);
+        view.InsertSnippet(new("Nested", "", "${1:Write-Output\n$2} # $1$0", UsesTabStops: true));
+        Assert.Equal("Write-Output\r\n    ", editor.SelectedText);
+        PressTab(shell.Window);
+        Assert.Empty(editor.SelectedText);
+        shell.Window.KeyTextInput("'Ready'");
+        Assert.Equal("# Head\r\n    Write-Output\r\n    'Ready' # Write-Output\r\n    'Ready'\r\n# Tail", editor.Text);
+        PressTab(shell.Window);
+        Assert.Equal(editor.Text.IndexOf("\r\n# Tail", StringComparison.Ordinal), editor.CaretOffset);
+    }
+
+    [AvaloniaFact]
+    public async Task AChildMirrorInsideAnotherParentUpdatesThatParentsExternalMirror()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var view = UiTestHost.FindRequiredDescendant<DocumentEditorView>(shell.Window);
+        var editor = view.FindControl<TextEditor>("Editor")!;
+        shell.ViewModel.SelectedDocument!.Text = "";
+        await UiTestHost.WaitForAsync(() => editor.Text.Length == 0);
+        view.InsertSnippet(new("Nested", "", "${1:A-${2:old}} / ${3:B-$1} / $3 / $2$0", UsesTabStops: true));
+        Assert.Equal("A-old / B-A-old / B-A-old / old", editor.Text);
+        PressTab(shell.Window);
+        Assert.Equal("old", editor.SelectedText);
+        shell.Window.KeyTextInput("longer");
+        Assert.Equal("A-longer / B-A-longer / B-A-longer / longer", editor.Text);
+        PressTab(shell.Window);
+        Assert.Equal("B-A-longer", editor.SelectedText);
+        Press(shell.Window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal("A-old / B-A-old / B-A-old / old", editor.Text);
+    }
+
+    [AvaloniaFact]
     public async Task ClickSelectsAChoiceWithoutStealingEditorFocusOrEndingTheFieldSession()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

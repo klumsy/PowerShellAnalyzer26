@@ -13,10 +13,10 @@ internal sealed record SnippetEditorTarget(DocumentTabViewModel Document, long R
 public partial class DocumentEditorView
 {
     private InsertionContext? _activeSnippet;
-    private AdjacentSnippetSession? _adjacentSnippet;
+    private LinkedSnippetSession? _linkedSnippet;
     private TextAnchor? _snippetEnd;
     private IReadOnlyList<IActiveElement>? _orderedSnippetFields;
-    private bool HasEditorSnippet => _activeSnippet is not null || _adjacentSnippet is not null;
+    private bool HasEditorSnippet => _activeSnippet is not null || _linkedSnippet is not null;
 
     internal SnippetEditorTarget? GetSnippetEditorTarget() => DataContext is DocumentTabViewModel document
         ? new(document, document.TextRevision, document.SourcePathRevision, Editor.SelectionStart, Editor.SelectedText) : null;
@@ -95,9 +95,10 @@ public partial class DocumentEditorView
 
     private void InsertNumberedSnippet(NumberedSnippetLayout layout)
     {
-        if (layout.Fields.Zip(layout.Fields.Skip(1)).Any(pair => pair.First.Offset + pair.First.Text.Length == pair.Second.Offset))
+        if (layout.FinalParentIndex >= 0 || layout.Fields.Any(field => field.ParentIndex >= 0) ||
+            layout.Fields.Zip(layout.Fields.Skip(1)).Any(pair => pair.First.Offset + pair.First.Text.Length == pair.Second.Offset))
         {
-            InsertAdjacentSnippet(layout);
+            InsertLinkedSnippet(layout);
             return;
         }
         var snippet = new Snippet();
@@ -145,7 +146,7 @@ public partial class DocumentEditorView
         }
     }
 
-    private void InsertAdjacentSnippet(NumberedSnippetLayout layout)
+    private void InsertLinkedSnippet(NumberedSnippetLayout layout)
     {
         IActiveElement first;
         using (Editor.Document.RunUpdate())
@@ -153,8 +154,8 @@ public partial class DocumentEditorView
             var start = Editor.SelectionStart;
             Editor.SelectedText = string.Empty;
             Editor.CaretOffset = start;
-            var session = _adjacentSnippet = new AdjacentSnippetSession(layout, Editor.TextArea, start);
-            session.Ended += OnAdjacentSnippetEnded;
+            var session = _linkedSnippet = new LinkedSnippetSession(layout, Editor.TextArea, start);
+            session.Ended += OnLinkedSnippetEnded;
             _orderedSnippetFields = session.Fields;
             _snippetChoices = session.Choices;
             first = _orderedSnippetFields[0];
@@ -240,7 +241,7 @@ public partial class DocumentEditorView
         var fields = (_orderedSnippetFields ?? _activeSnippet!.ActiveElements.Where(element => element.IsEditable))
             .Where(element => element.Segment is not null).ToArray();
         var caret = Editor.CaretOffset;
-        var active = _adjacentSnippet is { } session ? Array.IndexOf(fields, session.Resolve(caret)) :
+        var active = _linkedSnippet is { } session ? Array.IndexOf(fields, session.Resolve(caret)) :
             Array.FindIndex(fields, field => field.Segment is { } span && caret >= span.Offset && caret <= span.EndOffset);
         if (active < 0 || (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
         {
@@ -275,7 +276,7 @@ public partial class DocumentEditorView
     private void SelectSnippetField(IActiveElement field)
     {
         if (field.Segment is not { } span) return;
-        _adjacentSnippet?.Select(field);
+        _linkedSnippet?.Select(field);
         Editor.Select(span.Offset, span.Length);
         Editor.CaretOffset = span.EndOffset;
     }
@@ -288,14 +289,14 @@ public partial class DocumentEditorView
 
     private void EndEditorSnippet()
     {
-        _adjacentSnippet?.End(moveToFinal: false);
+        _linkedSnippet?.End(moveToFinal: false);
         _activeSnippet?.Deactivate(new SnippetEventArgs(DeactivateReason.Unknown));
     }
 
     private void FinishEditorSnippet(DeactivateReason reason)
     {
         var caret = reason == DeactivateReason.ReturnPressed ? _snippetEnd?.Offset : null;
-        _adjacentSnippet?.End(moveToFinal: reason == DeactivateReason.ReturnPressed);
+        _linkedSnippet?.End(moveToFinal: reason == DeactivateReason.ReturnPressed);
         _activeSnippet?.Deactivate(new SnippetEventArgs(reason));
         if (caret is { } offset)
         {
@@ -317,12 +318,12 @@ public partial class DocumentEditorView
         }
     }
 
-    private void OnAdjacentSnippetEnded(object? sender, EventArgs args)
+    private void OnLinkedSnippetEnded(object? sender, EventArgs args)
     {
-        if (sender is not AdjacentSnippetSession session) return;
-        session.Ended -= OnAdjacentSnippetEnded;
-        if (!ReferenceEquals(_adjacentSnippet, session)) return;
-        _adjacentSnippet = null;
+        if (sender is not LinkedSnippetSession session) return;
+        session.Ended -= OnLinkedSnippetEnded;
+        if (!ReferenceEquals(_linkedSnippet, session)) return;
+        _linkedSnippet = null;
         ClearSnippetUi();
     }
 

@@ -3,12 +3,16 @@ using System.Text;
 
 namespace PowerShellAnalyzer.Application.Models;
 
-public sealed record NumberedSnippetLayout(string Text, IReadOnlyList<NumberedSnippetField> Fields, int FinalOffset, int FieldsBeforeFinal);
+public sealed record NumberedSnippetLayout(string Text, IReadOnlyList<NumberedSnippetField> Fields, int FinalOffset, int FieldsBeforeFinal)
+{
+    public int FinalParentIndex { get; init; } = -1;
+    public IReadOnlyList<int> UpdateOrder { get; init; } = [];
+}
 public readonly record struct NumberedSnippetField(int Number, int Offset, string Text, IReadOnlyList<string>? Choices = null,
-    NumberedSnippetTransform? Transform = null);
+    NumberedSnippetTransform? Transform = null, int ParentIndex = -1);
 public sealed record NumberedSnippetContext(string SelectedText, string SelectionIndent, string DocumentName, string? FilePath);
 
-public static class NumberedSnippetTemplate
+public static partial class NumberedSnippetTemplate
 {
     public const int MaximumTemplateLength = 65536;
     private const int MaximumExpansion = NumberedSnippetTransform.MaximumExpansion;
@@ -27,154 +31,10 @@ public static class NumberedSnippetTemplate
             return false;
         }
 
-        var tokens = new List<(string Text, int? Number, NumberedSnippetTransform? Transform)>();
-        var editableNumbers = new HashSet<int>();
-        var defaults = new Dictionary<int, string>();
-        var choiceLists = new Dictionary<int, string[]>();
-        var literal = new StringBuilder();
-        for (var i = 0; i < template.Length;)
-        {
-            if (literal.Length > MaximumExpansion)
-            {
-                error = ExpansionError;
-                return false;
-            }
-            var offset = i;
-            var ch = template[i++];
-            if (ch == '\\' && i < template.Length && IsEscapable(template[i]))
-            {
-                literal.Append(template[i++]);
-                continue;
-            }
-            if (ch != '$' || i == template.Length || !(template[i] is '{' or '_' || char.IsAsciiLetterOrDigit(template[i])))
-            {
-                literal.Append(ch);
-                continue;
-            }
-            var hasBraces = template[i] == '{';
-            if (hasBraces) i++;
-            var start = i;
-            while (i < template.Length && char.IsAsciiDigit(template[i])) i++;
-            if (i == start)
-            {
-                if (!TryReadVariable(template, ref i, hasBraces, context, offset, out var value, out error)) return false;
-                literal.Append(value);
-                continue;
-            }
-            if (!int.TryParse(template.AsSpan(start, i - start), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number > 999)
-            {
-                error = "Use tab-stop numbers from 0 to 999.";
-                return false;
-            }
-            NumberedSnippetTransform? transform = null;
-            if (hasBraces)
-            {
-                if (number != 0 && i < template.Length && template[i] == ':')
-                {
-                    i++;
-                    if (!TryReadDefault(template, ref i, context, offset, allowVariables: true, out var value, out error)) return false;
-                    if (choiceLists.ContainsKey(number) || defaults.TryGetValue(number, out var previous) && previous != value)
-                    {
-                        error = $"Tab stop {number} has conflicting defaults.";
-                        return false;
-                    }
-                    defaults[number] = value;
-                }
-                else if (number != 0 && i < template.Length && template[i] == '|')
-                {
-                    i++;
-                    if (!TryReadChoices(template, ref i, out var choices))
-                    {
-                        error = "Use up to 24 single-line choices, each up to 256 characters, and close the list with |}.";
-                        return false;
-                    }
-                    if (defaults.ContainsKey(number) || choiceLists.TryGetValue(number, out var previous) && !choices.SequenceEqual(previous))
-                    {
-                        error = $"Tab stop {number} has conflicting defaults or choices.";
-                        return false;
-                    }
-                    choiceLists[number] = choices;
-                }
-                else if (number != 0 && i < template.Length && template[i] == '/')
-                {
-                    if (!NumberedSnippetTransform.TryRead(template, ref i, out transform, out error)) return false;
-                }
-                if (i == template.Length || template[i++] != '}')
-                {
-                    error = "Use a numbered field, default, choice list, transform, or $0.";
-                    return false;
-                }
-            }
-            if (literal.Length > 0)
-            {
-                tokens.Add((literal.ToString(), null, null));
-                literal.Clear();
-            }
-            tokens.Add(("", number, transform));
-            if (transform is null && number != 0) editableNumbers.Add(number);
-            if (tokens.Count > 130)
-            {
-                error = "Use at most 64 field occurrences and one final cursor stop.";
-                return false;
-            }
-        }
-        if (literal.Length > 0) tokens.Add((literal.ToString(), null, null));
-
-        var expanded = new StringBuilder();
-        var fields = new List<NumberedSnippetField>();
-        var numbers = new HashSet<int>();
-        int? finish = null;
-        var fieldsBeforeFinal = 0;
-        foreach (var token in tokens)
-        {
-            if (token.Number is not { } number) expanded.Append(token.Text);
-            else if (number == 0)
-            {
-                if (finish is not null)
-                {
-                    error = "Use only one $0 final cursor position.";
-                    return false;
-                }
-                finish = expanded.Length;
-                fieldsBeforeFinal = fields.Count;
-            }
-            else
-            {
-                if (fields.Count == 64 || (numbers.Add(number) && numbers.Count > 12))
-                {
-                    error = "Use at most 12 distinct fields and 64 occurrences.";
-                    return false;
-                }
-                if (!editableNumbers.Contains(number))
-                {
-                    error = $"A transform of tab stop {number} needs a separate editable occurrence.";
-                    return false;
-                }
-                var choices = choiceLists.GetValueOrDefault(number);
-                var value = choices is not null ? choices[0] : defaults.GetValueOrDefault(number, "");
-                if (token.Transform is { } transform && !transform.TryApply(value, out value))
-                {
-                    error = NumberedSnippetTransform.ExpansionError;
-                    return false;
-                }
-                fields.Add(new(number, expanded.Length, value, token.Transform is null ? choices : null, token.Transform));
-                expanded.Append(value);
-            }
-            if (expanded.Length > MaximumExpansion)
-            {
-                error = ExpansionError;
-                return false;
-            }
-        }
-
-        var text = expanded.ToString();
-        if (fields.Count == 0 && string.IsNullOrWhiteSpace(text))
-        {
-            error = "Add PowerShell text or an editable field.";
-            return false;
-        }
-        layout = new(text, fields, finish ?? text.Length, finish is null ? fields.Count : fieldsBeforeFinal);
-        return true;
+        var parser = new Parser(template, context);
+        layout = parser.Parse();
+        error = parser.Error;
+        return layout is not null;
     }
 
     private static bool TryReadVariable(string template, ref int index, bool braced, NumberedSnippetContext? context,
@@ -209,7 +69,7 @@ public static class NumberedSnippetTemplate
             if (index < template.Length && template[index] == ':')
             {
                 index++;
-                if (!TryReadDefault(template, ref index, context, indentOffset, allowVariables: false, out var fallback, out error)) return false;
+                if (!TryReadVariableFallback(template, ref index, out var fallback, out error)) return false;
                 if (value.Length == 0) value = fallback;
             }
             else if (index < template.Length && template[index] == '/')
@@ -231,8 +91,7 @@ public static class NumberedSnippetTemplate
         return true;
     }
 
-    private static bool TryReadDefault(string template, ref int index, NumberedSnippetContext? context, int indentOffset,
-        bool allowVariables, out string text, out string? error)
+    private static bool TryReadVariableFallback(string template, ref int index, out string text, out string? error)
     {
         var value = new StringBuilder();
         while (index < template.Length && template[index] != '}')
@@ -248,20 +107,9 @@ public static class NumberedSnippetTemplate
                 value.Append(template[index++]);
             else if (ch == '$' && index < template.Length && (template[index] is '{' or '_' || char.IsAsciiLetterOrDigit(template[index])))
             {
-                var braced = template[index] == '{';
-                if (braced) index++;
-                if (!allowVariables || index == template.Length || char.IsAsciiDigit(template[index]))
-                {
-                    text = "";
-                    error = "Nested fields are not supported. Use only editor variables or literal text in field defaults.";
-                    return false;
-                }
-                if (!TryReadVariable(template, ref index, braced, context, indentOffset, out var expanded, out error))
-                {
-                    text = "";
-                    return false;
-                }
-                value.Append(expanded);
+                text = "";
+                error = "Nested fields and variables are not supported in editor-variable fallbacks. Use literal text.";
+                return false;
             }
             else value.Append(ch);
         }

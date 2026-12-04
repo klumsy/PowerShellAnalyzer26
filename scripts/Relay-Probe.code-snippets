@@ -1,0 +1,15 @@
+{
+  "Relay probe": {
+    "scope": "powershell",
+    "prefix": "relay-probe",
+    "description": "Keep the generated name or drill into its nested parts before running the probe.",
+    "body": [
+      "# ${1/(.*)/${1:/upcase}/}",
+      "function ${1:Get-${2:${3:Relay}Health}} {",
+      "    param([string]\\$Site = '${4|North Dock,South Landing|}')",
+      "    [pscustomobject]@{ Probe = '$2'; Site = \\$Site }",
+      "}",
+      "$1$0"
+    ]
+  }
+}

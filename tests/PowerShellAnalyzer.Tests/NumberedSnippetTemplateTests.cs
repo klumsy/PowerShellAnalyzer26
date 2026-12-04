@@ -52,7 +52,9 @@ public sealed class NumberedSnippetTemplateTests
     [InlineData("${TM_FILENAME/a/x}/}", "replacement")]
     [InlineData("Word: ${1/(.*)/${1:/upcase}/}", "separate editable occurrence")]
     [InlineData("${TM_SELECTED_TEXT:$1}", "Nested fields")]
-    [InlineData("${1:prefix $2}", "Nested fields")]
+    [InlineData("${1:prefix $1}", "cycle")]
+    [InlineData("${1:$2} ${2:${1/(.*)/${1:/upcase}/}}", "cycle")]
+    [InlineData("${1:$2 $0} $0", "one $0")]
     public void RefusesTemplatesThatCannotBeInsertedWithTheirOriginalSemantics(string template, string reason)
     {
         Assert.False(NumberedSnippetTemplate.TryParse(template, out var layout, out var error));
@@ -68,6 +70,19 @@ public sealed class NumberedSnippetTemplateTests
         Assert.Equal([2, 1, 2, 1], layout.Fields.Select(field => field.Number));
         Assert.All(layout.Fields, field => Assert.Equal(0, field.Offset));
         Assert.Equal((0, 1), (layout.FinalOffset, layout.FieldsBeforeFinal));
+    }
+
+    [Fact]
+    public void RendersNestedDefaultsAndMirrorsWithExplicitParentRanges()
+    {
+        const string template = "${1/(.*)/${1:/upcase}/} <$1> ${1:Get-${2:${3:North}}$0!} $2";
+        Assert.True(NumberedSnippetTemplate.TryParse(template, out var layout, out var error), error);
+        Assert.Equal("GET-NORTH! <Get-North!> Get-North! North", layout!.Text);
+        Assert.Equal([1, 1, 2, 3, 1, 2], layout.Fields.Select(field => field.Number));
+        Assert.Equal([-1, -1, 1, 2, -1, -1], layout.Fields.Select(field => field.ParentIndex));
+        Assert.Equal([3, 2, 1], layout.UpdateOrder);
+        Assert.Equal(1, layout.FinalParentIndex);
+        Assert.Equal(layout.Text.IndexOf('!', layout.Text.IndexOf('<')), layout.FinalOffset);
     }
 
     [Fact]
