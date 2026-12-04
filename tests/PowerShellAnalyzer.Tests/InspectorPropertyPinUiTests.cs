@@ -177,6 +177,7 @@ public sealed class InspectorPropertyPinUiTests
         {
             Assert.True(row.Focus());
             window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+            window.KeyRelease(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
         }
         MenuItem? option = null;
         await UiTestHost.WaitForAsync(() => row.ContextMenu is { IsOpen: true } menu &&

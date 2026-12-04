@@ -89,7 +89,7 @@ jobs:
           bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-x64/launch-psa.sh"
           TestResults/linux-release/pickers --workspace-pickers-only
 
-      - name: Verify Results, Provider, authoring, and workspace restart with X11 input
+      - name: Verify Results, Provider, Properties, authoring, and workspace restart with X11 input
         if: always() && !cancelled() && steps.desktop.outcome == 'success'
         timeout-minutes: 3
         run: |

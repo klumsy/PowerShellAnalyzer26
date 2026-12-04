@@ -24,6 +24,7 @@ internal sealed partial class SmokeRun
         await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
         await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
         await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
+        await VerifyNativeAssignedSurveyAndInspectorAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
         await VerifyNativeWorkspaceRestartAsync("x11");
 
         async Task SubmitAsync(string script, int expectedRows)
@@ -50,6 +51,7 @@ internal sealed partial class SmokeRun
                 (Key.PageDown, KeyModifiers.None) => "Next",
                 (Key.Enter, KeyModifiers.None) => "Return",
                 (Key.Right, KeyModifiers.None) => "Right",
+                (Key.Down, KeyModifiers.None) => "Down",
                 (Key.End, KeyModifiers.Control) => "ctrl+End",
                 (Key.Home, KeyModifiers.Control) => "ctrl+Home",
                 (Key.C, KeyModifiers.Control) => "ctrl+c",
@@ -58,9 +60,11 @@ internal sealed partial class SmokeRun
                 (Key.Space, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+space",
                 (Key.Tab, KeyModifiers.None) => "Tab",
                 (Key.Tab, KeyModifiers.Control) => "ctrl+Tab",
+                (Key.F10, KeyModifiers.Shift) => "shift+F10",
                 (Key.F12, KeyModifiers.Alt) => "alt+F12",
                 (Key.F4, KeyModifiers.Alt) => "alt+F4",
                 (Key.G, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+g",
+                (Key.OemMinus, KeyModifiers.Control) => "ctrl+minus",
                 _ => throw new ArgumentOutOfRangeException(nameof(key))
             };
             var focus = await RunAsync("getwindowfocus");

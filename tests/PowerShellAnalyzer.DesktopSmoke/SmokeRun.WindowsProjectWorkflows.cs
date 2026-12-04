@@ -22,16 +22,19 @@ internal sealed partial class SmokeRun
         await WaitUntilAsync(() => !runspace.IsBusy && !runspace.IsStartingProfile && runspace.ProviderItems.Count > 0);
         _report["Input"] = "Win32 SendInput scan codes and Unicode text; automation peers for fixture setup";
         _report["RenderScaling"] = window.RenderScaling;
+        await VerifyNativeAssignedSurveyAndInspectorAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyWindowsSignalSurveyAsync(window, owner, runspace);
         await VerifyWindowsComparisonFindAsync(window, runspace);
         await ActivateWindowsTargetAsync(window);
-        await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace,
-            (script, count) => SubmitWindowsFixtureAsync(window, runspace, script, count), (key, modifiers) =>
-            {
-                SendWindowsKey(window, key, modifiers);
-                return Task.CompletedTask;
-            }, "win32");
+        await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
         await VerifyNativeWorkspaceRestartAsync("win32");
+
+        Task SubmitAsync(string script, int count) => SubmitWindowsFixtureAsync(window, runspace, script, count);
+        Task SendAsync(Key key, KeyModifiers modifiers)
+        {
+            SendWindowsKey(window, key, modifiers);
+            return Task.CompletedTask;
+        }
     }
 
     private async Task VerifyWindowsSignalSurveyAsync(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace)

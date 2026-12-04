@@ -47,8 +47,20 @@ public sealed class InspectorRowActionsUiTests
         runspace.InspectorSearchText = "North's uplink";
         var member = await FindInlineRowAsync(list, "North's uplink");
         Assert.True(member.Focus());
-        Press(window, Key.F10, PhysicalKey.F10, RawInputModifiers.Shift);
-        Click(await MenuOptionAsync(member, "Inspect as Object"));
+        window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+        Assert.Null(member.ContextMenu);
+        window.KeyRelease(Key.F10, RawInputModifiers.None, PhysicalKey.F10, null);
+        var drill = await MenuOptionAsync(member, "Inspect as Object");
+        var menuHost = TopLevel.GetTopLevel(drill)!;
+        var actions = member.ContextMenu!.Items.OfType<MenuItem>().ToArray();
+        for (var step = 0; step < actions.Length && !drill.IsSelected; step++)
+        {
+            var previous = actions.FirstOrDefault(option => option.IsSelected);
+            Press(menuHost, Key.Down, PhysicalKey.ArrowDown);
+            await UiTestHost.WaitForAsync(() => actions.Any(option => option.IsSelected && !ReferenceEquals(previous, option)));
+        }
+        Assert.True(drill.IsSelected);
+        Press(menuHost, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => back.IsEffectivelyVisible && runspace.InspectorEntries.Any(entry => entry.Name == "Station"));
         var memberTarget = runspace.SelectedInspectorTarget;
         Assert.Equal("North relay", Assert.Single(runspace.InspectorEntries, entry => entry.Name == "Station").DisplayValue);
@@ -65,7 +77,8 @@ public sealed class InspectorRowActionsUiTests
         await UiTestHost.WaitForAsync(() => !back.IsEffectivelyVisible);
         vm.SelectedRunspace = runspace;
         await UiTestHost.WaitForAsync(() => back.IsEffectivelyVisible);
-        Click(back);
+        Assert.True(back.Focus());
+        Press(window, Key.Enter, PhysicalKey.Enter);
         await UiTestHost.WaitForAsync(() => ReferenceEquals(runspace.SelectedInspectorTarget, memberTarget) &&
             runspace.SelectedPropertyPath == "$.Policy");
         Click(back);

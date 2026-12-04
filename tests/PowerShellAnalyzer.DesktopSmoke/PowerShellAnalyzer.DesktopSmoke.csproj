@@ -13,6 +13,8 @@
              Link="Fixtures/PipelineModule/FieldReadings/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/66b-Nested-Module-IntelliSense-Demo.ps1"
              Link="Fixtures/SignalSurvey/Survey.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/67b-Assigned-Module-IntelliSense-Demo.ps1"
+             Link="Fixtures/SignalSurvey/AssignedSurvey.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/SignalSurvey/**/*"
              Link="Fixtures/SignalSurvey/SignalSurvey/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/66zw-Dot-Sourced-Helper-IntelliSense-Demo.ps1"

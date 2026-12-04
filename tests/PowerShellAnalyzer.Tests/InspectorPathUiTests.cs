@@ -108,6 +108,7 @@ public sealed class InspectorPathUiTests
             var entry = runspace.FindInlineSheetRow(address)!;
             await UiTestHost.WaitForAsync(() => sheet.ContainerFromItem(entry) is { IsFocused: true });
             window.KeyPress(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
+            window.KeyRelease(Key.F10, RawInputModifiers.Shift, PhysicalKey.F10, null);
             var row = Assert.IsType<ListBoxItem>(sheet.ContainerFromItem(entry));
             await UiTestHost.WaitForAsync(() => row.ContextMenu?.IsOpen == true);
             var reveal = Assert.Single(row.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Reveal in Details Tree"));

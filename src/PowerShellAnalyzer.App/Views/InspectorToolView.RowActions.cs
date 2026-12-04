@@ -49,6 +49,7 @@ public partial class InspectorToolView
 
         void Configure(ItemsControl surface)
         {
+            (Key Key, Control Row, object? Item, object? Projection)? armedMenu = null;
             surface.AddHandler(ContextRequestedEvent, (sender, e) =>
             {
                 if (e.Source is Control origin && e.TryGetPosition(surface, out _) &&
@@ -61,12 +62,29 @@ public partial class InspectorToolView
             }, RoutingStrategies.Bubble);
             surface.AddHandler(KeyDownEvent, (_, e) =>
             {
-                if (e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift } or { Key: Key.Apps, KeyModifiers: KeyModifiers.None } &&
+                if (e.Key is not (Key.F10 or Key.Apps)) return;
+                armedMenu = null;
+                if (_rowAction is null && !HasActiveInspectorEdit &&
+                    e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift } or { Key: Key.Apps, KeyModifiers: KeyModifiers.None } &&
                     e.Source is Control origin && surface.IsKeyboardFocusWithin &&
-                    FindInspectorActionRow(surface, origin, fallbackToSelection: true) is { } row &&
-                    GetInspectorActionAnchor(row) is { } anchor)
+                    FindInspectorActionRow(surface, origin, fallbackToSelection: true) is { } row)
                 {
-                    e.Handled = ShowInspectorRowActions(surface, row, anchor, fromPointer: false);
+                    armedMenu = (e.Key, row, row.DataContext, surface.ItemsSource);
+                    e.Handled = true;
+                }
+            }, RoutingStrategies.Tunnel);
+            surface.AddHandler(LostFocusEvent, (_, _) => armedMenu = null, RoutingStrategies.Bubble);
+            surface.AddHandler(KeyUpEvent, (_, e) =>
+            {
+                if (armedMenu is not { } gesture || gesture.Key != e.Key) return;
+                armedMenu = null;
+                // Opening on press can close the popup on release. Shift may already be up here.
+                if (e.Source is Control origin && surface.IsKeyboardFocusWithin &&
+                    ReferenceEquals(FindInspectorActionRow(surface, origin, fallbackToSelection: true), gesture.Row) &&
+                    ReferenceEquals(gesture.Row.DataContext, gesture.Item) && ReferenceEquals(surface.ItemsSource, gesture.Projection) &&
+                    GetInspectorActionAnchor(gesture.Row) is { } anchor)
+                {
+                    e.Handled = ShowInspectorRowActions(surface, gesture.Row, anchor, fromPointer: false);
                 }
             }, RoutingStrategies.Tunnel);
         }
