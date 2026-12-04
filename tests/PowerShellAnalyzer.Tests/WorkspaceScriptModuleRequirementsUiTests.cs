@@ -15,6 +15,7 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
     [InlineData("requirement")]
     [InlineData("import")]
     [InlineData("nested-using")]
+    [InlineData("nested-import")]
     public async Task RelativeModuleBindingRetiresTheOpenCandidateOnLocationChangeAndNavigatesAfterRestore(string layout)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
@@ -23,7 +24,7 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
         var elsewhere = Directory.CreateDirectory(Path.Combine(files.Root, "Elsewhere")).FullName;
         await using var shell = await UiTestHost.LaunchMainWindowAsync();
         var (window, vm) = (shell.Window, shell.ViewModel);
-        window.Width = layout == "nested-using" ? 1280 : 1100;
+        window.Width = layout.StartsWith("nested-", StringComparison.Ordinal) ? 1280 : 1100;
         window.Height = 730;
         vm.AutoParse = false;
         await vm.OpenFolderAsync(files.Root, token);
@@ -37,6 +38,8 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
         {
             "nested-using" => ("using module @{ ModuleName = './Network.psd1'; RequiredVersion = '1.0.0' }\r\n\r\n" +
                 "function Invoke-Survey {\r\n    ", "\r\n}\r\nInvoke-Survey", "workspace-nested-using"),
+            "nested-import" => ("Import-Module './Core/SurveyTelemetry.psd1'\r\n\r\nfunction Invoke-Survey {\r\n    ",
+                "\r\n}\r\nInvoke-Survey", "workspace-inherited-import"),
             "import" => ("Import-Module './Core/SurveyTelemetry.psd1'\r\n\r\n", "", "workspace-relative-import"),
             _ => (WorkspaceScriptModuleRequirementsTests.Relative + "\r\n\r\n", "", "workspace-script-requirement")
         };
@@ -56,7 +59,7 @@ public sealed class WorkspaceScriptModuleRequirementsUiTests
         editor.CaretOffset = prefix.Length - 1;
         window.KeyTextInput("r");
         await ExpectCompletionAsync();
-        if (layout == "nested-using")
+        if (layout.StartsWith("nested-", StringComparison.Ordinal))
             Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, capture + "-completion.png", shell.ContentRoot)));
         Press(Key.Tab, PhysicalKey.Tab);
         await UiTestHost.WaitForAsync(() => document.Text == prefix[..^3] + "'North Lab' # keep the comment" + footer);

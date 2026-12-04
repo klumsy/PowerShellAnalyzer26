@@ -16,22 +16,48 @@ public sealed class WorkspaceModuleJoinedImportsTests
     [InlineData(JoinedImport, "Network")]
     [InlineData(QualifiedImport, "Network")]
     [InlineData("Import-Module (Join-Path $PSScriptRoot 'Route.psm1')\n", "Route")]
-    public async Task EditorProvesTheExactModuleSourceAndPowerShellAgreesOnExecution(string import, string module)
+    [InlineData(JoinedImport, "Network", "wrapper")]
+    [InlineData("Import-Module \"$PSScriptRoot/Network.psd1\"\n", "Network", "nested wrapper")]
+    [InlineData(JoinedImport, "Network", "import in wrapper")]
+    [InlineData("Import-Module './Network.psd1'\n", "Network", "literal arguments")]
+    public async Task EditorProvesTheExactModuleSourceAndPowerShellAgreesOnExecution(string import, string module, string? layout = null)
     {
         using var files = new WorkspaceModuleCompletionTests.Files();
         var leaf = await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, Token);
         await using var session = WorkspaceSession("joined-caller-imports");
-        var prefix = import + $"{module}\\";
-        var items = await session.CompleteEditorAsync(files.Request(prefix + "^"), Token);
-        Assert.Equal([$"{module}\\{Command}", $"{module}\\psareading"], items
-            .Where(item => item.ToolTip.StartsWith($"Exported by {module}", StringComparison.Ordinal))
-            .Select(item => item.CompletionText).Order(StringComparer.OrdinalIgnoreCase));
-        var row = Assert.Single(await session.CompleteEditorAsync(files.Request(prefix + Command + " -Station 'North^'"), Token),
+        var relative = layout == "literal arguments";
+        if (relative) await WorkspaceScriptModuleRequirementsTests.SetLocationAsync(session, files.Root);
+        string Caller(string call)
+        {
+            var invoke = $"{module}\\{call}";
+            return (layout == "import in wrapper" ? "" : import) + (layout switch
+            {
+                "wrapper" => $"function Invoke-Survey {{\n    {invoke}\n}}\nInvoke-Survey",
+                "nested wrapper" => $"function Invoke-Survey {{\n    function Invoke-SurveyCore {{\n        {invoke}\n    }}\n" +
+                    "    Invoke-SurveyCore\n}\nInvoke-Survey",
+                "import in wrapper" => $"function Invoke-Survey {{\n    {import}    function Invoke-SurveyCore {{\n        {invoke}\n    }}\n" +
+                    "    Invoke-SurveyCore\n}\nInvoke-Survey",
+                "literal arguments" => $"function Invoke-Survey {{\n    param([string]$Label)\n    {invoke}\n}}\nInvoke-Survey -Label 'North Lab'",
+                _ => invoke
+            });
+        }
+        var items = await session.CompleteEditorAsync(files.Request(Caller(layout is null ? "^" : "Get-Psa^")), Token);
+        if (layout is not null)
+        {
+            Assert.Contains(items, item => item.CompletionText == $"{module}\\{Command}");
+        }
+        else
+        {
+            Assert.Equal([$"{module}\\{Command}", $"{module}\\psareading"], items
+                .Where(item => item.ToolTip.StartsWith($"Exported by {module}", StringComparison.Ordinal))
+                .Select(item => item.CompletionText).Order(StringComparer.OrdinalIgnoreCase));
+        }
+        var row = Assert.Single(await session.CompleteEditorAsync(files.Request(Caller(Command + " -Station 'North^'")), Token),
             item => item.CompletionText == "'North Lab'");
-        var call = files.Request(prefix + Command + " -Station 'North ^Lab'");
+        var call = files.Request(Caller(Command + " -Station 'North ^Lab'"));
         var signature = Assert.IsType<CommandSignatureHelp>(await GetSignatureAsync(session, call));
         var definition = Assert.IsType<WorkspaceModuleDefinitionLocation>(await session.GetWorkspaceModuleDefinitionAsync(
-            files.Request(prefix + "psa^reading"), Token));
+            files.Request(Caller("psa^reading")), Token));
         Assert.Equal(WorkspaceModuleHelpersTests.RelativeLeaf, signature.SourceFileName);
         Assert.Equal(leaf, definition.Target.SourcePath);
         Assert.Equal(Command, definition.Name);
@@ -44,10 +70,49 @@ public sealed class WorkspaceModuleJoinedImportsTests
             caller.Text.IndexOf(Command, StringComparison.Ordinal), new([caller, declaration], 0, false), []), Token));
         Assert.Equal(new[] { declaration, caller }, references.Entries.Select(entry => entry.Source));
 
-        await File.WriteAllTextAsync(files.CallerPath, import + $"{module}\\psareading -Station 'North Lab'", Token);
+        await File.WriteAllTextAsync(files.CallerPath, Caller("psareading -Station 'North Lab'"), Token);
         var escaped = files.CallerPath.Replace("'", "''", StringComparison.Ordinal);
-        var native = await ExecuteAsync(session, $"Set-Location -LiteralPath '{Path.GetTempPath().Replace("'", "''", StringComparison.Ordinal)}'; & '{escaped}'");
+        var directory = (relative ? files.Root : Path.GetTempPath()).Replace("'", "''", StringComparison.Ordinal);
+        var native = await ExecuteAsync(session, $"Set-Location -LiteralPath '{directory}'; & '{escaped}'");
         Assert.Equal("corrected", Assert.Single(native));
+    }
+
+    [Theory]
+    [InlineData("if ($true) { " + JoinedImport + " }\n", "Invoke-Survey")]
+    [InlineData(JoinedImport + "Remove-Module Network\n", "Invoke-Survey")]
+    [InlineData(JoinedImport, "& 'Invoke-Survey'")]
+    [InlineData(JoinedImport, "Invoke-Survey (Get-RuntimeValue)")]
+    [InlineData(JoinedImport, "Invoke-Survey\nRemove-Module Network\nInvoke-Survey")]
+    [InlineData("", "Invoke-Survey\n" + JoinedImport)]
+    public async Task InheritedRuntimeImportsRequireAProvenDirectCaller(string before, string after)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, Token);
+        await using var session = WorkspaceSession("unproven-wrapper-import");
+        var declaration = before + $"function Invoke-Survey {{\n    Network\\{Command} -Station 'North ^Lab'\n}}\n" + after;
+        Assert.Null(await GetSignatureAsync(session, files.Request(declaration)));
+        Assert.Null(await session.GetWorkspaceModuleDefinitionAsync(files.Request(
+            declaration.Replace(Command, "Get-PsaObservatory^Reading", StringComparison.Ordinal).Replace("North ^Lab", "North Lab", StringComparison.Ordinal)), Token));
+        Assert.Empty(session.NativeRunspace.SessionStateProxy.InvokeCommand.GetCommands(Command, CommandTypes.Function, false));
+    }
+
+    [Theory]
+    [InlineData("Set-Alias Invoke-Survey Write-Output")]
+    [InlineData("function Get-PsaObservatoryReading { param($RuntimeOnly) }")]
+    public async Task InheritedCandidateRetiresWhenALiveBindingChanges(string mutation)
+    {
+        using var files = new WorkspaceModuleCompletionTests.Files();
+        await WorkspaceModuleHelpersTests.WriteFixtureAsync(files, Token);
+        await using var session = WorkspaceSession("wrapper-alias-witness");
+        var call = JoinedImport + $"function Invoke-Survey {{\n    {Command} -Station 'North^'\n}}\nInvoke-Survey";
+        var request = files.Request(call);
+        var candidate = Assert.Single(await session.CompleteEditorAsync(request, Token), item => item.CompletionText == "'North Lab'");
+        Assert.True(await candidate.SourceDiskWitness!.IsCurrentAsync(Token));
+
+        await ExecuteAsync(session, mutation);
+        Assert.False(await candidate.SourceDiskWitness.IsCurrentAsync(Token));
+        Assert.DoesNotContain(await session.CompleteEditorAsync(request, Token), item => item.CompletionText == "'North Lab'");
+        Assert.Null((await GetSignatureAsync(session, request))?.SourceFileName);
     }
 
     [Theory]
