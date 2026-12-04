@@ -62,6 +62,8 @@ internal static partial class SourceRecordOutput
                 return new Items(items);
             }
             if (element.ValueKind == JsonValueKind.String) _ = element.GetString();
+            if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var integer))
+                return new LiteralInteger(integer, IsInt64: true);
             return Unknown;
         }
     }

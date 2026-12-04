@@ -10,6 +10,47 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CollectionRecordCompletionUiTests
 {
     [AvaloniaFact]
+    public async Task RankedRowCompletionReplacesTheExactNestedFieldInEditorAndCommandBar()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var (window, owner) = (shell.Window, shell.ViewModel);
+        window.Width = 1200;
+        window.Height = 790;
+        owner.AutoParse = false;
+        var doc = owner.SelectedDocument!;
+        var editor = UiTestHost.FindRequiredDescendant<DocumentEditorView>(window);
+        var path = Path.Combine(shell.ContentRoot, "scripts", "67e-Ranked-Record-IntelliSense-Demo.ps1");
+        var source = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+        const string candidate = "'Signal dB'";
+        const string prefix = "$strongest[0].Antenna.";
+        var fieldOffset = source.IndexOf(prefix + candidate, StringComparison.Ordinal) + prefix.Length;
+        doc.Text = source.Remove(fieldOffset, candidate.Length).Insert(fieldOffset, "SigOld");
+        doc.CaretOffset = fieldOffset + 3;
+        Assert.True(editor.FocusEditor());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => editor.IsCompletionWindowOpen && editor.VisibleCompletionItems.Contains(candidate));
+        var details = UiTestHost.FindRequiredDescendant<CompletionCandidateDetails>(window);
+        Assert.Contains("Ranked record output", details.FindControl<TextBlock>("CandidateDetails")!.Text);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "ranked-record-intellisense.png", shell.ContentRoot)));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => doc.Text == source);
+
+        var command = window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!.FindControl<TextBox>("CommandBox")!;
+        var runspace = owner.SelectedRunspace!;
+        var commandPrefix = RankedRecordCompletionTests.Source + "($readings | Sort-Object Rank -Descending -Top 1).Payload.";
+        const string comment = " # keep this suffix";
+        command.Text = commandPrefix + "SigOld" + comment;
+        command.CaretIndex = commandPrefix.Length + 3;
+        Assert.True(command.Focus());
+        Press(window, Key.Space, PhysicalKey.Space, RawInputModifiers.Control);
+        await UiTestHost.WaitForAsync(() => runspace.CommandSuggestions.Any(row =>
+            RankedRecordCompletionTests.IsRanked(row.Item) && row.Item.CompletionText == candidate));
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        await UiTestHost.WaitForAsync(() => command.Text == commandPrefix + candidate + comment);
+        Assert.DoesNotContain(runspace.TranscriptBlocks, block => block.HasCommandText);
+    }
+
+    [AvaloniaFact]
     public async Task SelectedRowDemoOffersTheExactNestedFieldBeforeRunningTheScript()
     {
         await using var shell = await UiTestHost.LaunchMainWindowAsync();

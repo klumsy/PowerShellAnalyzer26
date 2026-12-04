@@ -20,6 +20,7 @@ internal static partial class SourceRecordOutput
     internal sealed record Items(IReadOnlyList<Value> Elements) : Value;
     internal sealed record GroupMembers(Fields Element, int MaxRecords) : Value;
     internal sealed record LiteralText(string Text) : Value;
+    internal sealed record LiteralInteger(long Number, bool IsInt64) : Value;
     internal sealed record Output(Fields Record, int MaxRecords)
     {
         internal IReadOnlyList<Fields>? ExactRows { get; init; }
@@ -398,6 +399,10 @@ internal static partial class SourceRecordOutput
             {
                 case StringConstantExpressionAst text when literalsOnly:
                     return new LiteralText(text.Value);
+                case ConstantExpressionAst { Value: int integer } when literalsOnly:
+                    return new LiteralInteger(integer, IsInt64: false);
+                case ConstantExpressionAst { Value: long integer } when literalsOnly:
+                    return new LiteralInteger(integer, IsInt64: true);
                 case ConstantExpressionAst:
                     return Unknown;
                 case VariableExpressionAst variable when mapInput is not null && IsPipelineItem(variable):
@@ -459,7 +464,7 @@ internal static partial class SourceRecordOutput
                     case Items sequence:
                         items.AddRange(sequence.Elements);
                         break;
-                    case Fields or LiteralText:
+                    case Fields or LiteralText or LiteralInteger:
                     case Opaque when child is ConstantExpressionAst or ExpandableStringExpressionAst:
                     case Opaque when dataFile && child is VariableExpressionAst:
                         items.Add(value);

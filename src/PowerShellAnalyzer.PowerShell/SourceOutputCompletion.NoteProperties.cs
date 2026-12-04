@@ -30,7 +30,7 @@ internal static partial class SourceOutputCompletion
                 !SameReceiver(input) && WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(receiver.VariablePath.UserPath) &&
                 WorkspaceModuleFolderLoad.IsOrdinaryLoaderVariable(input.VariablePath.UserPath) &&
                 ReadStages(pipeline, pipeline.PipelineElements.Count) is { Length: > 0 } selection &&
-                selection.All(IsSimpleRowSelection) &&
+                selection.All(IsRankedRowSortOrSimpleSelection) &&
                 CalculatedPipelineCompletion.FindPriorAssignment(assignment, input, hasLiveVariable,
                     statement => IsStoredRecordInitializer(statement, CancellationToken.None)) is { } literal &&
                 LiteralInitializer(literal) is not null)
@@ -69,6 +69,9 @@ internal static partial class SourceOutputCompletion
     private static bool IsSimpleRowSelection(CommandAst command) =>
         CalculatedPipelineCompletion.TryReadSelectArguments(command, out var args) &&
         args is { Properties: null, Exclude: null, Expand: null, Rows.ChangesMembership: true };
+
+    private static bool IsRankedRowSortOrSimpleSelection(CommandAst command) => IsSimpleRowSelection(command) ||
+        command.GetCommandName() is { } name && Names.Equals(Unqualified(name), "Sort-Object") && ReadIntegerSort(command) is not null;
 
     private static ExpressionAst? LiteralInitializer(AssignmentStatementAst assignment) => ReadInitializerExpression(assignment) is
         (ConvertExpressionAst or ArrayExpressionAst or ArrayLiteralAst) and var literal ? literal : null;
