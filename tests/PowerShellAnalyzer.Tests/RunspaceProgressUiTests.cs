@@ -119,8 +119,9 @@ public sealed class RunspaceProgressUiTests
             });
             var token = TestContext.Current.CancellationToken;
             var first = Assert.Single(shell.ViewModel.Runspaces);
-            var bar = UiTestHost.FindRequiredDescendant<ProgressBar>(shell.Window, "RunspaceProgressBar");
-            Assert.False(bar.IsEffectivelyVisible);
+            var workspace = shell.Window.FindControl<RunspaceWorkspaceView>("RunspaceWorkspace")!;
+            var button = workspace.FindControl<Button>("RunspaceProgressButton")!;
+            Assert.False(button.IsEffectivelyVisible);
             first.CommandText = $$"""
                 $ProgressPreference = 'Continue'
                 Start-Sleep -Milliseconds 80
@@ -135,7 +136,11 @@ public sealed class RunspaceProgressUiTests
                 'finished'
                 """;
             await shell.ViewModel.RunCommandCommand.ExecuteAsync(null);
-            await UiTestHost.WaitForAsync(() => first.IsBusy && bar.IsEffectivelyVisible && bar.Value == 37);
+            // A hidden button's template need not attach its content to the visual tree.
+            await UiTestHost.WaitForAsync(() => first.IsBusy && button.IsEffectivelyVisible &&
+                button.GetVisualDescendants().OfType<ProgressBar>().Any(bar =>
+                    bar is { Name: "RunspaceProgressBar", IsEffectivelyVisible: true, Value: 37, Bounds.Width: > 0 }));
+            var bar = UiTestHost.FindRequiredDescendant<ProgressBar>(button, "RunspaceProgressBar");
             Assert.False(bar.IsIndeterminate);
             Assert.True(bar.Bounds.Width > 0 && bar.Bounds.Height > 0);
             var slot = Assert.IsType<Grid>(bar.GetVisualParent());
