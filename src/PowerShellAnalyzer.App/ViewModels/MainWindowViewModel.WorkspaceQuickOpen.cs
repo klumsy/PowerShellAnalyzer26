@@ -16,7 +16,8 @@ public sealed partial class MainWindowViewModel
         bool IsCurrent() => !_isDisposing && root == WorkspaceFolderPath && revision == _workspaceTreeRevision &&
             request == Volatile.Read(ref _workspaceOpenRequest);
 
-        async Task<bool> ApplyAsync(WorkspaceQuickOpenAction action, string path, Func<bool> stillRequested,
+        async Task<(bool Applied, WorkspaceSymbolNavigation? Navigation)> ApplyAsync(WorkspaceQuickOpenAction action,
+            string path, QuickOpenCoordinate? coordinate, Func<bool> stillRequested,
             CancellationToken cancellationToken)
         {
             var origin = SelectedDocument;
@@ -26,7 +27,7 @@ public sealed partial class MainWindowViewModel
             {
                 throw new IOException("The file is no longer available in the workspace. Reopen Quick Open to rescan.");
             }
-            if (!StillCurrent()) return false;
+            if (!StillCurrent()) return (false, null);
 
             if (action == WorkspaceQuickOpenAction.Reveal)
             {
@@ -34,15 +35,34 @@ public sealed partial class MainWindowViewModel
                 var revealed = await RevealExplorerPathAsync(path, automatic: false, StillCurrent, message => failure = message,
                     cancellationToken, CanOpenAsync);
                 if (failure is not null) throw new IOException(failure);
-                return revealed;
+                return (revealed, null);
             }
 
-            return await OpenDocumentFromPathAsync(path, cancellationToken, StillCurrent, recordSourceJump: true,
-                preview: action == WorkspaceQuickOpenAction.Preview);
+            WorkspaceSymbolNavigation? navigation = null;
+            var offset = 0;
+            var opened = await OpenDocumentFromPathAsync(path, cancellationToken, StillCurrent,
+                acceptsText: coordinate is null ? null : ValidateCoordinate,
+                onSelected: coordinate is null ? null : SetCoordinate,
+                recordSourceJump: true, preview: action == WorkspaceQuickOpenAction.Preview);
+            return (opened, navigation);
+
+            bool ValidateCoordinate(string text)
+            {
+                offset = coordinate!.Value.GetOffset(text);
+                return true;
+            }
+
+            void SetCoordinate(DocumentTabViewModel document)
+            {
+                document.CaretOffset = offset;
+                document.CaretLine = coordinate!.Value.Line;
+                document.CaretColumn = coordinate.Value.Column;
+                navigation = new(document, offset);
+            }
 
             Task<bool> CanOpenAsync() => _workspaceFileDiscovery.CanOpenAsync(root, path, cancellationToken);
 
-            bool StillCurrent() => IsCurrent() && stillRequested() && (action != WorkspaceQuickOpenAction.Preview ||
+            bool StillCurrent() => IsCurrent() && stillRequested() && (action != WorkspaceQuickOpenAction.Preview && coordinate is null ||
                 !_documentFileOperationInProgress && Interlocked.Read(ref _sourceRunIntent) == sourceIntent &&
                 ReferenceEquals(origin, SelectedDocument) && origin?.TextRevision == textRevision);
         }

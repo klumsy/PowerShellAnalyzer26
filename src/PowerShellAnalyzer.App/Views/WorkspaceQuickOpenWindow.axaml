@@ -14,9 +14,9 @@
                  TextTrimming="LeadingCharacterEllipsis" ToolTip.Tip="{Binding Root}"/>
     </Grid>
     <TextBox x:Name="QuickOpenQuery" Grid.Row="1" Classes="workbench-input"
-             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="File name, abbreviation, or full path"
+             Text="{Binding Query, Mode=TwoWay}" PlaceholderText="File name, abbreviation, or path:line:column"
              AutomationProperties.Name="Search workspace files"
-             AutomationProperties.HelpText="Use Up and Down to select a file. Enter opens, Shift+Enter previews, Alt+Enter reveals in Explorer, and Escape cancels."/>
+             AutomationProperties.HelpText="Add :line or :line:column to jump to source. Use Up and Down to select a file. Enter opens, Shift+Enter previews, Alt+Enter reveals in Explorer, and Escape cancels."/>
     <ListBox x:Name="QuickOpenResults" Grid.Row="2" ItemsSource="{Binding Matches}"
              SelectedItem="{Binding SelectedFile, Mode=TwoWay}" DoubleTapped="OnResultDoubleTapped"
              Background="#0F141C" BorderThickness="1" BorderBrush="#2A3446"

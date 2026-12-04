@@ -20,6 +20,101 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class WorkspaceQuickOpenUiTests
 {
     [AvaloniaFact]
+    public async Task FileCoordinatesJumpIntoTheExactDraftAndParticipateInSourceHistory()
+    {
+        using var fixture = new Workspaces();
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenFolderAsync(fixture.First.FullName, token);
+        var origin = vm.SelectedDocument!;
+        await vm.OpenDocumentFromPathAsync(fixture.Release, token);
+        var draft = vm.SelectedDocument!;
+        draft.Text = "# Release checks\r\n$Target = 'North Pier'\nWrite-Output $Target\r\n";
+        vm.SelectedDocument = origin;
+        var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+        editor.CaretOffset = 4;
+
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        dialog.KeyTextInput("scripts/release/build.ps1:3:14");
+        Assert.Equal(fixture.Release, Assert.Single(model.Matches).FullPath);
+        Assert.Contains("Line 3, column 14", model.Status);
+        await UiTestHost.CaptureAsync(dialog, "workspace-quick-open-coordinate.png", shell.ContentRoot);
+        dialog.FindControl<TextBox>("QuickOpenQuery")!.SelectAll();
+        dialog.KeyTextInput($"{fixture.Release}:3:14");
+        Assert.Equal(fixture.Release, Assert.Single(model.Matches).FullPath);
+        Assert.Contains("exact path match", model.Status);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && editor.TextArea.IsFocused &&
+            editor.TextArea.Caret.Line == 3 && editor.TextArea.Caret.Column == 14);
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.True(draft.IsDirty);
+        Assert.Equal("# release build", await File.ReadAllTextAsync(fixture.Release, token));
+
+        vm.NavigateSourceBackCommand.Execute(null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(origin, vm.SelectedDocument) && editor.CaretOffset == 4);
+        vm.NavigateSourceForwardCommand.Execute(null);
+        await UiTestHost.WaitForAsync(() => ReferenceEquals(draft, vm.SelectedDocument) &&
+            editor.TextArea.Caret.Line == 3 && editor.TextArea.Caret.Column == 14);
+
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        dialog = await GetDialogAsync(window);
+        model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        dialog.KeyTextInput("dv bld:2");
+        Assert.Equal(fixture.Dev, Assert.Single(model.Matches).FullPath);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => model.CanOpen && model.Status.Contains("no line 2", StringComparison.Ordinal));
+        Assert.True(dialog.IsVisible);
+        Assert.Same(draft, vm.SelectedDocument);
+        Assert.Equal(2, vm.Documents.Count);
+
+        model.Query = "dv bld:1:3";
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument is { IsPreview: true } preview &&
+            preview.SourcePath == fixture.Dev && editor.TextArea.Caret is { Line: 1, Column: 3 });
+    }
+
+    [AvaloniaFact]
+    public async Task LiteralColonFilenameWinsOnUnixAndInvalidCoordinatesCannotOpenAnotherFile()
+    {
+        using var fixture = new Workspaces();
+        var unixName = fixture.Verify + ":2";
+        if (!OperatingSystem.IsWindows()) File.WriteAllText(unixName, "# exact colon file");
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        await vm.OpenFolderAsync(fixture.First.FullName, TestContext.Current.CancellationToken);
+        var initial = vm.SelectedDocument;
+        KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        var dialog = await GetDialogAsync(window);
+        var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
+        foreach (var query in new[] { $"{fixture.Verify}:0", "verify.ps1:1:2147483648" })
+        {
+            model.Query = query;
+            Assert.Empty(model.Matches);
+            Assert.Contains("positive whole numbers", model.Status);
+            KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+            Assert.True(dialog.IsVisible);
+            Assert.Same(initial, vm.SelectedDocument);
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            KeyInput(dialog, Key.Escape, PhysicalKey.Escape);
+            return;
+        }
+
+        model.Query = "verify.ps1:2";
+        Assert.Equal(unixName, Assert.Single(model.Matches).FullPath);
+        KeyInput(dialog, Key.Enter, PhysicalKey.Enter);
+        await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument?.SourcePath == unixName);
+        Assert.Equal("# exact colon file", vm.SelectedDocument!.Text);
+    }
+
+    [AvaloniaFact]
     public async Task AbbreviatedPathsRevealExactRowAndReuseOnePreviewWithoutTouchingDirtyTabs()
     {
         using var fixture = new Workspaces();
@@ -34,7 +129,7 @@ public sealed class WorkspaceQuickOpenUiTests
         vm.IsFileExplorerVisible = false;
         var tree = UiTestHost.FindRequiredDescendant<TreeView>(window, "SidebarExplorerTree");
 
-        var reveal = await SearchAsync("rls bld", fixture.Release);
+        var reveal = await SearchAsync("rls bld:400:5", fixture.Release);
         await UiTestHost.WaitForAsync(() => reveal.FindControl<Button>("QuickOpenRevealButton")!.Bounds.Width > 0 &&
             reveal.FindControl<Button>("QuickOpenPreviewButton")!.Bounds.Width > 0);
         Assert.True(File.Exists(await UiTestHost.CaptureAsync(reveal, "workspace-quick-open-actions.png", shell.ContentRoot)));
@@ -94,14 +189,14 @@ public sealed class WorkspaceQuickOpenUiTests
         KeyInput(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
         var dialog = await GetDialogAsync(window);
         var model = Assert.IsType<WorkspaceQuickOpenViewModel>(dialog.DataContext);
-        model.Query = "vfy";
+        model.Query = "vfy:1:4";
         KeyInput(dialog, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Shift);
         await service.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
         try
         {
             Assert.False(model.CanOpen);
-            model.Query = "dv bld";
-            model.Query = "vfy";
+            model.Query = "vfy:1:7";
+            model.Query = "vfy:1:4";
             service.Release.TrySetResult("# stale content");
             await UiTestHost.WaitForAsync(() => model.CanOpen);
             Assert.True(dialog.IsVisible);
@@ -111,6 +206,8 @@ public sealed class WorkspaceQuickOpenUiTests
             await UiTestHost.WaitForAsync(() => !dialog.IsVisible && vm.SelectedDocument?.SourcePath == fixture.Verify);
             Assert.Equal("# verify build", vm.SelectedDocument!.Text);
             Assert.True(vm.SelectedDocument.IsPreview);
+            var editor = UiTestHost.FindRequiredDescendant<TextEditor>(window, "Editor");
+            await UiTestHost.WaitForAsync(() => editor.TextArea.Caret is { Line: 1, Column: 4 });
         }
         finally { service.Release.TrySetCanceled(); }
     }

@@ -58,6 +58,13 @@ public partial class MainWindow
                 return;
             }
 
+            if (opened && quickOpen.CompletedNavigation is { } target)
+            {
+                DocumentArea.RevealSourceLocation(target.Document, target.Offset, () => _workspaceQuickOpenWindow is null &&
+                    IsVisible && ReferenceEquals(DataContext, viewModel) && quickOpen.IsCurrent && target.IsCurrent(viewModel));
+                return;
+            }
+
             if (opened || origin is not Control { IsEffectivelyVisible: true } control || GetTopLevel(control) != this || !control.Focus())
             {
                 DocumentArea.FocusActiveEditor();

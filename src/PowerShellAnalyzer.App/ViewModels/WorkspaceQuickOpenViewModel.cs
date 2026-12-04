@@ -11,17 +11,21 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
     private const int MaxFuzzyQueryLength = 160;
     private readonly IWorkspaceFileDiscovery _discovery;
     private readonly Func<bool> _isCurrent;
-    private readonly Func<WorkspaceQuickOpenAction, string, Func<bool>, CancellationToken, Task<bool>> _apply;
+    private readonly Func<WorkspaceQuickOpenAction, string, QuickOpenCoordinate?, Func<bool>, CancellationToken,
+        Task<(bool Applied, WorkspaceSymbolNavigation? Navigation)>> _apply;
     private WorkspaceFileSnapshot? _snapshot;
     private string _query = string.Empty;
     private IReadOnlyList<WorkspaceFileMatch> _matches = [];
     private WorkspaceFileMatch? _selectedFile;
     private string _status = "Scanning workspace files...";
     private bool _isOpening;
+    private bool _isAbsoluteQuery;
+    private QuickOpenCoordinate? _coordinate;
     private long _selectionRevision;
 
     internal WorkspaceQuickOpenViewModel(string root, IWorkspaceFileDiscovery discovery, Func<bool> isCurrent,
-        Func<WorkspaceQuickOpenAction, string, Func<bool>, CancellationToken, Task<bool>> apply)
+        Func<WorkspaceQuickOpenAction, string, QuickOpenCoordinate?, Func<bool>, CancellationToken,
+            Task<(bool Applied, WorkspaceSymbolNavigation? Navigation)>> apply)
     {
         Root = root;
         var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
@@ -36,6 +40,7 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
     internal bool IsCurrent => _isCurrent();
     internal WorkspaceQuickOpenAction? CompletedAction { get; private set; }
     internal string? CompletedPath { get; private set; }
+    internal WorkspaceSymbolNavigation? CompletedNavigation { get; private set; }
 
     public string Query
     {
@@ -111,7 +116,8 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanOpen));
         var submittedQuery = Query;
         var revision = _selectionRevision;
-        var exactPath = Path.IsPathFullyQualified(submittedQuery);
+        var exactPath = _isAbsoluteQuery;
+        var coordinate = action == WorkspaceQuickOpenAction.Reveal ? null : _coordinate;
         var (verb, progress) = action switch
         {
             WorkspaceQuickOpenAction.Preview => ("preview", "Previewing"),
@@ -121,10 +127,12 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         Status = $"{progress} {file.RelativePath}...";
         try
         {
-            if (await _apply(action, file.FullPath, StillRequested, cancellationToken))
+            var (applied, navigation) = await _apply(action, file.FullPath, coordinate, StillRequested, cancellationToken);
+            if (applied)
             {
                 CompletedAction = action;
                 CompletedPath = file.FullPath;
+                CompletedNavigation = navigation;
                 return true;
             }
             if (StillRequested()) Status = $"Could not {verb} {file.Name}. The request is no longer current.";
@@ -169,23 +177,44 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             return;
         }
 
+        var fileQuery = Query;
+        WorkspaceFileMatch? literalMatch = null;
+        _coordinate = QuickOpenCoordinate.Split(Query, out var coordinateQuery);
+        if (_coordinate is not null)
+        {
+            // On Unix, a complete indexed filename can itself end in a numeric colon suffix.
+            literalMatch = FindExact(Query);
+            if (literalMatch is not null) _coordinate = null;
+            else fileQuery = coordinateQuery;
+        }
+
+        _isAbsoluteQuery = Path.IsPathFullyQualified(fileQuery);
         IReadOnlyList<WorkspaceFileMatch> matches;
         string status;
-        if (Path.IsPathFullyQualified(Query))
+        if (literalMatch is not null)
         {
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            var exact = snapshot.Files.FirstOrDefault(file => string.Equals(file.FullPath, Query, comparison));
+            matches = [literalMatch];
+            status = "1 exact path match";
+        }
+        else if (_coordinate is { IsValid: false })
+        {
+            matches = [];
+            status = "Line and column must be positive whole numbers.";
+        }
+        else if (_isAbsoluteQuery)
+        {
+            var exact = FindExact(fileQuery);
             matches = exact is null ? [] : [exact];
             status = exact is null ? "No indexed workspace file matches that absolute path." : "1 exact path match";
         }
-        else if (Query.Length > MaxFuzzyQueryLength)
+        else if (fileQuery.Length > MaxFuzzyQueryLength)
         {
             matches = [];
             status = $"Search text exceeds {MaxFuzzyQueryLength} characters. Shorten it or paste an absolute workspace path.";
         }
         else
         {
-            var query = Query.Trim().Replace('\\', '/');
+            var query = fileQuery.Trim().Replace('\\', '/');
             var tokens = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             var ordered = snapshot.Files.Select(file => (File: file, Rank: Score(file, query, tokens)))
                 .Where(match => match.Rank is not null)
@@ -202,6 +231,11 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
             };
         }
 
+        if (matches.Count > 0 && _coordinate is { } coordinate)
+        {
+            status = $"Line {coordinate.Line}, column {coordinate.Column} on Open or Preview. {status}";
+        }
+
         if (snapshot.LimitReached)
         {
             status += " Scan limit reached; some files were not searched.";
@@ -214,6 +248,16 @@ public sealed class WorkspaceQuickOpenViewModel : ViewModelBase
         Matches = matches;
         SelectedFile = matches.FirstOrDefault();
         Status = status;
+
+        WorkspaceFileMatch? FindExact(string path)
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (Path.IsPathFullyQualified(path))
+                return snapshot.Files.FirstOrDefault(file => string.Equals(file.FullPath, path, comparison));
+
+            var relative = OperatingSystem.IsWindows() ? path.Replace('\\', '/') : path;
+            return snapshot.Files.FirstOrDefault(file => string.Equals(file.RelativePath, relative, comparison));
+        }
     }
 
     private static (int Tier, int Distance)? Score(WorkspaceFileMatch file, string query, string[] tokens)

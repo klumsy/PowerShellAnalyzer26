@@ -159,10 +159,32 @@ if [[ $mode == --workspace-pickers-only ]]; then
     compare_saved
     shot native-reopened-editor
     sha256sum "$target"
+
+    printf 'Jump to a pasted workspace file coordinate with the X11 keyboard\n'
+    open_picker 'Quick Open' ctrl+t
+    paste "$target:3:12"
+    shot native-quick-open-coordinate
+    accept_coordinate() {
+        if picker_closed; then return 0; fi
+        if active_window "$picker"; then key Return; fi
+        return 1
+    }
+    wait_for 'Quick Open accepted the indexed file coordinate' accept_coordinate
+    wait_for 'source editor regained native focus' active_window "$window"
+    printf 'no coordinate copy yet' | xclip -selection clipboard -in
+    key shift+Home ctrl+c
+    actual=$(copy)
+    if [[ $actual != '$Reading = ' ]]; then
+        printf 'Unexpected text before the requested caret: <%s>.\n' "$actual" >&2
+        exit 1
+    fi
+    compare_saved
+    shot native-quick-open-editor
+
     key alt+F4
     wait_for 'workbench exited normally' workbench_exited
     wait "$app_pid"
-    printf 'PASS X11 folder, Save As cancel/save, and Open File with exact bytes.\n'
+    printf 'PASS X11 folder, Save As cancel/save, Open File, and Quick Open source coordinate with exact bytes.\n'
     exit 0
 fi
 
