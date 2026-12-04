@@ -36,3 +36,17 @@
     [pscustomobject]@{ Name = 'East'; Site = 'Jetty'; Supply = 2; Return = -1; Reserve = 4 }
 ) | Out-PSAchart
 #endregion
+
+#region @5 Chart later rows from a captured fleet survey
+# Open Results Explorer, group by District and sort by LatencyMs. Use File >
+# Chart Grouped Results and Next or Start row 65. Choose Name and LatencyMs,
+# then use Chart > Data to inspect one original relay without running again.
+foreach ($sample in 1..84) {
+    [pscustomobject]@{
+        Name = 'Relay {0:00}' -f $sample
+        District = @('North', 'Harbor', 'Ridge')[$sample % 3]
+        LatencyMs = 11 + (17 * $sample % 47)
+        Backlog = if ($sample % 7) { 3 * $sample % 13 }
+    }
+}
+#endregion

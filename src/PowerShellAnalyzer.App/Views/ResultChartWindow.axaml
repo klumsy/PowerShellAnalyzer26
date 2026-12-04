@@ -5,14 +5,27 @@
         x:DataType="vm:ResultChartDraft"
         Title="Chart Captured Results" Width="490" Height="360" MinWidth="410" MinHeight="320"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-  <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+  <Grid Margin="14" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="8">
     <StackPanel Spacing="2">
       <TextBlock Text="{Binding Scope}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
-      <TextBlock Text="{Binding Coverage}" Foreground="#AEBBCD" FontSize="11"/>
+      <TextBlock Text="{Binding Coverage}" Foreground="#AEBBCD" FontSize="11" AutomationProperties.LiveSetting="Polite"/>
       <TextBlock Text="{Binding SourceNotice}"
                  TextWrapping="Wrap" Foreground="#AEBBCD" FontSize="11"/>
     </StackPanel>
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,70,*,Auto,Auto" ColumnSpacing="6"
+          IsVisible="{Binding HasMultipleWindows}">
+      <TextBlock Text="Start row" VerticalAlignment="Center" FontWeight="SemiBold"/>
+      <TextBox Grid.Column="1" x:Name="ResultChartStartRow" Classes="workbench-input"
+               Text="{Binding StartRow, Mode=TwoWay}" MaxLength="10"
+               AutomationProperties.Name="First row in the chart window"/>
+      <Button Grid.Column="3" x:Name="ResultChartPreviousWindow" Classes="workbench toolbar" Content="Previous"
+              IsEnabled="{Binding CanMovePrevious}" Click="OnPreviousWindowClick"
+              ToolTip.Tip="Show the preceding rows"/>
+      <Button Grid.Column="4" x:Name="ResultChartNextWindow" Classes="workbench toolbar" Content="Next"
+              IsEnabled="{Binding CanMoveNext}" Click="OnNextWindowClick"
+              ToolTip.Tip="Show the next rows"/>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
       <TextBlock Text="Label" FontWeight="SemiBold" VerticalAlignment="Center"/>
       <ComboBox Grid.Column="1" x:Name="ResultChartLabel" ItemsSource="{Binding Labels}" SelectedItem="{Binding Label}"
                 HorizontalAlignment="Stretch" AutomationProperties.Name="Captured category label column">
@@ -26,7 +39,7 @@
                     IsChecked="{Binding UseBubble, Mode=TwoWay}" IsVisible="{Binding CanUseBubble}"
                     AutomationProperties.Name="Choose bubble coordinates and size" ToolTip.Tip="Plot X and Y with a separate size measure"/>
     </Grid>
-    <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="5" IsVisible="{Binding !UseBubble}">
+    <Grid Grid.Row="3" RowDefinitions="Auto,*" RowSpacing="5" IsVisible="{Binding !UseBubble}">
       <TextBlock Text="Measures" FontWeight="SemiBold"/>
       <ListBox Grid.Row="1" x:Name="ResultChartMeasures" ItemsSource="{Binding Measures}" Background="#0F141C"
                BorderThickness="1" BorderBrush="#2A3446" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -39,17 +52,17 @@
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:ResultChartMeasure">
             <CheckBox IsChecked="{Binding Included, Mode=TwoWay}" MinHeight="24" AutomationProperties.Name="{Binding Name}">
-              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+              <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
             </CheckBox>
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
     </Grid>
-    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="72,*" RowSpacing="5" ColumnSpacing="10"
+    <Grid Grid.Row="3" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="72,*" RowSpacing="5" ColumnSpacing="10"
           IsVisible="{Binding UseBubble}">
       <Grid.Resources>
         <DataTemplate x:Key="ChartRoleColumn" x:DataType="vm:ResultChartMeasure">
-          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
         </DataTemplate>
       </Grid.Resources>
       <TextBlock Grid.ColumnSpan="2" Text="Bubble coordinates" FontWeight="SemiBold"/>
@@ -66,7 +79,7 @@
                 ItemsSource="{Binding Measures}" SelectedItem="{Binding Size, Mode=TwoWay}" ItemTemplate="{StaticResource ChartRoleColumn}"
                 AutomationProperties.Name="Bubble size column"/>
     </Grid>
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
       <TextBlock Text="{Binding MeasureNotice}" FontSize="11" Foreground="#AEBBCD" VerticalAlignment="Center"
                  TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
       <Button Grid.Column="1" x:Name="CreateResultChartButton" Classes="workbench toolbar" Content="Show Chart"

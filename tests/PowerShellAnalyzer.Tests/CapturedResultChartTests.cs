@@ -8,6 +8,37 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CapturedResultChartTests
 {
     [Fact]
+    public void WindowKeepsDraftedMeasuresAndOffersNumbersFirstSeenOnLaterRows()
+    {
+        var capture = new ResultTableProjectionService().Project(Enumerable.Range(1, 50).Select(index =>
+            new Dictionary<string, object?> { ["Rate"] = index <= 32 ? index : null, ["Peak"] = index > 32 ? index : null }));
+        var draft = new ResultChartDraft("Selection", 50, ["Rate", "Peak"], start => capture.Rows.Skip(start).Take(32).ToArray(),
+            isSelection: true);
+        var first = Assert.Single(draft.Measures);
+        Assert.Equal("Rate", first.Key);
+        Assert.True(first.Included);
+        draft.MoveWindow(1);
+        Assert.Equal("Rows 33-50 of 50 selected rows", draft.Coverage);
+        Assert.Same(first, draft.Measures[0]);
+        Assert.True(first.Included);
+        Assert.Equal("Rate (no values)", first.DisplayName);
+        Assert.False(draft.HasValidMeasures);
+        var peak = Assert.Single(draft.Measures, measure => measure.Key == "Peak");
+        peak.Included = true;
+        var settings = Assert.IsType<ResultChartSettings>(draft.CreateSettings());
+        Assert.Equal(32, settings.WindowOffset);
+        Assert.Equal(["Rate", "Peak"], settings.Measures);
+        draft.StartRow = "0";
+        Assert.Null(draft.CreateSettings());
+        draft.MoveWindow(-1);
+        Assert.Equal("Rows 1-32 of 50 selected rows", draft.Coverage);
+        Assert.True(first.Included);
+        Assert.True(peak.Included);
+        Assert.False(peak.IsAvailable);
+        Assert.True(draft.HasValidMeasures);
+    }
+
+    [Fact]
     public void UsesOnlyCapturedNumbersAndRetainsEveryCategorySlot()
     {
         var first = new PSObject();
@@ -38,8 +69,8 @@ public sealed class CapturedResultChartTests
     {
         var capture = new ResultTableProjectionService().Project(Enumerable.Range(0, 40).Select(index =>
             new Dictionary<string, object?> { ["Name"] = "Row", ["Rate"] = index, ["Hidden"] = index, ["Text"] = "9" }));
-        var draft = new ResultChartDraft("Group", 40, capture.Rows.Take(32).ToArray(), ["Name", "Rate", "Text"]);
-        Assert.Equal("First 32 of 40 matching rows", draft.Coverage);
+        var draft = new ResultChartDraft("Group", 40, ["Name", "Rate", "Text"], start => capture.Rows.Skip(start).Take(32).ToArray());
+        Assert.Equal("Rows 1-32 of 40 matching rows", draft.Coverage);
         Assert.Equal("Rate", Assert.Single(draft.Measures).Key);
         Assert.Equal("Name", draft.Label!.Key);
         Assert.Equal(["Rate"], draft.CreateSettings()!.Measures);

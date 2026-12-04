@@ -19,4 +19,6 @@ public partial class ResultChartWindow : Window
     }
 
     private void OnCancelClick(object? sender, RoutedEventArgs e) => Close();
+    private void OnPreviousWindowClick(object? sender, RoutedEventArgs e) => (DataContext as ResultChartDraft)?.MoveWindow(-1);
+    private void OnNextWindowClick(object? sender, RoutedEventArgs e) => (DataContext as ResultChartDraft)?.MoveWindow(1);
 }

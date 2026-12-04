@@ -18,6 +18,80 @@ namespace PowerShellAnalyzer.Tests;
 public sealed class CapturedResultChartUiTests
 {
     [AvaloniaFact]
+    public async Task LaterChartWindowUsesExactFilteredGridOrderAndOriginalOutputs()
+    {
+        var dir = Directory.CreateTempSubdirectory("psa-chart-window-");
+        try { await VerifyChartWindowAsync(dir); }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    private static async Task VerifyChartWindowAsync(DirectoryInfo dir)
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync(dir.FullName);
+        var (window, vm) = (shell.Window, shell.ViewModel);
+        window.Width = 900;
+        var runspace = vm.SelectedRunspace!;
+        runspace.SelectedWorkspaceTab = RunspaceWorkspaceTab.ResultsExplorer;
+        runspace.CommandText = """
+            foreach ($n in 1..80) {
+                [pscustomobject]@{
+                    Name = 'Relay {0:00}' -f $n
+                    Zone = if ($n % 2 -eq 0) { 'North' } else { 'South' }
+                    State = if ($n % 9 -eq 0) { 'Archived' } else { 'Ready' }
+                    Reading = $n
+                }
+            }
+            """;
+        await vm.RunCommandCommand.ExecuteAsync(null);
+        await UiTestHost.WaitForAsync(() => vm.CanChartGroupedResults(runspace) && runspace.VisibleResultRows.Count == 80);
+        runspace.SetResultGroupingKeys(["Zone"]);
+        runspace.SelectedResultSortColumn = "Reading";
+        runspace.IsResultSortDescending = true;
+        await UiTestHost.WaitForAsync(() => vm.CanChartGroupedResults(runspace));
+        Assert.True(await vm.SetGroupedResultFilterAsync(runspace, "Ready", () => true, TestContext.Current.CancellationToken));
+        var source = runspace.GroupedResultsTreeSource!;
+        var execution = runspace.LatestExecutionRequestId;
+        var order = Enumerable.Range(1, 80).Where(n => n % 9 != 0).OrderBy(n => n % 2).ThenByDescending(n => n).ToArray();
+        Assert.All(source.Items, node => Assert.False(node.IsGroupExpanded));
+        window.FindControl<MenuItem>("ChartGroupedResultsMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var dialog = Assert.Single(window.OwnedWindows.OfType<ResultChartWindow>());
+        var draft = Assert.IsType<ResultChartDraft>(dialog.DataContext);
+        var next = UiTestHost.FindRequiredDescendant<Button>(dialog, "ResultChartNextWindow");
+        await UiTestHost.WaitForAsync(() => next.IsEffectivelyEnabled && next.Bounds.Width > 0);
+        Click(dialog, next, MouseButton.Left);
+        Assert.Equal("Rows 33-64 of 72 matching rows", draft.Coverage);
+        Click(dialog, next, MouseButton.Left);
+        Assert.Equal("Rows 65-72 of 72 matching rows", draft.Coverage);
+        Assert.False(next.IsEffectivelyEnabled);
+        var start = UiTestHost.FindRequiredDescendant<TextBox>(dialog, "ResultChartStartRow");
+        Assert.True(start.Focus());
+        start.SelectAll();
+        dialog.KeyTextInput("73");
+        Assert.False(dialog.FindControl<Button>("CreateResultChartButton")!.IsEffectivelyEnabled);
+        start.SelectAll();
+        dialog.KeyTextInput("33");
+        Assert.Equal("Rows 33-64 of 72 matching rows", draft.Coverage);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(dialog, "captured-chart-row-window.png", shell.ContentRoot)));
+        Confirm(dialog);
+        await UiTestHost.WaitForAsync(() => runspace.SelectedWorkspaceTab == RunspaceWorkspaceTab.Chart && runspace.IsCapturedResultsChart);
+        Assert.Equal(order.Skip(32).Take(32).Select(n => (int?)n), runspace.ChartDataRows.Select(row => row.OutputNumber));
+        Assert.Equal(order.Skip(32).Take(32).Select(n => (double)n), runspace.ChartDataRows.Select(row => row.Value));
+        Assert.StartsWith("Rows 33-64 of 72", runspace.ChartSummaryText);
+        Assert.True(vm.InspectChartSource(runspace, runspace.ChartDataRows[0]));
+        Assert.Same(runspace.ResultRows[order[32] - 1], runspace.CurrentInspectorRawValue);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+        Assert.Same(source, runspace.GroupedResultsTreeSource);
+        Assert.All(source.Items, node => Assert.False(node.IsGroupExpanded));
+        await vm.ExportChartCommand.ExecuteAsync(null);
+        var csv = await File.ReadAllLinesAsync(Assert.Single(dir.GetFiles("chart-*.csv", SearchOption.AllDirectories)).FullName,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(33, csv.Length);
+        Assert.StartsWith($"Reading,Relay {order[32]:00},1,{order[32]},", csv[1]);
+        Assert.StartsWith($"Reading,Relay {order[63]:00},32,{order[63]},", csv[^1]);
+        Assert.Equal(execution, runspace.LatestExecutionRequestId);
+    }
+
+    [AvaloniaFact]
     public async Task ChartsFilteredGroupOrderAndRestoresTheAutomaticSourceWithoutExecuting()
     {
         var dir = Directory.CreateTempSubdirectory("psa-captured-chart-");
