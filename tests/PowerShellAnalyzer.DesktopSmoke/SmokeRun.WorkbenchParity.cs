@@ -162,6 +162,7 @@ internal sealed partial class SmokeRun
         await VerifyRecentCaptureNavigationAsync(window, model, runspace, SubmitAsync);
         await VerifyLargeResultsPagingAsync(window, model, runspace, SubmitAsync);
         await VerifyComparedFieldValuesAsync(window, runspace, SubmitAsync);
+        await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync);
 
         async Task SubmitAsync(string script, int expectedRows)
         {

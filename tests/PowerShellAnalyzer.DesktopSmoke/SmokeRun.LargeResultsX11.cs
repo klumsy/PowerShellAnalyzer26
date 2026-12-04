@@ -1,12 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
-using Avalonia;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.VisualTree;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -25,22 +21,7 @@ internal sealed partial class SmokeRun
         var keys = new X11ResultsInput(window);
         await VerifyLargeResultsPagingAsync(window, owner, runspace, SubmitAsync, keys);
 
-        Stage("Reveal the final hierarchy row in the short, horizontally overflowing viewport");
-        window.Height = window.MinHeight;
-        runspace.IsHierarchicalResultsMode = true;
-        await SubmitAsync("1..60 | ForEach-Object { [pscustomobject]@{ Relay = ('Relay {0:D2}' -f $_); Signal = -$_ } }", 60);
-        var hierarchy = FindByName<TreeDataGrid>(window, "HierarchicalResultsTreeGrid");
-        await WaitUntilAsync(() => hierarchy.Rows?.Count == 60 && hierarchy.TryGetRow(0)?.TryGetCell(0) is { Bounds.Height: > 0 });
-        hierarchy.Source!.Columns.SetColumnWidth(0, new GridLength(700));
-        var scroll = FindByName<ScrollViewer>(hierarchy, "PART_ScrollViewer");
-        await WaitUntilAsync(() => scroll.Extent.Width > scroll.Viewport.Width + 1 &&
-            Math.Abs(window.ClientSize.Height - window.MinHeight) <= 1);
-        Require(hierarchy.TryGetRow(0)!.TryGetCell(0)!.Focus(), "Could not focus the first hierarchy row.");
-        await keys.SendAsync(Key.End, KeyModifiers.Control);
-        await WaitUntilAsync(() => hierarchy.RowSelection?.SelectedIndex == new IndexPath(59) &&
-            runspace.CurrentInspectorSnapshot?.SummaryEntries.Any(entry => entry is { Name: "Relay", Value: "Relay 60" }) == true);
-        MeasureResultsScrollTracks(window, hierarchy, "HierarchyScrollTracks");
-        await CaptureAsync(window, "x11-hierarchy-keyboard-end.png");
+        await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
 
         async Task SubmitAsync(string script, int expectedRows)
         {
@@ -53,24 +34,6 @@ internal sealed partial class SmokeRun
             await WaitUntilAsync(() => !runspace.IsBusy && runspace.ExecutionRevision > revision &&
                 runspace.ResultRows.Count == expectedRows, () => $"Expected {expectedRows} live results, got {runspace.ResultRows.Count}.");
         }
-    }
-
-    private void MeasureResultsScrollTracks(MainWindow window, TreeDataGrid grid, string reportKey)
-    {
-        var viewport = grid.RowsPresenter!.FindAncestorOfType<ScrollContentPresenter>()!;
-        var scroll = viewport.FindAncestorOfType<ScrollViewer>()!;
-        var horizontal = FindByName<ScrollBar>(scroll, "PART_HorizontalScrollBar");
-        var vertical = FindByName<ScrollBar>(scroll, "PART_VerticalScrollBar");
-        if (!grid.TryGetRow(window.FocusManager!.GetFocusedElement() as Control, out var terminalRow))
-            throw new InvalidOperationException("The final Results row lost focus.");
-        var viewportEnd = viewport.TranslatePoint(new Point(viewport.Bounds.Width, viewport.Bounds.Height), scroll)!.Value;
-        var rowEnd = terminalRow.TranslatePoint(new Point(0, terminalRow.Bounds.Height), scroll)!.Value.Y;
-        var trackTop = horizontal.TranslatePoint(default, scroll)!.Value.Y;
-        var trackLeft = vertical.TranslatePoint(default, scroll)!.Value.X;
-        _report[reportKey] = new { ViewportBottom = viewportEnd.Y, HorizontalTrackTop = trackTop, LastRowBottom = rowEnd,
-            ViewportRight = viewportEnd.X, VerticalTrackLeft = trackLeft };
-        Require(viewportEnd.Y <= trackTop + 0.5 && rowEnd <= trackTop + 0.5 && rowEnd >= trackTop - 1 &&
-            viewportEnd.X <= trackLeft + 0.5, "A scroll track overlaps the Results viewport or clips the final row.");
     }
 
     private sealed class X11ResultsInput(MainWindow window)
