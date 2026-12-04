@@ -223,6 +223,9 @@ public sealed partial class DocumentTabViewModel : ViewModelBase
 
     internal DocumentOutline? Outline => _outline;
 
+    internal EditorPaneViewState? PrimaryEditorViewState { get; set; }
+    internal EditorPaneViewState? SecondaryEditorViewState { get; set; }
+
     private DocumentOutlineViewState? _primaryOutlineViewState;
     private DocumentOutlineViewState? _secondaryOutlineViewState;
 
@@ -569,3 +572,6 @@ internal sealed record DocumentOutline(long Revision, IReadOnlyList<ScriptFold> 
     ScriptParagraphLayout? ParagraphLayout);
 
 internal sealed record DocumentOutlineViewState(long Revision, IReadOnlySet<(int Offset, ScriptFoldKind Kind)> Collapsed);
+
+internal sealed record EditorPaneViewState(long Revision, int DocumentCaret, int Caret, int Anchor, int Active,
+    double HorizontalOffset, double VerticalOffset);

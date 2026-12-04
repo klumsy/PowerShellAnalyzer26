@@ -98,7 +98,11 @@ public sealed class DocumentEditorSplitView : Grid
     {
         // Swapping the primary document also clears the second pane's folding manager.
         if (_secondary is { } second && !ReferenceEquals(second.DataContext, DataContext))
+        {
             second.StashOutlineViewState();
+            second.StashEditorViewState();
+        }
+        if (!ReferenceEquals(_primary.DataContext, DataContext)) _primary.StashEditorViewState();
         _primary.DataContext = DataContext;
         if (_secondary is not null) _secondary.DataContext = DataContext;
     }
@@ -163,6 +167,7 @@ public sealed class DocumentEditorSplitView : Grid
 
         if (!show)
         {
+            secondary.StashEditorViewState();
             var relocateFocus = secondary.IsKeyboardFocusWithin || _splitter.IsFocused;
             if (ReferenceEquals(_active, secondary))
             {
@@ -174,7 +179,11 @@ public sealed class DocumentEditorSplitView : Grid
         secondary.IsVisible = _splitter.IsVisible = show;
         ColumnDefinitions[0].MinWidth = ColumnDefinitions[2].MinWidth = show ? MinimumEditorPaneWidth : 0;
         ColumnDefinitions[1].Width = show ? GridLength.Auto : new GridLength(0);
-        if (show) ApplyPrimaryEditorFraction(_primaryFraction);
+        if (show)
+        {
+            ApplyPrimaryEditorFraction(_primaryFraction);
+            secondary.RestoreVisibleViewport();
+        }
         else
         {
             ColumnDefinitions[0].Width = GridLength.Star;

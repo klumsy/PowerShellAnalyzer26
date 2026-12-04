@@ -1,11 +1,13 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
+using AvaloniaEdit.Editing;
 using PowerShellAnalyzer.App.ViewModels;
 using PowerShellAnalyzer.App.Views;
 
@@ -13,6 +15,84 @@ namespace PowerShellAnalyzer.Tests;
 
 public sealed class SplitEditorUiTests
 {
+    [AvaloniaFact]
+    public async Task SwitchingTabsRestoresBothViewsWithoutReplacingTheOtherTabsPosition()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var original = Assert.Single(vm.Documents);
+        original.Text = LongSource();
+        var first = Assert.Single(Editors(window));
+        first.TextArea.Focus();
+        Press(window, Key.Oem5, PhysicalKey.Backslash, RawInputModifiers.Control | RawInputModifiers.Alt);
+        var second = Assert.Single(Editors(window), editor => editor != first);
+        await UiTestHost.WaitForAsync(() => second.TextArea.IsFocused);
+        var firstRange = PutSelection(first, 22, backwards: true);
+        var secondRange = PutSelection(second, 82, backwards: false);
+        var firstOffset = await ScrollAwayAsync(first, 315, 24);
+        var secondOffset = await ScrollAwayAsync(second, 1240, 46);
+        Assert.NotEqual(firstOffset, secondOffset);
+
+        vm.NewDocumentCommand.Execute(null);
+        var other = vm.SelectedDocument!;
+        other.Text = "$other = 3\n$other";
+        await UiTestHost.WaitForAsync(() => Editors(window) is { Length: 2 } panes &&
+            panes.All(editor => editor.Text == other.Text && editor.TextArea.TextView.ScrollOffset == default));
+        Assert.All(Editors(window), editor => Assert.Equal(0, editor.SelectionLength));
+
+        vm.SelectedDocument = original;
+        await UiTestHost.WaitForAsync(() => Editors(window) is { Length: 2 } panes &&
+            panes[0].TextArea.TextView.ScrollOffset == firstOffset && panes[1].TextArea.TextView.ScrollOffset == secondOffset);
+        var restored = Editors(window);
+        AssertSelection(restored[0], firstRange);
+        AssertSelection(restored[1], secondRange);
+        Assert.Same(restored[0].Document, restored[1].Document);
+        Assert.True(File.Exists(await UiTestHost.CaptureAsync(window, "editor-tab-position-restored.png", shell.ContentRoot)));
+
+        var wideWidth = window.Width;
+        window.Width = window.MinWidth;
+        await UiTestHost.WaitForAsync(() => Editors(window).Length == 1);
+        window.Width = wideWidth;
+        await UiTestHost.WaitForAsync(() => Editors(window) is { Length: 2 } panes &&
+            panes[1].TextArea.TextView.ScrollOffset == secondOffset);
+        AssertSelection(Editors(window)[1], secondRange);
+    }
+
+    [AvaloniaFact]
+    public async Task SourceJumpAndRetiredTextDoNotRestoreAnOldSelectionOrViewport()
+    {
+        await using var shell = await UiTestHost.LaunchMainWindowAsync();
+        var window = shell.Window;
+        var vm = shell.ViewModel;
+        var original = Assert.Single(vm.Documents);
+        original.Text = LongSource();
+        var first = Assert.Single(Editors(window));
+        PutSelection(first, 8, backwards: true);
+        var saved = await ScrollAwayAsync(first, 980, 110);
+        vm.NewDocumentCommand.Execute(null);
+        var other = vm.SelectedDocument!;
+
+        var destination = original.Text.LastIndexOf("$reading", StringComparison.Ordinal);
+        vm.SelectedDocument = original;
+        var editor = Assert.Single(Editors(window));
+        editor.FindAncestorOfType<DocumentEditorView>()!.FocusSourceLocation(destination);
+        await UiTestHost.WaitForAsync(() => editor.TextArea.TextView.VisualLinesValid &&
+            editor.TextArea.TextView.VisualLines.LastOrDefault()?.LastDocumentLine.LineNumber == editor.Document.LineCount);
+        Assert.Equal(destination, editor.CaretOffset);
+        Assert.Equal(0, editor.SelectionLength);
+        Assert.NotEqual(saved, editor.TextArea.TextView.ScrollOffset);
+
+        PutSelection(editor, 22, backwards: true);
+        await ScrollAwayAsync(editor, 390, 105);
+        vm.SelectedDocument = other;
+        original.Text = "# Changed while inactive\n$replacement = 12\n";
+        vm.SelectedDocument = original;
+        var fresh = Assert.Single(Editors(window));
+        await UiTestHost.WaitForAsync(() => fresh.Text == original.Text && fresh.TextArea.TextView.ScrollOffset == default);
+        Assert.Equal(0, fresh.SelectionLength);
+    }
+
     [AvaloniaFact]
     public async Task SplitSharesExactTextAndUndoButRoutesCaretAndSelectionToTheFocusedPane()
     {
@@ -180,6 +260,43 @@ public sealed class SplitEditorUiTests
 
     private static TextEditor[] Editors(Window window) => window.GetVisualDescendants().OfType<TextEditor>()
         .Where(editor => editor.Name == "Editor" && editor.IsEffectivelyVisible).ToArray();
+
+    private static string LongSource() => string.Join('\n', Enumerable.Range(1, 145).Select(index => ((index % 7) switch
+    {
+        0 => "# Sample delivery with a fixed telemetry timestamp and a stable display name",
+        1 => $"$reading = [pscustomobject]@{{ Location = 'North Ridge'; Sample = {index}; Millivolts = 918; Status = 'Nominal'; Source = 'Relay 42' }}",
+        2 => "$reading | Select-Object Location, Sample, Millivolts, Status, Source",
+        3 => "$reading | Where-Object Millivolts -gt 850 | Sort-Object Sample -Descending",
+        _ => $"$reading.PSObject.Properties['Sample'].Value = {index}"
+    }) + " # Verified cross-station delivery; keep the sample timestamp and relay name when inspecting this reading."));
+
+    private static (int Anchor, int Active) PutSelection(TextEditor editor, int line, bool backwards)
+    {
+        var start = editor.Document.GetLineByNumber(line).Offset;
+        var range = backwards ? (Anchor: start + 8, Active: start + 1) : (Anchor: start + 1, Active: start + 8);
+        editor.CaretOffset = range.Active;
+        editor.TextArea.Selection = Selection.Create(editor.TextArea, range.Anchor, range.Active);
+        return range;
+    }
+
+    private static void AssertSelection(TextEditor editor, (int Anchor, int Active) expected)
+    {
+        Assert.Equal(expected.Active, editor.CaretOffset);
+        var selection = editor.TextArea.Selection;
+        Assert.Equal(expected.Anchor, editor.Document.GetOffset(selection.StartPosition.Location));
+        Assert.Equal(expected.Active, editor.Document.GetOffset(selection.EndPosition.Location));
+    }
+
+    private static async Task<Vector> ScrollAwayAsync(TextEditor editor, double vertical, double horizontal)
+    {
+        var view = editor.TextArea.TextView;
+        var scroll = (IScrollable)view;
+        await UiTestHost.WaitForAsync(() => view.VisualLinesValid && scroll.Extent.Height - scroll.Viewport.Height >= vertical &&
+            scroll.Extent.Width - scroll.Viewport.Width >= horizontal);
+        scroll.Offset = new Vector(horizontal, vertical);
+        await UiTestHost.WaitForAsync(() => view.VerticalOffset > 0 && view.HorizontalOffset > 0 && view.VisualLinesValid);
+        return view.ScrollOffset;
+    }
 
     private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
     {

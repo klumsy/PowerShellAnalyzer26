@@ -223,6 +223,7 @@ public partial class DocumentEditorView
 
     private void RevealOffset(int offset)
     {
+        CancelViewportRestore();
         // AvaloniaEdit expands on caret movement strictly inside a fold. Explicit navigation
         // must also work with an unchanged caret or a target at the fold's opening offset.
         if (_foldingManager is { } manager)

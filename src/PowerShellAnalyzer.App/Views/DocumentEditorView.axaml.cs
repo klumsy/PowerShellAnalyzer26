@@ -61,6 +61,7 @@ public partial class DocumentEditorView : UserControl
         WireEditorWatchPins();
         WireSignatureHelp();
         WireSnippetChoices();
+        WireEditorViewState();
         ParseIssueList.DoubleTapped += OnParseIssueDoubleTapped;
         ParseIssueList.SelectionChanged += OnParseIssueSelectionChanged;
         FindReplacePanel.AddHandler(KeyDownEvent, OnFindPanelKeyDown, RoutingStrategies.Tunnel);
@@ -70,6 +71,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        CancelViewportRestore();
         CancelFormatting();
         RetireBackspaceCompletion();
         EndEditorSnippet();
@@ -81,14 +83,18 @@ public partial class DocumentEditorView : UserControl
         FindReplacePanel.IsVisible = false;
         GotoLinePanel.IsVisible = false;
         AttachToDocument(DataContext as DocumentTabViewModel);
-        SyncFromViewModel();
+        var viewState = ReadEditorViewState();
+        SyncFromViewModel(resetSelection: true, viewState: viewState);
         InvalidateEditorWatchPins();
         ApplyOutline();
+        QueueViewportRestore(viewState);
         UpdateActiveParseIssueFromCaret();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        StashEditorViewState();
+        CancelViewportRestore();
         CancelFormatting();
         RetireBackspaceCompletion();
         StashOutlineViewState();
@@ -166,7 +172,7 @@ public partial class DocumentEditorView : UserControl
         editor.SyntaxHighlighting = PowerShellSyntaxHighlighting.GetDefinition(appearance);
     }
 
-    private void SyncFromViewModel(bool restoreCaret = true)
+    private void SyncFromViewModel(bool restoreCaret = true, bool resetSelection = false, EditorPaneViewState? viewState = null)
     {
         if (DataContext is not DocumentTabViewModel document)
         {
@@ -185,7 +191,13 @@ public partial class DocumentEditorView : UserControl
             }
 
             if (restoreCaret)
-                Editor.CaretOffset = Math.Clamp(document.CaretOffset, 0, Editor.Document.TextLength);
+            {
+                Editor.CaretOffset = Math.Clamp(viewState?.Caret ?? document.CaretOffset, 0, Editor.Document.TextLength);
+                if (viewState is not null)
+                    Editor.TextArea.Selection = Selection.Create(Editor.TextArea, viewState.Anchor, viewState.Active);
+                else if (resetSelection)
+                    Editor.Select(Editor.CaretOffset, 0);
+            }
             if (IsActivePane) UpdateDocumentCaretFromEditor(document);
         }
         finally
@@ -287,6 +299,7 @@ public partial class DocumentEditorView : UserControl
 
         if (e.PropertyName == nameof(DocumentTabViewModel.CaretOffset) && IsActivePane)
         {
+            CancelViewportRestore();
             SyncFromViewModel();
             if (document.CaretLine > 0 && document.CaretColumn > 0)
             {
@@ -578,6 +591,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnCaretPositionChanged(object? sender, EventArgs e)
     {
+        if (!_syncingFromViewModel && SplitHost?.IsSyncingBuffer != true) CancelViewportRestore();
         UpdateSnippetChoicePlacement();
         CancelFormattingIfPositionChanged();
         UpdateCaretMarkerDescription();
@@ -766,6 +780,7 @@ public partial class DocumentEditorView : UserControl
 
     private void OnEditorSelectionChanged(object? sender, EventArgs e)
     {
+        if (!_syncingFromViewModel && SplitHost?.IsSyncingBuffer != true) CancelViewportRestore();
         CancelFormattingIfPositionChanged();
         CancelCommentHelpScaffold();
         CancelAliasExpansion();
