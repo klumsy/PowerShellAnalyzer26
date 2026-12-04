@@ -64,7 +64,7 @@ fi
 if [[ $mode == --large-results-x11 ]]; then
     export PSA_SMOKE_PRIVATE_X11="$DISPLAY"
     timeout -k 5 110 "${app[@]}" "$report" "$mode" > "$report/app.log" 2>&1
-    printf 'PASS X11 Results and Provider tree paging, clipboard, and file activation.\n'
+    printf 'PASS X11 Results and Provider trees, clipboard, file activation, and editor authoring.\n'
     exit 0
 fi
 "${app[@]}" > "$report/app.log" 2>&1 &

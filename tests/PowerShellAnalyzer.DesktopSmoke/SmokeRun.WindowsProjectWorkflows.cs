@@ -24,6 +24,13 @@ internal sealed partial class SmokeRun
         _report["RenderScaling"] = window.RenderScaling;
         await VerifyWindowsSignalSurveyAsync(window, owner, runspace);
         await VerifyWindowsComparisonFindAsync(window, runspace);
+        await ActivateWindowsTargetAsync(window);
+        await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace,
+            (script, count) => SubmitWindowsFixtureAsync(window, runspace, script, count), (key, modifiers) =>
+            {
+                SendWindowsKey(window, key, modifiers);
+                return Task.CompletedTask;
+            }, "win32");
     }
 
     private async Task VerifyWindowsSignalSurveyAsync(MainWindow window, MainWindowViewModel owner, RunspaceTabViewModel runspace)

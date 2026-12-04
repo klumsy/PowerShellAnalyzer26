@@ -23,6 +23,7 @@ internal sealed partial class SmokeRun
 
         await VerifyShortHierarchyResultsAsync(window, runspace, SubmitAsync, keys);
         await VerifyProviderTreeKeyboardAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
+        await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace, SubmitAsync, keys.SendAsync, "x11");
 
         async Task SubmitAsync(string script, int expectedRows)
         {
@@ -52,6 +53,12 @@ internal sealed partial class SmokeRun
                 (Key.Home, KeyModifiers.Control) => "ctrl+Home",
                 (Key.C, KeyModifiers.Control) => "ctrl+c",
                 (Key.C, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+c",
+                (Key.Space, KeyModifiers.Control) => "ctrl+space",
+                (Key.Space, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+space",
+                (Key.Tab, KeyModifiers.None) => "Tab",
+                (Key.Tab, KeyModifiers.Control) => "ctrl+Tab",
+                (Key.F12, KeyModifiers.Alt) => "alt+F12",
+                (Key.G, KeyModifiers.Control | KeyModifiers.Shift) => "ctrl+shift+g",
                 _ => throw new ArgumentOutOfRangeException(nameof(key))
             };
             var focus = await RunAsync("getwindowfocus");
