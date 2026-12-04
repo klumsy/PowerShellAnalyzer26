@@ -32,28 +32,31 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args is not [_] and not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and
+        if (args is not [_] and not [_, "--native-workspace-navigation"] and not [_, "--native-workspace-restart"] and
+            not [_, "--workbench-parity"] and not [_, "--file-clipboard"] and not [_, "--workspace-files"] and
             not [_, "--runspace-tools"] and not [_, "--compact-workbench"] and not [_, "--html-native"] and not [_, "--html-fallback"] and
             not [_, "--large-results-x11"] and not [_, "--windows-workbench-keys"] and not [_, "--windows-project-workflows"])
         {
-            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback | --large-results-x11 | --windows-workbench-keys | --windows-project-workflows]");
+            Console.Error.WriteLine("Usage: PowerShellAnalyzer.DesktopSmoke <report-directory> [--workbench-parity | --file-clipboard | --workspace-files | --runspace-tools | --compact-workbench | --html-native | --html-fallback | --large-results-x11 | --windows-workbench-keys | --windows-project-workflows | --native-workspace-navigation | --native-workspace-restart]");
             return 2;
         }
 
         var contentRoot = Directory.GetCurrentDirectory();
         var reportDirectory = Directory.CreateDirectory(args[0]).FullName;
         var scenario = args.ElementAtOrDefault(1);
-        if (scenario == "--large-results-x11" && (!OperatingSystem.IsLinux() ||
+        var workspaceKeys = scenario is "--native-workspace-navigation" or "--native-workspace-restart";
+        if ((scenario == "--large-results-x11" || workspaceKeys && !OperatingSystem.IsWindows()) && (!OperatingSystem.IsLinux() ||
             Environment.GetEnvironmentVariable("DISPLAY") is not { Length: > 1 } display ||
             Environment.GetEnvironmentVariable("PSA_SMOKE_PRIVATE_X11") != display))
         {
-            Console.Error.WriteLine("Run --large-results-x11 via eng/linux/test-native-keyboard.sh on a private X11 display.");
+            Console.Error.WriteLine($"Run {scenario} via eng/linux/test-native-keyboard.sh on a private X11 display, or use the Windows workspace scenarios.");
             return 2;
         }
-        if (scenario is "--windows-workbench-keys" or "--windows-project-workflows" && (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
+        if ((scenario is "--windows-workbench-keys" or "--windows-project-workflows" || workspaceKeys && OperatingSystem.IsWindows()) &&
+            (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
             !Environment.UserInteractive || Environment.GetEnvironmentVariable("PSA_SMOKE_PRIVATE_WINDOWS") != "1"))
         {
-            Console.Error.WriteLine($"Run {scenario} in an isolated Windows desktop with PSA_SMOKE_PRIVATE_WINDOWS=1 (uses keyboard and clipboard).");
+            Console.Error.WriteLine($"Run {scenario} in an isolated Windows desktop with PSA_SMOKE_PRIVATE_WINDOWS=1 (injects OS input).");
             return 2;
         }
         using var scratch = new TemporaryProfile();
@@ -148,6 +151,8 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 "--large-results-x11" => "X11 Results and Provider tree keyboard navigation",
                 "--windows-workbench-keys" => "Win32 editor, Provider and Results keyboard navigation",
                 "--windows-project-workflows" => "Win32 project-wide IntelliSense and captured comparison navigation",
+                "--native-workspace-navigation" => "Native workspace navigation and inactive-tab reveal",
+                "--native-workspace-restart" => "Native split workspace close and restart",
                 _ => "Full desktop smoke"
             };
             Stage("Native workbench");
@@ -167,6 +172,13 @@ internal sealed partial class SmokeRun(string reportDirectory, string scratch, s
                 else if (scenario == "--large-results-x11") await VerifyLargeResultsX11Async(window, vm, runspace);
                 else if (scenario == "--windows-workbench-keys") await VerifyWindowsWorkbenchKeysAsync(window, vm, runspace);
                 else if (scenario == "--windows-project-workflows") await VerifyWindowsProjectWorkflowsAsync(window, vm, runspace);
+                else if (scenario is "--native-workspace-navigation" or "--native-workspace-restart")
+                {
+                    var backend = OperatingSystem.IsWindows() ? "win32" : "x11";
+                    _report["Input"] = $"OS keyboard input ({backend}); editor and file fixture setup only";
+                    if (scenario == "--native-workspace-restart") await VerifyNativeWorkspaceRestartAsync(backend);
+                    else await VerifyNativeWorkspaceNavigationAsync(window, vm, runspace, backend);
+                }
                 else await VerifyWorkbenchParityAsync(window, vm, runspace);
                 _report["Status"] = "Passed";
                 Stage("Complete");

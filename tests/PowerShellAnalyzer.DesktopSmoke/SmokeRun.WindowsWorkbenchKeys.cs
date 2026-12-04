@@ -57,6 +57,7 @@ internal sealed partial class SmokeRun
         var code = key switch
         {
             Key.Space => 0x39,
+            Key.Back => 0x0e,
             Key.Tab => 0x0f,
             Key.F1 => 0x3b,
             Key.F3 => 0x3d,

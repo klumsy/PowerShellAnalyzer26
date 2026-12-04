@@ -17,7 +17,7 @@ The workflow runs on pull requests and pushes to `main` or a `codex/v*` release 
 
 The [Linux release check](../.github/workflows/linux-release-check.yml) separately targets Ubuntu 24.04 x64 on relevant changes or manual dispatch. It checks the bundled runtime without relying on an installed .NET or PowerShell, exercises the launcher with X11 keyboard input and GTK file pickers, and uses a byte-matched desktop harness for large Results and Provider grids and the WebKit HTML viewer. Download `linux-release-evidence` for the logs, assembly hashes, reports and screenshots. This gate does not exercise native Wayland, a desktop portal, or the debugger.
 
-Download the `windows-release-evidence` artifact for the TRX, `native/native-smoke.json`, `desktop/desktop-smoke.json`, `keyboard/native-keyboard.json`, `workspace-pickers/native-workspace-pickers.json`, and `project-workflows/desktop-smoke.json`, with package logs and available screenshots. The native input reports only pass if the Windows input events produced the expected results in the published app or its byte-matched harness. This is OS-level injected input, not a test of a physical keyboard. None of these checks verifies signing or an installer.
+Download the `windows-release-evidence` artifact for the TRX, `native/native-smoke.json`, `desktop/desktop-smoke.json`, `keyboard/native-keyboard.json`, `workspace-pickers/native-workspace-pickers.json`, and `project-workflows/desktop-smoke.json`, with package logs and available screenshots. The workspace navigation and restart scenarios have their own reports under `native-workspace-navigation` and `native-workspace-restart` on both platforms. The native input reports only pass if the Windows input events produced the expected results in the published app or its byte-matched harness. This is OS-level injected input, not a test of a physical keyboard. None of these checks verifies signing or an installer.
 
 ## Run On Windows
 
@@ -121,6 +121,12 @@ PSModulePath="$PWD/artifacts/linux-x64/Modules" \
 ```
 
 The smoke uses the production workbench and embedded PowerShell to capture 3,600 rows grouped at two levels. It only uses automation for setup. Page Down, Ctrl+End, Right, and Copy Cell are sent as X11 keys only to the verified test window. The replay checks that paging keeps the focused column, endpoint navigation leaves unrelated groups closed, and both the clipboard and Properties identify the last row. A compact hierarchy replay also checks that Ctrl+End reveals the entire focused row beside both scroll tracks. `desktop-smoke.json` records the viewport geometry, realized rows, and grouping and navigation timings. This does not exercise Wayland or qualify physical hardware keyboard input.
+
+### Check Workspace Navigation And Restart Separately
+
+Use the same published `DesktopSmoke` harness with `--native-workspace-navigation` or `--native-workspace-restart` and a fresh report directory for each. On Linux, pass each flag to `eng/linux/test-native-keyboard.sh` as above to get a private X11 display. On Windows, pass the flag and report directory to `PowerShellAnalyzer.DesktopSmoke.exe` in an isolated interactive desktop with `PSA_SMOKE_PRIVATE_WINDOWS=1` and the matching `Modules` directory.
+
+Navigation types a real edit, returns to its exact position in the original split with Ctrl+Shift+Backspace, and uses Shift+F10 to reveal a newly created file from an inactive tab without altering or running the active draft. Restart sends one Alt+F4 per window and uses fresh workbench services to check the saved pane positions and discard them if source has changed. This tests window/profile restore, not process-kill recovery. The restart report records whether Closing fired, whether a close veto was observed, and whether the window finished closing.
 
 ### Check Linux Workspace Files
 

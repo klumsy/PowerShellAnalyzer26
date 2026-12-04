@@ -33,7 +33,6 @@ internal sealed partial class SmokeRun
         await VerifyWindowsComparisonFindAsync(window, runspace);
         await ActivateWindowsTargetAsync(window);
         await VerifyNativeAuthoringAndHierarchyAsync(window, owner, runspace, SubmitAsync, SendAsync, "win32");
-        await VerifyNativeWorkspaceRestartAsync("win32");
 
         Task SubmitAsync(string script, int count) => SubmitWindowsFixtureAsync(window, runspace, script, count);
         static Task WaitForWindowsInputAsync(Window target) => WaitUntilAsync(() => target.IsActive &&

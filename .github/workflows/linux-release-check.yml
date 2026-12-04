@@ -89,13 +89,25 @@ jobs:
           bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-x64/launch-psa.sh"
           TestResults/linux-release/pickers --workspace-pickers-only
 
-      - name: Verify Results, Provider, Properties, authoring, and workspace restart with X11 input
+      - name: Verify Results, Provider, Properties, and authoring with X11 input
         if: always() && !cancelled() && steps.desktop.outcome == 'success'
         timeout-minutes: 3
         run: |
           export PSModulePath="$RUNNER_TEMP/psa-linux-x64/Modules"
           bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-smoke/PowerShellAnalyzer.DesktopSmoke" \
             TestResults/linux-release/results --large-results-x11
+
+      - name: Verify workspace navigation and normal restart with X11 input
+        if: always() && !cancelled() && steps.desktop.outcome == 'success'
+        timeout-minutes: 4
+        run: |
+          export PSModulePath="$RUNNER_TEMP/psa-linux-x64/Modules"
+          status=0
+          for mode in native-workspace-navigation native-workspace-restart; do
+            bash eng/linux/test-native-keyboard.sh "$RUNNER_TEMP/psa-linux-smoke/PowerShellAnalyzer.DesktopSmoke" \
+              "TestResults/linux-release/$mode" "--$mode" || status=1
+          done
+          exit "$status"
 
       - name: Verify native WebKit HTML in a private desktop session
         if: always() && !cancelled() && steps.desktop.outcome == 'success'

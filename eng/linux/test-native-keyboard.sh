@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only && $3 != --workspace-pickers-only && $3 != --large-results-x11 && $3 != --html-native) ]]; then
-    printf 'Usage on Linux: bash %s <app or smoke executable, launcher or DLL> <new report directory> [--workbench-only | --workspace-pickers-only | --large-results-x11 | --html-native]\n' "$0" >&2
+if [[ $(uname -s) != Linux || $# -lt 2 || $# -gt 3 || ($# == 3 && $3 != --workbench-only && $3 != --workspace-pickers-only && $3 != --large-results-x11 && $3 != --html-native && $3 != --native-workspace-navigation && $3 != --native-workspace-restart) ]]; then
+    printf 'Usage on Linux: bash %s <app or smoke executable, launcher or DLL> <new report directory> [--workbench-only | --workspace-pickers-only | --large-results-x11 | --html-native | --native-workspace-navigation | --native-workspace-restart]\n' "$0" >&2
     exit 2
 fi
 mode=${3:-}
@@ -61,10 +61,10 @@ if [[ $mode == --html-native ]]; then
     printf 'PASS WebKit HTML capture, report replacement, and runspace restoration.\n'
     exit 0
 fi
-if [[ $mode == --large-results-x11 ]]; then
+if [[ $mode == --large-results-x11 || $mode == --native-workspace-navigation || $mode == --native-workspace-restart ]]; then
     export PSA_SMOKE_PRIVATE_X11="$DISPLAY"
     timeout -k 5 110 "${app[@]}" "$report" "$mode" > "$report/app.log" 2>&1
-    printf 'PASS X11 Results, Provider, Properties, clipboard, file activation, editor authoring, and workspace restart.\n'
+    printf 'PASS X11 %s.\n' "${mode#--}"
     exit 0
 fi
 "${app[@]}" > "$report/app.log" 2>&1 &

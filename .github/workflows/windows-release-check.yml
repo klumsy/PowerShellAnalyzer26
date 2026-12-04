@@ -172,7 +172,7 @@ jobs:
         if: always() && !cancelled()
         run: ./eng/windows/Test-NativeKeyboardContract.ps1
 
-      - name: Replay project authoring, Results, Properties, and workspace restart with Win32 keys
+      - name: Replay project authoring, Results, and Properties with Win32 keys
         if: always() && !cancelled() && steps.workbench.outcome == 'success'
         timeout-minutes: 4
         env:
@@ -183,6 +183,24 @@ jobs:
           $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
           $env:PSModulePath = Join-Path $smoke 'Modules'
           & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') TestResults/windows-release/project-workflows --windows-project-workflows
+
+      - name: Verify workspace navigation and normal restart with Win32 input
+        if: always() && !cancelled() && steps.workbench.outcome == 'success'
+        timeout-minutes: 4
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+          PSExecutionPolicyPreference: RemoteSigned
+          PSA_SMOKE_PRIVATE_WINDOWS: '1'
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'psa-workbench-smoke'
+          $env:PSModulePath = Join-Path $smoke 'Modules'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $status = 0
+          foreach ($mode in 'native-workspace-navigation', 'native-workspace-restart') {
+            & (Join-Path $smoke 'PowerShellAnalyzer.DesktopSmoke.exe') "TestResults/windows-release/$mode" "--$mode"
+            if ($LASTEXITCODE -ne 0) { $status = 1 }
+          }
+          exit $status
 
       - name: Verify file clipboard handoff between Windows processes
         if: always() && !cancelled() && steps.publish.outcome == 'success'

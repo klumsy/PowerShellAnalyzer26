@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -27,6 +28,8 @@ internal sealed partial class SmokeRun
         var services = WorkbenchApp.Services!;
         var sessions = services.GetRequiredService<IWorkspaceSessionStore>();
         var windowHosts = new Dictionary<MainWindow, IHost>();
+        var closeAttempts = new List<object>();
+        _report["WorkspaceCloseAttempts"] = closeAttempts;
         var profile = Path.Combine(scratch, "Restart Profile");
         var folder = Directory.CreateDirectory(Path.Combine(scratch, "Field Survey")).FullName;
         var path = Path.Combine(folder, "Relay [survey].ps1");
@@ -51,7 +54,7 @@ internal sealed partial class SmokeRun
             right = await SetViewAsync(panes[1], line: 62, backwards: false, new Vector(34, 960));
             var selected = model.SelectedDocument!;
             Require(!selected.IsDirty && selected.SourcePath == path, "Positioning the editor changed the file or its dirty state.");
-            await CloseByKeyAsync(initial);
+            await CloseByKeyAsync(initial, "initial");
         }
         finally { await DisposeAsync(initial); }
 
@@ -72,7 +75,7 @@ internal sealed partial class SmokeRun
             Require(await File.ReadAllTextAsync(path) == source && !model.SelectedDocument!.IsDirty,
                 "Restoring the workspace changed the saved source.");
             await CaptureAsync(restored, $"{backend}-restart-editor-views.png");
-            await CloseByKeyAsync(restored);
+            await CloseByKeyAsync(restored, "restored");
         }
         finally { await DisposeAsync(restored); }
 
@@ -87,7 +90,7 @@ internal sealed partial class SmokeRun
             Require(Editors(changed).All(editor => editor.SelectionLength == 0) &&
                 model.SelectedDocument?.SecondaryEditorViewState is null,
                 "The replacement source inherited stale pane positions.");
-            await CloseByKeyAsync(changed);
+            await CloseByKeyAsync(changed, "changed-source");
         }
         finally { await DisposeAsync(changed); }
 
@@ -122,9 +125,11 @@ internal sealed partial class SmokeRun
             }
         }
 
-        static async Task CloseByKeyAsync(MainWindow window)
+        async Task CloseByKeyAsync(MainWindow window, string phase)
         {
-            var deliveredCloses = new List<WindowCloseReason>(2);
+            var deliveredCloses = new List<(WindowClosingEventArgs Args, long ElapsedMs)>(2);
+            var elapsed = Stopwatch.StartNew();
+            var keySent = false;
             window.Closing += RecordClose;
             try
             {
@@ -139,14 +144,34 @@ internal sealed partial class SmokeRun
                     await WaitUntilAsync(() => window.IsActive);
                     await new X11WorkbenchInput(window).SendAsync(Key.F4, KeyModifiers.Alt);
                 }
+                keySent = true;
                 await WaitUntilAsync(() => !window.IsVisible, () =>
-                    $"Normal workspace close did not finish. Closing events: [{string.Join(", ", deliveredCloses)}]; " +
+                    $"Normal workspace close did not finish ({phase}). Closing events: " +
+                    $"[{string.Join(", ", deliveredCloses.Select(entry => $"{entry.Args.CloseReason} cancel={entry.Args.Cancel}"))}]; " +
                     $"window active: {window.IsActive}; file operation: {Model(window).IsDocumentFileOperationInProgress}; " +
                     $"dirty tabs: {Model(window).Documents.Count(tab => tab.IsDirty)}; status: {Model(window).StatusText}.");
             }
-            finally { window.Closing -= RecordClose; }
+            finally
+            {
+                window.Closing -= RecordClose;
+                var model = Model(window);
+                // MainWindow can defer the close after raising Closing. Inspect Cancel after the dispatch completes.
+                var closeEvents = deliveredCloses.Select(entry => new
+                {
+                    Reason = entry.Args.CloseReason.ToString(), CancelAfterClosing = entry.Args.Cancel, entry.ElapsedMs
+                }).ToArray();
+                closeAttempts.Add(new { Phase = phase, KeySent = keySent, CloseEvents = closeEvents,
+                    WindowClosed = !window.IsVisible, WindowActive = window.IsActive, model.IsDocumentFileOperationInProgress,
+                    model.IsProfileWritePending, model.OwnsWorkspaceSession, DirtyTabs = model.Documents.Count(tab => tab.IsDirty),
+                    model.StatusText, ElapsedMs = elapsed.ElapsedMilliseconds });
+                if (window.IsVisible)
+                {
+                    try { await CaptureAsync(window, $"{backend}-workspace-close-{phase}-failed.png"); }
+                    catch (Exception error) { Console.Error.WriteLine($"Could not capture the failed close target: {error.Message}"); }
+                }
+            }
 
-            void RecordClose(object? sender, WindowClosingEventArgs args) => deliveredCloses.Add(args.CloseReason);
+            void RecordClose(object? sender, WindowClosingEventArgs args) => deliveredCloses.Add((args, elapsed.ElapsedMilliseconds));
         }
 
         async Task DisposeAsync(MainWindow window)
