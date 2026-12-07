@@ -29,7 +29,7 @@ public sealed class AboutWindowUiTests
             .InformationalVersion.Split('+', 2)[0];
         Assert.Equal($"Version {version}", about.FindControl<TextBlock>("AboutVersion")!.Text);
         var text = string.Join(" ", about.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text));
-        foreach (var phrase in new[] { "20TH ANNIVERSARY", "MSH Analyzer", "Monad", "Jeffrey Snover", "Eddie Hadjes",
+        foreach (var phrase in new[] { "20TH ANNIVERSARY", "MSH Analyzer, the first custom host for PowerShell", "Monad", "Jeffrey Snover", "Eddie Hadjes",
                      "ShellTools", "Tobias Weltner", "PowerShell Plus", "PowerShell ISE", "REPL", "Jupyter", "AI" })
         {
             Assert.Contains(phrase, text, StringComparison.Ordinal);
