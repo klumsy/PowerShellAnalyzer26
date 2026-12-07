@@ -1,26 +1,28 @@
 # PowerShell Analyzer 2026
 
-**Our PowerShell workbench, rebuilt twenty years on. Explore the object pipeline directly from the REPL.**
+**PowerShell Analyzer is an open-source desktop REPL and script editor for exploring the PowerShell object pipeline.** Run a line, selection, or region and inspect the objects as properties, grouped tables, expandable trees, charts, XML, or HTML.
 
 **[Visit the PowerShell Analyzer website](https://klumsy.github.io/PowerShellAnalyzer26/)** · **[Download v1.1.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.1.0)** · [Release guide](docs/releases/v1.1.0.md)
 
-Version 1.1.0 is the **20th anniversary release**. The ZIPs bundle .NET and PowerShell. Extract the entire ZIP before launching; installing a separate runtime will not repair an incomplete archive. The release guide covers platform requirements, optional dependencies, and startup checks. In the app, choose **Help > About PowerShell Analyzer** for the anniversary story and original screenshots.
+## From Monad to the 20th anniversary
 
-PowerShell Analyzer began in 2006 as MSH Analyzer, the first custom host for PowerShell. It took cues from SQL Query Analyzer and gave PowerShell's rich object pipeline a visual home. Pipeline results could go directly into a property grid, grouped tables, expandable object trees, charts, or HTML reports. That workflow helped shape PowerShell ISE and anticipated a style of interactive work that Jupyter notebooks later made familiar to a much wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
+PowerShell Analyzer began in 2006 as MSH Analyzer, the first custom host for PowerShell. While PowerShell was still codenamed Monad, Jeffrey Snover emailed early builds to the tool's creator, Karl Prosser. Eddie Hadjes joined the project and together they founded ShellTools. Tobias Weltner later joined, and the team shifted its focus to PowerShell Plus.
 
-The original design brought the object pipeline into the REPL (read, evaluate, print, loop). Run a small piece of code, inspect what it returned, and decide what to try next while the result is still in front of you. The numbered shortcuts borrowed an idea from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In Analyzer, the groups are sections of a script. Assign a section with `#region @1` through `#region @9` and run it with the matching shortcut whenever you need fresh feedback.
+PowerShell Analyzer helped shape the design of PowerShell ISE. It let developers run snippets in the REPL and explore the rich objects they returned as tables, nested trees, or charts, not just text. Years later, Jupyter notebooks brought that style of interactive work to a much wider audience.
+
+The 20th anniversary release arrives at an odd time, as AI makes traditional IDEs less central to writing code. PowerShell Analyzer still makes it easy to run a small experiment and see exactly what comes back. The 2026 edition replaces the original Windows Forms and .NET Framework 2.0 stack with **.NET 11, PowerShell 7.7, and Avalonia 12** on macOS, Windows, and Linux. The [v1.1.0 ZIPs](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.1.0) bundle .NET and PowerShell; extract the entire ZIP before launching. In the app, choose **Help > About PowerShell Analyzer** to see the original workbench.
+
+[Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/) · [Scott Hanselman, June 2006](https://www.hanselman.com/blog/free-powershell-ide) · [PowerShell Team, January 2007](https://devblogs.microsoft.com/powershell/powershell-analyzer-the-video/) · [PowerShell's first six months](https://devblogs.microsoft.com/powershell/powershell-hits-a-million-downloads-in-the-first-six-months/)
+
+## What you can do with it
+
+The numbered regions borrow from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In PowerShell Analyzer, those groups are sections of a script. Mark them with `#region @1` through `#region @9` and run them with `Ctrl+1` through `Ctrl+9` to get fresh feedback.
 
 Use **Run Selection** (`Cmd+Enter` on macOS, `Ctrl+Enter` elsewhere) to submit only the highlighted text. **F7** runs a physical line; **F6** runs the surrounding paragraph. These actions use the active runspace's variables and location without saving the editor buffer. Try the [selection demo](scripts/67-Run-Selection-Demo.ps1).
 
-To make an experiment repeatable, select its complete statements and choose **Regions > Create Runnable Region**. Pick an unused shortcut and an optional title. Analyzer adds the markers without saving or running the draft; press the assigned shortcut when you're ready.
+To make an experiment repeatable, select its complete statements and choose **Regions > Create Runnable Region**. Pick an unused shortcut and an optional title. PowerShell Analyzer adds the markers without saving or running the draft; press the assigned shortcut when you're ready.
 
 Use **Edit > Select Paragraph** (`Ctrl+Shift+A`) to review the paragraph before running it. **Expand Selection** and **Shrink Selection** step through PowerShell syntax, from a token to an expression, pipeline, or region. Use `Ctrl+Cmd+Shift+Right/Left` on macOS or `Alt+Shift+Right/Left` on Windows and Linux. These commands affect only the focused editor pane and do not run or edit the script.
-
-PowerShell Analyzer was an early fixture in the community's discussion of what a PowerShell IDE could be. Scott Hanselman was writing about it by June 2006, PowerShell architect Jeffrey Snover highlighted our feature walkthrough in January 2007, and the PowerShell Team included Analyzer in its first-six-months ecosystem roundup. [Hanselman, June 2006](https://www.hanselman.com/blog/free-powershell-ide) · [PowerShell Team, January 2007](https://devblogs.microsoft.com/powershell/powershell-analyzer-the-video/) · [PowerShell's first six months](https://devblogs.microsoft.com/powershell/powershell-hits-a-million-downloads-in-the-first-six-months/)
-
-The original was a Windows Forms application from the .NET Framework 2.0 era. It hosted Windows PowerShell through `System.Management.Automation` and used commercial Actipro and Infragistics controls for editing and data views. The 2026 edition rebuilds that workflow on **.NET 11, PowerShell 7.7, and Avalonia 12**. It targets desktop Windows, macOS, and Linux. Desktop smoke checks include Apple Silicon macOS and the x64 package on Windows 11 ARM64 under emulation. See the [Windows release verification guide](docs/release-verification.md) for the separate x64 release gate.
-
-## What you can do with it
 
 - Edit and run PowerShell in a tabbed workspace with syntax highlighting, shell completions, [linked-field snippets](docs/snippets.md), and a file explorer. Fold multiline blocks, hashtables, and numbered regions.
 - Right-click a document tab and choose **Pin Tab** to keep it on the left and protect it from **Close Other Files**. Drag to reorder within the pinned or unpinned group, or use **Cmd/Ctrl+Shift+Page Up/Page Down** on a focused tab. The workspace saves the tab order and pins on a normal quit and in crash checkpoints when recovery is enabled.
@@ -237,23 +239,29 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 
 ## See the workbench in action
 
-These views use [the Fleet Briefing demo](scripts/90-Fleet-Briefing-Demo.ps1). Open it in the editor and press `Ctrl+1` to load the synthetic fleet objects. Then run the other numbered regions in the same runspace and switch to the matching output tab. [More demos](scripts/README.md)
+These examples run offline with synthetic data. Open the [fleet results and chart demo](scripts/90a-Fleet-Workbench-Demo.ps1) in PowerShell Analyzer and run the numbered regions to reproduce the first two views.
 
-![PowerShell Analyzer 1.1.0 showing grouped fleet results alongside the selected service's live properties](docs/screenshots/release-fleet-results.png)
+![Results Explorer grouped by tier, with Core and Edge expanded, three groups collapsed, and Checkout's properties on the right](docs/screenshots/gallery-fleet-results.png)
 
-*`Ctrl+1`: Group the live results by tier and inspect a service without rerunning the pipeline.*
+*`Ctrl+1`: Group 26 live service objects by Tier. Expand Core and Edge, leave the other tiers collapsed, and select Checkout to inspect its properties.*
 
-![PowerShell Analyzer 1.1.0 showing the rollout manifest in its XML view](docs/screenshots/release-fleet-xml.png)
+![Stacked column chart comparing ready, draining, and offline workers at eight sites](docs/screenshots/gallery-site-capacity.png)
 
-*`Ctrl+2`: Turn the same objects into a rollout manifest and inspect it in the XML tab.*
+*`Ctrl+2`: Pipe the worker counts to `Out-PSAchart` and select **StackedColumn** in the Chart tab.*
 
-![PowerShell Analyzer 1.1.0 showing a column chart of p95 latency for seven services](docs/screenshots/release-fleet-chart.png)
+![PowerShell debugging paused at a line breakpoint, showing the call stack, Locals, and two pinned watches](docs/screenshots/gallery-paused-debugger.png)
 
-*`Ctrl+3`: Pipe `Name` and `P95Ms` to `Out-PSAchart` to compare service latency.*
+*Open the [debugger demo](scripts/90b-Fleet-Debugger-Demo.ps1), set a breakpoint on the `$status` assignment with **F9**, and press **F5**. Pin `$overByMs` and `$withinBudget` to inspect the rollout decision.*
+
+![PowerShell Analyzer showing the rollout manifest in its XML view](docs/screenshots/release-fleet-xml.png)
+
+*In the [Fleet Briefing demo](scripts/90-Fleet-Briefing-Demo.ps1), run `Ctrl+1` to load the sample data, then `Ctrl+2` to build the XML manifest.*
 
 ![Fleet rollout briefing rendered in the HTML tab with metric cards, capacity bars, and a watch list](docs/screenshots/workbench-html.jpg)
 
 *`Ctrl+4`: Generate a deployment briefing with HTML and CSS, then render it in the workbench with `Out-PSAhtml`. This capture shows the same demo in an earlier workbench build.*
+
+[More demo scripts](scripts/README.md)
 
 ## The original Windows workbench
 
@@ -286,6 +294,8 @@ These screenshots show where the rewrite's layout and object-first REPL came fro
 Runspace work happens away from the UI thread. The host streams events to the workbench and retains live PowerShell objects for the inspector, grids, and charts. Dependency injection connects the desktop app to the host and services. The legacy source is a reference for behavior and is excluded from this repository. [Project specification](PowerShell26Spec.md)
 
 ## Build, run, and test
+
+The original Windows Forms application hosted Windows PowerShell through `System.Management.Automation` and used Actipro and Infragistics controls for editing and data views. For the rewrite's desktop smoke checks and separate Windows x64 release gate, see the [release verification guide](docs/release-verification.md).
 
 Install the [**.NET 11 SDK**](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your machine's architecture. [global.json](global.json) sets the SDK baseline to **11.0.100**. NuGet restores the PowerShell engine and Avalonia packages. The app runs with the embedded engine; a separate PowerShell installation is only needed for tests that launch it and the optional rule analysis below.
 

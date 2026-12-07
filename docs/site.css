@@ -32,7 +32,6 @@ kbd, code { font-family: var(--mono); font-size: .88em; }
 .bar-inner, .footer { display: flex; justify-content: space-between; align-items: baseline; gap: .85rem 2rem; flex-wrap: wrap; }
 .bar-inner { padding-block: 1.1rem; }
 .brand { color: var(--ink); font-weight: 750; text-decoration: none; }
-.brand span { color: var(--accent); font: 700 .92rem var(--mono); margin-right: .35rem; }
 nav, .footer div { display: flex; flex-wrap: wrap; gap: .45rem 1.35rem; }
 nav a, .footer a { color: var(--ink); font-weight: 600; }
 
@@ -44,7 +43,7 @@ nav a, .footer a { color: var(--ink); font-weight: 600; }
   padding-block: clamp(2.5rem, 7vw, 7rem);
 }
 .eyebrow { color: var(--accent); font: 700 .84rem/1.45 var(--mono); letter-spacing: .09em; text-transform: uppercase; }
-.hero h1 { font-size: clamp(2.65rem, 5.4vw, 5.7rem); margin-top: .8rem; }
+.hero h1 { font-size: clamp(2.65rem, 4.7vw, 4.85rem); }
 .lede { margin-top: 1.15rem; color: var(--quiet); font-size: clamp(1.03rem, 1.5vw, 1.28rem); max-width: 31rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-top: 1.6rem; font-weight: 700; }
 .button {
@@ -85,7 +84,7 @@ figcaption { padding-top: .62rem; font-size: .91rem; }
 .gallery img { border: 1px solid #304745; }
 .demo { margin-top: 1.3rem; }
 
-.history { display: grid; grid-template-columns: .95fr 1.05fr; align-items: center; gap: 2rem 3rem; padding-block: clamp(2.7rem, 6vw, 5.7rem); }
+.history { display: grid; grid-template-columns: .95fr 1.05fr; align-items: center; gap: 2rem 3rem; padding-block: 1rem clamp(2.7rem, 6vw, 5.7rem); }
 .history h2, .download h2 { margin: .55rem 0 .95rem; }
 .history figcaption { color: var(--quiet); }
 

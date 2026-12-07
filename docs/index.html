@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="PowerShell Analyzer is an open-source desktop workbench for exploring the PowerShell object pipeline directly from the REPL.">
   <meta property="og:title" content="PowerShell Analyzer 2026">
-  <meta property="og:description" content="Run a little. See what comes back. The 20th anniversary release of the PowerShell object-pipeline workbench.">
-  <meta property="og:image" content="https://klumsy.github.io/PowerShellAnalyzer26/screenshots/release-fleet-results.png">
+  <meta property="og:description" content="An open-source desktop REPL and script editor for exploring the PowerShell object pipeline.">
+  <meta property="og:image" content="https://klumsy.github.io/PowerShellAnalyzer26/screenshots/gallery-fleet-results.png">
   <title>PowerShell Analyzer 2026 | The object-pipeline workbench</title>
   <link rel="canonical" href="https://klumsy.github.io/PowerShellAnalyzer26/">
   <link rel="stylesheet" href="site.css">
@@ -15,7 +15,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="bar">
     <div class="bound bar-inner">
-      <a class="brand" href="./" aria-label="PowerShell Analyzer home"><span aria-hidden="true">PSA26&gt;</span> PowerShell Analyzer</a>
+      <a class="brand" href="./" aria-label="PowerShell Analyzer home">PowerShell Analyzer</a>
       <nav aria-label="Primary">
         <a href="#workbench">Workbench</a>
         <a href="#history">History</a>
@@ -27,9 +27,8 @@
   <main id="main">
     <section class="hero bound" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow">20th anniversary / 2006-2026</p>
-        <h1 id="hero-title">Run a little.<br>See what comes back.</h1>
-        <p class="lede">PowerShell Analyzer is a desktop workbench for the object pipeline. Run a line, selection, or region, then inspect the live objects without reducing them to text.</p>
+        <h1 id="hero-title">PowerShell Analyzer 2026</h1>
+        <p class="lede">An open-source desktop REPL and script editor for exploring the PowerShell object pipeline. Run a line, selection, or region and inspect the objects as properties, grouped tables, expandable trees, charts, XML, or HTML.</p>
         <div class="actions">
           <a class="button primary" href="#download">Download v1.1.0</a>
           <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/docs/releases/v1.1.0.md">What's new in 1.1</a>
@@ -37,11 +36,28 @@
         <p class="platforms">macOS · Windows · Linux</p>
       </div>
       <figure class="hero-shot">
-        <a href="screenshots/release-fleet-results.png">
-          <img src="screenshots/release-fleet-results.png" width="1440" height="960"
-               alt="Grouped fleet objects above the PowerShell editor, with Checkout's live properties in the inspector">
+        <a href="screenshots/gallery-fleet-results.png">
+          <img src="screenshots/gallery-fleet-results.png" width="1440" height="960"
+               alt="Results Explorer grouped by tier, with Core and Edge expanded, three groups collapsed, and Checkout's properties on the right">
         </a>
-        <figcaption>One runspace, one pipeline, live properties and grouped results.</figcaption>
+        <figcaption>26 services grouped by tier. Core and Edge are expanded; select a row to inspect the original object.</figcaption>
+      </figure>
+    </section>
+
+    <section class="history bound" id="history" aria-labelledby="history-title">
+      <div>
+        <h2 id="history-title">From Monad to the 20th anniversary</h2>
+        <p>PowerShell Analyzer began in 2006 as MSH Analyzer, the first custom host for PowerShell. While PowerShell was still codenamed Monad, Jeffrey Snover emailed early builds to the tool's creator, Karl Prosser. Eddie Hadjes joined the project and together they founded ShellTools. Tobias Weltner later joined, and the team shifted its focus to PowerShell Plus.</p>
+        <p>PowerShell Analyzer helped shape the design of PowerShell ISE. It let developers run snippets in the REPL and explore the rich objects they returned as tables, nested trees, or charts, not just text. Years later, Jupyter notebooks brought that style of interactive work to a much wider audience.</p>
+        <p>The 20th anniversary release arrives at an odd time, as AI makes traditional IDEs less central to writing code. PowerShell Analyzer still makes it easy to run a small experiment and see exactly what comes back. The 2026 edition rebuilds the original Windows workbench with .NET, PowerShell, and Avalonia for macOS, Windows, and Linux.</p>
+        <p><a href="screenshots/about-v1.1.0.png">See the in-app About screen</a> or read <a href="https://www.leeholmes.com/another-big-monad-blogger-splash/">Lee Holmes's 2006 post on the early Monad host</a>.</p>
+      </div>
+      <figure>
+        <a href="screenshots/original-results.png">
+          <img src="screenshots/original-results.png" width="1440" height="920" loading="lazy"
+               alt="Original Windows PowerShell Analyzer with the Object Collection Editor and hierarchical results">
+        </a>
+        <figcaption>The original Windows workbench: a tree of live pipeline results alongside the Object Collection Editor.</figcaption>
       </figure>
     </section>
 
@@ -49,7 +65,7 @@
       <div class="bound">
         <p class="eyebrow">The workbench</p>
         <div class="section-intro">
-          <h2 id="workbench-title">The output is still an object.</h2>
+          <h2 id="workbench-title">Explore the workbench</h2>
           <p>Explore it in a property grid, group and expand results, or send the same data to XML, a chart, or an HTML report. Each runspace keeps its own console, output views, and state.</p>
         </div>
         <div class="workflow-strip">
@@ -59,11 +75,18 @@
         </div>
         <div class="gallery">
           <figure>
-            <a href="screenshots/release-fleet-chart.png">
-              <img src="screenshots/release-fleet-chart.png" width="1440" height="960" loading="lazy"
-                   alt="Column chart of service latency and the Out-PSAchart pipeline that produced it">
+            <a href="screenshots/gallery-site-capacity.png">
+              <img src="screenshots/gallery-site-capacity.png" width="1440" height="960" loading="lazy"
+                   alt="Stacked column chart comparing ready, draining, and offline workers at eight sites">
             </a>
-            <figcaption><strong>Chart a pipeline.</strong> Pipe the fleet objects to <code>Out-PSAchart</code> and compare p95 latency.</figcaption>
+            <figcaption><strong>Chart worker capacity.</strong> Three series show the capacity and health of eight sites from one <code>Out-PSAchart</code> pipeline.</figcaption>
+          </figure>
+          <figure>
+            <a href="screenshots/gallery-paused-debugger.png">
+              <img src="screenshots/gallery-paused-debugger.png" width="1440" height="960" loading="lazy"
+                   alt="PowerShell debugging paused at a line breakpoint, showing the call stack, Locals, and two pinned watches">
+            </a>
+            <figcaption><strong>Pause inside a rollout check.</strong> Follow the call stack, inspect Locals, and pin watches for the budget decision.</figcaption>
           </figure>
           <figure>
             <a href="screenshots/release-fleet-xml.png">
@@ -72,25 +95,16 @@
             </a>
             <figcaption><strong>Read structured output.</strong> Browse an XML manifest beside the script that built it.</figcaption>
           </figure>
+          <figure>
+            <a href="screenshots/workbench-html.jpg">
+              <img src="screenshots/workbench-html.jpg" width="2304" height="1330" loading="lazy"
+                   alt="HTML rollout briefing with metric cards, capacity bars, and a watch list">
+            </a>
+            <figcaption><strong>Render an HTML briefing.</strong> Use PowerShell to generate a styled report and open it in the HTML tab with <code>Out-PSAhtml</code>. Shown in an earlier build.</figcaption>
+          </figure>
         </div>
-        <p class="demo"><a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/scripts/90-Fleet-Briefing-Demo.ps1">Try the Fleet Briefing demo</a> with synthetic data, or explore the <a href="https://github.com/klumsy/PowerShellAnalyzer26/tree/v1.1.0/scripts#readme">other demos</a>.</p>
+        <p class="demo">Reproduce these views with the <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/main/scripts/90a-Fleet-Workbench-Demo.ps1">fleet results and chart demo</a>, the <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/main/scripts/90b-Fleet-Debugger-Demo.ps1">debugger demo</a>, or the <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/scripts/90-Fleet-Briefing-Demo.ps1">XML and HTML briefing demo</a>.</p>
       </div>
-    </section>
-
-    <section class="history bound" id="history" aria-labelledby="history-title">
-      <div>
-        <p class="eyebrow">From Monad to 2026</p>
-        <h2 id="history-title">Twenty years of looking past the text.</h2>
-        <p>PowerShell Analyzer began as MSH Analyzer, the first custom host for PowerShell. It combined an editor, REPL, and live object inspection years before notebooks made rich interactive output familiar to a wider audience.</p>
-        <p>The anniversary release revisits the original workbench on .NET, PowerShell, and Avalonia. <a href="screenshots/about-v1.1.0.png">Read the full story in the About screen</a> or see <a href="https://www.leeholmes.com/another-big-monad-blogger-splash/">Lee Holmes's 2006 post on the early Monad host</a>.</p>
-      </div>
-      <figure>
-        <a href="screenshots/original-results.png">
-          <img src="screenshots/original-results.png" width="1440" height="920" loading="lazy"
-               alt="Original Windows PowerShell Analyzer with the Object Collection Editor and hierarchical results">
-        </a>
-        <figcaption>The original Windows workbench: a tree of live pipeline results alongside the Object Collection Editor.</figcaption>
-      </figure>
     </section>
 
     <section class="download" id="download" aria-labelledby="download-title">
