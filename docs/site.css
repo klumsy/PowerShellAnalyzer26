@@ -44,6 +44,20 @@ nav a, .footer a { color: var(--ink); font-weight: 600; }
 }
 .eyebrow { color: var(--accent); font: 700 .84rem/1.45 var(--mono); letter-spacing: .09em; text-transform: uppercase; }
 .hero h1 { font-size: clamp(2.65rem, 4.7vw, 4.85rem); }
+.hero-subtitle {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  margin-top: .85rem;
+  color: var(--accent);
+  font: italic 600 clamp(1.2rem, 2.2vw, 1.7rem)/1.2 var(--serif);
+}
+.hero-subtitle::before {
+  content: "";
+  flex: 0 0 1.8rem;
+  height: .34rem;
+  border-block: 1px solid #9a7341;
+}
 .lede { margin-top: 1.15rem; color: var(--quiet); font-size: clamp(1.03rem, 1.5vw, 1.28rem); max-width: 31rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-top: 1.6rem; font-weight: 700; }
 .button {
