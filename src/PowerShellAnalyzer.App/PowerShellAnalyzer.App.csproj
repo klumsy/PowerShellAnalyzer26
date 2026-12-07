@@ -12,6 +12,8 @@
     <InternalsVisibleTo Include="PowerShellAnalyzer.DesktopSmoke" />
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets\**" />
+    <AvaloniaResource Include="../../docs/screenshots/original-console.png;../../docs/screenshots/original-results.png"
+                      Link="Assets/History/%(Filename)%(Extension)" />
     <Content Include="../../snippets/**/*.json"
              Link="snippets/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"

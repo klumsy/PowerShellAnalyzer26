@@ -479,6 +479,7 @@
                 <MenuItem Header="Open Web Help" Command="{Binding OpenHelpOnlineCommand}"/>
                 <Separator/>
                 <MenuItem x:Name="AppHelpMenuItem" Header="App Help" Click="OnAppHelpMenuItemClick"/>
+                <MenuItem x:Name="AboutMenuItem" Header="About PowerShell Analyzer" Click="OnAboutMenuItemClick"/>
             </MenuItem>
         </Menu>
 

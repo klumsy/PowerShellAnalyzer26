@@ -10,6 +10,7 @@
             CornerRadius="8">
       <StackPanel Spacing="8">
         <TextBlock Text="App Help" FontWeight="Bold" FontSize="13"/>
+        <TextBlock Text="Help &gt; About PowerShell Analyzer shows the version, the story behind the 20th anniversary release, and screenshots from the original workbench." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="While PowerShell starts, Explorer and the editor remain available. The command bar, output tabs, and object tools appear once a runspace is active. If startup fails, the message in the status bar and the startup dialog give recovery details." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="File workflow: Ctrl+N new file, Ctrl+O open file, Ctrl+Shift+O open folder, Ctrl+W close file, Ctrl+S save. Open File and Save As suggest the document folder when available, or the workspace for a new draft. Open Folder suggests the current workspace first. The system picker may choose a different starting folder." TextWrapping="Wrap" FontSize="11"/>
         <TextBlock Text="Command Palette: Ctrl/Cmd+Shift+P or View &gt; Command Palette searches workbench actions by name, category, or abbreviation. Use Up/Down to select, Enter to run, and Esc to return to your previous focus. Unavailable commands are marked. Use Quick Open (Ctrl/Cmd+T) to find files instead." TextWrapping="Wrap" FontSize="11"/>
