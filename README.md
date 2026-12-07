@@ -12,7 +12,7 @@ PowerShell Analyzer helped shape the design of PowerShell ISE. It let developers
 
 The 20th anniversary release arrives at an odd time, as AI makes traditional IDEs less central to writing code. PowerShell Analyzer still makes it easy to run a small experiment and see exactly what comes back. The 2026 edition replaces the original Windows Forms and .NET Framework 2.0 stack with **.NET 11, PowerShell 7.7, and Avalonia 12** on macOS, Windows, and Linux. The [v1.1.0 ZIPs](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.1.0) bundle .NET and PowerShell; extract the entire ZIP before launching. In the app, choose **Help > About PowerShell Analyzer** to see the original workbench.
 
-[Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/) · [Scott Hanselman, June 2006](https://www.hanselman.com/blog/free-powershell-ide) · [PowerShell Team, January 2007](https://devblogs.microsoft.com/powershell/powershell-analyzer-the-video/) · [PowerShell's first six months](https://devblogs.microsoft.com/powershell/powershell-hits-a-million-downloads-in-the-first-six-months/)
+[Scott Hanselman, June 2006](https://www.hanselman.com/blog/free-powershell-ide) · [PowerShell Team, January 2007](https://devblogs.microsoft.com/powershell/powershell-analyzer-the-video/) · [PowerShell's first six months](https://devblogs.microsoft.com/powershell/powershell-hits-a-million-downloads-in-the-first-six-months/)
 
 ## What you can do with it
 
