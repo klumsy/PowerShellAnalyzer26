@@ -1,6 +1,6 @@
 # PowerShell Analyzer 2026
 
-**PowerShell Analyzer is an open-source desktop REPL and script editor for exploring the PowerShell object pipeline.** Run a line, selection, or region and inspect the objects as properties, grouped tables, expandable trees, charts, XML, or HTML.
+**PowerShell Analyzer is an open-source desktop REPL and script editor for exploring the PowerShell object pipeline.** Debug scripts with breakpoints and watches, keep experiments separate in multiple runspaces, and inspect live results as tables, trees, charts, XML, or HTML. Assign script regions to `Ctrl+1` through `Ctrl+9` and run them on demand, like commanding groups of units with number keys in a real-time strategy game.
 
 **[Visit the PowerShell Analyzer website](https://klumsy.github.io/PowerShellAnalyzer26/)** · **[Download v1.1.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.1.0)** · [Release guide](docs/releases/v1.1.0.md)
 
@@ -16,7 +16,7 @@ The 20th anniversary release arrives at an odd time, as AI makes traditional IDE
 
 ## What you can do with it
 
-The numbered regions borrow from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In PowerShell Analyzer, those groups are sections of a script. Mark them with `#region @1` through `#region @9` and run them with `Ctrl+1` through `Ctrl+9` to get fresh feedback.
+Mark a block with `#region @1` through `#region @9` and close it with `#endregion`. Press the matching shortcut to run just that block in the active runspace.
 
 Use **Run Selection** (`Cmd+Enter` on macOS, `Ctrl+Enter` elsewhere) to submit only the highlighted text. **F7** runs a physical line; **F6** runs the surrounding paragraph. These actions use the active runspace's variables and location without saving the editor buffer. Try the [selection demo](scripts/67-Run-Selection-Demo.ps1).
 
