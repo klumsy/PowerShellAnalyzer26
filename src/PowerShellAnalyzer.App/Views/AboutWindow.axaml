@@ -44,7 +44,6 @@
         </Border>
 
         <StackPanel Spacing="8">
-          <TextBlock Text="From Karl Prosser" FontSize="14" FontWeight="SemiBold"/>
           <TextBlock Classes="about-history"
                      Text="I started PowerShell Analyzer as MSH Analyzer, the first custom host for PowerShell. Back then, PowerShell was still codenamed Monad, and Jeffrey Snover emailed me early builds. Eddie Hadjes joined me and we started ShellTools. Tobias Weltner later joined, and we shifted our focus to PowerShell Plus."/>
           <TextBlock Classes="about-history"
