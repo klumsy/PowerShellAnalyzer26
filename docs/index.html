@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="PowerShell Analyzer is an open-source desktop workbench for exploring the PowerShell object pipeline directly from the REPL.">
+  <meta property="og:title" content="PowerShell Analyzer 2026">
+  <meta property="og:description" content="Run a little. See what comes back. The 20th anniversary release of the PowerShell object-pipeline workbench.">
+  <meta property="og:image" content="https://klumsy.github.io/PowerShellAnalyzer26/screenshots/release-fleet-results.png">
+  <title>PowerShell Analyzer 2026 | The object-pipeline workbench</title>
+  <link rel="canonical" href="https://klumsy.github.io/PowerShellAnalyzer26/">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar">
+    <div class="bound bar-inner">
+      <a class="brand" href="./" aria-label="PowerShell Analyzer home"><span aria-hidden="true">PSA26&gt;</span> PowerShell Analyzer</a>
+      <nav aria-label="Primary">
+        <a href="#workbench">Workbench</a>
+        <a href="#history">History</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/klumsy/PowerShellAnalyzer26">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero bound" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow">20th anniversary / 2006-2026</p>
+        <h1 id="hero-title">Run a little.<br>See what comes back.</h1>
+        <p class="lede">PowerShell Analyzer is a desktop workbench for the object pipeline. Run a line, selection, or region, then inspect the live objects without reducing them to text.</p>
+        <div class="actions">
+          <a class="button primary" href="#download">Download v1.1.0</a>
+          <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/docs/releases/v1.1.0.md">What's new in 1.1</a>
+        </div>
+        <p class="platforms">macOS · Windows · Linux</p>
+      </div>
+      <figure class="hero-shot">
+        <a href="screenshots/release-fleet-results.png">
+          <img src="screenshots/release-fleet-results.png" width="1440" height="960"
+               alt="Grouped fleet objects above the PowerShell editor, with Checkout's live properties in the inspector">
+        </a>
+        <figcaption>One runspace, one pipeline, live properties and grouped results.</figcaption>
+      </figure>
+    </section>
+
+    <section class="workflow" id="workbench" aria-labelledby="workbench-title">
+      <div class="bound">
+        <p class="eyebrow">The workbench</p>
+        <div class="section-intro">
+          <h2 id="workbench-title">The output is still an object.</h2>
+          <p>Explore it in a property grid, group and expand results, or send the same data to XML, a chart, or an HTML report. Each runspace keeps its own console, output views, and state.</p>
+        </div>
+        <div class="workflow-strip">
+          <div><h3>Edit</h3><p>Use PowerShell IntelliSense in the editor and REPL, with split views and workspace navigation.</p></div>
+          <div><h3>Run</h3><p>Run the selection, line, or paragraph, or assign a script region to <kbd>Ctrl</kbd>+<kbd>1</kbd> through <kbd>9</kbd>.</p></div>
+          <div><h3>Inspect</h3><p>Follow nested values in Properties or step through actual execution with breakpoints, Locals, and pinned watches.</p></div>
+        </div>
+        <div class="gallery">
+          <figure>
+            <a href="screenshots/release-fleet-chart.png">
+              <img src="screenshots/release-fleet-chart.png" width="1440" height="960" loading="lazy"
+                   alt="Column chart of service latency and the Out-PSAchart pipeline that produced it">
+            </a>
+            <figcaption><strong>Chart a pipeline.</strong> Pipe the fleet objects to <code>Out-PSAchart</code> and compare p95 latency.</figcaption>
+          </figure>
+          <figure>
+            <a href="screenshots/release-fleet-xml.png">
+              <img src="screenshots/release-fleet-xml.png" width="1440" height="960" loading="lazy"
+                   alt="Syntax-highlighted rollout manifest above the PowerShell region that generated it">
+            </a>
+            <figcaption><strong>Read structured output.</strong> Browse an XML manifest beside the script that built it.</figcaption>
+          </figure>
+        </div>
+        <p class="demo"><a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/scripts/90-Fleet-Briefing-Demo.ps1">Try the Fleet Briefing demo</a> with synthetic data, or explore the <a href="https://github.com/klumsy/PowerShellAnalyzer26/tree/v1.1.0/scripts#readme">other demos</a>.</p>
+      </div>
+    </section>
+
+    <section class="history bound" id="history" aria-labelledby="history-title">
+      <div>
+        <p class="eyebrow">From Monad to 2026</p>
+        <h2 id="history-title">Twenty years of looking past the text.</h2>
+        <p>PowerShell Analyzer began as MSH Analyzer, the first custom host for PowerShell. It combined an editor, REPL, and live object inspection years before notebooks made rich interactive output familiar to a wider audience.</p>
+        <p>The anniversary release revisits the original workbench on .NET, PowerShell, and Avalonia. <a href="screenshots/about-v1.1.0.png">Read the full story in the About screen</a> or see <a href="https://www.leeholmes.com/another-big-monad-blogger-splash/">Lee Holmes's 2006 post on the early Monad host</a>.</p>
+      </div>
+      <figure>
+        <a href="screenshots/original-results.png">
+          <img src="screenshots/original-results.png" width="1440" height="920" loading="lazy"
+               alt="Original Windows PowerShell Analyzer with the Object Collection Editor and hierarchical results">
+        </a>
+        <figcaption>The original Windows workbench: a tree of live pipeline results alongside the Object Collection Editor.</figcaption>
+      </figure>
+    </section>
+
+    <section class="download" id="download" aria-labelledby="download-title">
+      <div class="bound">
+        <p class="eyebrow">Stable release / v1.1.0</p>
+        <h2 id="download-title">Download PowerShell Analyzer</h2>
+        <p>Extract the whole ZIP before starting. All three packages bundle .NET 11 and PowerShell 7.7. No separate runtime install is required.</p>
+        <div class="platform-grid">
+          <article>
+            <h3>macOS</h3><p>Apple Silicon · ad-hoc signed, not notarized</p>
+            <a class="button" href="https://github.com/klumsy/PowerShellAnalyzer26/releases/download/v1.1.0/PowerShellAnalyzer26-1.1.0-osx-arm64.zip">Download macOS ZIP</a>
+            <p>Open <strong>PowerShell Analyzer 2026.app</strong>.</p>
+          </article>
+          <article>
+            <h3>Windows</h3><p>Intel / AMD x64 · unsigned</p>
+            <a class="button" href="https://github.com/klumsy/PowerShellAnalyzer26/releases/download/v1.1.0/PowerShellAnalyzer26-1.1.0-win-x64.zip">Download Windows ZIP</a>
+            <p>Run <strong>Start PowerShell Analyzer.cmd</strong>.</p>
+          </article>
+          <article>
+            <h3>Linux</h3><p>Intel / AMD x64 · glibc · X11 or XWayland</p>
+            <a class="button" href="https://github.com/klumsy/PowerShellAnalyzer26/releases/download/v1.1.0/PowerShellAnalyzer26-1.1.0-linux-x64.zip">Download Linux ZIP</a>
+            <p>Run <code>./launch-psa.sh</code> from a desktop terminal.</p>
+          </article>
+        </div>
+        <p class="download-links">
+          <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/docs/releases/v1.1.0.md">Setup and system requirements</a>
+          <a href="https://github.com/klumsy/PowerShellAnalyzer26/releases/download/v1.1.0/SHA256SUMS.txt">SHA-256 checksums</a>
+          <a href="https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.1.0">Release on GitHub</a>
+        </p>
+      </div>
+    </section>
+  </main>
+  <footer class="bound footer">
+    <p>&copy; Karl Prosser 2006-2026</p>
+    <div>
+      <a href="https://github.com/klumsy/PowerShellAnalyzer26/blob/v1.1.0/LICENSE">MIT License</a>
+      <a href="https://github.com/klumsy/PowerShellAnalyzer26/tree/v1.1.0#build-run-and-test">Build from source</a>
+      <a href="https://github.com/klumsy/PowerShellAnalyzer26/issues">Report an issue</a>
+    </div>
+  </footer>
+</body>
+</html>

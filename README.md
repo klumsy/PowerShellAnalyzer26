@@ -2,11 +2,11 @@
 
 **Our PowerShell workbench, rebuilt twenty years on. Explore the object pipeline directly from the REPL.**
 
-[Download v1.0.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.0.0). See the [release guide](docs/releases/v1.0.0.md) for launch instructions, dependencies, and signing status.
+**[Visit the PowerShell Analyzer website](https://klumsy.github.io/PowerShellAnalyzer26/)** · **[Download v1.1.0 for macOS, Windows, or Linux](https://github.com/klumsy/PowerShellAnalyzer26/releases/tag/v1.1.0)** · [Release guide](docs/releases/v1.1.0.md)
 
-The release ZIPs bundle .NET and PowerShell. Extract the entire ZIP before launching. Installing a separate runtime will not fix files that are missing from the archive. The [v1.1 startup and dependency guide](docs/releases/v1.1.0.md) shows how to check the embedded runtime without opening a window and lists the OS and optional dependencies.
+Version 1.1.0 is the **20th anniversary release**. The ZIPs bundle .NET and PowerShell. Extract the entire ZIP before launching; installing a separate runtime will not repair an incomplete archive. The release guide covers platform requirements, optional dependencies, and startup checks. In the app, choose **Help > About PowerShell Analyzer** for the anniversary story and original screenshots.
 
-In 2006, when PowerShell was still known as Monad, our workbench took its cues from SQL Query Analyzer. PowerShell's pipeline carries rich objects with types, properties, and nested values, and Analyzer could bind those objects directly to a property grid. The same results could become grouped tables, expandable object trees, charts and graphs, or HTML reports. You could inspect a single value and then zoom back out to see patterns across the whole result set. It brought rich, mixed output to an interactive shell years before Jupyter notebooks made that style of working familiar to a wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
+PowerShell Analyzer began in 2006 as MSH Analyzer, the first custom host for PowerShell. It took cues from SQL Query Analyzer and gave PowerShell's rich object pipeline a visual home. Pipeline results could go directly into a property grid, grouped tables, expandable object trees, charts, or HTML reports. That workflow helped shape PowerShell ISE and anticipated a style of interactive work that Jupyter notebooks later made familiar to a much wider audience. [Lee Holmes on the early Monad host](https://www.leeholmes.com/another-big-monad-blogger-splash/)
 
 The original design brought the object pipeline into the REPL (read, evaluate, print, loop). Run a small piece of code, inspect what it returned, and decide what to try next while the result is still in front of you. The numbered shortcuts borrowed an idea from real-time strategy games, where players assign groups of units to number keys and recall them instantly. In Analyzer, the groups are sections of a script. Assign a section with `#region @1` through `#region @9` and run it with the matching shortcut whenever you need fresh feedback.
 
@@ -237,27 +237,29 @@ The original was a Windows Forms application from the .NET Framework 2.0 era. It
 
 ## See the workbench in action
 
-All four screenshots use [the Fleet Briefing demo](scripts/90-Fleet-Briefing-Demo.ps1). Open it in the editor and press `Ctrl+1` to load the synthetic fleet objects. Then run the other numbered regions in the same runspace and switch to the matching output tab. [More demos](scripts/README.md)
+These views use [the Fleet Briefing demo](scripts/90-Fleet-Briefing-Demo.ps1). Open it in the editor and press `Ctrl+1` to load the synthetic fleet objects. Then run the other numbered regions in the same runspace and switch to the matching output tab. [More demos](scripts/README.md)
 
-![Grouped fleet objects above a syntax-highlighted PowerShell script, with the nested worker pool open in the property inspector](docs/screenshots/workbench-objects.jpg)
+![PowerShell Analyzer 1.1.0 showing grouped fleet results alongside the selected service's live properties](docs/screenshots/release-fleet-results.png)
 
-*`Ctrl+1`: Group the live results by tier and drill into a worker pool without leaving the REPL.*
+*`Ctrl+1`: Group the live results by tier and inspect a service without rerunning the pipeline.*
 
-![Syntax-highlighted rollout manifest above the PowerShell region that generated it](docs/screenshots/workbench-xml.jpg)
+![PowerShell Analyzer 1.1.0 showing the rollout manifest in its XML view](docs/screenshots/release-fleet-xml.png)
 
 *`Ctrl+2`: Turn the same objects into a rollout manifest and inspect it in the XML tab.*
 
-![Native column chart showing p95 latency for seven services above its PowerShell pipeline](docs/screenshots/workbench-chart.jpg)
+![PowerShell Analyzer 1.1.0 showing a column chart of p95 latency for seven services](docs/screenshots/release-fleet-chart.png)
 
 *`Ctrl+3`: Pipe `Name` and `P95Ms` to `Out-PSAchart` to compare service latency.*
 
 ![Fleet rollout briefing rendered in the HTML tab with metric cards, capacity bars, and a watch list](docs/screenshots/workbench-html.jpg)
 
-*`Ctrl+4`: Generate a deployment briefing with HTML and CSS, then render it in the workbench with `Out-PSAhtml`.*
+*`Ctrl+4`: Generate a deployment briefing with HTML and CSS, then render it in the workbench with `Out-PSAhtml`. This capture shows the same demo in an earlier workbench build.*
 
 ## The original Windows workbench
 
 These screenshots show where the rewrite's layout and object-first REPL came from: a console above the script editor, a property grid alongside it, and dedicated views for the same pipeline output.
+
+[See the 20th anniversary About screen](docs/screenshots/about-v1.1.0.png).
 
 ![Original PowerShell Analyzer console, XML script, and property grid](docs/screenshots/original-console.png)
 
