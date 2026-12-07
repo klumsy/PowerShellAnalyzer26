@@ -48,9 +48,9 @@
           <TextBlock Classes="about-history"
                      Text="I started PowerShell Analyzer as MSH Analyzer, the first custom host for PowerShell. Back then, PowerShell was still codenamed Monad, and Jeffrey Snover emailed me early builds. Eddie Hadjes joined me and we started ShellTools. Tobias Weltner later joined, and we shifted our focus to PowerShell Plus."/>
           <TextBlock Classes="about-history"
-                     Text="Analyzer helped shape the design of PowerShell ISE. You could run a bit of code in the REPL and explore the rich objects it returned as tables, nested trees, or charts, not just text. Years later, Jupyter notebooks made that kind of interactive work familiar to a much wider audience."/>
+                     Text="PowerShell Analyzer helped shape the design of PowerShell ISE. You could run a bit of code in the REPL and explore the rich objects it returned as tables, nested trees, or charts, not just text. Years later, Jupyter notebooks made that kind of interactive work familiar to a much wider audience."/>
           <TextBlock Classes="about-history"
-                     Text="It's an odd time to bring Analyzer back, with AI making traditional IDEs feel less essential. But there's still value in running a small experiment and seeing exactly what comes back."/>
+                     Text="It's an odd time to bring PowerShell Analyzer back, with AI making traditional IDEs feel less essential. But there's still value in running a small experiment and seeing exactly what comes back."/>
         </StackPanel>
 
         <StackPanel Spacing="8">
