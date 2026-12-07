@@ -66,7 +66,7 @@ nav a, .footer a { color: var(--ink); font-weight: 600; }
 }
 figcaption { padding-top: .62rem; font-size: .91rem; }
 .hero-shot figcaption { padding-inline: .3rem; }
-.hero-shot img, .gallery img, .history img { border-radius: .2rem; }
+.hero-shot img, .gallery img { border-radius: .2rem; }
 
 .workflow {
   padding-block: clamp(2.7rem, 6vw, 5.7rem);
@@ -74,18 +74,20 @@ figcaption { padding-top: .62rem; font-size: .91rem; }
   background: linear-gradient(128deg, #dfede4, #edf1e4 68%, #d5e6df);
 }
 .section-intro { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 1rem 2rem; margin-top: .55rem; }
-.section-intro p, .history p:not(.eyebrow), .download > div > p:not(.eyebrow) { max-width: 42rem; }
+.section-intro p, .download > div > p:not(.eyebrow) { max-width: 42rem; }
 .section-intro h2, .history h2, .download h2 { font-size: clamp(2rem, 4vw, 3.45rem); }
 .workflow-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.35rem 2rem; margin-block: 1.8rem 2.1rem; }
 .workflow-strip div { border-top: 2px solid #5b9488; padding-top: .55rem; }
 .workflow-strip p { color: var(--quiet); margin-top: .25rem; }
 .gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 1.7rem; }
-.gallery a, .history figure a { display: block; }
+.gallery a { display: block; }
 .gallery img { border: 1px solid #304745; }
 .demo { margin-top: 1.3rem; }
 
-.history { display: grid; grid-template-columns: .95fr 1.05fr; align-items: center; gap: 2rem 3rem; padding-block: 1rem clamp(2.7rem, 6vw, 5.7rem); }
+.history { padding-block: 1rem clamp(2.7rem, 6vw, 5.7rem); }
 .history h2, .download h2 { margin: .55rem 0 .95rem; }
+.history p { max-width: 72ch; }
+.history-gallery { margin-top: 1.65rem; }
 .history figcaption { color: var(--quiet); }
 
 .download { background: var(--deep); color: #f1f8f4; padding-block: clamp(2.5rem, 5vw, 4.7rem); }
@@ -98,10 +100,9 @@ figcaption { padding-top: .62rem; font-size: .91rem; }
 .footer { padding-block: 1.4rem; color: var(--quiet); font-size: .91rem; }
 
 @media (max-width: 50rem) {
-  .hero, .section-intro, .history { grid-template-columns: 1fr; }
+  .hero, .section-intro { grid-template-columns: 1fr; }
   .hero h1 { max-width: 32rem; }
   .hero-shot { max-width: 42rem; }
-  .history figure { max-width: 34rem; }
   .platform-grid { grid-template-columns: 1fr; }
 }
 
